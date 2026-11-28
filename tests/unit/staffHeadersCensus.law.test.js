@@ -2,11 +2,14 @@
  * SIGNED-IN STAFF HEADER CENSUS IS WIRED AND CANNOT PASS SILENTLY (2026-11-28)
  *
  * tests/e2e/staff-headers.spec.ts signs in as the probe account and opens
- * every staff page in production. A spec nobody runs proves nothing, so this
- * pins the wiring: the existing login-bridge-probe workflow's e2e job runs
- * it (no new workflow, no new schedule), it is not advisory, a missing secret
- * is announced rather than reported green, the screenshots are uploaded, and
- * the spec asserts what it claims.
+ * EVERY non-redirect Club Commander staff page in production (85/85: 66
+ * unlocked header pages + 19 PIN/admin-gated pages). A spec nobody runs proves
+ * nothing, so this pins the wiring: the existing login-bridge-probe workflow's
+ * e2e job runs it (no new workflow, no new schedule), it is not advisory, a
+ * missing secret is announced rather than reported green, the screenshots are
+ * uploaded, and the spec asserts 85/85 coverage (headers on unlocked routes,
+ * PIN/admin gate or unlocked header on gated routes, zero Application errors
+ * and zero uncaught page errors everywhere).
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -50,16 +53,32 @@ describe('staff header census', () => {
     expect(upload).toMatch(/path: test-results\/staff-headers\//);
   });
 
-  it('the spec asserts the header and exactly one painted "?" on every visited route', () => {
+  it('the spec verifies 85/85 staff routes (66 unlocked headers + 19 PIN/admin-gated) with zero page or Application errors', () => {
     const spec = read('tests/e2e/staff-headers.spec.ts');
     expect(spec).toMatch(/import \{ PAGE_HEADERS \} from '\.\.\/\.\.\/src\/components\/commander\/shared\/pageHeaders\.js'/);
     expect(spec).toMatch(/locator\('\[data-page-image-header\]'\)/);
     expect(spec).toMatch(/locator\('\[data-page-help\]'\)[^;]*toHaveCount\(1/);
     expect(spec).toMatch(/export const SENSITIVE_ROUTES = \\\[/);
     expect(spec).toMatch(/nextConfig\.redirects\(\)/);
-    expect(spec).toMatch(/toBeGreaterThan\(40\)/);
-    // SENSITIVE_ROUTES really is where the spec looks for it.
+    // All 19 PIN/admin-gated routes are visited live instead of skipped.
+    expect(spec).toMatch(/gate:\s*'pin'/);
+    expect(spec).toMatch(/gate:\s*'admin'/);
+    expect(spec).toMatch(/\.cmd-pin-gate-overlay/);
+    expect(spec).toMatch(/Access Restricted/);
+    expect(spec).toMatch(/\/commander\/admin\/pin-entry/);
+    expect(spec).toMatch(/Admin PIN/);
+    expect(spec).toMatch(/page\.on\('pageerror'/);
+    expect(spec).toMatch(/Application error/);
+    // Minimum coverage pinned to all 85 staff routes.
+    const minMatch = spec.match(/const MIN_VISITED = (\d+)/);
+    expect(minMatch).toBeTruthy();
+    expect(Number(minMatch[1])).toBeGreaterThanOrEqual(85);
+    expect(spec).toMatch(/toBeGreaterThanOrEqual\(Math\.max\(MIN_VISITED,\s*totalTarget\)\)/);
+    expect(spec).toMatch(/\[staff-headers\] visited \$\{visited\} of \$\{totalTarget\} staff routes/);
+    // SENSITIVE_ROUTES really is where the spec looks for it, and CommanderLayout still renders the PIN gate selector.
     expect(read('vendor/commander-shared/src/lib/commander/roleAccess.js')).toMatch(/export const SENSITIVE_ROUTES = \[/);
+    expect(read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx')).toMatch(/className="cmd-pin-gate-overlay"/);
+    expect(read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx')).toMatch(/className="cmd-pin-gate-title">Access Restricted</);
   });
 });
 

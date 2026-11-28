@@ -2,14 +2,15 @@
  * SIGNED-IN PLAYER PAGE CENSUS AND BUSINESS-DATE CHECK ARE WIRED AND CANNOT
  * PASS SILENTLY (2026-11-28)
  *
- * tests/e2e/player-pages.spec.ts opens every World Hub /hub/commander page
- * signed in as the probe; tests/e2e/business-date.spec.ts reads the server's
- * business date back from production. This pins the wiring: both run in the
- * existing e2e job of login-bridge-probe.yml (no new workflow, no new
+ * tests/e2e/player-pages.spec.ts opens EVERY World Hub /hub/commander page
+ * (37/37) signed in as the probe; tests/e2e/business-date.spec.ts reads the
+ * server's business date back from production. This pins the wiring: both run
+ * in the existing e2e job of login-bridge-probe.yml (no new workflow, no new
  * schedule), never advisory, never retried, the route list comes from the
  * World Hub source, a missing secret on the canonical repo is a failure,
  * screenshots upload before the next spec empties test-results/, and the
- * specs assert what they claim.
+ * specs assert 37/37 full coverage (real IDs first, read-only sentinel
+ * fallbacks for unseeded dynamic routes, non-GET writes aborted).
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -69,7 +70,7 @@ describe('player page census and business-date check', () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it('the player spec asserts one global header, one image header, one painted "?", no errors, a minimum count', () => {
+  it('the player spec verifies 37/37 routes with expanded tournament discovery, read-only sentinel fallbacks, and zero writes', () => {
     const spec = read('tests/e2e/player-pages.spec.ts');
     expect(spec).toMatch(/locator\('\.approved-global-header'\)[^;]*toHaveCount\(1/);
     expect(spec).toMatch(/locator\('header\.cmd-header-full, header\.cmd-header-bar'\)/);
@@ -80,8 +81,17 @@ describe('player page census and business-date check', () => {
     expect(spec).toMatch(/width: 393/);
     expect(spec).toMatch(/width: 1280/);
     expect(spec).toMatch(/const MIN_VISITED = (\d+)/);
-    expect(Number(spec.match(/const MIN_VISITED = (\d+)/)[1])).toBeGreaterThanOrEqual(26);
+    expect(Number(spec.match(/const MIN_VISITED = (\d+)/)[1])).toBeGreaterThanOrEqual(37);
     expect(spec).toMatch(/toBeGreaterThanOrEqual\(MIN_VISITED\)/);
+    expect(spec).toMatch(/expect\(visited,[\s\S]*?\)\.toBe\(routes\.length\)/);
+    // Expanded read-only tournament discovery + sentinel fallbacks + write abort.
+    expect(spec).toMatch(/\/api\/commander\/tournaments\?status=active/);
+    expect(spec).toMatch(/\/api\/commander\/tournaments\?status=all/);
+    expect(spec).toMatch(/\/api\/commander\/tournaments\?limit=20/);
+    expect(spec).toMatch(/\/api\/commander\/tournaments\?venue_id=/);
+    expect(spec).toMatch(/00000000-0000-0000-0000-000000000000/);
+    expect(spec).toMatch(/PROBE000/);
+    expect(spec).toMatch(/return route\.abort\(\)/);
     expect(spec).toMatch(/retries: 0/);
   });
 
