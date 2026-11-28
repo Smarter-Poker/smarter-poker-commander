@@ -71,7 +71,7 @@ const CARDS = [
     id: 'floor',
     title: 'Tables & Floor',
     subtitle: 'Tables, Dealers, Floor Ops',
-    seal: '/images/smarterdesign/headers/pnm-live-seal.webp',
+    seal: '/images/smarterdesign/headers/commander-tables-seal.webp',
     features: [
       { label: 'Tables & Floor', href: '/commander/tables', Icon: LayoutGrid },
       { label: 'Table Assignments', href: '/commander/table-assignments', Icon: Shuffle },
