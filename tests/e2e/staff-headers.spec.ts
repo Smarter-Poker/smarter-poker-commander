@@ -1,31 +1,32 @@
 /**
- * SIGNED-IN LIVE PROOF: EVERY STAFF PAGE WEARS ITS #SMARTERDESIGN HEADER
- * (2026-11-28)
+ * SIGNED-IN LIVE PROOF: EVERY STAFF PAGE (85/85) WEARS ITS #SMARTERDESIGN
+ * HEADER OR RENDERS ITS PIN/ADMIN GATE CLEANLY (2026-11-28)
  *
  * The #SmarterDesign programme (PR #166) gave every Club Commander staff page
- * a page image header with exactly one painted "?" for its help. It was only
- * ever verified signed out, on a local build with a fake staff session: no
- * signed-in browser had opened the real pages in production. This spec is
- * that browser.
- *
- * It signs in as the probe account (PROBE_EMAIL / PROBE_PASSWORD, the same
+ * a page image header with exactly one painted "?" for its help. This spec
+ * signs in as the probe account (PROBE_EMAIL / PROBE_PASSWORD, the same
  * Commander owner test account the login-bridge probe uses) by a password
  * grant, hands the session to the commander origin the way supabase-js
  * stores it, lets /commander/login mint the signed staff session silently,
- * then opens every route in src/components/commander/shared/pageHeaders.js
- * except:
- *   - PIN-gated routes: the SENSITIVE_ROUTES list in the shared auth module
- *     (read from source, so the list has one owner) and /commander/admin/*,
- *     which middleware sends to the admin PIN entry;
- *   - routes that next.config.js redirects();
- *   - dynamic routes whose id the probe venue cannot supply (no tournament or
- *     no member yet): skipped with an annotation, never faked.
- * On each it asserts one visible [data-page-image-header] and exactly one
- * [data-page-help], and saves a full-page screenshot to
+ * then visits EVERY non-redirect route in
+ * src/components/commander/shared/pageHeaders.js (85/85 routes):
+ *   - 66 unlocked staff routes: asserts 1 visible [data-page-image-header],
+ *     1 [data-page-help], 0 Next.js Application errors, 0 uncaught pageerror,
+ *     and no invalid-session banner.
+ *   - 19 PIN/Admin-gated routes (16 SENSITIVE_ROUTES from the shared role
+ *     access module + 3 /commander/admin* routes): asserts 0 Next.js
+ *     Application errors, 0 uncaught pageerror, no invalid-session banner,
+ *     and EITHER the #SmarterDesign staff PIN gate (.cmd-pin-gate-overlay /
+ *     "Access Restricted") OR the /commander/admin/pin-entry Admin PIN UI
+ *     is visibly rendered, OR if unlocked (e.g. standalone report page without
+ *     CommanderLayout, owner with security gate off, or unlocked PIN), 1
+ *     visible [data-page-image-header] and 1 [data-page-help].
+ *   - routes that next.config.js redirects() are excluded (0 currently).
+ * Every visited route saves a full-page screenshot to
  * test-results/staff-headers/ (uploaded by the workflow as an artifact).
  *
  * Without the secrets the whole spec skips and says so. Never navigate to
- * anything that changes data: every visit is a page load.
+ * anything that changes data: every visit is a read-only page load.
  *
  * Local check without credentials (fake owner session, no real data):
  *   STAFF_HEADERS_FAKE_SESSION=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3311 CI=1 \
@@ -50,6 +51,8 @@ const SUPABASE_ANON = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishab
 const SHOTS = join(ROOT, 'test-results', 'staff-headers');
 // Optional: only routes matching this regex (re-running one section by hand).
 const ONLY = process.env.STAFF_HEADERS_ROUTES ? new RegExp(process.env.STAFF_HEADERS_ROUTES) : null;
+// 66 unlocked staff routes + 19 PIN/admin-gated routes = 85 total routes on 2026-11-28.
+const MIN_VISITED = 85;
 
 /** SENSITIVE_ROUTES, read from the module that enforces it. */
 function sensitiveRoutes(): string[] {
@@ -64,14 +67,20 @@ function sensitiveRoutes(): string[] {
 /** Registry key -> next.config source pattern ([id] -> :id). */
 const asSource = (route: string) => route.replace(/\[([^\]]+)\]/g, ':$1');
 
-async function planRoutes() {
+type RoutePlan = {
+  route: string;
+  gate?: 'pin' | 'admin';
+  reason?: string;
+};
+
+async function planRoutes(): Promise<RoutePlan[]> {
   const sensitive = sensitiveRoutes();
   const redirected = new Set((await nextConfig.redirects()).map((r: { source: string }) => r.source));
-  const plan: { route: string; reason?: string }[] = [];
+  const plan: RoutePlan[] = [];
   for (const route of Object.keys(PAGE_HEADERS)) {
-    if (sensitive.some((s) => route === s || route.startsWith(`${s}/`))) plan.push({ route, reason: 'PIN-gated (SENSITIVE_ROUTES)' });
-    else if (/^\/commander\/admin(\/|$)/.test(route)) plan.push({ route, reason: 'admin PIN (middleware)' });
-    else if (redirected.has(asSource(route))) plan.push({ route, reason: 'redirect (next.config.js)' });
+    if (redirected.has(asSource(route))) plan.push({ route, reason: 'redirect (next.config.js)' });
+    else if (sensitive.some((s) => route === s || route.startsWith(`${s}/`))) plan.push({ route, gate: 'pin' });
+    else if (/^\/commander\/admin(\/|$)/.test(route)) plan.push({ route, gate: 'admin' });
     else plan.push({ route });
   }
   return plan;
@@ -149,6 +158,8 @@ function concretePath(route: string, ids: Record<string, string | null>): string
   return missing ? null : path;
 }
 
+const shotFile = (path: string) => join(SHOTS, `${path.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_')}.png`);
+
 test.describe('signed-in staff pages', () => {
   test.skip(!FAKE && (!EMAIL || !PASSWORD),
     'PROBE_EMAIL / PROBE_PASSWORD secrets are not set on this repository: the signed-in staff header pass did not run');
@@ -156,35 +167,106 @@ test.describe('signed-in staff pages', () => {
   // One long census, not three: a retry would re-run every route.
   test.describe.configure({ timeout: 25 * 60_000, retries: 0 });
 
-  test('every staff page shows its image header and exactly one painted "?"', async ({ page }, info) => {
+  test('every staff page shows its image header and exactly one painted "?" (and all PIN/admin routes render cleanly)', async ({ page }, info) => {
     mkdirSync(SHOTS, { recursive: true });
     await page.setViewportSize({ width: 1280, height: 900 });
     await signIn(page);
     const ids = await resolveIds(page);
     const plan = await planRoutes();
-    let visited = 0;
+    const totalTarget = plan.filter((p) => !p.reason).length;
 
-    for (const { route, reason } of plan) {
+    let errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    let visited = 0;
+    let unlockedVisited = 0;
+    let gatedVisited = 0;
+    let staffPinGateCount = 0;
+    let adminPinGateCount = 0;
+    let gatedUnlockedCount = 0;
+
+    for (const { route, gate, reason } of plan) {
       if (ONLY && !ONLY.test(route)) continue;
-    if (reason) { info.annotations.push({ type: 'excluded', description: `${route}: ${reason}` }); continue; }
+      if (reason) { info.annotations.push({ type: 'excluded', description: `${route}: ${reason}` }); continue; }
       const path = concretePath(route, ids);
       if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: no id available for the probe venue` }); continue; }
 
-      await test.step(path, async () => {
-        await page.goto(path, { waitUntil: 'domcontentloaded' });
-        const header = page.locator('[data-page-image-header]');
-        await expect.soft(header, `${path}: image header`).toHaveCount(1, { timeout: 15_000 });
-        await expect.soft(header.first(), `${path}: image header visible`).toBeVisible({ timeout: 5_000 });
-        await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
-        if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
-        const file = join(SHOTS, `${path.replace(/^\//, '').replace(/[^a-zA-Z0-9-]+/g, '_')}.png`);
-        await page.screenshot({ path: file, fullPage: true });
-        visited += 1;
-      });
+      if (!gate) {
+        await test.step(path, async () => {
+          errors = [];
+          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          const header = page.locator('[data-page-image-header]');
+          await expect.soft(header, `${path}: image header`).toHaveCount(1, { timeout: 15_000 });
+          await expect.soft(header.first(), `${path}: image header visible`).toBeVisible({ timeout: 5_000 });
+          await expect.soft(page.locator('[data-page-help]'), `${path}: exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+          await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
+          if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
+          expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
+          await page.screenshot({ path: shotFile(path), fullPage: true });
+          unlockedVisited += 1;
+          visited += 1;
+        });
+      } else {
+        await test.step(`${path} (${gate}-gated)`, async () => {
+          errors = [];
+          await page.goto(path, { waitUntil: 'domcontentloaded' });
+          const staffPinGate = page.locator('.cmd-pin-gate-overlay');
+          const adminPinGate = page.locator('main:has(h1):has(input[type="password"])');
+          const header = page.locator('[data-page-image-header]');
+          const gateOrHeader = staffPinGate.or(adminPinGate).or(header);
+
+          await expect.soft(gateOrHeader.first(), `${path}: PIN/Admin gate or image header visible`).toBeVisible({ timeout: 15_000 });
+          // Let CommanderLayout's staffLoaded effect settle so we inspect the final gate vs unlocked state.
+          await page.waitForTimeout(500);
+
+          if (await staffPinGate.isVisible()) {
+            await expect.soft(page.locator('.cmd-pin-gate-title'), `${path}: PIN gate shows Access Restricted`).toHaveText(/Access Restricted/i);
+            await expect.soft(page.locator('.cmd-pin-gate-input'), `${path}: PIN gate input visible`).toBeVisible();
+            staffPinGateCount += 1;
+            info.annotations.push({ type: 'gated', description: `${path}: staff PIN gate (Access Restricted)` });
+          } else if (await adminPinGate.isVisible()) {
+            expect.soft(new URL(page.url()).pathname, `${path}: redirected to admin PIN entry`).toBe('/commander/admin/pin-entry');
+            await expect.soft(page.locator('main h1'), `${path}: Admin PIN heading`).toHaveText(/^(Create )?Admin PIN$/i);
+            await expect.soft(page.locator('main input[type="password"]').first(), `${path}: Admin PIN input visible`).toBeVisible();
+            adminPinGateCount += 1;
+            info.annotations.push({ type: 'gated', description: `${path}: admin PIN gate (/commander/admin/pin-entry)` });
+          } else {
+            await expect.soft(header, `${path}: unlocked image header`).toHaveCount(1, { timeout: 15_000 });
+            await expect.soft(header.first(), `${path}: unlocked image header visible`).toBeVisible({ timeout: 5_000 });
+            await expect.soft(page.locator('[data-page-help]'), `${path}: unlocked route has exactly one painted "?"`).toHaveCount(1, { timeout: 5_000 });
+            gatedUnlockedCount += 1;
+            info.annotations.push({ type: 'gated', description: `${path}: unlocked #SmarterDesign header` });
+          }
+
+          await expect.soft(page.getByText(/Application error/i), `${path}: Next.js application error`).toHaveCount(0);
+          if (!FAKE) await expect.soft(page.getByText(/your session is not valid/i), `${path}: session banner`).toHaveCount(0);
+          expect.soft(errors, `${path}: uncaught page errors`).toEqual([]);
+          await page.screenshot({ path: shotFile(path), fullPage: true });
+          gatedVisited += 1;
+          visited += 1;
+        });
+      }
     }
 
     info.annotations.push({ type: 'visited', description: String(visited) });
-    console.log(`[staff-headers] visited ${visited} staff routes; ${info.annotations.filter((a) => a.type !== 'visited').map((a) => `${a.type} ${a.description}`).join('; ')}`);
-    if (!ONLY) expect(visited, 'too few staff routes were visited').toBeGreaterThan(40);
+    const failures = info.errors.map((e) => {
+      const lines = String(e.message || '').replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+      const received = lines.find((l) => /^Received/.test(l));
+      return [lines[0], received].filter(Boolean).join(' ');
+    }).filter(Boolean);
+    if (failures.length) console.log(`[staff-headers] FAILURES (${failures.length}): ${failures.join(' || ')}`);
+    const skippedNotes = info.annotations
+      .filter((a) => a.type === 'excluded' || a.type === 'skipped')
+      .map((a) => `${a.type} ${a.description}`)
+      .join('; ');
+    console.log(
+      `[staff-headers] visited ${visited} of ${totalTarget} staff routes (${unlockedVisited} unlocked headers + ${gatedVisited} PIN/admin-gated verified)`
+      + `; gate breakdown: ${staffPinGateCount} staff PIN gate, ${adminPinGateCount} admin PIN gate, ${gatedUnlockedCount} unlocked header`
+      + (skippedNotes ? `; ${skippedNotes}` : '')
+    );
+    if (!ONLY) {
+      if (FAKE) expect(visited, 'too few staff routes were visited in fake-session mode').toBeGreaterThan(60);
+      else expect(visited, `expected all ${totalTarget} staff routes (>= ${MIN_VISITED}) to be visited`).toBeGreaterThanOrEqual(Math.max(MIN_VISITED, totalTarget));
+    }
   });
 });

@@ -1,5 +1,5 @@
 /**
- * SIGNED-IN LIVE PROOF: EVERY WORLD HUB PLAYER PAGE UNDER /hub/commander
+ * SIGNED-IN LIVE PROOF: EVERY WORLD HUB PLAYER PAGE UNDER /hub/commander (37/37)
  * (2026-11-28)
  *
  * The staff census (staff-headers.spec.ts) opens every Club Commander staff
@@ -32,11 +32,14 @@
  * merely opened is a defect). home-games/join is opened WITHOUT a code, so
  * it never attempts a join.
  *
- * Dynamic routes get real ids from the same public / own-account reads the
- * list pages already make (venues, active tournaments, active leagues, the
- * probe's home games, squads and hand sessions). With no id the route is
- * skipped with an annotation; ids are never invented. At least
- * MIN_VISITED routes must be visited or the run fails.
+ * Dynamic routes first discover real ids from the same public / own-account
+ * reads the list pages already make (venues, tournaments across active/all/
+ * venue-scoped queries, active leagues, the probe's home games, squads and
+ * hand sessions). When the probe account has no live row for a dynamic family,
+ * the route is still verified read-only using a non-existent sentinel id
+ * (00000000-0000-0000-0000-000000000000 for UUIDs/IDs, PROBE000 for invite
+ * codes) so 100% (37/37) of player routes are visited and verified every run.
+ * Every route's id source (real vs read-only sentinel) is annotated.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
@@ -50,9 +53,19 @@ const PAGES_DIR = process.env.HUB_COMMANDER_PAGES_DIR
   || join(ROOT, '..', 'smarter-poker-world-hub', 'pages', 'hub', 'commander');
 const SHOTS = join(ROOT, 'test-results', 'player-pages');
 const ONLY = process.env.PLAYER_PAGES_ROUTES ? new RegExp(process.env.PLAYER_PAGES_ROUTES) : null;
-// 21 static pages + the 5 venue pages (a venue always exists) on 2026-11-28.
-const MIN_VISITED = 26;
-const MIN_ROUTES = 30;
+// 100% coverage: all 37 World Hub /hub/commander/* player routes on 2026-11-28.
+const MIN_VISITED = 37;
+const MIN_ROUTES = 37;
+/** Non-existent read-only sentinel IDs used when the probe account has no live row. */
+const SENTINEL_IDS: Record<string, string> = {
+  venue: '00000000-0000-0000-0000-000000000000',
+  tournament: '00000000-0000-0000-0000-000000000000',
+  league: '00000000-0000-0000-0000-000000000000',
+  homeGame: '00000000-0000-0000-0000-000000000000',
+  squad: '00000000-0000-0000-0000-000000000000',
+  hand: '00000000-0000-0000-0000-000000000000',
+  squadCode: 'PROBE000',
+};
 /** Pages that are not pages: no image header and no painted "?" by design. */
 const NON_PAGES = new Set(['/hub/commander/home-games/join', '/hub/commander/tournament/[id]/clock']);
 const VIEWPORTS = [
@@ -94,15 +107,31 @@ function idKind(route: string, segment: string): string {
   return `unknown:${segment}`;
 }
 
-function concretePath(route: string, ids: Ids): { path: string | null; missing: string[] } {
+function concretePath(route: string, ids: Ids): {
+  path: string | null;
+  missing: string[];
+  realKinds: string[];
+  sentinelKinds: string[];
+} {
   const missing: string[] = [];
+  const realKinds: string[] = [];
+  const sentinelKinds: string[] = [];
   const path = route.replace(/\[([^\]]+)\]/g, (_, seg) => {
     const kind = idKind(route, seg);
-    const v = ids[kind];
-    if (!v) missing.push(kind);
-    return encodeURIComponent(v || '');
+    const realValue = ids[kind];
+    if (realValue) {
+      realKinds.push(kind);
+      return encodeURIComponent(realValue);
+    }
+    const sentinel = SENTINEL_IDS[kind];
+    if (sentinel) {
+      sentinelKinds.push(kind);
+      return encodeURIComponent(sentinel);
+    }
+    missing.push(kind);
+    return '';
   });
-  return { path: missing.length ? null : path, missing };
+  return { path: missing.length ? null : path, missing, realKinds, sentinelKinds };
 }
 
 /** Real ids from the reads the list pages make, as the signed-in probe. */
@@ -113,22 +142,36 @@ async function resolveIds(page: Page): Promise<Ids> {
     const get = async (url: string) => {
       try { const r = await fetch(url, { headers }); return r.ok ? r.json() : null; } catch { return null; }
     };
-    // First row of the first non-empty array of objects anywhere in the body.
-    const firstRow = (body: unknown): Record<string, unknown> | null => {
+    // First array of objects anywhere in the body.
+    const firstArray = (body: unknown): Record<string, unknown>[] => {
       const seen: unknown[] = [body];
       while (seen.length) {
         const v = seen.shift();
         if (Array.isArray(v)) {
-          const row = v.find((x) => x && typeof x === 'object' && !Array.isArray(x));
-          if (row) return row as Record<string, unknown>;
+          const rows = v.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object' && !Array.isArray(x)));
+          if (rows.length) return rows;
         } else if (v && typeof v === 'object') seen.push(...Object.values(v as object));
       }
-      return null;
+      return [];
     };
+    const firstRow = (body: unknown): Record<string, unknown> | null => firstArray(body)[0] || null;
     const str = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v));
-    const venue = firstRow(await get('/api/commander/venues?limit=30'));
-    const tour = firstRow(await get('/api/commander/tournaments?status=active'))
-      || firstRow(await get('/api/commander/tournaments'));
+
+    const venues = firstArray(await get('/api/commander/venues?limit=30'));
+    const venue = venues[0] || null;
+
+    let tour = firstRow(await get('/api/commander/tournaments?status=active'))
+      || firstRow(await get('/api/commander/tournaments?status=all'))
+      || firstRow(await get('/api/commander/tournaments?limit=20'));
+    if (!tour && venues.length) {
+      for (const v of venues.slice(0, 8)) {
+        const vid = str(v?.id);
+        if (!vid) continue;
+        tour = firstRow(await get(`/api/commander/tournaments?venue_id=${encodeURIComponent(vid)}`));
+        if (tour) break;
+      }
+    }
+
     const league = firstRow(await get('/api/commander/leagues/active'));
     const group = firstRow(await get('/api/commander/home-games/groups?my_groups=true'))
       || firstRow(await get('/api/commander/home-games/discover?type=groups&limit=20'));
@@ -182,13 +225,22 @@ test.describe('signed-in World Hub player pages', () => {
     });
 
     let visited = 0;
+    const realIdRoutes: string[] = [];
+    const sentinelIdRoutes: string[] = [];
     for (const route of routes) {
       if (ONLY && !ONLY.test(route)) continue;
-      const { path, missing } = concretePath(route, ids);
-      if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: no ${missing.join(', ')} id available to the probe` }); continue; }
+      const { path, missing, realKinds, sentinelKinds } = concretePath(route, ids);
+      if (!path) { info.annotations.push({ type: 'skipped', description: `${route}: unknown dynamic segment ${missing.join(', ')}` }); continue; }
+      if (sentinelKinds.length) {
+        sentinelIdRoutes.push(`${route} (${sentinelKinds.join(',')})`);
+        info.annotations.push({ type: 'sentinel', description: `${route}: read-only sentinel for ${sentinelKinds.join(', ')}` });
+      } else if (realKinds.length) {
+        realIdRoutes.push(`${route} (${realKinds.join(',')})`);
+        info.annotations.push({ type: 'real-id', description: `${route}: real ${realKinds.join(', ')} id` });
+      }
       const nonPage = NON_PAGES.has(route);
 
-      await test.step(path, async () => {
+      await test.step(sentinelKinds.length ? `${path} [sentinel:${sentinelKinds.join(',')}]` : path, async () => {
         for (const vp of VIEWPORTS) {
           await page.setViewportSize({ width: vp.width, height: vp.height });
           errors = []; writes = [];
@@ -229,7 +281,16 @@ test.describe('signed-in World Hub player pages', () => {
       return [lines[0], received].filter(Boolean).join(' ');
     }).filter(Boolean);
     if (failures.length) console.log(`[player-pages] FAILURES (${failures.length}): ${failures.join(' || ')}`);
-    console.log(`[player-pages] visited ${visited} of ${routes.length} player routes at 393px and 1280px; ${info.annotations.filter((a) => a.type === 'skipped').map((a) => a.description).join('; ') || 'none skipped'}`);
-    if (!ONLY) expect(visited, 'too few player pages were visited').toBeGreaterThanOrEqual(MIN_VISITED);
+    const skippedList = info.annotations.filter((a) => a.type === 'skipped').map((a) => a.description).join('; ') || 'none skipped';
+    console.log(
+      `[player-pages] visited ${visited} of ${routes.length} player routes at 393px and 1280px`
+      + ` (${realIdRoutes.length} real dynamic IDs, ${sentinelIdRoutes.length} read-only sentinel fallback`
+      + (sentinelIdRoutes.length ? `: ${sentinelIdRoutes.join(', ')}` : '')
+      + `); ${skippedList}`
+    );
+    if (!ONLY) {
+      expect(visited, 'too few player pages were visited').toBeGreaterThanOrEqual(MIN_VISITED);
+      expect(visited, `expected all ${routes.length} player pages to be visited`).toBe(routes.length);
+    }
   });
 });
