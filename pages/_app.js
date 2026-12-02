@@ -9,6 +9,7 @@ import '../styles/smarterdesign.css';
 import '../styles/commander-smarterdesign.css';
 import { installSingleFieldFocus } from '../src/lib/singleFieldFocus.mjs';
 import { useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
 import StandaloneGlobalHeader from '../src/components/commander/shared/StandaloneGlobalHeader';
@@ -16,6 +17,38 @@ import CommanderImageHeader from '../src/components/commander/shared/CommanderIm
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
+
+const CommanderPowerHost = dynamic(
+  () => import('../src/components/commander/shared/CommanderPowerHost'),
+  { ssr: false }
+);
+
+const POWER_HOST_EXCLUDED_ROUTES = new Set([
+  '/',
+  '/auth/sso',
+  '/commander',
+  '/commander/login',
+  '/commander/register',
+  '/commander/onboarding',
+  '/commander/kiosk',
+  '/commander/lobby',
+  '/commander/check-in/[code]',
+  '/commander/waitlist/status/[id]',
+  '/commander/dealer/[tableNumber]',
+  '/commander/player/[tableNumber]',
+  '/commander/tablet/[tableNumber]',
+  '/commander/admin/pin-entry',
+  '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
+]);
+
+function shouldMountPowerHost(pathname) {
+  if (!pathname || !pathname.startsWith('/commander/')) return false;
+  if (pathname.startsWith('/commander/displays/')) return false;
+  return !POWER_HOST_EXCLUDED_ROUTES.has(pathname);
+}
 
 // #SMARTERDESIGN title face (World Hub uses the same font as --font-rajdhani).
 const rajdhani = Rajdhani({ subsets: ['latin'], weight: ['600', '700'], variable: '--font-rajdhani', display: 'swap' });
@@ -67,6 +100,7 @@ export default function CommanderApp({ Component, pageProps }) {
               image header comes from here (no entry = no header). */}
           {needsAppHeader && <CommanderImageHeader />}
           <Component {...pageProps} />
+          {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
         </div>
       </PageHeaderSlotContext.Provider>
     </PageHelpHost>
