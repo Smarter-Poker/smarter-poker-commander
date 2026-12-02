@@ -19,6 +19,11 @@ export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.setHeader('Allow', ['GET', 'HEAD']);
+      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
+    }
+
     const { platform } = req.query;
     if (!platform || !LEGACY_PLATFORM_KEYS.includes(platform)) {
       return res.status(400).json({ error: 'Invalid Platform', valid: LEGACY_PLATFORM_KEYS });

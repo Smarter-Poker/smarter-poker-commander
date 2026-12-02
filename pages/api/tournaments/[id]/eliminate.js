@@ -74,7 +74,7 @@ export default async function handler(req, res) {
     try {
       // Staff is already validated by guardWriteStaff at the handler level
 
-      const { entry_id, eliminated_by_id } = req.body;
+      const { entry_id, eliminated_by_id } = req.body || {};
 
       if (!entry_id) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });

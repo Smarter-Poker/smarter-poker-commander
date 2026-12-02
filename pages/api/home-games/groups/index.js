@@ -188,7 +188,7 @@ async function createGroup(req, res) {
       // through the service role to the social-media bucket. Our job
       // is just to enforce that we received SOME url.
       profile_photo_url
-    } = req.body;
+    } = req.body || {};
 
     if (!name) {
       return res.status(400).json({ error: 'Group Name Is Required' });

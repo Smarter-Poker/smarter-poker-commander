@@ -848,8 +848,8 @@ async function resolvePayoutEntryId(tournamentId, { entry_id, player_id }) {
 }
 
 async function handlePayout(req, res, tournamentId, staff) {
-  const { player_id, place } = req.body;
-  const amount = Number(req.body.amount);
+  const { player_id, place } = req.body || {};
+  const amount = Number(req.body?.amount);
 
   // amount may legitimately be 0 (e.g. a voided payout correction); only
   // reject missing/non-numeric/negative values.
@@ -900,7 +900,7 @@ async function handlePayout(req, res, tournamentId, staff) {
     // take an explicit entry_id from the caller, and update by primary key so
     // the statement can only ever touch one row.
     const targetEntryId = await resolvePayoutEntryId(tournamentId, {
-      entry_id: req.body.entry_id,
+      entry_id: req.body?.entry_id,
       player_id
     });
 
@@ -990,7 +990,7 @@ async function handlePayout(req, res, tournamentId, staff) {
  */
 async function handleBulkPayouts(req, res, tournamentId, staff) {
   try {
-    const { payouts } = req.body;
+    const { payouts } = req.body || {};
     // payouts = [{ entry_id?, player_id?, position, amount }, ...]
     //
     // 2026-08-20 fix: deal_only mode. Applying a chop to players who are still

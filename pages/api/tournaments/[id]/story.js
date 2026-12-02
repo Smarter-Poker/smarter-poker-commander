@@ -61,7 +61,7 @@ export default async function handler(req, res) {
           story_type = 'custom',
           content,
           media_url
-      } = req.body;
+      } = req.body || {};
 
       if (!VALID_STORY_TYPES.includes(story_type)) {
           return res.status(400).json({

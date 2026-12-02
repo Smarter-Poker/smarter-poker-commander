@@ -87,7 +87,7 @@ async function handleGet(req, res, eventId) {
 }
 
 async function handleCreate(req, res, eventId, _user) {
-  const { rating, comment } = req.body;
+  const { rating, comment } = req.body || {};
   const player_id = _user.id;
 
   if (!rating) {

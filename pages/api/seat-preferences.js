@@ -127,7 +127,7 @@ async function getPreferences(req, res) {
 }
 
 async function savePreferences(req, res) {
-  const { player_id, venue_id, preferred_seats, left_handed, near_tv, away_from_tv, notes } = req.body;
+  const { player_id, venue_id, preferred_seats, left_handed, near_tv, away_from_tv, notes } = req.body || {};
 
   if (!player_id) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'player_id required' } });

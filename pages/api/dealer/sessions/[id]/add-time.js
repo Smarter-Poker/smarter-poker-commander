@@ -40,7 +40,7 @@ export default async function handler(req, res) {
     }
 
     const { id } = req.query;
-    const { minutes } = req.body;
+    const { minutes } = req.body || {};
 
     if (!minutes || minutes <= 0) {
       return res.status(400).json({ success: false, error: 'minutes must be a positive number' });

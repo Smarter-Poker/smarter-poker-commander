@@ -82,7 +82,7 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'PUT') {
-        const { content, post_type, image_urls, video_url, is_pinned, is_published } = req.body;
+        const { content, post_type, image_urls, video_url, is_pinned, is_published } = req.body || {};
 
         const updates = {};
         if (content !== undefined) updates.content = content;

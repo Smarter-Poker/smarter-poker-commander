@@ -239,7 +239,7 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       registration_method = 'app',
       table_number,
       seat_number
-    } = req.body;
+    } = req.body || {};
 
     // Get tournament details
     const { data: tournament, error: tournamentError } = await getSupabase()

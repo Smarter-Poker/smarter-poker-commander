@@ -151,7 +151,7 @@ async function handlePatch(req, res, tableId) {
       });
     }
 
-    const { table_name, max_seats, status, features, position_x, position_y, rotation, game_type, stakes, table_purpose, mode } = req.body;
+    const { table_name, max_seats, status, features, position_x, position_y, rotation, game_type, stakes, table_purpose, mode } = req.body || {};
 
     // Verify table exists
     const { data: existing, error: fetchError } = await getSupabase()

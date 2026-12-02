@@ -236,7 +236,7 @@ async function resetDisplacedDealers(venueId, displacedIds, excludeIds = []) {
 }
 
 async function handlePushString(req, res, venue_id) {
-  const { table_ids, incoming_dealer_id } = req.body;
+  const { table_ids, incoming_dealer_id } = req.body || {};
   if (!Array.isArray(table_ids) || table_ids.length === 0) {
     return res.status(400).json({
       success: false,

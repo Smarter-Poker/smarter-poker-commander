@@ -172,7 +172,7 @@ async function createEvent(req, res) {
       food_drinks,
       special_rules,
       settings
-    } = req.body;
+    } = req.body || {};
 
     if (!group_id || !scheduled_date || !start_time) {
       return res.status(400).json({

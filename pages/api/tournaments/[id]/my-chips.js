@@ -99,7 +99,7 @@ export default async function handler(req, res) {
       }
 
       try {
-          const { chips } = req.body;
+          const { chips } = req.body || {};
 
           // Upper bound matches chips.js MAX_CHIPS. Without it, Number('1e20')
           // passes isNaN and < 0, survives Math.floor, and the integer column

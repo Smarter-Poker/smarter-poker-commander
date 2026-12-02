@@ -120,7 +120,7 @@ export default async function handler(req, res) {
           content,
           visit_date,
           games_played
-        } = req.body;
+        } = req.body || {};
 
         if (!overall_rating || overall_rating < 1 || overall_rating > 5) {
           return res.status(400).json({

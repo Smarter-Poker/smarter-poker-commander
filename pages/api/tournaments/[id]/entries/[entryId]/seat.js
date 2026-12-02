@@ -67,7 +67,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _g, tournament)) return;
 
 
-      const { table_number, seat_number } = req.body;
+      const { table_number, seat_number } = req.body || {};
       // Both columns are INTEGER. A non-numeric body value used to reach
       // PostgREST and come back as an opaque 500; validate up front instead.
       const tableNum = Number(table_number);

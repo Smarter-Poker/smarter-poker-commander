@@ -70,7 +70,7 @@ export default async function handler(req, res) {
 
 async function subscribe(req, res, groupId, userId) {
   try {
-    const { device_token, device_type, device_name } = req.body;
+    const { device_token, device_type, device_name } = req.body || {};
 
     if (!device_token) {
       return res.status(400).json({ success: false, error: 'Device Token Required' });
@@ -124,7 +124,7 @@ async function subscribe(req, res, groupId, userId) {
 
 async function unsubscribe(req, res, groupId, userId) {
   try {
-    const { device_token, all_devices } = req.body;
+    const { device_token, all_devices } = req.body || {};
 
     let query = getSupabase()
       .from('commander_push_subscriptions')
@@ -158,7 +158,7 @@ async function updatePreferences(req, res, groupId, userId) {
       notify_new_games,
       notify_game_reminders,
       notify_rsvp_updates
-    } = req.body;
+    } = req.body || {};
 
     const updates = {};
     if (typeof notifications_enabled === 'boolean') updates.notifications_enabled = notifications_enabled;

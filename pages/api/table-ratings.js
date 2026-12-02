@@ -46,7 +46,7 @@ export default async function handler(req, res) {
 async function submitRating(req, res, user) {
   // 2026-07-25 audit fix: body player_id is ignored - the rater is the
   // verified session user.
-  const { venue_id, table_number, action_level, friendliness, pace, game_type, stakes, comment, session_id } = req.body;
+  const { venue_id, table_number, action_level, friendliness, pace, game_type, stakes, comment, session_id } = req.body || {};
 
   if (!venue_id || !table_number || !action_level || !friendliness || !pace) {
     return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id, table_number, action_level, friendliness, pace required' } });

@@ -496,7 +496,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
     res.setHeader('Cache-Control', 'private, no-store');
     // Staff is already validated by guardWriteStaff at the handler level
 
-    const { action } = req.body;
+    const { action } = req.body || {};
 
     // Get tournament
     const { data: tournament, error: fetchError } = await getSupabase()
@@ -633,7 +633,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         }
         // 2026-07-25 audit fix: optional optimistic-concurrency check so multiple
         // displays auto-advancing simultaneously cannot double-advance the level.
-        const { from_level } = req.body;
+        const { from_level } = req.body || {};
         if (from_level !== undefined && from_level !== null &&
             Number(tournament.current_level || 0) !== Number(from_level)) {
           return res.status(409).json({
@@ -705,7 +705,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
           });
         }
-        const { level, level_index } = req.body;
+        const { level, level_index } = req.body || {};
         const structureRows = parseBlindStructure(tournament.blind_structure);
         const maxLevel = Math.max(0, structureRows.length - 1);
         let targetLevel;
@@ -757,7 +757,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
           });
         }
-        const rawDelta = Number(req.body.delta_seconds);
+        const rawDelta = Number(req.body?.delta_seconds);
         if (!Number.isFinite(rawDelta) || !Number.isInteger(rawDelta)) {
           return res.status(400).json({
             success: false,
@@ -796,7 +796,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
           });
         }
-        const rawSeconds = Number(req.body.seconds);
+        const rawSeconds = Number(req.body?.seconds);
         if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
           return res.status(400).json({
             success: false,
@@ -839,7 +839,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         // "+1:00" button took a minute OFF the level on every screen in the
         // room, and the "-1:00" button added one.
         if (!clockState.levelStartedAt) break;
-        const addSecs = Math.min(3600, Math.max(1, Number(req.body.seconds) || 60));
+        const addSecs = Math.min(3600, Math.max(1, Number(req.body?.seconds) || 60));
         const started = new Date(clockState.levelStartedAt);
         started.setSeconds(started.getSeconds() + addSecs);
         clockState.levelStartedAt = started.toISOString();
@@ -862,7 +862,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         // reader, but the overshoot is real and silently eats into the NEXT
         // level the moment the clock advances.
         if (!clockState.levelStartedAt) break;
-        const subSecs = Math.min(3600, Math.max(1, Number(req.body.seconds) || 60));
+        const subSecs = Math.min(3600, Math.max(1, Number(req.body?.seconds) || 60));
         const startedMs = new Date(clockState.levelStartedAt).getTime();
         const refMs = (!clockState.isRunning && clockState.pausedAt)
           ? new Date(clockState.pausedAt).getTime()

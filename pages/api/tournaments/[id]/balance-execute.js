@@ -55,7 +55,7 @@ export default async function handler(req, res) {
 
     try {
 
-      const { moves } = req.body;
+      const { moves } = req.body || {};
       if (!Array.isArray(moves) || moves.length === 0) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'moves Array Required' } });
       }
@@ -258,7 +258,7 @@ export default async function handler(req, res) {
       // Only released when the caller asked, every move landed, and nothing is
       // left sitting there - a half-applied break must not free the table.
       let tableReleased = null;
-      const releaseTable = Number(req.body.release_table);
+      const releaseTable = Number(req.body?.release_table);
       if (Number.isInteger(releaseTable) && errors.length === 0) {
         const { data: stillThere, error: stillErr } = await getSupabase()
           .from('commander_tournament_entries')

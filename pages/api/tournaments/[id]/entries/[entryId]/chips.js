@@ -108,7 +108,7 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, _g, tournament)) return;
 
 
-      const { chips } = req.body;
+      const { chips } = req.body || {};
       // 2026-07-28 audit fix: `chips === undefined || chips < 0` let non-numeric
       // values through - "abc" < 0 is false - and the raw value was written to
       // current_chips, which feeds the ICM equity calculation, i.e. money.
