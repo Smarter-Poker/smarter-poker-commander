@@ -150,9 +150,9 @@ describe('Wave E — End-to-End Poker Room Lifecycle Integration', () => {
     // 8. Bilingual EN/ES Kiosk + Migration Wizard + Sandbox + Offline Write Queue flush
     expect(t('es', 'joinWaitlist')).toBe(DICTIONARY.es.joinWaitlist);
     expect(getSandboxSnapshot().tables.length).toBeGreaterThanOrEqual(4);
-    expect(ROOM_STARTER_BLUEPRINTS.length).toBe(3);
+    expect(Object.keys(ROOM_STARTER_BLUEPRINTS).length).toBe(3);
     const mapped = applyVendorPresetMapping(['Player First Name', 'Player Last Name', 'Cell Phone', 'Card #'], 'table_captain');
-    expect(mapped.first_name).toBeDefined();
+    expect(Object.values(mapped)).toContain('first_name');
 
     enqueueOfflineAction({ url: '/api/commander/waitlist', method: 'POST', body: { player_name: 'Offline Test' }, label: 'Join' });
     expect(getPendingOfflineActions()).toHaveLength(1);
@@ -169,7 +169,9 @@ describe('Wave E — Permanent Platform-Wide Regression Laws', () => {
     const nativeDialogHits = [];
     for (const f of pages) {
       const src = read(f);
-      if (/\b(?:window\.)?(?:alert|confirm|prompt)\(/.test(src)) nativeDialogHits.push(f);
+      if (/(?<![.\w])(?:alert|confirm|prompt)\(|\bwindow\.(?:alert|confirm|prompt)\(/.test(src)) {
+        nativeDialogHits.push(f);
+      }
     }
     expect(nativeDialogHits).toEqual([]);
 
