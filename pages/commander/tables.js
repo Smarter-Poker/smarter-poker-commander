@@ -9,7 +9,7 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Trash2, Table2, Users, Loader2, Play, Square, X, ExternalLink, Bell, Search } from 'lucide-react';
+import { Plus, Trash2, Table2, Users, Loader2, Play, Square, X, ExternalLink, Bell, Search, Lock } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import Pagination from '../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -24,6 +24,7 @@ import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
+const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -104,6 +105,7 @@ export default function CommanderTablesPage() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'live' | 'idle' | 'tournament' | 'maintenance'
@@ -119,13 +121,14 @@ export default function CommanderTablesPage() {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
+        if (showPrivateBookingModal) { setShowPrivateBookingModal(false); return; }
         if (showAddModal) { setShowAddModal(false); return; }
         if (seatDrawer) { setSeatDrawer(null); return; }
         return;
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      if (showAddModal || seatDrawer) return;
+      if (showAddModal || showPrivateBookingModal || seatDrawer) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -136,7 +139,7 @@ export default function CommanderTablesPage() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showAddModal, seatDrawer]);
+  }, [showAddModal, showPrivateBookingModal, seatDrawer]);
 
   useEffect(() => {
     if (!toast) return;
@@ -614,12 +617,21 @@ export default function CommanderTablesPage() {
             status={`${venue?.name ? `${venue.name} - ` : ''}${tables.length} Tables (${allActiveCount} Active)`}
             style={{ position: 'sticky', top: 0, zIndex: 50, padding: '6px 16px', borderBottom: '1px solid #2A4560', background: '#0A1829' }}
           >
-            <button
-              onClick={() => setShowAddModal(true)}
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', minHeight: 44, background: '#1981EC', color: '#fff', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
-            >
-              <Plus size={16} /> Add Table
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => setShowPrivateBookingModal(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#86DAFF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #445E77', cursor: 'pointer' }}
+              >
+                <Lock size={15} /> Private Booking
+              </button>
+              <button
+                onClick={() => setShowAddModal(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 16px', minHeight: 44, background: '#1981EC', color: '#fff', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+              >
+                <Plus size={16} /> Add Table
+              </button>
+            </div>
           </PageBar>
 
           <main style={{ maxWidth: '1400px', margin: '0 auto', padding: '16px' }}>
@@ -1272,6 +1284,22 @@ export default function CommanderTablesPage() {
             defaultStartNumber={nextTableNumber}
             onClose={() => setShowAddModal(false)}
             onSubmit={handleAddTables}
+          />
+        )}
+
+        {/* Lazy-Loaded Escrow Private Table Booking Modal */}
+        {showPrivateBookingModal && (
+          <PrivateTableBookingModal
+            venueId={venueId}
+            tables={tables}
+            selectedTable={selectedTable}
+            requestConfirm={requestConfirm}
+            onClose={() => setShowPrivateBookingModal(false)}
+            onToast={(t) => setToast(t)}
+            onBookingChange={() => {
+              fetchTables();
+              broadcastChange('tables');
+            }}
           />
         )}
 

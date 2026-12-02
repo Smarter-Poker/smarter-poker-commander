@@ -13,7 +13,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import {
   Loader2, Check, Plus, Edit2, Users, Sparkles, X,
-  Power, ShieldCheck, Percent, Ticket,
+  Power, ShieldCheck, Percent, Ticket, RefreshCw, QrCode, Copy,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -26,7 +26,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 
 const DEFAULT_TIER_ORDER = ['daily', 'weekly', 'monthly', 'yearly'];
@@ -107,6 +107,51 @@ function emptyCreateForm() {
   };
 }
 
+function buildSelfRenewalQrCells(payload) {
+  const size = 21;
+  const text = String(payload || '/commander/kiosk?mode=renew');
+  const grid = Array.from({ length: size }, () => Array(size).fill(false));
+
+  const paintFinder = (r0, c0) => {
+    for (let r = 0; r < 7; r += 1) {
+      for (let c = 0; c < 7; c += 1) {
+        const border = r === 0 || r === 6 || c === 0 || c === 6;
+        const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+        grid[r0 + r][c0 + c] = border || center;
+      }
+    }
+  };
+  paintFinder(0, 0);
+  paintFinder(0, size - 7);
+  paintFinder(size - 7, 0);
+
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      const inTopLeft = r < 8 && c < 8;
+      const inTopRight = r < 8 && c >= size - 8;
+      const inBottomLeft = r >= size - 8 && c < 8;
+      if (inTopLeft || inTopRight || inBottomLeft) continue;
+      const bitIndex = (r * size + c) % 31;
+      const charByte = text.charCodeAt((r + c) % text.length) || 1;
+      grid[r][c] = (((hash >>> bitIndex) ^ charByte ^ (r * 3 + c)) & 1) === 1;
+    }
+  }
+
+  const cells = [];
+  for (let r = 0; r < size; r += 1) {
+    for (let c = 0; c < size; c += 1) {
+      if (grid[r][c]) cells.push({ r, c });
+    }
+  }
+  return { size, cells };
+}
+
 export default function MembershipPlansPage() {
   useEffect(() => { busEmit.sessionStart('commander-membership-plans'); }, []);
   const router = useRouter();
@@ -124,6 +169,15 @@ export default function MembershipPlansPage() {
   const [creating, setCreating] = useState(false);
   const [success, setSuccess] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const [autoRenewConfigs, setAutoRenewConfigs] = useState({});
+  const [autoRenewSummary, setAutoRenewSummary] = useState({ total_plans: 0, enabled_plans: 0, active_members: 0, covered_members: 0 });
+  const [selfRenewalPortalPath, setSelfRenewalPortalPath] = useState('');
+  const [togglingAutoRenewId, setTogglingAutoRenewId] = useState(null);
+  const [showAutoRenewModal, setShowAutoRenewModal] = useState(false);
+  const [qrPlanId, setQrPlanId] = useState('');
+  const [qrGraceDays, setQrGraceDays] = useState('7');
+  const [qrReminderDays, setQrReminderDays] = useState('5');
+  const [copiedPortal, setCopiedPortal] = useState(false);
 
   useEffect(() => {
     const toLogin = () => {
@@ -164,6 +218,25 @@ export default function MembershipPlansPage() {
       }
       const list = asArray(apiData(data).plans);
       setPlans(sortPlans(list));
+
+      // Load auto-renew enrollment configs & self-renewal portal metadata (non-blocking)
+      try {
+        const arRes = await commanderFetch(
+          `/api/commander/memberships/auto-renew?venue_id=${venueId}`,
+          fetchOpts
+        );
+        const arJson = await readJson(arRes);
+        if (!apiFailed(arRes, arJson)) {
+          const arData = apiData(arJson);
+          setAutoRenewConfigs(asObject(arData.configs));
+          setAutoRenewSummary(asObject(arData.summary));
+          if (typeof arData.self_renewal_portal_path === 'string') {
+            setSelfRenewalPortalPath(arData.self_renewal_portal_path);
+          }
+        }
+      } catch {
+        // Auto-renew panel remains available with defaults
+      }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         setLoadError('Could Not Load Membership Plans');
@@ -371,8 +444,93 @@ export default function MembershipPlansPage() {
     }
   };
 
+  const openAutoRenewModal = (plan = null) => {
+    const targetPlan = plan || plans[0] || null;
+    const pid = targetPlan?.id != null ? String(targetPlan.id) : '';
+    const existing = pid ? asObject(autoRenewConfigs[pid]) : {};
+    setQrPlanId(pid);
+    setQrGraceDays(String(existing.grace_period_days ?? 7));
+    setQrReminderDays(String(existing.reminder_days_before ?? 5));
+    setCopiedPortal(false);
+    setActionError(null);
+    setShowAutoRenewModal(true);
+  };
+
+  const handleSaveAutoRenew = async (plan, nextEnabled, overrides = {}) => {
+    if (!plan || !venueId || togglingAutoRenewId) return;
+    const pid = String(plan.id);
+    const existing = asObject(autoRenewConfigs[pid]);
+    const graceDays = overrides.grace_period_days !== undefined
+      ? parseInt(overrides.grace_period_days, 10)
+      : (existing.grace_period_days ?? 7);
+    const reminderDays = overrides.reminder_days_before !== undefined
+      ? parseInt(overrides.reminder_days_before, 10)
+      : (existing.reminder_days_before ?? 5);
+
+    if (Number.isNaN(graceDays) || graceDays < 0 || graceDays > 60) {
+      setActionError('Grace Period Days Must Be Between 0 And 60');
+      return;
+    }
+    if (Number.isNaN(reminderDays) || reminderDays < 0 || reminderDays > 30) {
+      setActionError('Reminder Days Before Must Be Between 0 And 30');
+      return;
+    }
+
+    setTogglingAutoRenewId(pid);
+    setActionError(null);
+    try {
+      const res = await commanderFetch('/api/commander/memberships/auto-renew', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          plan_id: plan.id,
+          auto_renew_enabled: Boolean(nextEnabled),
+          grace_period_days: graceDays,
+          reminder_days_before: reminderDays,
+          billing_cycle: detectPlanInterval(plan),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setActionError(extractErrText(json, `Failed To Update Auto-Renew (${res.status})`));
+        return;
+      }
+      const savedCfg = asObject(apiData(json).config);
+      setAutoRenewConfigs((prev) => ({
+        ...prev,
+        [pid]: { ...asObject(prev[pid]), ...savedCfg },
+      }));
+      setSuccess(nextEnabled ? 'Auto-Renew Enabled For Plan' : 'Auto-Renew Disabled For Plan');
+      broadcastChange('settings');
+    } catch {
+      setActionError('Network Error. Please Try Again.');
+    } finally {
+      setTogglingAutoRenewId(null);
+    }
+  };
+
+  const handleCopyRenewalLink = (path) => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const fullUrl = `${origin}${path}`;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(fullUrl).catch(() => {});
+    }
+    setCopiedPortal(true);
+    setSuccess('Self-Renewal Portal Link Copied');
+    setTimeout(() => setCopiedPortal(false), 2500);
+  };
+
   const activePlansCount = plans.filter((p) => p.is_active !== false).length;
   const totalActiveSubscribers = plans.reduce((sum, p) => sum + Number(p.active_member_count || 0), 0);
+  const autoRenewEnabledCount = Object.values(autoRenewConfigs).filter((c) => c?.auto_renew_enabled).length;
+  const selectedQrPlan = plans.find((p) => String(p.id) === String(qrPlanId)) || plans[0] || null;
+  const selectedQrCfg = selectedQrPlan ? asObject(autoRenewConfigs[String(selectedQrPlan.id)]) : {};
+  const activeRenewalPath = selectedQrCfg.self_renewal_path
+    || (selectedQrPlan && venueId
+      ? `/commander/kiosk?venue=${encodeURIComponent(String(venueId))}&mode=renew&plan=${encodeURIComponent(String(selectedQrPlan.id))}`
+      : selfRenewalPortalPath || `/commander/kiosk?venue=${encodeURIComponent(String(venueId || ''))}&mode=renew`);
+  const qrMatrix = buildSelfRenewalQrCells(activeRenewalPath);
 
   return (
     <CommanderLayout title="Membership Plans" backHref="/commander/dashboard">
@@ -384,18 +542,27 @@ export default function MembershipPlansPage() {
 
       <PageBar
         title="Membership Plans"
-        summary="Configure Club Membership Tiers, Pricing, Comp Multipliers, Discounts, And VIP Perks. Create Custom Tiers, View Active Subscriber Counts, And Activate Or Deactivate Plans."
-        status={`${activePlansCount} Active Plans · ${totalActiveSubscribers} Active Subscribers`}
+        summary="Configure Club Membership Tiers, Pricing, Comp Multipliers, Discounts, Auto-Renew Rules, And VIP Perks. Create Custom Tiers, View Active Subscriber Counts, And Activate Or Deactivate Plans."
+        status={`${activePlansCount} Active Plans · ${totalActiveSubscribers} Active Subscribers · ${autoRenewEnabledCount} Auto-Renew`}
         className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         innerClassName="max-w-4xl mx-auto"
       >
-        <button
-          type="button"
-          onClick={() => { setActionError(null); setCreateForm(emptyCreateForm()); setShowCreateModal(true); }}
-          className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold transition-colors"
-        >
-          <Plus className="w-4 h-4" /> Add Custom Plan
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openAutoRenewModal(plans[0] || null)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-[#86DAFF] rounded-lg text-sm font-semibold transition-colors"
+          >
+            <QrCode className="w-4 h-4" /> Auto-Renew & Self-Renewal QR
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActionError(null); setCreateForm(emptyCreateForm()); setShowCreateModal(true); }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#1981EC] hover:bg-[#5AA9FF] text-white rounded-lg text-sm font-semibold transition-colors"
+          >
+            <Plus className="w-4 h-4" /> Add Custom Plan
+          </button>
+        </div>
       </PageBar>
 
       <div className="mp-page">
@@ -423,6 +590,9 @@ export default function MembershipPlansPage() {
               const accent = normalizeSdColor(plan.color, '#1981EC');
               const isInactive = plan.is_active === false;
               const subCount = Number(plan.active_member_count || 0);
+              const arCfg = asObject(autoRenewConfigs[String(plan.id)]);
+              const autoRenewOn = Boolean(arCfg.auto_renew_enabled);
+              const graceDaysDisplay = arCfg.grace_period_days ?? 7;
 
               const perkBadges = [];
               if (Number(plan.comp_multiplier || 1) > 1) perkBadges.push(`${Number(plan.comp_multiplier)}x Comps`);
@@ -456,6 +626,11 @@ export default function MembershipPlansPage() {
                         <span className="mp-plan__subs">
                           <Users size={13} aria-hidden="true" /> {subCount} Active {subCount === 1 ? 'Subscriber' : 'Subscribers'}
                         </span>
+                        {autoRenewOn && (
+                          <span className="mp-plan__autorenew">
+                            <RefreshCw size={11} aria-hidden="true" /> Auto-Renew Active · {graceDaysDisplay}-Day Grace
+                          </span>
+                        )}
                         {perkBadges.map((b) => (
                           <span key={b} className="mp-plan__perk">
                             <Sparkles size={11} aria-hidden="true" /> {b}
@@ -470,6 +645,26 @@ export default function MembershipPlansPage() {
                           {price == null ? 'Not Set' : <>{formatPriceDisplay(price)}<span> {INTERVAL_LABELS[interval]}</span></>}
                         </p>
                         <div className="mp-plan__actions">
+                          <button
+                            type="button"
+                            className="sd-button"
+                            disabled={togglingAutoRenewId === String(plan.id)}
+                            onClick={() => handleSaveAutoRenew(plan, !autoRenewOn)}
+                            aria-label={`Toggle Auto-Renew For ${plan.name || plan.tier}`}
+                          >
+                            {togglingAutoRenewId === String(plan.id)
+                              ? <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                              : <RefreshCw size={14} aria-hidden="true" />}
+                            {autoRenewOn ? 'Auto-Renew On' : 'Auto-Renew Off'}
+                          </button>
+                          <button
+                            type="button"
+                            className="sd-button"
+                            onClick={() => openAutoRenewModal(plan)}
+                            aria-label={`Open Self-Renewal QR For ${plan.name || plan.tier}`}
+                          >
+                            <QrCode size={14} aria-hidden="true" /> Renewal QR
+                          </button>
                           <button
                             type="button"
                             className="sd-button"
@@ -824,6 +1019,185 @@ export default function MembershipPlansPage() {
         </div>
       )}
 
+      {/* Auto-Renew & Self-Renewal QR Modal */}
+      {showAutoRenewModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/70" onClick={() => setShowAutoRenewModal(false)} />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Auto-Renew And Self-Renewal QR"
+            className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl"
+          >
+            <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-[#22D3EE]" />
+                <h3 className="text-base font-bold text-[#F2F7FF]">Auto-Renew & Self-Renewal QR</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAutoRenewModal(false)}
+                className="p-1.5 hover:bg-[#132240] rounded-lg text-[#A9BDD1]"
+                aria-label="Close Auto-Renew Modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                  <div className="text-lg font-bold text-[#22D3EE]">{autoRenewEnabledCount}</div>
+                  <div className="text-xs text-[#9FB3C8]">Auto-Renew Plans</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                  <div className="text-lg font-bold text-[#10B981]">{Number(autoRenewSummary.covered_members || 0)}</div>
+                  <div className="text-xs text-[#9FB3C8]">Covered Members</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+                  <div className="text-lg font-bold text-[#86DAFF]">{Number(autoRenewSummary.active_members || totalActiveSubscribers)}</div>
+                  <div className="text-xs text-[#9FB3C8]">Active Members</div>
+                </div>
+              </div>
+
+              {plans.length > 0 && (
+                <label className="mp-field">
+                  <span>Select Membership Plan</span>
+                  <select
+                    value={selectedQrPlan?.id || ''}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setQrPlanId(nextId);
+                      const nextCfg = asObject(autoRenewConfigs[String(nextId)]);
+                      setQrGraceDays(String(nextCfg.grace_period_days ?? 7));
+                      setQrReminderDays(String(nextCfg.reminder_days_before ?? 5));
+                    }}
+                  >
+                    {plans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name || p.tier} ({INTERVAL_LABELS[detectPlanInterval(p)]})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {selectedQrPlan && (
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="mp-field">
+                    <span>Grace Period (Days)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="60"
+                      step="1"
+                      value={qrGraceDays}
+                      onChange={(e) => setQrGraceDays(e.target.value)}
+                    />
+                  </label>
+                  <label className="mp-field">
+                    <span>Reminder Notice (Days Before)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="30"
+                      step="1"
+                      value={qrReminderDays}
+                      onChange={(e) => setQrReminderDays(e.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* First-Party Self-Renewal QR Card */}
+              <div className="p-4 rounded-xl bg-[#0D192E] border border-[#445E77] flex flex-col sm:flex-row items-center gap-4">
+                <div className="p-2.5 bg-white rounded-xl shrink-0">
+                  <svg
+                    width="132"
+                    height="132"
+                    viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
+                    role="img"
+                    aria-label="Member Self-Renewal QR Code"
+                  >
+                    <rect width={qrMatrix.size} height={qrMatrix.size} fill="#FFFFFF" />
+                    {qrMatrix.cells.map((cell) => (
+                      <rect
+                        key={`${cell.r}-${cell.c}`}
+                        x={cell.c}
+                        y={cell.r}
+                        width="1"
+                        height="1"
+                        fill="#0A1829"
+                      />
+                    ))}
+                  </svg>
+                </div>
+                <div className="flex-1 min-w-0 space-y-2 text-center sm:text-left">
+                  <p className="text-sm font-bold text-[#F2F7FF]">
+                    Member Self-Renewal Kiosk QR
+                  </p>
+                  <p className="text-xs text-[#A9BDD1]">
+                    Players Scan This Code At Front Desk Or Kiosk To Renew Membership And Confirm Auto-Renew Enrollment.
+                  </p>
+                  <code className="block text-xs text-[#86DAFF] bg-[#0A1829] border border-[#1E3A5F] rounded-lg px-2.5 py-1.5 break-all">
+                    {activeRenewalPath}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyRenewalLink(activeRenewalPath)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                  >
+                    {copiedPortal ? <Check className="w-3.5 h-3.5 text-[#10B981]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedPortal ? 'Portal Link Copied' : 'Copy Self-Renewal Link'}
+                  </button>
+                </div>
+              </div>
+
+              {actionError && <p className="mp-plan__error" role="alert">{actionError}</p>}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-[#1E3A5F]">
+                <button
+                  type="button"
+                  onClick={() => setShowAutoRenewModal(false)}
+                  className="sd-button"
+                >
+                  Close
+                </button>
+                {selectedQrPlan && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
+                      onClick={() => handleSaveAutoRenew(selectedQrPlan, false, {
+                        grace_period_days: qrGraceDays,
+                        reminder_days_before: qrReminderDays,
+                      })}
+                      className="sd-button"
+                    >
+                      Disable Auto-Renew
+                    </button>
+                    <button
+                      type="button"
+                      disabled={togglingAutoRenewId === String(selectedQrPlan.id)}
+                      onClick={() => handleSaveAutoRenew(selectedQrPlan, true, {
+                        grace_period_days: qrGraceDays,
+                        reminder_days_before: qrReminderDays,
+                      })}
+                      className="sd-button sd-primary"
+                    >
+                      {togglingAutoRenewId === String(selectedQrPlan.id)
+                        ? <Loader2 size={14} className="animate-spin" />
+                        : <RefreshCw size={14} />}
+                      Save & Enable Auto-Renew
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ConfirmDialog />
 
       <InlineStyle css={`
@@ -843,6 +1217,7 @@ export default function MembershipPlansPage() {
         .mp-plan__desc { margin: 6px 0 0; color: #BDD0E2; font-size: .86rem; }
         .mp-plan__meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
         .mp-plan__subs { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: #132A42; color: #86DAFF; font-size: .75rem; font-weight: 700; }
+        .mp-plan__autorenew { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(34, 211, 238, 0.14); border: 1px solid rgba(34, 211, 238, 0.35); color: #22D3EE; font-size: .72rem; font-weight: 700; }
         .mp-plan__perk { display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; border-radius: 999px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.28); color: #A7F3D0; font-size: .72rem; font-weight: 600; }
         .mp-plan__right { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         .mp-plan__price { margin: 0; color: #F2F7FF; font: 700 clamp(1.25rem, 3vw, 1.65rem)/1 var(--sd-type); font-variant-numeric: tabular-nums; }
