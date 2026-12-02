@@ -1,202 +1,482 @@
 /**
  * Revenue Report
  * /commander/reports/revenue
- * Breakdown: time billing, tournament fees, comp costs, net revenue
+ * Breakdown: Time Billing, Membership Sales, Tournament Fees & Add-Ons, Payment Split, Comps,
+ * Stacked Daily Revenue Chart (venue timezone), Custom Date Range, CSV & Print.
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { DollarSign, Trophy, Clock, Gift, Loader2, RefreshCw } from 'lucide-react';
+import {
+  DollarSign, Trophy, Clock, Gift, Loader2, RefreshCw,
+  CreditCard, Download, Printer, Banknote
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../../src/components/commander/shared/PageBar';
+import LoadError from '../../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
-import PageBar from '../../../src/components/commander/shared/PageBar';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
+import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
+import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
+import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
 
 const RANGES = [
   { value: 'today', label: 'Today' },
   { value: 'week', label: '7 Days' },
   { value: 'month', label: '30 Days' },
   { value: 'quarter', label: '90 Days' },
+  { value: 'custom', label: 'Custom' },
 ];
 
-function fmt(n) { return '$' + (n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+const COMP_CATEGORY_LABELS = {
+  free_food: 'Food & Beverage',
+  free_time: 'Free Time',
+  free_membership: 'Free Membership',
+  free_chips: 'Free Chips',
+  cash_bonus: 'Cash Bonus',
+  promo_credit: 'Promo Credit',
+  tournament_entry: 'Tournament Entry',
+  other: 'Other',
+};
+
+function fmt(n) {
+  return '$' + asNumber(n, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 export default function RevenueReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-revenue'); }, []);
   const router = useRouter();
+  const today = useBusinessToday();
+
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [range, setRange] = useState('month');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [staffChecked, setStaffChecked] = useState(false);
+
+  // Pick up ?range= / ?start= / ?end= from Reports Hub navigation
+  useEffect(() => {
+    if (!router.isReady) return;
+    const qRange = String(router.query.range || '');
+    if (RANGES.some((r) => r.value === qRange)) setRange(qRange);
+    if (isDateKey(String(router.query.start || ''))) setCustomStart(String(router.query.start));
+    if (isDateKey(String(router.query.end || ''))) setCustomEnd(String(router.query.end));
+  }, [router.isReady, router.query.range, router.query.start, router.query.end]);
 
   useEffect(() => {
-    try { const s = getStaffData(); if (s.venue_id) setVenueId(s.venue_id); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    if (today) {
+      setCustomEnd((prev) => prev || today);
+      setCustomStart((prev) => prev || addDaysToKey(today, -29));
+    }
+  }, [today]);
+
+  useEffect(() => {
+    try {
+      const s = getStaffData();
+      if (s?.venue_id) setVenueId(s.venue_id);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+    setStaffChecked(true);
   }, []);
 
-  const fetchData = useCallback(async () => {
-    if (!venueId) return;
+  const fetchData = useCallback(async (signal) => {
+    if (!staffChecked) return;
+    if (!venueId) {
+      setLoading(false);
+      setLoadError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
+    if (range === 'custom' && (!isDateKey(customStart) || !isDateKey(customEnd))) {
+      return;
+    }
+
     setLoading(true);
     try {
-const json = await commanderFetchJSON(`/api/commander/reports/revenue?venue_id=${venueId}&range=${range}`, {});
-      if (json.success) setData(json.data);
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, [venueId, range]);
+      const params = new URLSearchParams({ venue_id: String(venueId), range });
+      if (range === 'custom') {
+        params.set('start', customStart);
+        params.set('end', customEnd);
+      }
+      const res = await commanderFetch(`/api/commander/reports/revenue?${params.toString()}`, { signal });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setData(null);
+        setLoadError(apiError(res, json, 'Revenue Report'));
+        return;
+      }
+      setData(apiData(json));
+      setLoadError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Revenue Report');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [staffChecked, venueId, range, customStart, customEnd]);
 
-  useEffect(() => { const _c = new AbortController(); fetchData(_c.signal); return () => _c.abort(); }, [fetchData]);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => controller.abort();
+  }, [fetchData]);
 
-  const t = data?.totals || {};
-  const tb = data?.time_billing || {};
-  const tn = data?.tournaments || {};
-  const maxDaily = Math.max(...(data?.daily_chart || []).map(d => d.time_revenue), 1);
+  const totals = asObject(data?.totals);
+  const tb = asObject(data?.time_billing);
+  const mb = asObject(data?.memberships);
+  const tn = asObject(data?.tournaments);
+  const comps = asObject(data?.comps);
+  const paymentSplit = asObject(data?.payment_split);
+  const dailyChart = asArray(data?.daily_chart);
+  const tournamentsList = asArray(tn.tournaments);
+
+  const maxDaily = dailyChart.reduce((m, d) => {
+    const total = asNumber(d.total_revenue, asNumber(d.time_revenue) + asNumber(d.membership_revenue) + asNumber(d.tournament_fees));
+    return Math.max(m, total, asNumber(d.comps_cost));
+  }, 1);
+
+  const rangeLabel = range === 'custom'
+    ? `${customStart || '--'} To ${customEnd || '--'}`
+    : (RANGES.find((r) => r.value === range)?.label || '30 Days');
+
+  const handleExportCsv = () => {
+    downloadCsv({
+      filename: `revenue-report-${range}-${today || 'export'}.csv`,
+      sections: [
+        {
+          title: `Revenue Summary (${rangeLabel})`,
+          headers: ['Stream', 'Amount'],
+          rows: [
+            ['Total House Revenue', fmt(totals.total_revenue)],
+            ['Time Billing', fmt(totals.time_revenue)],
+            ['Membership Sales', fmt(totals.membership_revenue)],
+            ['Tournament House Fees', fmt(totals.tournament_fees)],
+            ['Comps Issued', fmt(totals.comps_issued)],
+            ['Comps Voided', fmt(totals.comps_voided)],
+            ['Net Comps', fmt(totals.comps_net)],
+            ['Net After Comps', fmt(totals.net_after_comps)],
+            ['Tournament Prize Pools (Pass-Through)', fmt(totals.tournament_prize_pools)],
+          ],
+        },
+        {
+          title: 'Daily Revenue Breakdown',
+          headers: ['Date', 'Time Sales', 'Memberships', 'Tournament Fees', 'Total House Revenue', 'Comps Cost', 'Net Revenue'],
+          rows: dailyChart.map((d) => [
+            d.date,
+            fmt(d.time_revenue),
+            fmt(d.membership_revenue),
+            fmt(d.tournament_fees),
+            fmt(d.total_revenue),
+            fmt(d.comps_cost),
+            fmt(d.net_revenue),
+          ]),
+        },
+      ],
+    });
+  };
+
+  const handlePrint = () => {
+    openPrintReport({
+      title: 'Revenue Report',
+      subtitle: `Period: ${rangeLabel}`,
+      venueName,
+      summaryPairs: [
+        { label: 'Total House Revenue', value: fmt(totals.total_revenue) },
+        { label: 'Time Sales', value: fmt(totals.time_revenue) },
+        { label: 'Memberships', value: fmt(totals.membership_revenue) },
+        { label: 'Net After Comps', value: fmt(totals.net_after_comps) },
+      ],
+      sections: [
+        {
+          title: 'Revenue Streams',
+          headers: ['Category', 'Volume', 'Amount'],
+          rows: [
+            ['Time Billing', `${asNumber(tb.sessions)} Sessions`, fmt(totals.time_revenue)],
+            ['Membership Sales', `${asNumber(mb.count)} Sales`, fmt(totals.membership_revenue)],
+            ['Tournament Fees', `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, fmt(totals.tournament_fees)],
+            ['Net Comps', `${asNumber(comps.count)} Issued`, `-${fmt(totals.comps_net)}`],
+            { className: 'total', cells: ['Net Revenue After Comps', '', fmt(totals.net_after_comps)] },
+          ],
+        },
+        {
+          title: 'Daily Breakdown',
+          headers: ['Date', 'Time', 'Memberships', 'Tourney Fees', 'Total', 'Comps'],
+          rows: dailyChart.map((d) => [
+            d.date,
+            fmt(d.time_revenue),
+            fmt(d.membership_revenue),
+            fmt(d.tournament_fees),
+            fmt(d.total_revenue),
+            fmt(d.comps_cost),
+          ]),
+        },
+      ],
+    });
+  };
 
   return (
-    <CommanderLayout title="Revenue Report" backHref="/commander/dashboard?card=reports">
-      <>
-        <SEOHead
-          title="Commander - Revenue"
-          description="Club Commander Poker Room Management Tool."
-          noindex={true}
-        />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-          <PageBar
-            title="Revenue Report"
-            summary="Total Revenue For The Selected Range, Broken Down By Source. Pick A Range Below To Change The Period."
-            status={RANGES.find(r => r.value === range)?.label}
-            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
-          >
-            <button onClick={fetchData} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh"><RefreshCw className="w-5 h-5 text-[#BDD0E2]" /></button>
-          </PageBar>
+    <CommanderLayout title="Revenue Report" backHref="/commander/reports">
+      <SEOHead
+        title="Commander - Revenue"
+        description="Club Commander Poker Room Revenue Report."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <PageBar
+          title="Revenue Report"
+          summary="Total House Revenue Broken Down By Time Billing, Memberships, Tournament Fees, Payment Methods, And Comps. Choose A Preset Period Or Custom Dates, Then Export CSV Or Print."
+          status={rangeLabel}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <div className="flex items-center gap-2 ml-auto">
+            {data && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Print
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => fetchData()}
+              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              aria-label="Refresh Revenue Report"
+            >
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </PageBar>
 
-          <div className="px-4 py-3 flex gap-2">
-            {RANGES.map(r => (
-              <button key={r.value} onClick={() => setRange(r.value)}
-                className={`flex-1 py-2.5 rounded-xl text-xs font-semibold ${range === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}>{r.label}</button>
+        <div className="px-4 py-3 space-y-2">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {RANGES.map((r) => (
+              <button
+                type="button"
+                key={r.value}
+                onClick={() => setRange(r.value)}
+                className={`flex-1 min-w-[76px] py-2.5 px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                  range === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                }`}
+              >
+                {r.label}
+              </button>
             ))}
           </div>
 
-          {loading ? (
-            <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
-          ) : (
-            <div className="px-4 pb-6 space-y-4">
-              {/* Total */}
-              <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#31A24C]/10 border border-[#1981EC]/30 rounded-2xl p-5 text-center">
-                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Total Revenue</p>
-                <p className="text-4xl font-bold text-white">{fmt(t.total_revenue)}</p>
-                <p className="text-sm text-[#BDD0E2] mt-1">Net After Comps: {fmt(t.net_after_comps)}</p>
-              </div>
-
-              {/* Breakdown */}
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  { label: 'Time Billing', value: tb.revenue, sub: `${tb.sessions || 0} Sessions`, sub2: `${Math.round((tb.total_minutes || 0) / 60)}h Played`, icon: Clock, color: '#31A24C' },
-                  { label: 'Tournament Fees', value: tn.fees, sub: `${tn.count || 0} Tournaments`, sub2: `${tn.entries || 0} Entries`, icon: Trophy, color: '#22D3EE' },
-                  { label: 'Prize Pools', value: tn.prize_pools, sub: 'Buy-Ins Collected', sub2: null, icon: DollarSign, color: '#5AA9FF' },
-                  { label: 'Comps (Net)', value: t.comps_net, sub: `${fmt(t.comps_issued)} Issued`, sub2: `${fmt(t.comps_voided)} Voided`, icon: Gift, color: '#EF4444', neg: true },
-                ].map((c, i) => (
-                  <div key={i} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                    <div className="flex items-center gap-2 mb-2">
-                      <div className="w-8 h-8 rounded-full flex items-center justify-center" style={{ background: c.color + '15' }}>
-                        <c.icon className="w-4 h-4" style={{ color: c.color }} />
-                      </div>
-                      <span className="text-xs text-[#BDD0E2]">{c.label}</span>
-                    </div>
-                    <p className="text-xl font-bold" style={{ color: c.color }}>{c.neg ? '-' : ''}{fmt(c.value)}</p>
-                    <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
-                    {c.sub2 && <p className="text-xs text-[#93A9C0]">{c.sub2}</p>}
-                  </div>
-                ))}
-              </div>
-
-              {/* Time billing detail */}
-              {tb.sessions > 0 && (
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                  <h3 className="text-sm font-bold text-white mb-3">Time Billing</h3>
-                  <div className="grid grid-cols-3 gap-3 text-center">
-                    <div><p className="text-lg font-bold text-white">{tb.sessions}</p><p className="text-xs text-[#BDD0E2]">Sessions</p></div>
-                    <div><p className="text-lg font-bold text-white">{Math.round((tb.total_minutes || 0) / 60)}h</p><p className="text-xs text-[#BDD0E2]">Total Hours</p></div>
-                    <div><p className="text-lg font-bold text-white">{fmt(tb.avg_per_session)}</p><p className="text-xs text-[#BDD0E2]">Avg/Session</p></div>
-                  </div>
-                </div>
-              )}
-
-              {/* Tournaments */}
-              {(tn.tournaments || []).length > 0 && (
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                  <h3 className="text-sm font-bold text-white mb-3">Tournaments</h3>
-                  <div className="space-y-2">
-                    {tn.tournaments.map(t => (
-                      <div key={t.id} className="flex items-center justify-between px-3 py-2 bg-[#132A42]/30 rounded-lg">
-                        <div><p className="text-sm font-medium text-white">{t.name}</p><p className="text-xs text-[#BDD0E2]">${t.buyin} + ${t.fee} Fee</p></div>
-                        <span className={`text-xs px-2 py-1 rounded-full font-medium ${t.status === 'completed' ? 'bg-[#31A24C]/15 text-[#31A24C]' : t.status === 'running' ? 'bg-[#0C55C0]/15 text-[#86DAFF]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>{t.status}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Comp Breakdown */}
-              {data?.comps && (data.comps.count > 0 || data.comps.void_count > 0) && (
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                  <h3 className="text-sm font-bold text-white mb-3">Comp Breakdown</h3>
-                  <div className="grid grid-cols-3 gap-3 text-center mb-3">
-                    <div><p className="text-lg font-bold text-white">{data.comps.count || 0}</p><p className="text-xs text-[#BDD0E2]">Issued</p></div>
-                    <div><p className="text-lg font-bold text-[#EF4444]">{data.comps.void_count || 0}</p><p className="text-xs text-[#BDD0E2]">Voided</p></div>
-                    <div><p className="text-lg font-bold text-[#22D3EE]">{fmt(data.comps.net)}</p><p className="text-xs text-[#BDD0E2]">Net Cost</p></div>
-                  </div>
-                  {/* Auto vs Manual */}
-                  {(data.comps.auto_hourly > 0 || data.comps.manual > 0) && (
-                    <div className="grid grid-cols-2 gap-3 mb-3">
-                      <div className="px-3 py-2 bg-[#132A42]/30 rounded-lg text-center">
-                        <p className="text-sm font-bold text-[#86DAFF]">{fmt(data.comps.auto_hourly)}</p>
-                        <p className="text-[10px] text-[#BDD0E2]">Auto (Hourly)</p>
-                      </div>
-                      <div className="px-3 py-2 bg-[#132A42]/30 rounded-lg text-center">
-                        <p className="text-sm font-bold text-[#5AA9FF]">{fmt(data.comps.manual)}</p>
-                        <p className="text-[10px] text-[#BDD0E2]">Manual (Staff)</p>
-                      </div>
-                    </div>
-                  )}
-                  {/* By Category */}
-                  {Object.keys(data.comps.by_category || {}).length > 0 && (
-                    <div className="space-y-1.5">
-                      {Object.entries(data.comps.by_category || {}).sort((a, b) => b[1] - a[1]).map(([cat, amt]) => {
-                        const catLabels = { free_food: 'Food & Beverage', free_time: 'Free Time', free_membership: 'Free Membership', free_chips: 'Free Chips', cash_bonus: 'Cash Bonus', promo_credit: 'Promo Credit', tournament_entry: 'Tournament Entry', other: 'Other' };
-                        return (
-                          <div key={cat} className="flex items-center justify-between px-3 py-2 bg-[#132A42]/30 rounded-lg">
-                            <span className="text-sm text-[#F2F7FF]">{catLabels[cat] || cat}</span>
-                            <span className="text-sm font-bold text-[#EF4444]">{fmt(amt)}</span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Daily bars */}
-              {(data?.daily_chart || []).length > 0 && (
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-                  <h3 className="text-sm font-bold text-white mb-3">Daily Time Revenue</h3>
-                  <div className="space-y-1.5">
-                    {data.daily_chart.slice(-14).map(d => (
-                      <div key={d.date} className="flex items-center gap-2">
-                        <span className="text-[10px] text-[#BDD0E2] w-14 shrink-0 font-mono">{d.date.slice(5)}</span>
-                        <div className="flex-1 h-5 bg-[#132A42]/30 rounded-full overflow-hidden">
-                          <div className="h-full rounded-full bg-[#31A24C]" style={{ width: `${(d.time_revenue / maxDaily) * 100}%` }} />
-                        </div>
-                        <span className="text-[10px] text-[#BDD0E2] w-14 text-right font-mono">{fmt(d.time_revenue)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+          {range === 'custom' && (
+            <div className="flex flex-wrap items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+              <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                <span>Start Date</span>
+                <input
+                  type="date"
+                  value={customStart}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
+              <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                <span>End Date</span>
+                <input
+                  type="date"
+                  value={customEnd}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                />
+              </label>
             </div>
           )}
         </div>
 
-      </>
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          </div>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={() => fetchData()} />
+        ) : (
+          <div className="px-4 pb-8 space-y-4">
+            {/* Total Hero */}
+            <div className="bg-gradient-to-br from-[#0C55C0]/20 to-[#31A24C]/10 border border-[#1981EC]/30 rounded-2xl p-5 text-center">
+              <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Total House Revenue</p>
+              <p className="text-4xl font-bold text-white">{fmt(totals.total_revenue)}</p>
+              <p className="text-sm text-[#BDD0E2] mt-1">Net After Comps: {fmt(totals.net_after_comps)}</p>
+            </div>
+
+            {/* Stream Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              {[
+                { label: 'Time Billing', value: totals.time_revenue, sub: `${asNumber(tb.sessions)} Sessions`, sub2: `${Math.round(asNumber(tb.total_minutes) / 60)}h Billed`, icon: Clock, color: '#31A24C' },
+                { label: 'Membership Sales', value: totals.membership_revenue, sub: `${asNumber(mb.count)} Memberships`, sub2: `Avg ${fmt(mb.avg_per_sale)}`, icon: CreditCard, color: '#38BDF8' },
+                { label: 'Tournament Fees', value: totals.tournament_fees, sub: `${asNumber(tn.count)} Events`, sub2: `${asNumber(tn.entries)} Entries / ${asNumber(tn.rebuys)} Rebuys`, icon: Trophy, color: '#22D3EE' },
+                { label: 'Prize Pools (Pass-Through)', value: totals.tournament_prize_pools, sub: `${asNumber(tn.addons)} Add-Ons Included`, sub2: 'Paid To Players', icon: DollarSign, color: '#5AA9FF' },
+                { label: 'Comps (Net)', value: totals.comps_net, sub: `${fmt(totals.comps_issued)} Issued`, sub2: `${fmt(totals.comps_voided)} Voided`, icon: Gift, color: '#EF4444', neg: true },
+              ].map((c) => (
+                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <div className="w-8 h-8 rounded-full flex items-center justify-center shrink-0" style={{ background: `${c.color}18` }}>
+                      <c.icon className="w-4 h-4" style={{ color: c.color }} />
+                    </div>
+                    <span className="text-xs text-[#BDD0E2] font-medium">{c.label}</span>
+                  </div>
+                  <p className="text-lg font-bold" style={{ color: c.color }}>{c.neg ? '-' : ''}{fmt(c.value)}</p>
+                  <p className="text-xs text-[#BDD0E2] mt-1">{c.sub}</p>
+                  <p className="text-xs text-[#93A9C0]">{c.sub2}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Payment Method Split */}
+            {Object.keys(paymentSplit).length > 0 && (
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                <h2 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
+                  <Banknote className="w-4 h-4 text-[#31A24C]" /> Payment Method Split (Time & Memberships)
+                </h2>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                  {Object.entries(paymentSplit)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([method, amount]) => (
+                      <div key={method} className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-3">
+                        <p className="text-xs text-[#BDD0E2]">{cashTxPaymentMethodLabel(method)}</p>
+                        <p className="text-base font-bold text-white mt-0.5">{fmt(amount)}</p>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Stacked Daily Revenue Chart (Full Range — No Silent 14-Day Clip) */}
+            {dailyChart.length > 0 && (
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h2 className="text-sm font-bold text-white">Daily Revenue Breakdown ({dailyChart.length} Days)</h2>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2]">
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#31A24C]" /> Time</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#38BDF8]" /> Memberships</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#22D3EE]" /> Tournament Fees</span>
+                    <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#EF4444]" /> Comps</span>
+                  </div>
+                </div>
+                <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  {dailyChart.map((d) => {
+                    const timePct = (asNumber(d.time_revenue) / maxDaily) * 100;
+                    const memPct = (asNumber(d.membership_revenue) / maxDaily) * 100;
+                    const feePct = (asNumber(d.tournament_fees) / maxDaily) * 100;
+                    const dayTotal = asNumber(d.total_revenue, asNumber(d.time_revenue) + asNumber(d.membership_revenue) + asNumber(d.tournament_fees));
+                    return (
+                      <div key={d.date} className="space-y-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-[#BDD0E2] w-16 shrink-0 font-mono">{String(d.date || '').slice(5)}</span>
+                          <div className="flex-1 h-5 bg-[#132A42] rounded-full overflow-hidden flex">
+                            {timePct > 0 && <div className="h-full bg-[#31A24C]" style={{ width: `${timePct}%` }} title={`Time: ${fmt(d.time_revenue)}`} />}
+                            {memPct > 0 && <div className="h-full bg-[#38BDF8]" style={{ width: `${memPct}%` }} title={`Memberships: ${fmt(d.membership_revenue)}`} />}
+                            {feePct > 0 && <div className="h-full bg-[#22D3EE]" style={{ width: `${feePct}%` }} title={`Tournament Fees: ${fmt(d.tournament_fees)}`} />}
+                          </div>
+                          <span className="text-xs text-white w-24 text-right font-mono shrink-0">{fmt(dayTotal)}</span>
+                        </div>
+                        {asNumber(d.comps_cost) > 0 && (
+                          <div className="flex items-center gap-2 pl-16">
+                            <div className="flex-1 h-1.5 bg-[#040D18] rounded-full overflow-hidden">
+                              <div className="h-full bg-[#EF4444]" style={{ width: `${Math.min(100, (asNumber(d.comps_cost) / maxDaily) * 100)}%` }} />
+                            </div>
+                            <span className="text-xs text-[#EF4444] w-24 text-right font-mono shrink-0">-{fmt(d.comps_cost)}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Tournaments List */}
+            {tournamentsList.length > 0 && (
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                <h2 className="text-sm font-bold text-white mb-3">Tournaments ({tournamentsList.length})</h2>
+                <div className="space-y-2">
+                  {tournamentsList.map((evt) => (
+                    <div key={evt.id} className="flex items-center justify-between px-3 py-2.5 bg-[#132A42]/50 rounded-lg gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-white truncate">{evt.name}</p>
+                        <p className="text-xs text-[#BDD0E2]">
+                          ${asNumber(evt.buyin)} + ${asNumber(evt.fee)} Fee - {asNumber(evt.entries)} Entries
+                          {asNumber(evt.rebuys) > 0 ? `, ${evt.rebuys} Rebuys` : ''}
+                          {asNumber(evt.addons) > 0 ? `, ${evt.addons} Add-Ons` : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-sm font-bold text-[#22D3EE]">{fmt(evt.fees_collected)}</p>
+                        <span className={`text-xs px-2 py-0.5 rounded-full font-medium capitalize ${
+                          evt.status === 'completed'
+                            ? 'bg-[#31A24C]/15 text-[#31A24C]'
+                            : evt.status === 'running'
+                              ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                              : 'bg-[#132A42] text-[#BDD0E2]'
+                        }`}>
+                          {evt.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Comp Breakdown */}
+            {(asNumber(comps.count) > 0 || asNumber(comps.void_count) > 0) && (
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                <h2 className="text-sm font-bold text-white mb-3">Comp Breakdown</h2>
+                <div className="grid grid-cols-3 gap-3 text-center mb-3">
+                  <div><p className="text-lg font-bold text-white">{asNumber(comps.count)}</p><p className="text-xs text-[#BDD0E2]">Issued</p></div>
+                  <div><p className="text-lg font-bold text-[#EF4444]">{asNumber(comps.void_count)}</p><p className="text-xs text-[#BDD0E2]">Voided</p></div>
+                  <div><p className="text-lg font-bold text-[#22D3EE]">{fmt(comps.net)}</p><p className="text-xs text-[#BDD0E2]">Net Cost</p></div>
+                </div>
+                {(asNumber(comps.auto_hourly) > 0 || asNumber(comps.manual) > 0) && (
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <div className="px-3 py-2 bg-[#132A42]/50 rounded-lg text-center">
+                      <p className="text-sm font-bold text-[#86DAFF]">{fmt(comps.auto_hourly)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Auto (Hourly)</p>
+                    </div>
+                    <div className="px-3 py-2 bg-[#132A42]/50 rounded-lg text-center">
+                      <p className="text-sm font-bold text-[#5AA9FF]">{fmt(comps.manual)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Manual (Staff)</p>
+                    </div>
+                  </div>
+                )}
+                {Object.keys(asObject(comps.by_category)).length > 0 && (
+                  <div className="space-y-1.5">
+                    {Object.entries(asObject(comps.by_category))
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([cat, amt]) => (
+                        <div key={cat} className="flex items-center justify-between px-3 py-2 bg-[#132A42]/50 rounded-lg">
+                          <span className="text-sm text-[#F2F7FF]">{COMP_CATEGORY_LABELS[cat] || cat}</span>
+                          <span className="text-sm font-bold text-[#EF4444]">{fmt(amt)}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </CommanderLayout>
   );
 }

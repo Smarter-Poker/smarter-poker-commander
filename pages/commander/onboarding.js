@@ -1,63 +1,32 @@
 /**
  * Venue Onboarding Page
- * New venue signup and demo request flow
- * Per IMPLEMENTATION_PHASES.md Step 6.5
- * Dark industrial sci-fi gaming theme
+ * /commander/onboarding
+ *
+ * Wave 5E fixes & upgrades:
+ *  - Reads ?email= and ?plan= via useRouter, prefills email/plan & jumps to form
+ *  - Parses JSON error responses cleanly (handles { error: { code, message } } & 429)
+ *  - Populates all 50 US states + DC
+ *  - Dual-track CTA: "Start Free Right Now (Self-Serve)" (/commander/register) alongside "Request A Demo"
+ *  - Live promo code validation (/api/promo/validate-promo-code) + AsYouType('US') phone formatting
+ *  - Standardized SEOHead + responsive stepper grid
  */
-import { useState } from 'react';
-import SEOHead from '../../src/components/seo/SEOHead';
-import Head from 'next/head';
+import { useState, useEffect } from 'react';
+import { useRouter } from 'next/router';
 import Link from 'next/link';
+import { AsYouType } from 'libphonenumber-js';
+import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Building2,
-  MapPin,
-  Phone,
-  Mail,
-  User,
-  Check,
-  Loader2,
-  ArrowRight,
-  ChevronLeft,
-  Clock,
-  Users,
-  BarChart3,
-  Shield,
-  Smartphone,
-  Zap,
-  Tag
+  Building2, MapPin, Phone, Mail, User, Check, Loader2, ArrowRight,
+  ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket,
 } from 'lucide-react';
 
 const FEATURES = [
-  {
-    icon: Users,
-    title: 'Digital Waitlist',
-    description: 'Let Players Join From Anywhere With Real-Time Position Updates'
-  },
-  {
-    icon: Clock,
-    title: 'AI Wait Predictions',
-    description: 'Smart Predictions Help Players Plan Their Visit'
-  },
-  {
-    icon: BarChart3,
-    title: 'Analytics Dashboard',
-    description: 'Track Player Traffic, Table Utilization, And Trends'
-  },
-  {
-    icon: Shield,
-    title: 'Responsible Gaming',
-    description: 'Built-In Tools For Player Protection And Compliance'
-  },
-  {
-    icon: Smartphone,
-    title: 'Mobile-First',
-    description: 'Works On Any Device - No App Download Required'
-  },
-  {
-    icon: Zap,
-    title: 'Real-Time Updates',
-    description: 'Instant Notifications Keep Players Informed'
-  }
+  { icon: Users, title: 'Digital Waitlist', description: 'Let Players Join From Anywhere With Real-Time Position Updates' },
+  { icon: Clock, title: 'AI Wait Predictions', description: 'Smart Predictions Help Players Plan Their Visit' },
+  { icon: BarChart3, title: 'Analytics Dashboard', description: 'Track Player Traffic, Table Utilization, And Trends' },
+  { icon: Shield, title: 'Responsible Gaming', description: 'Built-In Tools For Player Protection And Compliance' },
+  { icon: Smartphone, title: 'Mobile-First', description: 'Works On Any Device - No App Download Required' },
+  { icon: Zap, title: 'Real-Time Updates', description: 'Instant Notifications Keep Players Informed' },
 ];
 
 const STEPS = [
@@ -65,14 +34,34 @@ const STEPS = [
   { id: 2, label: 'Demo Call' },
   { id: 3, label: 'Agreement' },
   { id: 4, label: 'Setup' },
-  { id: 5, label: 'Go Live' }
+  { id: 5, label: 'Go Live' },
+];
+
+const ALL_US_STATES = [
+  ['AL', 'Alabama'], ['AK', 'Alaska'], ['AZ', 'Arizona'], ['AR', 'Arkansas'],
+  ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'],
+  ['DC', 'District Of Columbia'], ['FL', 'Florida'], ['GA', 'Georgia'], ['HI', 'Hawaii'],
+  ['ID', 'Idaho'], ['IL', 'Illinois'], ['IN', 'Indiana'], ['IA', 'Iowa'],
+  ['KS', 'Kansas'], ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['ME', 'Maine'],
+  ['MD', 'Maryland'], ['MA', 'Massachusetts'], ['MI', 'Michigan'], ['MN', 'Minnesota'],
+  ['MS', 'Mississippi'], ['MO', 'Missouri'], ['MT', 'Montana'], ['NE', 'Nebraska'],
+  ['NV', 'Nevada'], ['NH', 'New Hampshire'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'],
+  ['NY', 'New York'], ['NC', 'North Carolina'], ['ND', 'North Dakota'], ['OH', 'Ohio'],
+  ['OK', 'Oklahoma'], ['OR', 'Oregon'], ['PA', 'Pennsylvania'], ['RI', 'Rhode Island'],
+  ['SC', 'South Carolina'], ['SD', 'South Dakota'], ['TN', 'Tennessee'], ['TX', 'Texas'],
+  ['UT', 'Utah'], ['VT', 'Vermont'], ['VA', 'Virginia'], ['WA', 'Washington'],
+  ['WV', 'West Virginia'], ['WI', 'Wisconsin'], ['WY', 'Wyoming'], ['OTHER', 'Other / International'],
 ];
 
 export default function VenueOnboardingPage() {
+  const router = useRouter();
   const [step, setStep] = useState('info');
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const [promoStatus, setPromoStatus] = useState(null);
+  const [promoMessage, setPromoMessage] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState('');
   const [formData, setFormData] = useState({
     venueName: '',
     contactName: '',
@@ -83,12 +72,61 @@ export default function VenueOnboardingPage() {
     tableCount: '',
     currentSystem: '',
     notes: '',
-    promoCode: ''
+    promoCode: '',
   });
+
+  // P0 #1: Read ?email= and ?plan= once router.isReady and jump directly to form
+  useEffect(() => {
+    if (!router.isReady) return;
+    const qEmail = typeof router.query.email === 'string' ? router.query.email.trim() : '';
+    const qPlan = typeof router.query.plan === 'string' ? router.query.plan.trim() : '';
+    if (qEmail || qPlan) {
+      setFormData((prev) => ({
+        ...prev,
+        email: qEmail || prev.email,
+        notes: qPlan && !prev.notes ? `Interested In Plan: ${qPlan}` : prev.notes,
+      }));
+      if (qPlan) setSelectedPlan(qPlan);
+      setStep('form');
+    }
+  }, [router.isReady, router.query.email, router.query.plan]);
 
   function handleChange(e) {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    if (name === 'phone') {
+      setFormData((prev) => ({ ...prev, phone: new AsYouType('US').input(value) }));
+    } else {
+      setFormData((prev) => ({ ...prev, [name]: value }));
+    }
+  }
+
+  async function handleValidatePromo() {
+    const code = formData.promoCode.trim();
+    if (!code) {
+      setPromoStatus(null);
+      setPromoMessage('');
+      return;
+    }
+    setPromoStatus('checking');
+    setPromoMessage('');
+    try {
+      const res = await fetch('/api/promo/validate-promo-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.valid) {
+        setPromoStatus('valid');
+        setPromoMessage(data.description || 'Promo Code Accepted!');
+      } else {
+        setPromoStatus('invalid');
+        setPromoMessage(typeof data?.error === 'string' ? data.error : 'Invalid Promo Code');
+      }
+    } catch {
+      setPromoStatus('invalid');
+      setPromoMessage('Could Not Validate Code');
+    }
   }
 
   async function handleSubmit(e) {
@@ -100,25 +138,24 @@ export default function VenueOnboardingPage() {
       const res = await fetch('/api/commander/onboarding/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
+        body: JSON.stringify(formData),
       });
 
-      // HIGH FIX #2d: Add response.ok check before .json()
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => 'Unknown Error');
-        throw new Error(`HTTP ${res.status}: ${errorText}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const msg =
+          data?.error?.message ||
+          (typeof data?.error === 'string' ? data.error : null) ||
+          data?.message ||
+          `Failed To Submit Request (${res.status})`;
+        setError(msg);
+        return;
       }
 
-      const data = await res.json();
-      if (data.success) {
-        setSubmitted(true);
-      } else {
-        setError(data.message || 'Failed To Submit. Please Try Again.');
-      }
+      setSubmitted(true);
     } catch (err) {
       console.warn('Submit failed:', err);
-      setError('Failed To Submit. Please Try Again.');
-      setSubmitted(false);
+      setError(err?.message || 'Failed To Submit. Please Try Again.');
     } finally {
       setLoading(false);
     }
@@ -133,7 +170,7 @@ export default function VenueOnboardingPage() {
           noindex={true}
         />
 
-        <div className="cmd-page flex items-center justify-center px-4">
+        <div className="cmd-page flex items-center justify-center px-4 py-12">
           <div className="max-w-md w-full text-center">
             <div className="w-16 h-16 bg-[#31A24C] rounded-full flex items-center justify-center mx-auto mb-6">
               <Check className="w-8 h-8 text-white" />
@@ -148,8 +185,11 @@ export default function VenueOnboardingPage() {
               <div className="space-y-3 text-left">
                 {STEPS.map((s, i) => (
                   <div key={s.id} className="flex items-center gap-3">
-                    <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium ${i === 0 ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                      }`}>
+                    <div
+                      className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-medium ${
+                        i === 0 ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                      }`}
+                    >
                       {i === 0 ? <Check className="w-3 h-3" /> : s.id}
                     </div>
                     <span className={i === 0 ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}>{s.label}</span>
@@ -158,13 +198,16 @@ export default function VenueOnboardingPage() {
               </div>
             </div>
 
-            <Link
-              href="/"
-              className="inline-flex items-center gap-2 text-[#86DAFF] hover:underline"
-            >
-              <ChevronLeft className="w-4 h-4" />
-              Return To Home
-            </Link>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center">
+              <Link href="/commander/register" className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2">
+                <Rocket className="w-4 h-4" />
+                Start Self-Serve Setup Now
+              </Link>
+              <Link href="/commander" className="inline-flex items-center justify-center gap-2 px-4 py-2 text-[#86DAFF] hover:underline">
+                <ChevronLeft className="w-4 h-4" />
+                Return To Commander
+              </Link>
+            </div>
           </div>
         </div>
       </>
@@ -173,45 +216,38 @@ export default function VenueOnboardingPage() {
 
   return (
     <>
-      <Head>
-        <title>Get Started | Club Commander</title>
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-        <meta name="description" content="Request A Demo Of Club Commander For Your Poker Room" />
-      </Head>
+      <SEOHead
+        title="Get Started | Club Commander"
+        description="Request A Demo Or Launch Club Commander Self-Serve For Your Poker Room."
+        noindex={true}
+      />
 
-      <div className="cmd-page">
-        {/* Header */}
-        <header className="cmd-header-bar">
-          <div className="max-w-5xl mx-auto px-4 py-4">
-            <Link href="/" className="flex items-center gap-2">
-              <Building2 className="w-8 h-8 text-[#86DAFF]" />
-              <span className="text-xl font-bold text-white">Club Commander</span>
+      <div className="cmd-page min-h-screen font-['Inter']">
+        <main className="max-w-5xl mx-auto px-4 py-8">
+          <div className="flex items-center justify-between mb-6">
+            <Link href="/commander" className="inline-flex items-center gap-2 text-[#86DAFF] hover:underline text-sm font-medium">
+              <Building2 className="w-5 h-5" />
+              Club Commander
+            </Link>
+            <Link href="/commander/login" className="text-sm text-[#BDD0E2] hover:text-white">
+              Staff Sign In
             </Link>
           </div>
-        </header>
 
-        <main className="max-w-5xl mx-auto px-4 py-8">
           {step === 'info' ? (
-            /* Features Overview */
             <div className="space-y-8">
               <div className="text-center max-w-2xl mx-auto">
-                <h1 className="text-3xl font-bold text-white mb-4">
-                  Modern Poker Room Management
-                </h1>
+                <h1 className="text-3xl font-bold text-white mb-4">Modern Poker Room Management</h1>
                 <p className="text-lg text-[#BDD0E2]">
                   Replace Outdated Waitlist Systems With A Digital-First Platform That Players Love And Staff Find Easy To Use.
                 </p>
               </div>
 
-              {/* Features Grid */}
               <div className="grid md:grid-cols-3 gap-4">
-                {FEATURES.map((feature, i) => {
+                {FEATURES.map((feature) => {
                   const Icon = feature.icon;
                   return (
-                    <div
-                      key={i}
-                      className="cmd-panel p-5"
-                    >
+                    <div key={feature.title} className="cmd-panel p-5">
                       <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center mb-3">
                         <Icon className="w-5 h-5 text-[#86DAFF]" />
                       </div>
@@ -222,58 +258,75 @@ export default function VenueOnboardingPage() {
                 })}
               </div>
 
-              {/* CTA */}
-              <div className="text-center">
+              {/* Dual-Track Self-Serve + Demo CTAs */}
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+                <Link
+                  href="/commander/register"
+                  className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2 px-8 py-4 text-base w-full sm:w-auto"
+                >
+                  <Rocket className="w-5 h-5" />
+                  Start Free Right Now (Self-Serve)
+                </Link>
                 <button
+                  type="button"
                   onClick={() => setStep('form')}
-                  className="cmd-btn cmd-btn-primary inline-flex items-center gap-2 px-8 py-4 text-lg"
+                  className="cmd-btn cmd-btn-secondary inline-flex items-center justify-center gap-2 px-8 py-4 text-base w-full sm:w-auto"
                 >
                   Request A Demo
                   <ArrowRight className="w-5 h-5" />
                 </button>
-                <p className="text-sm text-[#BDD0E2] mt-3">
-                  Free Demo, No Obligation
-                </p>
               </div>
+              <p className="text-sm text-[#BDD0E2] text-center">
+                Launch Your Room Immediately Or Schedule A Guided Walkthrough With Our Team.
+              </p>
 
-              {/* Onboarding Process */}
+              {/* Responsive Stepper Grid */}
               <div className="cmd-panel p-6">
                 <h2 className="font-semibold text-white mb-4 text-center">Onboarding Process</h2>
-                <div className="flex justify-between items-center max-w-2xl mx-auto">
-                  {STEPS.map((s, i) => (
-                    <div key={s.id} className="flex flex-col items-center relative">
-                      <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-full flex items-center justify-center text-[#86DAFF] font-medium">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 max-w-3xl mx-auto">
+                  {STEPS.map((s) => (
+                    <div key={s.id} className="flex flex-col items-center text-center p-2 rounded-lg bg-[#132A42]/40">
+                      <div className="w-10 h-10 bg-[#0C55C0]/20 border border-[#38BDF8]/30 rounded-full flex items-center justify-center text-[#86DAFF] font-semibold">
                         {s.id}
                       </div>
-                      <span className="text-xs text-[#BDD0E2] mt-2 text-center">{s.label}</span>
-                      {i < STEPS.length - 1 && (
-                        <div className="absolute left-[calc(50%+20px)] top-5 w-[calc(100%-40px)] h-0.5 bg-[#132A42]" />
-                      )}
+                      <span className="text-xs text-[#BDD0E2] mt-2 font-medium">{s.label}</span>
                     </div>
                   ))}
                 </div>
               </div>
             </div>
           ) : (
-            /* Contact Form */
             <div className="max-w-xl mx-auto">
-              <button
-                onClick={() => setStep('info')}
-                className="flex items-center gap-2 text-[#BDD0E2] hover:text-white mb-6"
-              >
-                <ChevronLeft className="w-4 h-4" />
-                Back
-              </button>
+              <div className="flex items-center justify-between mb-6">
+                <button
+                  type="button"
+                  onClick={() => setStep('info')}
+                  className="flex items-center gap-2 text-[#BDD0E2] hover:text-white text-sm"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  Back
+                </button>
+                <Link
+                  href="/commander/register"
+                  className="text-xs text-[#86DAFF] hover:underline font-medium"
+                >
+                  Prefer Instant Setup? Launch Self-Serve
+                </Link>
+              </div>
 
               <div className="cmd-panel p-6">
-                <h2 className="text-xl font-bold text-white mb-6">Request A Demo</h2>
+                <div className="flex items-center justify-between gap-2 mb-6">
+                  <h2 className="text-xl font-bold text-white">Request A Demo</h2>
+                  {selectedPlan && (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0C55C0]/20 text-[#86DAFF] capitalize">
+                      Plan: {selectedPlan}
+                    </span>
+                  )}
+                </div>
 
                 <form onSubmit={handleSubmit} className="space-y-4">
-                  {/* Venue Name */}
                   <div>
-                    <label className="block text-sm font-medium text-white mb-1">
-                      Venue Name *
-                    </label>
+                    <label className="block text-sm font-medium text-white mb-1">Venue Name *</label>
                     <div className="relative">
                       <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
                       <input
@@ -288,11 +341,8 @@ export default function VenueOnboardingPage() {
                     </div>
                   </div>
 
-                  {/* Contact Name */}
                   <div>
-                    <label className="block text-sm font-medium text-white mb-1">
-                      Your Name *
-                    </label>
+                    <label className="block text-sm font-medium text-white mb-1">Your Name *</label>
                     <div className="relative">
                       <User className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
                       <input
@@ -307,12 +357,9 @@ export default function VenueOnboardingPage() {
                     </div>
                   </div>
 
-                  {/* Email & Phone */}
                   <div className="grid md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-white mb-1">
-                        Email *
-                      </label>
+                      <label className="block text-sm font-medium text-white mb-1">Email *</label>
                       <div className="relative">
                         <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
                         <input
@@ -327,9 +374,7 @@ export default function VenueOnboardingPage() {
                       </div>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-white mb-1">
-                        Phone *
-                      </label>
+                      <label className="block text-sm font-medium text-white mb-1">Phone *</label>
                       <div className="relative">
                         <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
                         <input
@@ -345,12 +390,9 @@ export default function VenueOnboardingPage() {
                     </div>
                   </div>
 
-                  {/* Location */}
                   <div className="grid md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-white mb-1">
-                        City *
-                      </label>
+                      <label className="block text-sm font-medium text-white mb-1">City *</label>
                       <div className="relative">
                         <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
                         <input
@@ -365,9 +407,7 @@ export default function VenueOnboardingPage() {
                       </div>
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-white mb-1">
-                        State *
-                      </label>
+                      <label className="block text-sm font-medium text-white mb-1">State *</label>
                       <select
                         name="state"
                         value={formData.state}
@@ -376,30 +416,16 @@ export default function VenueOnboardingPage() {
                         className="cmd-input w-full"
                       >
                         <option value="">Select State...</option>
-                        <option value="NV">Nevada</option>
-                        <option value="CA">California</option>
-                        <option value="TX">Texas</option>
-                        <option value="FL">Florida</option>
-                        <option value="AZ">Arizona</option>
-                        <option value="CO">Colorado</option>
-                        <option value="NJ">New Jersey</option>
-                        <option value="PA">Pennsylvania</option>
-                        <option value="OTHER">Other</option>
+                        {ALL_US_STATES.map(([code, name]) => (
+                          <option key={code} value={code}>{name}</option>
+                        ))}
                       </select>
                     </div>
                   </div>
 
-                  {/* Table Count */}
                   <div>
-                    <label className="block text-sm font-medium text-white mb-1">
-                      Number Of Poker Tables
-                    </label>
-                    <select
-                      name="tableCount"
-                      value={formData.tableCount}
-                      onChange={handleChange}
-                      className="cmd-input w-full"
-                    >
+                    <label className="block text-sm font-medium text-white mb-1">Number Of Poker Tables</label>
+                    <select name="tableCount" value={formData.tableCount} onChange={handleChange} className="cmd-input w-full">
                       <option value="">Select Range...</option>
                       <option value="1-5">1-5 Tables</option>
                       <option value="6-10">6-10 Tables</option>
@@ -409,17 +435,9 @@ export default function VenueOnboardingPage() {
                     </select>
                   </div>
 
-                  {/* Current System */}
                   <div>
-                    <label className="block text-sm font-medium text-white mb-1">
-                      Current Waitlist System
-                    </label>
-                    <select
-                      name="currentSystem"
-                      value={formData.currentSystem}
-                      onChange={handleChange}
-                      className="cmd-input w-full"
-                    >
+                    <label className="block text-sm font-medium text-white mb-1">Current Waitlist System</label>
+                    <select name="currentSystem" value={formData.currentSystem} onChange={handleChange} className="cmd-input w-full">
                       <option value="">Select Current System...</option>
                       <option value="poker_atlas">PokerAtlas</option>
                       <option value="bravo">Bravo Poker Live</option>
@@ -429,11 +447,8 @@ export default function VenueOnboardingPage() {
                     </select>
                   </div>
 
-                  {/* Notes */}
                   <div>
-                    <label className="block text-sm font-medium text-white mb-1">
-                      Additional Notes
-                    </label>
+                    <label className="block text-sm font-medium text-white mb-1">Additional Notes</label>
                     <textarea
                       name="notes"
                       value={formData.notes}
@@ -444,29 +459,46 @@ export default function VenueOnboardingPage() {
                     />
                   </div>
 
-                  {/* Promo Code */}
+                  {/* Live Promo Code Validation */}
                   <div>
                     <label className="block text-sm font-medium text-white mb-1">
                       Promo Code <span className="text-[#BDD0E2] font-normal">(Optional)</span>
                     </label>
-                    <div className="relative">
-                      <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
-                      <input
-                        type="text"
-                        name="promoCode"
-                        value={formData.promoCode}
-                        onChange={(e) => setFormData(prev => ({ ...prev, promoCode: e.target.value.toUpperCase() }))}
-                        placeholder="ENTER CODE"
-                        maxLength={30}
-                        className="cmd-input w-full pl-10 uppercase tracking-wider"
-                        style={{ fontFamily: 'monospace', letterSpacing: '2px' }}
-                      />
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Tag className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
+                        <input
+                          type="text"
+                          name="promoCode"
+                          value={formData.promoCode}
+                          onChange={(e) => {
+                            setFormData((prev) => ({ ...prev, promoCode: e.target.value.toUpperCase() }));
+                            setPromoStatus(null);
+                            setPromoMessage('');
+                          }}
+                          placeholder="ENTER CODE"
+                          maxLength={30}
+                          className="cmd-input w-full pl-10 uppercase font-mono tracking-widest"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleValidatePromo}
+                        disabled={!formData.promoCode.trim() || promoStatus === 'checking'}
+                        className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold disabled:opacity-40"
+                      >
+                        {promoStatus === 'checking' ? 'Checking...' : 'Apply'}
+                      </button>
                     </div>
-                    <p className="text-xs text-[#BDD0E2] mt-1">Have A Promo Code? Enter It Here For Special Pricing Or Perks.</p>
+                    {promoMessage && (
+                      <p className={`text-xs mt-1.5 ${promoStatus === 'valid' ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                        {promoMessage}
+                      </p>
+                    )}
                   </div>
 
                   {error && (
-                    <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
+                    <div className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#FCA5A5] text-sm">
                       {error}
                     </div>
                   )}
@@ -474,7 +506,7 @@ export default function VenueOnboardingPage() {
                   <button
                     type="submit"
                     disabled={loading}
-                    className="cmd-btn cmd-btn-primary w-full h-12 flex items-center justify-center gap-2"
+                    className="cmd-btn cmd-btn-primary w-full h-12 flex items-center justify-center gap-2 disabled:opacity-50"
                   >
                     {loading ? (
                       <Loader2 className="w-5 h-5 animate-spin" />

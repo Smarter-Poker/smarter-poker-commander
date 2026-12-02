@@ -1,38 +1,76 @@
 /**
  * /commander/admin/pin-entry
  *
- * Server-side rendered PIN entry page. After submission, POSTs to
+ * Server-side PIN gate for Commander Admin. After submission, POSTs to
  * /api/admin/pin-verify which sets the HttpOnly session cookie. On
  * success, redirects to ?next=... or /commander/admin.
  *
- * 2026-07-25 audit fixes:
- *  - Token lookup now checks the storage keys this app actually uses
- *    ('commander-auth', 'smarter-poker-auth') in addition to the sb-* keys -
- *    previously the Bearer header was never attached and every verify 401'd.
- *  - First-time setup: when the server answers PIN_NOT_SET (409), the page
- *    switches to an enrollment form that calls /api/admin/pin-setup.
+ * Wave 5E hardening:
+ *  - Uses fresh supabase.auth.getSession() (with refreshSession() fallback)
+ *    so users idle > 1h never get stuck on a stale localStorage JWT.
+ *  - Full #SMARTERDESIGN dark card UI, noindex SEOHead, touch-friendly keypad,
+ *    show/hide PIN toggle, and lockout remaining-minutes messaging.
  */
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/router';
+import Link from 'next/link';
+import { Shield, Eye, EyeOff, Delete, ArrowLeft, Loader2, Lock } from 'lucide-react';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import { supabase } from '../../../src/lib/supabase';
+
+const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
+
+async function getFreshAccessToken(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.access_token) return data.session.access_token;
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed?.session?.access_token) return refreshed.session.access_token;
+  } catch {
+    // Fall through to null
+  }
+  return null;
+}
 
 export default function PinEntry() {
   const router = useRouter();
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [activeField, setActiveField] = useState<'pin' | 'confirm'>('pin');
+  const [showPin, setShowPin] = useState(false);
   const [mode, setMode] = useState<'verify' | 'setup'>('verify');
   const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lockedMinutes, setLockedMinutes] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
+
+  function handleKeypadPress(key: string) {
+    if (loading) return;
+    const setter = mode === 'setup' && activeField === 'confirm' ? setConfirmPin : setPin;
+    if (key === 'clear') {
+      setter('');
+      return;
+    }
+    if (key === 'back') {
+      setter((prev) => prev.slice(0, -1));
+      return;
+    }
+    setter((prev) => (prev.length < 12 ? prev + key : prev));
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setNeedsSignIn(false);
+    setLockedMinutes(null);
     setLoading(true);
 
     try {
-      const supaToken = readSupabaseAccessToken();
+      const supaToken = await getFreshAccessToken();
       if (!supaToken) {
-        setError('You Must Be Signed In First. Open /commander/login, Sign In, Then Return Here.');
+        setNeedsSignIn(true);
+        setError('You Must Be Signed In First Before Entering Your Admin PIN.');
         return;
       }
 
@@ -55,9 +93,9 @@ export default function PinEntry() {
           setError(j.error || `PIN Setup Failed (${s.status})`);
           return;
         }
-        // Enrolled - fall through to verify with the same PIN.
+        setConfirmPin('');
         setMode('verify');
-        setNotice('PIN Created. Verifying...');
+        setNotice('Admin PIN Created. Verifying...');
       }
 
       const r = await fetch('/api/admin/pin-verify', {
@@ -71,12 +109,11 @@ export default function PinEntry() {
       });
 
       if (r.ok) {
-        // Only allow same-origin relative paths - an absolute or
-        // protocol-relative ?next= would be an open redirect.
-        const rawNext = router.query.next as string;
-        const next = rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//')
-          ? rawNext
-          : '/commander/admin';
+        const rawNext = router.isReady ? (router.query.next as string) : '';
+        const next =
+          rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//')
+            ? rawNext
+            : '/commander/admin';
         router.replace(next);
         return;
       }
@@ -84,8 +121,14 @@ export default function PinEntry() {
       const j = await r.json().catch(() => ({}));
       if (r.status === 409 || j.code === 'PIN_NOT_SET') {
         setMode('setup');
+        setActiveField('pin');
         setNotice('No Admin PIN Exists For This Account Yet. Create One Now.');
         setError(null);
+        return;
+      }
+      if (r.status === 429 || j.code === 'LOCKED') {
+        setLockedMinutes(Number(j.retry_after_minutes) || 15);
+        setError(j.error || 'Too Many Failed Attempts. Try Again In 15 Minutes.');
         return;
       }
       setError(j.error || `Verification Failed (${r.status})`);
@@ -97,75 +140,157 @@ export default function PinEntry() {
   }
 
   return (
-    <main style={{padding: 32, maxWidth: 360, margin: '8vh auto', fontFamily: 'system-ui'}}>
-      <h1>{mode === 'setup' ? 'Create Admin PIN' : 'Admin PIN'}</h1>
-      <p style={{color: '#666'}}>
-        {mode === 'setup'
-          ? 'Choose A 4-12 Character PIN To Protect Commander Admin.'
-          : 'Enter Your 4-12 Character PIN To Access Commander Admin.'}
-      </p>
-      <form onSubmit={handleSubmit}>
-        <input
-          type="password"
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          autoFocus
-          minLength={4}
-          maxLength={12}
-          disabled={loading}
-          placeholder={mode === 'setup' ? 'New PIN' : 'PIN'}
-          style={{display: 'block', width: '100%', padding: 12, fontSize: 18, marginBottom: 12}}
-        />
-        {mode === 'setup' ? (
-          <input
-            type="password"
-            value={confirmPin}
-            onChange={(e) => setConfirmPin(e.target.value)}
-            minLength={4}
-            maxLength={12}
-            disabled={loading}
-            placeholder="Confirm PIN"
-            style={{display: 'block', width: '100%', padding: 12, fontSize: 18, marginBottom: 12}}
-          />
-        ) : null}
-        <button
-          type="submit"
-          disabled={loading || pin.length < 4 || (mode === 'setup' && confirmPin.length < 4)}
-          style={{padding: '12px 24px', fontSize: 16, cursor: 'pointer'}}
-        >
-          {loading ? 'Working...' : mode === 'setup' ? 'Create PIN' : 'Unlock'}
-        </button>
-      </form>
-      {notice ? <p style={{color: '#2a7', marginTop: 16}}>{notice}</p> : null}
-      {error ? <p style={{color: '#c33', marginTop: 16}}>{error}</p> : null}
-    </main>
-  );
-}
+    <>
+      <SEOHead
+        title="Commander - Admin PIN"
+        description="Club Commander Admin PIN Verification."
+        noindex={true}
+      />
 
-function readSupabaseAccessToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    // Keys this platform actually uses, in preference order.
-    for (const key of ['commander-auth', 'smarter-poker-auth']) {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const v = JSON.parse(raw);
-        const token = v?.access_token ?? v?.currentSession?.access_token ?? null;
-        if (token) return token;
-      }
-    }
-    // Supabase JS SDK default: 'sb-<ref>-auth-token'
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k) continue;
-      if (k.startsWith('sb-') && k.endsWith('-auth-token')) {
-        const v = JSON.parse(localStorage.getItem(k) || '{}');
-        const token = v?.access_token ?? v?.currentSession?.access_token ?? null;
-        if (token) return token;
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
+      <main className="min-h-screen bg-[#040D18] text-[#F2F7FF] flex items-center justify-center p-4 font-['Inter']">
+        <div className="w-full max-w-md cmd-panel p-6 sm:p-8 border border-[#445E77] rounded-2xl shadow-2xl">
+          <div className="flex flex-col items-center text-center mb-6">
+            <div className="w-14 h-14 rounded-2xl bg-[#0C55C0]/15 border border-[#1981EC]/40 flex items-center justify-center mb-3">
+              {lockedMinutes ? (
+                <Lock className="w-7 h-7 text-[#EF4444]" />
+              ) : (
+                <Shield className="w-7 h-7 text-[#86DAFF]" />
+              )}
+            </div>
+            <h1 className="text-2xl font-bold text-[#F2F7FF]">
+              {mode === 'setup' ? 'Create Admin PIN' : 'Admin PIN Required'}
+            </h1>
+            <p className="text-sm text-[#BDD0E2] mt-1">
+              {mode === 'setup'
+                ? 'Choose A 4-12 Character PIN To Protect Commander Admin.'
+                : 'Enter Your 4-12 Character PIN To Unlock Commander Admin.'}
+            </p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="admin-pin-input" className="block text-sm font-medium text-[#BDD0E2] mb-1.5">
+                {mode === 'setup' ? 'New Admin PIN' : 'Admin PIN'}
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-pin-input"
+                  type={showPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+                  value={pin}
+                  onFocus={() => setActiveField('pin')}
+                  onChange={(e) => setPin(e.target.value)}
+                  autoFocus
+                  minLength={4}
+                  maxLength={12}
+                  disabled={loading}
+                  placeholder={mode === 'setup' ? 'Enter New PIN' : 'Enter PIN'}
+                  className="cmd-input w-full pr-11 text-center text-lg tracking-[0.25em] placeholder:tracking-normal placeholder:text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPin((v) => !v)}
+                  aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9FB3C8] hover:text-white"
+                >
+                  {showPin ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+
+            {mode === 'setup' && (
+              <div>
+                <label htmlFor="admin-pin-confirm" className="block text-sm font-medium text-[#BDD0E2] mb-1.5">
+                  Confirm Admin PIN
+                </label>
+                <input
+                  id="admin-pin-confirm"
+                  type={showPin ? 'text' : 'password'}
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  value={confirmPin}
+                  onFocus={() => setActiveField('confirm')}
+                  onChange={(e) => setConfirmPin(e.target.value)}
+                  minLength={4}
+                  maxLength={12}
+                  disabled={loading}
+                  placeholder="Confirm PIN"
+                  className="cmd-input w-full text-center text-lg tracking-[0.25em] placeholder:tracking-normal placeholder:text-sm"
+                />
+              </div>
+            )}
+
+            {/* Touch-friendly dark numeric keypad for wall/desk tablets */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              {KEYPAD_KEYS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleKeypadPress(key)}
+                  disabled={loading}
+                  className="h-12 rounded-xl bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] font-semibold text-lg flex items-center justify-center transition-colors disabled:opacity-50"
+                >
+                  {key === 'back' ? (
+                    <Delete className="w-5 h-5" />
+                  ) : key === 'clear' ? (
+                    <span className="text-xs font-medium text-[#BDD0E2]">Clear</span>
+                  ) : (
+                    key
+                  )}
+                </button>
+              ))}
+            </div>
+
+            {notice && (
+              <div className="p-3 rounded-lg bg-[#31A24C]/10 border border-[#31A24C]/30 text-[#31A24C] text-sm text-center">
+                {notice}
+              </div>
+            )}
+
+            {error && (
+              <div className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#FCA5A5] text-sm text-center space-y-2">
+                <p>{error}</p>
+                {lockedMinutes && (
+                  <p className="text-xs text-[#BDD0E2]">
+                    Account Temporarily Locked For Approximately {lockedMinutes} Minutes.
+                  </p>
+                )}
+                {needsSignIn && (
+                  <Link
+                    href="/commander/login"
+                    className="inline-block px-4 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold transition-colors"
+                  >
+                    Go To Commander Login
+                  </Link>
+                )}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading || pin.length < 4 || (mode === 'setup' && confirmPin.length < 4)}
+              className="cmd-btn cmd-btn-primary w-full py-3.5 text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {loading && <Loader2 className="w-5 h-5 animate-spin" />}
+              {loading ? 'Verifying...' : mode === 'setup' ? 'Create Admin PIN' : 'Unlock Admin'}
+            </button>
+          </form>
+
+          <div className="mt-6 pt-4 border-t border-[#445E77] flex items-center justify-between text-sm">
+            <Link
+              href="/commander/dashboard"
+              className="inline-flex items-center gap-1.5 text-[#BDD0E2] hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back To Dashboard
+            </Link>
+            <Link href="/commander/login" className="text-[#86DAFF] hover:underline">
+              Switch Account
+            </Link>
+          </div>
+        </div>
+      </main>
+    </>
+  );
 }

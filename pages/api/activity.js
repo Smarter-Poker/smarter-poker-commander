@@ -1,96 +1,136 @@
 /**
  * Activity Log API
- * GET  /api/commander/activity - List recent activity events
+ * GET  /api/commander/activity - List recent activity events for venue
  * POST /api/commander/activity - Log a new activity event
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-// 2026-07-25 audit fix: guardStaff added - GET must not be public (venue activity leak)
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF (PIN terminal staff, linked staff, or owner session)
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
     }
 
-    // 2026-07-25 audit fix: require staff auth on ALL methods (GET previously
-    // public via guardWriteStaff, dumping any venue's activity feed).
-    const _authResult = await guardStaff(req, res);
-    if (!_authResult) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
 
     try {
       if (req.method === 'GET') {
-        // 2026-07-25 audit fix: response now varies by staff session (venue-scoped),
-        // so shared CDN caching would leak one venue's feed to another - cache privately.
-        res.setHeader('Cache-Control', 'private, max-age=15');
-        const { venue_id, event_type, limit: lim } = req.query;
-        // 2026-07-25 audit fix: force venue scope to the session staff's venue;
-        // an explicitly different venue_id is a cross-venue read attempt.
-        if (venue_id && String(venue_id) !== String(_authResult.venue_id)) {
-          return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-        }
-        let query = getSupabase().from('commander_activity_log')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(Math.min(parseInt(lim) || 50, 500));
+        const { venue_id, event_type, table_number, search, limit: lim } = req.query;
+        if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
-        query = query.eq('venue_id', _authResult.venue_id);
-        if (event_type) query = query.eq('event_type', event_type);
+        const parsedLimit = Math.min(Math.max(parseInt(lim, 10) || 100, 1), 500);
+        let query = getSupabase()
+          .from('commander_activity_log')
+          .select('*')
+          .eq('venue_id', staff.venue_id)
+          .order('created_at', { ascending: false })
+          .limit(parsedLimit);
+
+        if (event_type && String(event_type).trim()) {
+          query = query.eq('event_type', String(event_type).trim());
+        }
+        if (table_number !== undefined && table_number !== '') {
+          const parsedTable = parseInt(table_number, 10);
+          if (Number.isFinite(parsedTable)) {
+            query = query.eq('table_number', parsedTable);
+          }
+        }
 
         const { data, error } = await query;
         if (error) throw error;
-        return res.status(200).json({ success: true, data });
+
+        let events = Array.isArray(data) ? data : [];
+        if (search && String(search).trim()) {
+          const q = String(search).trim().toLowerCase();
+          events = events.filter(e =>
+            String(e.message || '').toLowerCase().includes(q) ||
+            String(e.detail || '').toLowerCase().includes(q) ||
+            String(e.actor_name || '').toLowerCase().includes(q) ||
+            String(e.event_type || '').toLowerCase().includes(q)
+          );
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: events,
+          events,
+        });
       }
 
       if (req.method === 'POST') {
-        const { venue_id, event_type, message, detail, actor_id, actor_name, member_id, table_number, metadata } = req.body;
-        if (!event_type || !message) {
-          return res.status(400).json({ success: false, error: 'event_type and message required' });
-        }
-        // 2026-07-25 audit fix: venue_id is an integer column - the old UUID-string
-        // default could never match a venue. Reject when absent instead.
-        if (!venue_id) {
-          return res.status(400).json({ success: false, error: 'venue_id required' });
-        }
-
-        const { data, error } = await getSupabase().from('commander_activity_log').insert({
+        const {
           venue_id,
           event_type,
           message,
-          detail: detail || '',
+          detail,
           actor_id,
           actor_name,
           member_id,
           table_number,
-          metadata: metadata || {}
-        }).select().maybeSingle();
+          metadata,
+        } = req.body || {};
+
+        if (!event_type || !message) {
+          return res.status(400).json({ success: false, error: 'Event Type And Message Are Required' });
+        }
+
+        if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
+        const effectiveVenueId = staff.venue_id;
+        if (effectiveVenueId === undefined || effectiveVenueId === null) {
+          return res.status(400).json({ success: false, error: 'Venue ID Required' });
+        }
+
+        const { data, error } = await getSupabase()
+          .from('commander_activity_log')
+          .insert({
+            venue_id: effectiveVenueId,
+            event_type: String(event_type).slice(0, 64),
+            message: String(message).slice(0, 500),
+            detail: detail ? String(detail).slice(0, 500) : '',
+            actor_id: actor_id || staff.id || null,
+            actor_name: actor_name || staff.display_name || null,
+            member_id: member_id || null,
+            table_number: table_number !== undefined && table_number !== null && table_number !== ''
+              ? parseInt(table_number, 10)
+              : null,
+            metadata: metadata && typeof metadata === 'object' ? metadata : {},
+          })
+          .select()
+          .maybeSingle();
 
         if (error) throw error;
         if (!data) return res.status(500).json({ success: false, error: 'Failed To Log Activity' });
         return res.status(201).json({ success: true, data });
       }
 
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
       console.warn('Activity log error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

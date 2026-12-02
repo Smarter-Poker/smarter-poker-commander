@@ -1,63 +1,42 @@
 /**
  * Club Commander - Marketing Landing Page
- * Public page for poker rooms to learn about and sign up for Commander
- * Dark industrial sci-fi gaming theme
+ * /commander
+ *
+ * Wave 5E fixes & upgrades:
+ *  - Fixed dead /terms links -> https://smarter.poker/terms
+ *  - Fixed email lead validation + inline error feedback + removed SyntheticEvent signal bug
+ *  - Replaced overlapping fixed top-0 nav bar with clean sticky section nav + mobile links
+ *  - Direct self-serve pricing CTAs (/commander/register?tier=home_game|charity|club) + Request Demo link
+ *  - Factual COMMANDER_FREE_MODE-aware CTA copy (no invented room counts)
+ *  - Interactive Demo Modal with product module tabs, Escape & backdrop close
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { Users, Clock, Trophy, Monitor, Check, Play, ArrowRight, Zap, Shield, BarChart3, Bell, Gift, Home } from 'lucide-react';
+import {
+  Users, Clock, Trophy, Monitor, Check, Play, ArrowRight, Zap, Shield,
+  BarChart3, Bell, Gift, Home, X, DollarSign, Layout,
+} from 'lucide-react';
 import { COMMANDER_FREE_MODE, COMMANDER_FREE_TAGLINE } from '../../src/lib/commander/tierConfig';
 
 const FEATURES = [
-  {
-    icon: Users,
-    title: 'Digital Waitlist',
-    description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.'
-  },
-  {
-    icon: Clock,
-    title: 'Smart Wait Times',
-    description: 'AI-Powered Predictions Tell Players Exactly When Their Seat Will Be Ready.'
-  },
-  {
-    icon: Bell,
-    title: 'SMS & Push Notifications',
-    description: 'Automatic Alerts When Seats Are Ready. Players Can Shop, Eat, Or Wait At The Bar.'
-  },
-  {
-    icon: Trophy,
-    title: 'Tournament Management',
-    description: 'Full Tournament System With Clock, Blind Structures, Registration, And Hendon Mob Export.'
-  },
-  {
-    icon: Gift,
-    title: 'Promotions & Comps',
-    description: 'High Hand Jackpots, Happy Hours, And Automated Comp Tracking Based On Play Time.'
-  },
-  {
-    icon: BarChart3,
-    title: 'Analytics Dashboard',
-    description: 'Track Player Visits, Table Hours, Revenue Trends, And More In Real-Time.'
-  },
-  {
-    icon: Home,
-    title: 'Home Games',
-    description: 'Let Players Organize And Discover Home Games. QR Codes And Invite Codes Make Joining Easy.'
-  },
-  {
-    icon: Shield,
-    title: 'Enterprise Security',
-    description: 'Row-Level Security, Audit Logs, Rate Limiting, And API Key Management For Integrations.'
-  }
+  { icon: Users, title: 'Digital Waitlist', description: 'Players Join From Their Phone. Staff Manage Everything From One Screen. No More Paper Lists.' },
+  { icon: Clock, title: 'Smart Wait Times', description: 'AI-Powered Predictions Tell Players Exactly When Their Seat Will Be Ready.' },
+  { icon: Bell, title: 'SMS & Push Notifications', description: 'Automatic Alerts When Seats Are Ready. Players Can Shop, Eat, Or Wait At The Bar.' },
+  { icon: Trophy, title: 'Tournament Management', description: 'Full Tournament System With Clock, Blind Structures, Registration, And Hendon Mob Export.' },
+  { icon: Gift, title: 'Promotions & Comps', description: 'High Hand Jackpots, Happy Hours, And Automated Comp Tracking Based On Play Time.' },
+  { icon: BarChart3, title: 'Analytics Dashboard', description: 'Track Player Visits, Table Hours, Revenue Trends, And More In Real-Time.' },
+  { icon: Home, title: 'Home Games', description: 'Let Players Organize And Discover Home Games. QR Codes And Invite Codes Make Joining Easy.' },
+  { icon: Shield, title: 'Enterprise Security', description: 'Row-Level Security, Audit Logs, Rate Limiting, And API Key Management For Integrations.' },
 ];
 
 const PRICING = [
   {
+    tier: 'home_game',
     name: 'Home Game',
     price: COMMANDER_FREE_MODE ? 'Free' : '$99',
-    period: COMMANDER_FREE_MODE ? '' : '/month',
+    period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Perfect For Home Games & Small Private Events',
     features: [
       'Up To 5 Tables',
@@ -66,15 +45,16 @@ const PRICING = [
       'Free Member Cards',
       'Basic Analytics',
       'Social Hub Page',
-      'SMS Notifications (100/Mo)'
+      'SMS Notifications (100/Mo)',
     ],
-    cta: 'Get Started',
-    highlighted: false
+    cta: 'Launch Home Game',
+    highlighted: false,
   },
   {
+    tier: 'charity',
     name: 'Charity',
     price: COMMANDER_FREE_MODE ? 'Free' : '$199',
-    period: COMMANDER_FREE_MODE ? '' : '/month',
+    period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Full Operations Suite For Charity Poker Rooms',
     features: [
       'Everything In Home Game',
@@ -85,15 +65,16 @@ const PRICING = [
       'Staff Accounts & Scheduling',
       'Promotions Engine',
       'Advanced Analytics & Reports',
-      'SMS Notifications (500/Mo)'
+      'SMS Notifications (500/Mo)',
     ],
-    cta: COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial',
-    highlighted: true
+    cta: COMMANDER_FREE_MODE ? 'Launch Charity Room Free' : 'Start Free Trial',
+    highlighted: true,
   },
   {
+    tier: 'club',
     name: 'Club',
     price: COMMANDER_FREE_MODE ? 'Free' : '$399',
-    period: COMMANDER_FREE_MODE ? '' : '/month',
+    period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Full Texas-Style Card Room With Revenue Tools',
     features: [
       'Everything In Charity',
@@ -101,19 +82,70 @@ const PRICING = [
       'Paid Memberships (Fees)',
       'Time-Based Seat Billing',
       'Unlimited SMS',
-      'Priority Support'
+      'Priority Support',
     ],
-    cta: COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial',
-    highlighted: false
-  }
+    cta: COMMANDER_FREE_MODE ? 'Launch Card Room Free' : 'Start Free Trial',
+    highlighted: false,
+  },
 ];
 
-// TESTIMONIALS REMOVED (AEO phase 1, 2026-09-17). The three quotes here were
-// written in-house and attributed to "Mike R., Floor Manager" and friends; the
-// 2026-07-25 audit had already stripped the real venue names because no venue
-// had said them. A page that is now indexed by Google and read by AI engines
-// cannot carry invented five-star reviews. Real reviews from named venues can
-// come back as a section when a venue gives one.
+const DEMO_TABS = [
+  {
+    id: 'waitlist',
+    label: 'Waitlist Desk',
+    icon: Users,
+    headline: 'Real-Time Digital Waitlist & One-Tap Seat Calling',
+    bullets: [
+      'Players Join Online, At The Self-Service Kiosk, Or Via Front Desk Walk-In',
+      'One-Tap SMS And Push Seat Alerts With Configurable Call Timeout Windows',
+      'Multi-List Cross-Tracking, Must-Move Feeding, And Table Change Queues',
+    ],
+  },
+  {
+    id: 'floor',
+    label: 'Floor Map',
+    icon: Layout,
+    headline: 'Live Table Grid, Dealer Rotation & Floor Calls',
+    bullets: [
+      'Instant Overview Of Every Open Table, Empty Seat, Stakes, And Active Dealer',
+      'Drag-And-Drop Player Moves, Seat Locks, And Automated Dealer Push Rotation',
+      'Live Floor Call Dispatch For Chip Runners, Brush, Security, And Cage',
+    ],
+  },
+  {
+    id: 'tournaments',
+    label: 'Tournament Clock',
+    icon: Trophy,
+    headline: 'Full Tournament Director Suite & Hendon Mob Export',
+    bullets: [
+      'Synced TV Clock Displays With Custom Blind Structures, Breaks, And Color-Ups',
+      'Fast Registration, Rebuys, Add-Ons, Table Balancing, And Payout Calculators',
+      'Built-In W-2G Tax Threshold Flagging And One-Click Hendon Mob CSV Export',
+    ],
+  },
+  {
+    id: 'cashier',
+    label: 'Cashier & Time',
+    icon: DollarSign,
+    headline: 'Time Billing, Bulk Packages, Comps & Close-Day Z-Reports',
+    bullets: [
+      'Texas Prepaid Table Time Clocks, Bulk Hour Packages, And Auto-Comp Accrual',
+      'Shift Handoffs, Cage Reconciliation, And Business-Day Close-Out Summaries',
+      'Full Audit Trail With Role-Based PIN Gates For Sensitive Financial Screens',
+    ],
+  },
+  {
+    id: 'displays',
+    label: 'TV Displays',
+    icon: Monitor,
+    headline: 'Wireless HDMI Boards, Kiosks & Table Tablets',
+    bullets: [
+      'Dedicated Full-Screen Views For Waitlists, Open Tables, High Hands, And Clocks',
+      'Self-Check-In Player Kiosk Mode With Member QR Scanning And PIN Exit Lock',
+      'Live Display Heartbeat Monitoring From System Information',
+    ],
+  },
+];
 
 const COMMANDER_JSON_LD = {
   '@type': 'SoftwareApplication',
@@ -138,15 +170,12 @@ const COMMANDER_JSON_LD = {
 
 function FeatureCard({ icon: Icon, title, description }) {
   return (
-    <div className="cmd-panel p-6 hover:border-[#1981EC]/30 transition-all">
-      <div
-        className="w-12 h-12 rounded-xl flex items-center justify-center mb-4"
-        style={{ backgroundColor: '#1981EC20' }}
-      >
-        <Icon size={24} style={{ color: '#1981EC' }} />
+    <div className="cmd-panel p-6 hover:border-[#1981EC]/40 transition-all">
+      <div className="w-12 h-12 rounded-xl flex items-center justify-center mb-4 bg-[#1981EC]/15">
+        <Icon size={24} className="text-[#86DAFF]" />
       </div>
       <h3 className="text-lg font-semibold text-white mb-2">{title}</h3>
-      <p className="text-[#BDD0E2]">{description}</p>
+      <p className="text-[#BDD0E2] text-sm">{description}</p>
     </div>
   );
 }
@@ -154,13 +183,14 @@ function FeatureCard({ icon: Icon, title, description }) {
 function PricingCard({ plan, highlighted, onAction }) {
   return (
     <div
-      className={`p-6 rounded-2xl border ${highlighted
-        ? 'border-[#1981EC] ring-2 ring-[#1981EC] ring-opacity-50 bg-[#0F2A3E]'
-        : 'border-[#445E77] bg-[#0F1D32]'
-        }`}
+      className={`p-6 rounded-2xl border flex flex-col ${
+        highlighted
+          ? 'border-[#1981EC] ring-2 ring-[#1981EC]/50 bg-[#0F2A3E]'
+          : 'border-[#445E77] bg-[#0F1D32]'
+      }`}
     >
       {highlighted && (
-        <span className="inline-block px-3 py-1 text-xs font-medium rounded-full bg-[#0C55C0]/10 text-[#86DAFF] mb-4">
+        <span className="self-start inline-block px-3 py-1 text-xs font-medium rounded-full bg-[#0C55C0]/20 text-[#86DAFF] mb-4">
           Most Popular
         </span>
       )}
@@ -169,24 +199,32 @@ function PricingCard({ plan, highlighted, onAction }) {
         <span className="text-4xl font-bold text-white">{plan.price}</span>
         {plan.period && <span className="text-[#BDD0E2]">{plan.period}</span>}
       </div>
-      <p className="text-[#BDD0E2] mb-6">{plan.description}</p>
-      <ul className="space-y-3 mb-6">
+      <p className="text-[#BDD0E2] mb-6 text-sm">{plan.description}</p>
+      <ul className="space-y-3 mb-6 flex-1">
         {plan.features.map((feature, i) => (
-          <li key={i} className="flex items-start gap-2">
+          <li key={i} className="flex items-start gap-2 text-sm">
             <Check size={18} className="text-[#31A24C] flex-shrink-0 mt-0.5" />
             <span className="text-[#A9BDD1]">{feature}</span>
           </li>
         ))}
       </ul>
-      <button
-        onClick={() => onAction?.(plan)}
-        className={`w-full py-3 rounded-xl font-medium transition-colors ${highlighted
-          ? 'cmd-btn cmd-btn-primary'
-          : 'cmd-btn cmd-btn-secondary'
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={() => onAction?.(plan)}
+          className={`w-full py-3 rounded-xl font-medium transition-colors ${
+            highlighted ? 'cmd-btn cmd-btn-primary' : 'cmd-btn cmd-btn-secondary'
           }`}
-      >
-        {plan.cta}
-      </button>
+        >
+          {plan.cta}
+        </button>
+        <Link
+          href={`/commander/onboarding?plan=${encodeURIComponent(plan.tier)}`}
+          className="block text-center text-xs text-[#86DAFF] hover:underline py-1"
+        >
+          Or Request A Guided Demo
+        </Link>
+      </div>
     </div>
   );
 }
@@ -194,68 +232,61 @@ function PricingCard({ plan, highlighted, onAction }) {
 export default function CommanderLanding() {
   const router = useRouter();
   const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState('');
   const [showDemo, setShowDemo] = useState(false);
+  const [demoTab, setDemoTab] = useState('waitlist');
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (!showDemo) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setShowDemo(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showDemo]);
+
   function handleGetStarted() {
+    router.push('/commander/register');
+  }
+
+  function handleRequestDemo() {
     router.push('/commander/onboarding');
   }
 
-  function handleFreeTrial() {
-    router.push('/commander/onboarding?plan=pro');
-  }
-
-  function handleContactSales() {
-    window.location.href = 'mailto:sales@smarter.poker?subject=Commander Enterprise Inquiry';
-  }
-
-  function handleWatchDemo() {
-    setShowDemo(true);
-  }
-
   function handlePricingAction(plan) {
-    if (plan.name === 'Home Game') {
-      handleGetStarted();
-    } else if (plan.name === 'Charity') {
-      handleFreeTrial();
-    } else if (plan.name === 'Club') {
-      handleFreeTrial();
-    }
+    router.push(`/commander/register?tier=${encodeURIComponent(plan.tier)}`);
   }
 
-  async function handleEmailSubmit(signal) {
-    if (!email.trim()) return;
+  async function handleEmailSubmit() {
+    const cleaned = email.trim();
+    if (!cleaned || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      setEmailError('Please Enter A Valid Email Address');
+      return;
+    }
+    setEmailError('');
     setSubmitting(true);
     try {
-      // Store lead email
       const res = await fetch('/api/commander/leads', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, source: 'landing_page' })
+        body: JSON.stringify({ email: cleaned, source: 'landing_page' }),
       });
-      if (res.ok) {
-        router.push(`/commander/onboarding?email=${encodeURIComponent(email)}`);
-      } else {
-        router.push('/commander/onboarding');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setEmailError(typeof data?.error === 'string' ? data.error : 'Could Not Save Your Email. Please Try Again.');
+        return;
       }
-    } catch (err) {
-      console.warn('Submit error:', err);
-      router.push('/commander/onboarding');
+      router.push(`/commander/onboarding?email=${encodeURIComponent(cleaned)}`);
+    } catch {
+      setEmailError('Network Error. Please Try Again.');
     } finally {
       setSubmitting(false);
     }
   }
 
+  const activeDemo = DEMO_TABS.find((t) => t.id === demoTab) || DEMO_TABS[0];
+
   return (
     <>
-      {/* AEO PHASE 1 (2026-09-17). This is the one public marketing page of the
-          venue product and it was noindex with a nine-word description, so
-          Club Commander did not exist to Google or to any AI engine. It is
-          now indexable with a real description, and canonical on the public
-          host (World Hub rewrites smarter.poker/commander to this page;
-          commander.smarter.poker is the origin, not the address). Every staff
-          page stays noindex. jsonLd is ONE object on purpose: this vendored
-          SEOHead spreads an array into an object with numeric keys. */}
       <SEOHead
         title="Club Commander - Free Poker Room Management Software"
         description="Club Commander Is Free Poker Room Management Software From Smarter Poker: Digital Waitlist, Table Tracking, Tournament Clock With Hendon Mob Export, SMS And Push Seat Alerts, Promotions, Comps And Analytics For Live Venues, Charity Events And Home Games."
@@ -263,31 +294,27 @@ export default function CommanderLanding() {
         jsonLd={COMMANDER_JSON_LD}
       />
 
-      <div className="min-h-screen" style={{ fontFamily: 'Inter, sans-serif', backgroundColor: '#040D18' }}>
-        {/* Navigation */}
-        <nav className="fixed top-0 left-0 right-0 bg-[#0F1D32]/80 backdrop-blur-md z-50 border-b border-[#445E77]">
-          <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+      <div className="min-h-screen bg-[#040D18] font-['Inter']">
+        {/* Sticky Navigation (does not overlap StandaloneGlobalHeader) */}
+        <nav className="sticky top-0 bg-[#0F1D32]/90 backdrop-blur-md z-30 border-b border-[#445E77]">
+          <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center"
-                style={{ backgroundColor: '#1981EC' }}
-              >
-                <Zap size={24} className="text-white" />
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#0C55C0]">
+                <Zap size={20} className="text-white" />
               </div>
-              <span className="text-xl font-bold text-white">Club Commander</span>
+              <span className="text-lg font-bold text-white">Club Commander</span>
             </div>
-            <div className="hidden md:flex items-center gap-8">
-              <a href="#features" className="text-[#BDD0E2] hover:text-white">Features</a>
-              <a href="#pricing" className="text-[#BDD0E2] hover:text-white">Pricing</a>
+            <div className="flex items-center gap-4 sm:gap-6 text-sm overflow-x-auto">
+              <a href="#features" className="text-[#BDD0E2] hover:text-white whitespace-nowrap">Features</a>
+              <a href="#pricing" className="text-[#BDD0E2] hover:text-white whitespace-nowrap">Pricing</a>
+              <Link href="/commander/downloads" className="text-[#BDD0E2] hover:text-white whitespace-nowrap">Downloads</Link>
+              <Link href="/commander/docs" className="text-[#BDD0E2] hover:text-white whitespace-nowrap">Docs</Link>
             </div>
             <div className="flex items-center gap-3">
-              <Link href="/commander/login" className="text-[#BDD0E2] hover:text-white">
+              <Link href="/commander/login" className="text-sm text-[#BDD0E2] hover:text-white font-medium">
                 Staff Login
               </Link>
-              <button
-                onClick={handleGetStarted}
-                className="cmd-btn cmd-btn-primary"
-              >
+              <button type="button" onClick={handleGetStarted} className="cmd-btn cmd-btn-primary text-sm">
                 Get Started
               </button>
             </div>
@@ -295,31 +322,33 @@ export default function CommanderLanding() {
         </nav>
 
         {/* Hero */}
-        <section className="pt-32 pb-20 px-4 bg-[#040D18]">
+        <section className="pt-16 pb-20 px-4 bg-[#040D18]">
           <div className="max-w-7xl mx-auto text-center">
-            <h1 className="text-5xl md:text-6xl font-extrabold text-white mb-6">
+            <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold text-white mb-6">
               Poker Room Management
               <br />
-              <span style={{ color: '#1981EC' }}>Made Simple</span>
+              <span className="text-[#86DAFF]">Made Simple</span>
             </h1>
-            <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto mb-8">
+            <p className="text-lg sm:text-xl text-[#BDD0E2] max-w-2xl mx-auto mb-8">
               Digital Waitlists, Tournament Clocks, Player Comps, And Analytics.
               Everything You Need To Run A Modern Poker Room.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-12">
               <button
-                onClick={handleFreeTrial}
+                type="button"
+                onClick={handleGetStarted}
                 className="cmd-btn cmd-btn-primary px-8 py-4 text-lg flex items-center gap-2"
               >
                 {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial'}
                 <ArrowRight size={20} />
               </button>
               <button
-                onClick={handleWatchDemo}
+                type="button"
+                onClick={() => setShowDemo(true)}
                 className="cmd-btn cmd-btn-secondary px-8 py-4 text-lg flex items-center gap-2"
               >
                 <Play size={20} />
-                Watch Demo
+                Interactive Walkthrough
               </button>
             </div>
 
@@ -327,33 +356,38 @@ export default function CommanderLanding() {
             <div className="max-w-5xl mx-auto rounded-2xl shadow-2xl overflow-hidden border border-[#445E77] bg-[#0F1D32]">
               <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#445E77]">
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4" style={{ backgroundColor: '#1981EC20' }}>
-                    <Users size={28} style={{ color: '#1981EC' }} />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
+                    <Users size={28} className="text-[#86DAFF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Waitlist Management</h3>
-                  <p className="text-sm text-[#BDD0E2]">Players Join Digitally From Anywhere. Real-Time Position Updates And SMS Alerts When Seats Open.</p>
+                  <p className="text-sm text-[#BDD0E2]">
+                    Players Join Digitally From Anywhere. Real-Time Position Updates And SMS Alerts When Seats Open.
+                  </p>
                 </div>
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4" style={{ backgroundColor: '#1981EC20' }}>
-                    <Monitor size={28} style={{ color: '#1981EC' }} />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
+                    <Monitor size={28} className="text-[#86DAFF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Table Tracking</h3>
-                  <p className="text-sm text-[#BDD0E2]">Live View Of Every Table, Game Type, Stakes, And Seat Availability. One Dashboard For Your Entire Floor.</p>
+                  <p className="text-sm text-[#BDD0E2]">
+                    Live View Of Every Table, Game Type, Stakes, And Seat Availability. One Dashboard For Your Entire Floor.
+                  </p>
                 </div>
                 <div className="p-8 text-center">
-                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4" style={{ backgroundColor: '#1981EC20' }}>
-                    <Trophy size={28} style={{ color: '#1981EC' }} />
+                  <div className="w-14 h-14 rounded-xl flex items-center justify-center mx-auto mb-4 bg-[#1981EC]/15">
+                    <Trophy size={28} className="text-[#86DAFF]" />
                   </div>
                   <h3 className="text-lg font-semibold text-white mb-2">Tournament System</h3>
-                  <p className="text-sm text-[#BDD0E2]">Built-In Clock, Blind Structures, Registration, And One-Click Hendon Mob Export.</p>
+                  <p className="text-sm text-[#BDD0E2]">
+                    Built-In Clock, Blind Structures, Registration, And One-Click Hendon Mob Export.
+                  </p>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* 2026-07-25 audit fix: replaced fabricated usage stats with neutral
-            product statements */}
+        {/* Product Capabilities Strip */}
         <section className="py-12 border-y border-[#445E77] bg-[#0F1D32]">
           <div className="max-w-7xl mx-auto px-4">
             <div className="flex flex-col sm:flex-row items-center justify-center gap-8 sm:gap-16">
@@ -361,12 +395,12 @@ export default function CommanderLanding() {
                 <p className="text-3xl font-bold text-white">Real-Time</p>
                 <p className="text-sm text-[#BDD0E2]">Waitlist And Table Management</p>
               </div>
-              <div className="hidden sm:block w-px h-10 bg-[#132A42]" />
+              <div className="hidden sm:block w-px h-10 bg-[#445E77]" />
               <div className="text-center">
                 <p className="text-3xl font-bold text-white">SMS Alerts</p>
                 <p className="text-sm text-[#BDD0E2]">Players Notified When Seats Open</p>
               </div>
-              <div className="hidden sm:block w-px h-10 bg-[#132A42]" />
+              <div className="hidden sm:block w-px h-10 bg-[#445E77]" />
               <div className="text-center">
                 <p className="text-3xl font-bold text-white">Full Suite</p>
                 <p className="text-sm text-[#BDD0E2]">Tournaments, Promotions, Analytics</p>
@@ -379,11 +413,9 @@ export default function CommanderLanding() {
         <section id="features" className="py-20 px-4 bg-[#0F1D32]">
           <div className="max-w-7xl mx-auto">
             <div className="text-center mb-16">
-              <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
-                Everything Your Poker Room Needs
-              </h2>
+              <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">Everything Your Poker Room Needs</h2>
               <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto">
-                From Waitlist Management To Tournament Operations, We've Got You Covered.
+                From Waitlist Management To Tournament Operations, Built For Live Poker Floors.
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -398,53 +430,61 @@ export default function CommanderLanding() {
         <section id="pricing" className="py-20 px-4 bg-[#040D18]">
           <div className="max-w-7xl mx-auto">
             <div className="text-center mb-16">
-              <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
-                Simple, Transparent Pricing
-              </h2>
+              <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">Simple, Transparent Pricing</h2>
               <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto">
-                Start Free, Upgrade As You Grow. No Hidden Fees.
+                {COMMANDER_FREE_MODE
+                  ? `${COMMANDER_FREE_TAGLINE}. Launch Self-Serve In Minutes With No Credit Card Required.`
+                  : 'Start Free, Upgrade As You Grow. No Hidden Fees.'}
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-5xl mx-auto">
-              {PRICING.map((plan, i) => (
-                <PricingCard key={i} plan={plan} highlighted={plan.highlighted} onAction={handlePricingAction} />
+              {PRICING.map((plan) => (
+                <PricingCard key={plan.tier} plan={plan} highlighted={plan.highlighted} onAction={handlePricingAction} />
               ))}
             </div>
           </div>
         </section>
 
-        {/* CTA */}
+        {/* CTA (factual copy, validated email capture) */}
         <section className="cmd-header-full py-20 px-4">
           <div className="max-w-3xl mx-auto text-center text-white">
-            <h2 className="text-3xl md:text-4xl font-bold mb-4">
-              Ready To Modernize Your Poker Room?
-            </h2>
-            <p className="text-xl opacity-90 mb-8">
-              Join Hundreds Of Poker Rooms Already Using Club Commander.
-              Start Your Free Trial Today.
+            <h2 className="text-3xl md:text-4xl font-bold mb-4">Ready To Modernize Your Poker Room?</h2>
+            <p className="text-lg sm:text-xl opacity-90 mb-8">
+              {COMMANDER_FREE_MODE
+                ? `Launch Club Commander For Your Room Today - ${COMMANDER_FREE_TAGLINE}.`
+                : 'Enter Your Email To Schedule A Guided Demo Or Launch Your 14-Day Free Trial.'}
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <input
                 type="email"
                 placeholder="Enter Your Email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (emailError) setEmailError('');
+                }}
                 onKeyDown={(e) => e.key === 'Enter' && handleEmailSubmit()}
                 className="cmd-input w-full sm:w-80"
               />
               <button
-                onClick={handleEmailSubmit}
+                type="button"
+                onClick={() => handleEmailSubmit()}
                 disabled={submitting}
-                className="w-full sm:w-auto px-8 py-3 rounded-xl bg-white text-[#040D18] font-semibold hover:bg-gray-100 disabled:opacity-50"
+                className="w-full sm:w-auto px-8 py-3 rounded-xl bg-white text-[#040D18] font-semibold hover:bg-[#E0F2FE] disabled:opacity-50 transition-colors"
               >
                 {submitting ? 'Loading...' : 'Get Started'}
               </button>
             </div>
+            {emailError && (
+              <p role="alert" className="text-sm text-[#FCA5A5] mt-3 font-medium">
+                {emailError}
+              </p>
+            )}
           </div>
         </section>
 
-        {/* Footer */}
-        <footer className="py-12 px-4 bg-[#070D1A] text-[#BDD0E2]">
+        {/* Footer (P0 #1: valid external links to https://smarter.poker/terms) */}
+        <footer className="py-12 px-4 bg-[#070D1A] text-[#BDD0E2] border-t border-[#445E77]/40">
           <div className="max-w-7xl mx-auto">
             <div className="flex flex-col md:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-2">
@@ -453,9 +493,13 @@ export default function CommanderLanding() {
                 </div>
                 <span className="font-bold text-white">Club Commander</span>
               </div>
-              <div className="flex items-center gap-6 text-sm">
-                <Link href="/terms" className="hover:text-white">Privacy</Link>
-                <Link href="/terms" className="hover:text-white">Terms</Link>
+              <div className="flex flex-wrap items-center justify-center gap-6 text-sm">
+                <a href="https://smarter.poker/terms" target="_blank" rel="noopener noreferrer" className="hover:text-white">
+                  Privacy
+                </a>
+                <a href="https://smarter.poker/terms" target="_blank" rel="noopener noreferrer" className="hover:text-white">
+                  Terms
+                </a>
                 <a href="mailto:support@smarter.poker" className="hover:text-white">Support</a>
                 <a href="mailto:contact@smarter.poker" className="hover:text-white">Contact</a>
               </div>
@@ -464,59 +508,92 @@ export default function CommanderLanding() {
           </div>
         </footer>
 
-        {/* Demo Modal */}
+        {/* Interactive Walkthrough Modal */}
         {showDemo && (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-            <div className="cmd-panel cmd-corner-lights w-full max-w-4xl">
+          <div
+            className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
+            onClick={() => setShowDemo(false)}
+          >
+            <div
+              className="cmd-panel cmd-corner-lights w-full max-w-4xl overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-                <h3 className="text-lg font-semibold text-white">Club Commander Demo</h3>
+                <h3 className="text-lg font-semibold text-white">Club Commander Interactive Walkthrough</h3>
                 <button
+                  type="button"
+                  aria-label="Close Demo"
                   onClick={() => setShowDemo(false)}
                   className="p-2 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="bg-[#070D1A] p-6">
-                <h4 className="text-lg font-semibold text-white mb-4 text-center">Platform Feature Highlights</h4>
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <Users size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">Digital Waitlist</p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <Clock size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">AI Wait Times</p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <Trophy size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">Tournaments</p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <Bell size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">SMS Alerts</p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <BarChart3 size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">Analytics</p>
-                  </div>
-                  <div className="p-4 rounded-xl bg-[#0F1D32] border border-[#445E77] text-center">
-                    <Gift size={28} className="mx-auto mb-2 text-[#86DAFF]" />
-                    <p className="text-sm font-medium text-white">Promotions</p>
-                  </div>
+              <div className="bg-[#070D1A] p-6 space-y-6">
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {DEMO_TABS.map((tab) => {
+                    const Icon = tab.icon;
+                    const active = demoTab === tab.id;
+                    return (
+                      <button
+                        type="button"
+                        key={tab.id}
+                        onClick={() => setDemoTab(tab.id)}
+                        className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 whitespace-nowrap border transition-colors ${
+                          active
+                            ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                            : 'bg-[#0F1D32] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        {tab.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <div className="text-center">
-                  <p className="text-sm text-[#BDD0E2] mb-3">{COMMANDER_FREE_MODE ? 'Experience The Full Platform - Free While In Beta' : 'Experience The Full Platform With A Free Trial'}</p>
+
+                <div className="p-5 rounded-xl bg-[#0F1D32] border border-[#445E77] space-y-4">
+                  <div className="flex items-center gap-3">
+                    {(() => {
+                      const ActiveIcon = activeDemo.icon;
+                      return (
+                        <div className="w-11 h-11 rounded-xl bg-[#0C55C0]/20 flex items-center justify-center">
+                          <ActiveIcon className="w-6 h-6 text-[#86DAFF]" />
+                        </div>
+                      );
+                    })()}
+                    <h4 className="text-lg font-bold text-white">{activeDemo.headline}</h4>
+                  </div>
+                  <ul className="space-y-2.5">
+                    {activeDemo.bullets.map((bullet, idx) => (
+                      <li key={idx} className="flex items-start gap-2.5 text-sm text-[#BDD0E2]">
+                        <Check className="w-4 h-4 text-[#31A24C] shrink-0 mt-0.5" />
+                        <span>{bullet}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
                   <button
+                    type="button"
                     onClick={() => {
                       setShowDemo(false);
-                      handleFreeTrial();
+                      handleGetStarted();
                     }}
-                    className="cmd-btn cmd-btn-primary"
+                    className="cmd-btn cmd-btn-primary w-full sm:w-auto"
                   >
                     {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDemo(false);
+                      handleRequestDemo();
+                    }}
+                    className="cmd-btn cmd-btn-secondary w-full sm:w-auto"
+                  >
+                    Schedule Live Demo
                   </button>
                 </div>
               </div>

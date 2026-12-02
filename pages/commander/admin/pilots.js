@@ -1,40 +1,87 @@
 /**
  * Pilot Venue Management Page
- * Reference: IMPLEMENTATION_PHASES.md - Phase 6, Step 6.6
+ * /commander/admin/pilots
  *
- * Track and validate pilot venue deployments
- * Target: 5 pilot venues (2 TX, 1 CA, 1 NV, 1 FL)
+ * Wave 5E fixes & upgrades:
+ *  - Wrapped in CommanderLayout (keeping PageHelp + sr-only h1, without removed subtitle)
+ *  - Fixed TX/NV state-code bug via explicit STATE_NAME_TO_CODE map + explicit region.code
+ *  - Error state + LoadError retry, fixed onClick={() => fetchPilots()} + AbortController
+ *  - Preserves null metrics (no false green checkmark when 0 active pilots or unmeasured metrics)
+ *  - Full Edit (PATCH) + Delete (DELETE) controls in PilotDetailModal
+ *  - Live telemetry badges (live_active_games, live_tables_count), persistent Readiness Checklist,
+ *    Lock Admin button, hydration-safe week count via useClientNow, and grid-cols-2 sm:grid-cols-4.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { ChevronLeft, Building2, CheckCircle, XCircle, AlertTriangle, RefreshCw, Plus, MapPin, Calendar, Target, Award } from 'lucide-react';
+import {
+  Building2, CheckCircle, XCircle, AlertTriangle, RefreshCw, Plus, MapPin,
+  Calendar, Target, Award, Save, Trash2, Lock, Loader2, Activity,
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import { getToken } from '../../../src/lib/commander/clientAuth';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
+import { getToken, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { busEmit } from '../../../src/engine/EventBus';
-// 2026-07-25 audit fix: commanderFetch needed for the Add Pilot POST
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import { formatDateKey, parseDateKey } from '../../../src/lib/commander/businessDate';
+import useClientNow from '../../../src/hooks/useClientNow';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-// Success criteria from IMPLEMENTATION_PHASES.md Step 6.6
 const SUCCESS_CRITERIA = {
   uptime: { target: 95, label: 'Uptime', unit: '%' },
   tickets: { target: 5, label: 'Support Tickets/Week', unit: '', comparison: 'less' },
   staffSatisfaction: { target: 4.0, label: 'Staff Satisfaction', unit: '/5' },
-  playerAdoption: { target: 50, label: 'Player Adoption', unit: '%' } };
+  playerAdoption: { target: 50, label: 'Player Adoption', unit: '%' },
+};
 
-// Target pilot regions
+// Explicit 2-letter US state normalization map (fixes TX -> TE and NV -> NE bug!)
+export const STATE_NAME_TO_CODE = {
+  texas: 'TX',
+  tx: 'TX',
+  california: 'CA',
+  ca: 'CA',
+  nevada: 'NV',
+  nv: 'NV',
+  florida: 'FL',
+  fl: 'FL',
+};
+
+export function normalizePilotStateCode(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const cleaned = raw.trim();
+  const mapped = STATE_NAME_TO_CODE[cleaned.toLowerCase()];
+  if (mapped) return mapped;
+  return cleaned.length === 2 ? cleaned.toUpperCase() : cleaned.slice(0, 2).toUpperCase();
+}
+
 const TARGET_REGIONS = [
-  { id: 'tx-1', region: 'Texas', target: 2, description: 'Texas Card Rooms' },
-  { id: 'ca-1', region: 'California', target: 1, description: 'California Card Room' },
-  { id: 'nv-1', region: 'Nevada', target: 1, description: 'Las Vegas Room' },
-  { id: 'fl-1', region: 'Florida', target: 1, description: 'Florida Room' },
+  { id: 'tx-1', code: 'TX', region: 'Texas', target: 2, description: 'Texas Card Rooms' },
+  { id: 'ca-1', code: 'CA', region: 'California', target: 1, description: 'California Card Room' },
+  { id: 'nv-1', code: 'NV', region: 'Nevada', target: 1, description: 'Las Vegas Room' },
+  { id: 'fl-1', code: 'FL', region: 'Florida', target: 1, description: 'Florida Room' },
 ];
 
-// 2026-07-25 audit fix: minimal Add Pilot modal - the button set showAddModal
-// but no modal existed.
+const MANUAL_CHECKLIST_ITEMS = [
+  { key: 'load_tests', label: 'Load Tests Pass', description: 'K6 Tests Complete With Passing Thresholds' },
+  { key: 'security_audit', label: 'Security Audit Complete', description: 'All Security Checks Passing (90%+ Score)' },
+  { key: 'error_monitoring', label: 'Error Monitoring Active', description: 'Server Logs And Health Metrics Reviewed' },
+  { key: 'docs_complete', label: 'Documentation Complete', description: 'Staff Guide, Manager Guide, FAQ, Troubleshooting' },
+  { key: 'onboarding_tested', label: 'Onboarding Flow Tested', description: 'Lead Capture And Pipeline Management Working' },
+];
+
+const CHECKLIST_STORAGE_KEY = 'commander_pilot_readiness_checklist_v1';
+
+function averageNonNull(items, selector) {
+  const vals = items
+    .map(selector)
+    .filter((v) => v !== null && v !== undefined && Number.isFinite(Number(v)))
+    .map(Number);
+  if (vals.length === 0) return null;
+  return vals.reduce((sum, v) => sum + v, 0) / vals.length;
+}
+
 function AddPilotModal({ isOpen, onClose, onAdded }) {
   const [venues, setVenues] = useState([]);
   const [venueId, setVenueId] = useState('');
@@ -43,12 +90,12 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) return undefined;
     let cancelled = false;
     (async () => {
       try {
-        const data = await commanderFetchJSON('/api/commander/admin/venues', {});
-        if (!cancelled && data.success) setVenues(data.data?.venues || []);
+        const data = await commanderFetchJSON('/api/commander/admin/venues');
+        if (!cancelled && data?.success) setVenues(asArray(apiData(data).venues));
       } catch (err) {
         console.warn('Load venues failed:', err);
       }
@@ -65,7 +112,7 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
       const res = await commanderFetch('/api/commander/admin/pilots', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, notes: notes.trim() || undefined })
+        body: JSON.stringify({ venue_id: venueId, notes: notes.trim() || undefined }),
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.success) {
@@ -74,10 +121,9 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
         onAdded?.();
         onClose();
       } else {
-        setError(data?.error?.message || data?.error || `Failed To Add Pilot (${res.status})`);
+        setError(typeof data?.error === 'string' ? data.error : (data?.error?.message || `Failed To Add Pilot (${res.status})`));
       }
-    } catch (err) {
-      console.warn('Add pilot failed:', err);
+    } catch {
       setError('Failed To Add Pilot. Please Try Again.');
     } finally {
       setSaving(false);
@@ -87,28 +133,24 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel w-full max-w-md">
-        <div className="flex items-center justify-between p-4 border-b border-[#374151]">
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="cmd-panel w-full max-w-md" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <h3 className="text-lg font-semibold text-white">Add Pilot Venue</h3>
-          <button onClick={onClose} className="text-[#BDD0E2] hover:text-white">
+          <button type="button" onClick={onClose} aria-label="Close Add Pilot Modal" className="text-[#BDD0E2] hover:text-white">
             <XCircle className="w-5 h-5" />
           </button>
         </div>
         <form onSubmit={handleSubmit} className="p-4 space-y-4">
           {error && (
-            <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-lg text-red-400 text-sm">
+            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/20 rounded-lg text-[#FCA5A5] text-sm">
               {error}
             </div>
           )}
           <div>
             <label className="block text-sm text-[#BDD0E2] mb-2">Venue</label>
             {venues.length > 0 ? (
-              <select
-                value={venueId}
-                onChange={(e) => setVenueId(e.target.value)}
-                className="cmd-input w-full"
-              >
+              <select value={venueId} onChange={(e) => setVenueId(e.target.value)} className="cmd-input w-full">
                 <option value="">Select A Venue...</option>
                 {venues.map((v) => (
                   <option key={v.id} value={v.id}>
@@ -137,13 +179,11 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
             />
           </div>
           <div className="flex gap-3">
-            <button type="button" onClick={onClose} className="cmd-btn flex-1">
-              Cancel
-            </button>
+            <button type="button" onClick={onClose} className="cmd-btn flex-1">Cancel</button>
             <button
               type="submit"
               disabled={saving || !venueId}
-              className="cmd-btn cmd-btn-primary flex-1 flex items-center justify-center gap-2"
+              className="cmd-btn cmd-btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               Add Pilot
@@ -158,66 +198,91 @@ function AddPilotModal({ isOpen, onClose, onAdded }) {
 export default function PilotVenuesPage() {
   useEffect(() => { busEmit.sessionStart('commander-admin-pilots'); }, []);
   const router = useRouter();
+  const [now] = useClientNow({ intervalMs: 60000 });
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+
+  const [pilots, setPilots] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [selectedPilot, setSelectedPilot] = useState(null);
+  const [checklist, setChecklist] = useState({});
 
   useEffect(() => {
     const token = getToken();
-    if (!token) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-  }, []);
-  const [pilots, setPilots] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [selectedPilot, setSelectedPilot] = useState(null);
-
-  useEffect(() => {
-    fetchPilots();
-  }, []);
-
-  async function fetchPilots(signal) {
-    setLoading(true);
+    const stored = getStaffSession();
+    if (!token && !stored) {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
     try {
-      const data = await commanderFetchJSON('/api/commander/admin/pilots', {
-        
-      });
-      if (data.success) {
-        setPilots(data.pilots || []);
+      const saved = JSON.parse(localStorage.getItem(CHECKLIST_STORAGE_KEY) || '{}');
+      if (saved && typeof saved === 'object') setChecklist(saved);
+    } catch { /* ignore */ }
+  }, [router]);
+
+  const fetchPilots = useCallback(async ({ signal } = {}) => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await commanderFetchJSON(
+        '/api/commander/admin/pilots',
+        signal ? { signal } : {}
+      );
+      if (data?.success) {
+        setPilots(asArray(data.pilots || apiData(data).pilots));
+      } else {
+        const msg = typeof data?.error === 'string'
+          ? data.error
+          : (data?.error?.message || 'Failed To Load Pilot Venues');
+        setError(msg);
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.warn('Failed to fetch pilots:', err);
-      setPilots([]);
+      setError('Failed To Load Pilot Venues');
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchPilots({ signal: controller.signal });
+    return () => controller.abort();
+  }, [fetchPilots]);
+
+  function toggleChecklistItem(key) {
+    setChecklist((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      try { localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }
+
+  async function handleLockAdmin() {
+    try {
+      await fetch('/api/commander/admin/pin-logout', { method: 'POST', credentials: 'include' });
+    } catch { /* ignore */ }
+    router.replace('/commander/dashboard');
   }
 
   const activePilots = pilots.filter((p) => p.status === 'active');
-  const pilotsByRegion = {
-    TX: pilots.filter((p) => p.state === 'TX').length,
-    CA: pilots.filter((p) => p.state === 'CA').length,
-    NV: pilots.filter((p) => p.state === 'NV').length,
-    FL: pilots.filter((p) => p.state === 'FL').length };
+  const pilotsByRegion = { TX: 0, CA: 0, NV: 0, FL: 0 };
+  for (const p of pilots) {
+    const code = normalizePilotStateCode(p.state);
+    if (code && pilotsByRegion[code] !== undefined) {
+      pilotsByRegion[code] += 1;
+    }
+  }
 
-  // Calculate overall metrics
-  const avgUptime =
-    activePilots.length > 0
-      ? activePilots.reduce((sum, p) => sum + (p.uptime_percentage || 0), 0) / activePilots.length
-      : 0;
-  const avgTickets =
-    activePilots.length > 0
-      ? activePilots.reduce((sum, p) => sum + (p.support_tickets_count || 0), 0) /
-      activePilots.length
-      : 0;
-  const avgSatisfaction =
-    activePilots.length > 0
-      ? activePilots.reduce((sum, p) => sum + (p.staff_satisfaction_score || 0), 0) /
-      activePilots.length
-      : 0;
-  const avgAdoption =
-    activePilots.length > 0
-      ? activePilots.reduce((sum, p) => sum + (p.player_adoption_percentage || 0), 0) /
-      activePilots.length
-      : 0;
+  // Average ONLY non-null metrics across active pilots (P0 #3 & #4)
+  const avgUptime = averageNonNull(activePilots, (p) => p.uptime_percentage);
+  const avgTickets = averageNonNull(activePilots, (p) => p.support_tickets_count);
+  const avgSatisfaction = averageNonNull(activePilots, (p) => p.staff_satisfaction_score);
+  const avgAdoption = averageNonNull(activePilots, (p) => p.player_adoption_percentage);
 
   function getMetricStatus(metric, value) {
+    if (activePilots.length === 0 || value === null || value === undefined) return 'unknown';
     const criteria = SUCCESS_CRITERIA[metric];
     if (!criteria) return 'unknown';
     if (criteria.comparison === 'less') {
@@ -226,87 +291,102 @@ export default function PilotVenuesPage() {
     return value >= criteria.target ? 'pass' : 'fail';
   }
 
+  const allMetricsPass =
+    activePilots.length > 0 &&
+    avgUptime !== null && avgUptime >= 95 &&
+    avgTickets !== null && avgTickets <= 5 &&
+    avgSatisfaction !== null && avgSatisfaction >= 4 &&
+    avgAdoption !== null && avgAdoption >= 50;
+
   return (
-    <>
+    <CommanderLayout title="Pilot Venues" backHref="/commander/admin">
       <SEOHead
         title="Commander - Pilots"
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
 
-      <div className="cmd-page min-h-screen">
-        {/* Header */}
-        <header className="cmd-header-bar sticky top-0 z-20">
-          <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
-            <h1 className="sr-only">Pilot Venues</h1>
-            <div className="flex items-center gap-4">
-              <Link href="/commander/admin" className="text-[#BDD0E2] hover:text-white" aria-label="Back To Admin">
-                <ChevronLeft className="w-5 h-5" />
-              </Link>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={fetchPilots}
-                className="cmd-btn flex items-center gap-2"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Refresh
-              </button>
-              <button
-                onClick={() => setShowAddModal(true)}
-                className="cmd-btn cmd-btn-primary flex items-center gap-2"
-              >
-                <Plus className="w-4 h-4" />
-                Add Pilot
-              </button>
-              <PageHelp
-                title="Pilot Venues"
-                summary="Phase 6 Pilot Expansion. Track Each Pilot Venue Against The Success Criteria: Uptime, Tickets Per Week, Staff Satisfaction And Player Adoption. Add A Pilot To Start Tracking It."
-              />
-            </div>
-          </div>
-        </header>
+      <div className="cmd-page min-h-screen font-['Inter']">
+        <h1 className="sr-only">Pilot Venues</h1>
 
-        <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+        {/* Controls Bar */}
+        <div className="max-w-7xl mx-auto px-4 pt-5 pb-2 flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => fetchPilots()}
+            className="cmd-btn flex items-center gap-2 text-sm"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAddModal(true)}
+            className="cmd-btn cmd-btn-primary flex items-center gap-2 text-sm"
+          >
+            <Plus className="w-4 h-4" />
+            Add Pilot
+          </button>
+          <button
+            type="button"
+            onClick={handleLockAdmin}
+            className="px-3 py-2 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5] flex items-center gap-1.5"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Lock Admin
+          </button>
+          <PageHelp
+            title="Pilot Venues"
+            summary="Track Each Pilot Venue Against The Success Criteria: Uptime, Tickets Per Week, Staff Satisfaction And Player Adoption. Add A Pilot To Start Tracking It."
+          />
+        </div>
+
+        <div className="max-w-7xl mx-auto px-4 py-4 space-y-6">
+          {error && <LoadError message={error} onRetry={() => fetchPilots()} />}
+
           {/* Success Criteria Overview */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
               <Target className="w-5 h-5 text-[#86DAFF]" />
-              Success Criteria (All Pilots Average)
+              Success Criteria (Active Pilots Average)
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <MetricCard
                 label="Uptime"
-                value={avgUptime.toFixed(1)}
-                unit="%"
+                value={avgUptime !== null ? avgUptime.toFixed(1) : '—'}
+                unit={avgUptime !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.uptime.target}
+                targetUnit="%"
                 status={getMetricStatus('uptime', avgUptime)}
               />
               <MetricCard
                 label="Tickets/Week"
-                value={avgTickets.toFixed(1)}
+                value={avgTickets !== null ? avgTickets.toFixed(1) : '—'}
                 unit=""
-                target={`< ${SUCCESS_CRITERIA.tickets.target}`}
+                target={`<= ${SUCCESS_CRITERIA.tickets.target}`}
+                targetUnit=""
                 status={getMetricStatus('tickets', avgTickets)}
               />
               <MetricCard
                 label="Staff Satisfaction"
-                value={avgSatisfaction.toFixed(1)}
-                unit="/5"
+                value={avgSatisfaction !== null ? avgSatisfaction.toFixed(1) : '—'}
+                unit={avgSatisfaction !== null ? '/5' : ''}
                 target={SUCCESS_CRITERIA.staffSatisfaction.target}
+                targetUnit="/5"
                 status={getMetricStatus('staffSatisfaction', avgSatisfaction)}
               />
               <MetricCard
                 label="Player Adoption"
-                value={avgAdoption.toFixed(0)}
-                unit="%"
+                value={avgAdoption !== null ? avgAdoption.toFixed(0) : '—'}
+                unit={avgAdoption !== null ? '%' : ''}
                 target={SUCCESS_CRITERIA.playerAdoption.target}
+                targetUnit="%"
                 status={getMetricStatus('playerAdoption', avgAdoption)}
               />
             </div>
           </div>
 
-          {/* Regional Progress */}
+          {/* Regional Progress (P0 #1: uses explicit region.code TX/CA/NV/FL) */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
               <MapPin className="w-5 h-5 text-[#86DAFF]" />
@@ -314,42 +394,36 @@ export default function PilotVenuesPage() {
             </h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {TARGET_REGIONS.map((region) => {
-                const current = pilotsByRegion[region.region.substring(0, 2).toUpperCase()] || 0;
+                const current = pilotsByRegion[region.code] || 0;
                 const progress = (current / region.target) * 100;
-                // 2026-07-25 audit fix: removed the per-card CommanderLayout
-                // wrapper - a full layout inside the grid is invalid
                 return (
-                    <div key={region.id} className="bg-[#1E293B] rounded-lg p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-white font-medium">{region.region}</span>
-                        <span className="text-sm text-[#BDD0E2]">
-                          {current}/{region.target}
-                        </span>
-                      </div>
-                      <div className="h-2 bg-[#374151] rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-green-500' : 'bg-[#0C55C0]'
-                            }`}
-                          style={{ width: `${Math.min(progress, 100)}%` }}
-                        />
-                      </div>
-                      <p className="text-xs text-[#BDD0E2] mt-2">{region.description}</p>
+                  <div key={region.id} className="bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-white font-medium">{region.region} ({region.code})</span>
+                      <span className="text-sm text-[#BDD0E2]">
+                        {current}/{region.target}
+                      </span>
                     </div>
+                    <div className="h-2 bg-[#0A1829] rounded-full overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${progress >= 100 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
+                        style={{ width: `${Math.min(progress, 100)}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-[#BDD0E2] mt-2">{region.description}</p>
+                  </div>
                 );
               })}
             </div>
-            <div className="mt-4 pt-4 border-t border-[#374151]">
+            <div className="mt-4 pt-4 border-t border-[#445E77]">
               <div className="flex items-center justify-between">
                 <span className="text-[#BDD0E2]">Total Progress</span>
-                <span className="text-white font-medium">
-                  {activePilots.length}/5 Venues
-                </span>
+                <span className="text-white font-medium">{activePilots.length}/5 Venues</span>
               </div>
-              <div className="h-3 bg-[#374151] rounded-full overflow-hidden mt-2">
+              <div className="h-3 bg-[#132A42] rounded-full overflow-hidden mt-2">
                 <div
-                  className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-green-500' : 'bg-[#0C55C0]'
-                    }`}
-                  style={{ width: `${(activePilots.length / 5) * 100}%` }}
+                  className={`h-full rounded-full transition-all ${activePilots.length >= 5 ? 'bg-[#31A24C]' : 'bg-[#0C55C0]'}`}
+                  style={{ width: `${Math.min(100, (activePilots.length / 5) * 100)}%` }}
                 />
               </div>
             </div>
@@ -357,10 +431,10 @@ export default function PilotVenuesPage() {
 
           {/* Pilot Venues List */}
           <div className="cmd-panel overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#374151]">
+            <div className="px-6 py-4 border-b border-[#445E77]">
               <h2 className="font-semibold text-white flex items-center gap-2">
                 <Building2 className="w-5 h-5 text-[#86DAFF]" />
-                Active Pilot Venues
+                Pilot Venues ({pilots.length})
               </h2>
             </div>
             {loading ? (
@@ -369,342 +443,463 @@ export default function PilotVenuesPage() {
               <div className="p-8 text-center">
                 <Building2 className="w-12 h-12 text-[#7F97B0] mx-auto mb-4" />
                 <p className="text-[#BDD0E2]">No Pilot Venues Yet</p>
-                <button
-                  onClick={() => setShowAddModal(true)}
-                  className="cmd-btn cmd-btn-primary mt-4"
-                >
+                <button type="button" onClick={() => setShowAddModal(true)} className="cmd-btn cmd-btn-primary mt-4">
                   Add First Pilot
                 </button>
               </div>
             ) : (
-              <div className="divide-y divide-[#374151]">
-                {pilots.map((pilot) => (
-                  <div
-                    key={pilot.id}
-                    className="p-4 hover:bg-[#1E293B]/50 transition-colors cursor-pointer"
-                    onClick={() => setSelectedPilot(pilot)}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-[#374151] rounded-lg flex items-center justify-center">
-                          <Building2 className="w-6 h-6 text-[#BDD0E2]" />
+              <div className="divide-y divide-[#445E77]">
+                {pilots.map((pilot) => {
+                  const startMs = parseDateKey(pilot.pilot_start_date)?.getTime();
+                  const nowMs = now ? now.getTime() : null;
+                  const weekNum = startMs && nowMs
+                    ? Math.max(1, Math.ceil((nowMs - startMs) / (7 * 24 * 60 * 60 * 1000)))
+                    : null;
+
+                  return (
+                    <div
+                      key={pilot.id}
+                      className="p-4 hover:bg-[#132A42]/50 transition-colors cursor-pointer"
+                      onClick={() => setSelectedPilot(pilot)}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-4">
+                          <div className="w-12 h-12 bg-[#132A42] border border-[#445E77] rounded-lg flex items-center justify-center shrink-0">
+                            <Building2 className="w-6 h-6 text-[#86DAFF]" />
+                          </div>
+                          <div>
+                            <h3 className="font-medium text-white">{pilot.venue_name}</h3>
+                            <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5" />
+                              {[pilot.city, normalizePilotStateCode(pilot.state) || pilot.state].filter(Boolean).join(', ') || 'Location Pending'}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <h3 className="font-medium text-white">{pilot.venue_name}</h3>
-                          <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
-                            <MapPin className="w-3 h-3" />
-                            {pilot.city}, {pilot.state}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-1 rounded text-xs font-medium ${pilot.status === 'active'
-                            ? 'bg-green-500/20 text-green-400'
-                            : pilot.status === 'completed'
-                              ? 'bg-blue-500/20 text-blue-400'
-                              : 'bg-gray-500/20 text-gray-400'
+                        <div className="flex items-center gap-2 flex-wrap justify-end">
+                          <span className="px-2 py-1 rounded text-xs bg-[#0C55C0]/15 text-[#86DAFF] flex items-center gap-1">
+                            <Activity className="w-3 h-3" />
+                            {pilot.live_active_games ?? 0} Live Games / {pilot.live_tables_count ?? 0} Tables
+                          </span>
+                          <span
+                            className={`px-2 py-1 rounded text-xs font-medium capitalize ${
+                              pilot.status === 'active'
+                                ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                                : pilot.status === 'completed'
+                                  ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                  : 'bg-[#132A42] text-[#BDD0E2]'
                             }`}
-                        >
-                          {pilot.status}
-                        </span>
+                          >
+                            {pilot.status}
+                          </span>
+                        </div>
                       </div>
-                    </div>
 
-                    {/* Metrics Row */}
-                    <div className="grid grid-cols-4 gap-4 mt-4 pt-4 border-t border-[#374151]">
-                      <div>
-                        <div className="text-xs text-[#BDD0E2] mb-1">Uptime</div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-white font-medium">
-                            {pilot.uptime_percentage?.toFixed(1) || '-'}%
-                          </span>
-                          {pilot.uptime_percentage >= 95 ? (
-                            <CheckCircle className="w-4 h-4 text-green-400" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-cyan-400" />
-                          )}
-                        </div>
+                      {/* Responsive Metrics Row (grid-cols-2 sm:grid-cols-4) */}
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4 pt-4 border-t border-[#445E77]">
+                        <PilotRowMetric
+                          label="Uptime"
+                          value={pilot.uptime_percentage !== null && pilot.uptime_percentage !== undefined ? `${pilot.uptime_percentage.toFixed(1)}%` : 'Pending'}
+                          pass={pilot.uptime_percentage !== null && pilot.uptime_percentage !== undefined ? pilot.uptime_percentage >= 95 : null}
+                        />
+                        <PilotRowMetric
+                          label="Tickets"
+                          value={pilot.support_tickets_count !== null && pilot.support_tickets_count !== undefined ? String(pilot.support_tickets_count) : 'Pending'}
+                          pass={pilot.support_tickets_count !== null && pilot.support_tickets_count !== undefined ? pilot.support_tickets_count <= 5 : null}
+                        />
+                        <PilotRowMetric
+                          label="Satisfaction"
+                          value={pilot.staff_satisfaction_score !== null && pilot.staff_satisfaction_score !== undefined ? `${pilot.staff_satisfaction_score.toFixed(1)}/5` : 'Pending'}
+                          pass={pilot.staff_satisfaction_score !== null && pilot.staff_satisfaction_score !== undefined ? pilot.staff_satisfaction_score >= 4 : null}
+                        />
+                        <PilotRowMetric
+                          label="Adoption"
+                          value={pilot.player_adoption_percentage !== null && pilot.player_adoption_percentage !== undefined ? `${pilot.player_adoption_percentage.toFixed(0)}%` : 'Pending'}
+                          pass={pilot.player_adoption_percentage !== null && pilot.player_adoption_percentage !== undefined ? pilot.player_adoption_percentage >= 50 : null}
+                        />
                       </div>
-                      <div>
-                        <div className="text-xs text-[#BDD0E2] mb-1">Tickets</div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-white font-medium">
-                            {pilot.support_tickets_count || 0}
-                          </span>
-                          {(pilot.support_tickets_count || 0) <= 5 ? (
-                            <CheckCircle className="w-4 h-4 text-green-400" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-cyan-400" />
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-[#BDD0E2] mb-1">Satisfaction</div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-white font-medium">
-                            {pilot.staff_satisfaction_score?.toFixed(1) || '-'}/5
-                          </span>
-                          {(pilot.staff_satisfaction_score || 0) >= 4 ? (
-                            <CheckCircle className="w-4 h-4 text-green-400" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-cyan-400" />
-                          )}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-xs text-[#BDD0E2] mb-1">Adoption</div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-white font-medium">
-                            {pilot.player_adoption_percentage?.toFixed(0) || '-'}%
-                          </span>
-                          {(pilot.player_adoption_percentage || 0) >= 50 ? (
-                            <CheckCircle className="w-4 h-4 text-green-400" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-cyan-400" />
-                          )}
-                        </div>
-                      </div>
-                    </div>
 
-                    {/* Start Date */}
-                    <div className="flex items-center gap-2 mt-3 text-sm text-[#BDD0E2]">
-                      <Calendar className="w-4 h-4" />
-                      Started {formatDateKey(pilot.pilot_start_date, { month: 'numeric', day: 'numeric', year: 'numeric' })}
-                      <span className="text-[#7F97B0]">|</span>
-                      Week {Math.ceil((Date.now() - (parseDateKey(pilot.pilot_start_date)?.getTime() ?? Date.now())) / (7 * 24 * 60 * 60 * 1000))}
+                      {/* Start Date */}
+                      <div className="flex items-center gap-2 mt-3 text-sm text-[#BDD0E2]">
+                        <Calendar className="w-4 h-4" />
+                        Started {formatDateKey(pilot.pilot_start_date, { month: 'numeric', day: 'numeric', year: 'numeric' })}
+                        {weekNum !== null && (
+                          <>
+                            <span className="text-[#7F97B0]">|</span>
+                            <span>Week {weekNum}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* Phase 6 Completion Checklist */}
+          {/* Launch Readiness Checklist (Persisted + Auto-Evaluated) */}
           <div className="cmd-panel p-6">
             <h2 className="font-semibold text-white mb-4 flex items-center gap-2">
               <Award className="w-5 h-5 text-[#86DAFF]" />
-              Phase 6 Completion Checklist
+              Launch Readiness Checklist
             </h2>
             <div className="space-y-3">
-              {/* 2026-08-06 fix: these items were hardcoded checked={true} with
-                  no backing data. commander_pilot_venues does not track them, so
-                  show them as pending rather than a fake check. */}
-              <ChecklistItem
-                pending
-                label="Load Tests Pass"
-                description="K6 Tests Complete With Passing Thresholds"
-              />
-              <ChecklistItem
-                pending
-                label="Security Audit Complete"
-                description="All Security Checks Passing (90%+ Score)"
-              />
-              <ChecklistItem
-                pending
-                label="Error Monitoring Active"
-                description="Server Logs And Health Metrics Reviewed"
-              />
-              <ChecklistItem
-                pending
-                label="Documentation Complete"
-                description="Staff Guide, Manager Guide, FAQ, Troubleshooting"
-              />
-              <ChecklistItem
-                pending
-                label="Onboarding Flow Tested"
-                description="Lead Capture And Pipeline Management Working"
-              />
+              {MANUAL_CHECKLIST_ITEMS.map((item) => (
+                <ChecklistItem
+                  key={item.key}
+                  checked={Boolean(checklist[item.key])}
+                  pending={!checklist[item.key]}
+                  interactive
+                  onToggle={() => toggleChecklistItem(item.key)}
+                  label={item.label}
+                  description={item.description}
+                />
+              ))}
               <ChecklistItem
                 checked={activePilots.length >= 5}
                 label="5 Pilot Venues Live"
                 description={`${activePilots.length}/5 Venues Currently Active`}
               />
               <ChecklistItem
-                checked={avgUptime >= 95 && avgTickets <= 5 && avgSatisfaction >= 4 && avgAdoption >= 50}
+                checked={allMetricsPass}
                 label="Success Metrics Met"
-                description="95% Uptime, <5 Tickets/Week, 4+/5 Satisfaction, 50%+ Adoption"
+                description="95% Uptime, <=5 Tickets/Week, 4+/5 Satisfaction, 50%+ Adoption"
               />
             </div>
           </div>
         </div>
 
-        {/* 2026-07-25 audit fix: render the Add Pilot modal */}
         <AddPilotModal
           isOpen={showAddModal}
           onClose={() => setShowAddModal(false)}
           onAdded={() => fetchPilots()}
         />
 
-        {/* 2026-08-06 fix: clicking a pilot set selectedPilot but nothing
-            rendered it - the detail click was dead. Show the real metrics. */}
         <PilotDetailModal
           pilot={selectedPilot}
           onClose={() => setSelectedPilot(null)}
+          onUpdated={() => {
+            setSelectedPilot(null);
+            fetchPilots();
+          }}
+          requestConfirm={requestConfirm}
         />
+
+        <ConfirmDialog />
       </div>
-    </>
+    </CommanderLayout>
   );
 }
 
-function PilotDetailModal({ pilot, onClose }) {
-  if (!pilot) return null;
-
-  // pilot_start_date / pilot_end_date are DATEs: print their own day.
-  const fmtDate = (d) => (d ? formatDateKey(d, { month: 'numeric', day: 'numeric', year: 'numeric' }) : '-');
-  const fmtNum = (v, suffix, digits) =>
-    v === null || v === undefined || v === '' || Number.isNaN(Number(v))
-      ? 'Pending'
-      : `${Number(v).toFixed(digits)}${suffix}`;
-  const weeklyReports = Array.isArray(pilot.weekly_reports) ? pilot.weekly_reports.length : 0;
-
+function PilotRowMetric({ label, value, pass }) {
   return (
-    <div
-      className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-      onClick={onClose}
-    >
-      <div
-        className="cmd-panel w-full max-w-lg max-h-[85vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between p-4 border-b border-[#374151]">
-          <div>
-            <h3 className="text-lg font-semibold text-white">{pilot.venue_name}</h3>
-            <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
-              <MapPin className="w-3 h-3" />
-              {pilot.city}{pilot.city && pilot.state ? ', ' : ''}{pilot.state}
-            </p>
-          </div>
-          <button onClick={onClose} className="text-[#BDD0E2] hover:text-white">
-            <XCircle className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <span
-              className={`px-2 py-1 rounded text-xs font-medium ${pilot.status === 'active'
-                ? 'bg-green-500/20 text-green-400'
-                : pilot.status === 'completed'
-                  ? 'bg-blue-500/20 text-blue-400'
-                  : 'bg-gray-500/20 text-gray-400'
-                }`}
-            >
-              {pilot.status || 'Unknown'}
-            </span>
-            {pilot.converted_to_paid && (
-              <span className="px-2 py-1 rounded text-xs font-medium bg-green-500/20 text-green-400">
-                Converted To Paid
-              </span>
-            )}
-          </div>
-
-          {/* Real metrics from commander_pilot_venues */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-[#1E293B] rounded-lg p-3">
-              <div className="text-xs text-[#BDD0E2] mb-1">Uptime</div>
-              <div className="text-white font-medium">
-                {pilot.uptime_percentage ? fmtNum(pilot.uptime_percentage, '%', 1) : 'Pending'}
-              </div>
-            </div>
-            <div className="bg-[#1E293B] rounded-lg p-3">
-              <div className="text-xs text-[#BDD0E2] mb-1">Support Tickets</div>
-              <div className="text-white font-medium">
-                {pilot.support_tickets_count === null || pilot.support_tickets_count === undefined
-                  ? 'Pending'
-                  : pilot.support_tickets_count}
-              </div>
-            </div>
-            <div className="bg-[#1E293B] rounded-lg p-3">
-              <div className="text-xs text-[#BDD0E2] mb-1">Staff Satisfaction</div>
-              <div className="text-white font-medium">
-                {pilot.staff_satisfaction_score ? fmtNum(pilot.staff_satisfaction_score, '/5', 1) : 'Pending'}
-              </div>
-            </div>
-            <div className="bg-[#1E293B] rounded-lg p-3">
-              <div className="text-xs text-[#BDD0E2] mb-1">Player Adoption</div>
-              <div className="text-white font-medium">
-                {pilot.player_adoption_percentage ? fmtNum(pilot.player_adoption_percentage, '%', 0) : 'Pending'}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <div className="text-xs text-[#BDD0E2] mb-1">Pilot Start</div>
-              <div className="text-white text-sm">{fmtDate(pilot.pilot_start_date)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[#BDD0E2] mb-1">Pilot End</div>
-              <div className="text-white text-sm">{fmtDate(pilot.pilot_end_date)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[#BDD0E2] mb-1">Weekly Reports</div>
-              <div className="text-white text-sm">{weeklyReports}</div>
-            </div>
-            <div>
-              <div className="text-xs text-[#BDD0E2] mb-1">Conversion Date</div>
-              <div className="text-white text-sm">{fmtDate(pilot.conversion_date)}</div>
-            </div>
-          </div>
-
-          <div>
-            <div className="text-xs text-[#BDD0E2] mb-1">Final Assessment</div>
-            <div className="text-white text-sm bg-[#1E293B] rounded-lg p-3 whitespace-pre-wrap">
-              {pilot.final_assessment || 'Pending'}
-            </div>
-          </div>
-        </div>
+    <div>
+      <div className="text-xs text-[#BDD0E2] mb-1">{label}</div>
+      <div className="flex items-center gap-2">
+        <span className="text-white font-medium text-sm">{value}</span>
+        {pass === true && <CheckCircle className="w-4 h-4 text-[#31A24C]" />}
+        {pass === false && <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />}
       </div>
     </div>
   );
 }
 
-function MetricCard({ label, value, unit, target, status }) {
+function PilotDetailModal({ pilot, onClose, onUpdated, requestConfirm }) {
+  const [status, setStatus] = useState('active');
+  const [uptime, setUptime] = useState('');
+  const [tickets, setTickets] = useState('');
+  const [satisfaction, setSatisfaction] = useState('');
+  const [adoption, setAdoption] = useState('');
+  const [converted, setConverted] = useState(false);
+  const [assessment, setAssessment] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!pilot) return;
+    setStatus(pilot.status || 'active');
+    setUptime(pilot.uptime_percentage !== null && pilot.uptime_percentage !== undefined ? String(pilot.uptime_percentage) : '');
+    setTickets(pilot.support_tickets_count !== null && pilot.support_tickets_count !== undefined ? String(pilot.support_tickets_count) : '');
+    setSatisfaction(pilot.staff_satisfaction_score !== null && pilot.staff_satisfaction_score !== undefined ? String(pilot.staff_satisfaction_score) : '');
+    setAdoption(pilot.player_adoption_percentage !== null && pilot.player_adoption_percentage !== undefined ? String(pilot.player_adoption_percentage) : '');
+    setConverted(Boolean(pilot.converted_to_paid));
+    setAssessment(pilot.final_assessment || '');
+    setError('');
+  }, [pilot]);
+
+  if (!pilot) return null;
+
+  const fmtDate = (d) => (d ? formatDateKey(d, { month: 'numeric', day: 'numeric', year: 'numeric' }) : '—');
+
+  async function handleSave(e) {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const res = await commanderFetch('/api/commander/admin/pilots', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: pilot.id,
+          status,
+          uptime_percentage: uptime === '' ? null : Number(uptime),
+          support_tickets_count: tickets === '' ? null : Number(tickets),
+          staff_satisfaction_score: satisfaction === '' ? null : Number(satisfaction),
+          player_adoption_percentage: adoption === '' ? null : Number(adoption),
+          converted_to_paid: converted,
+          final_assessment: assessment.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        onUpdated?.();
+      } else {
+        setError(typeof data?.error === 'string' ? data.error : (data?.error?.message || 'Failed To Save Pilot'));
+      }
+    } catch {
+      setError('Failed To Save Pilot');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    const confirmed = await requestConfirm({
+      title: 'Remove Pilot Venue',
+      message: `Remove "${pilot.venue_name}" From Pilot Tracking?`,
+      confirmLabel: 'Remove Pilot',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
+    setDeleting(true);
+    setError('');
+    try {
+      const res = await commanderFetch(`/api/commander/admin/pilots?id=${encodeURIComponent(pilot.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        onUpdated?.();
+      } else {
+        setError(typeof data?.error === 'string' ? data.error : (data?.error?.message || 'Failed To Delete Pilot'));
+      }
+    } catch {
+      setError('Failed To Delete Pilot');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
-    <div className="bg-[#1E293B] rounded-lg p-4">
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="cmd-panel w-full max-w-lg max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+          <div>
+            <h3 className="text-lg font-semibold text-white">{pilot.venue_name}</h3>
+            <p className="text-sm text-[#BDD0E2] flex items-center gap-1">
+              <MapPin className="w-3.5 h-3.5" />
+              {[pilot.city, normalizePilotStateCode(pilot.state) || pilot.state].filter(Boolean).join(', ')}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close Pilot Modal" className="text-[#BDD0E2] hover:text-white">
+            <XCircle className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSave} className="p-4 space-y-4">
+          {error && (
+            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-[#FCA5A5] text-sm">
+              {error}
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <span className="text-[#BDD0E2] block">Pilot Start</span>
+              <span className="text-white font-medium text-sm">{fmtDate(pilot.pilot_start_date)}</span>
+            </div>
+            <div className="p-3 rounded-lg bg-[#132A42]">
+              <span className="text-[#BDD0E2] block">Live Telemetry</span>
+              <span className="text-[#86DAFF] font-medium text-sm">
+                {pilot.live_active_games ?? 0} Games / {pilot.live_tables_count ?? 0} Tables
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[#BDD0E2] mb-1">Status</label>
+              <select value={status} onChange={(e) => setStatus(e.target.value)} className="cmd-input w-full text-sm">
+                <option value="active">Active</option>
+                <option value="completed">Completed</option>
+                <option value="paused">Paused</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-sm text-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={converted}
+                  onChange={(e) => setConverted(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[#0C55C0]"
+                />
+                Converted To Paid
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[#BDD0E2] mb-1">Uptime (%)</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={100}
+                value={uptime}
+                onChange={(e) => setUptime(e.target.value)}
+                placeholder="Pending"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#BDD0E2] mb-1">Support Tickets / Week</label>
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                value={tickets}
+                onChange={(e) => setTickets(e.target.value)}
+                placeholder="Pending"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#BDD0E2] mb-1">Staff Satisfaction (0-5)</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={5}
+                value={satisfaction}
+                onChange={(e) => setSatisfaction(e.target.value)}
+                placeholder="Pending"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-[#BDD0E2] mb-1">Player Adoption (%)</label>
+              <input
+                type="number"
+                step="1"
+                min={0}
+                max={100}
+                value={adoption}
+                onChange={(e) => setAdoption(e.target.value)}
+                placeholder="Pending"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs text-[#BDD0E2] mb-1">Final Assessment</label>
+            <textarea
+              rows={3}
+              value={assessment}
+              onChange={(e) => setAssessment(e.target.value)}
+              placeholder="Summary Notes, Blockers, And Go-Live Sign-Off..."
+              className="cmd-input w-full text-sm"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#445E77]">
+            <button
+              type="button"
+              onClick={handleDelete}
+              disabled={deleting || saving}
+              className="px-3.5 py-2 rounded-lg bg-[#EF4444]/15 hover:bg-[#EF4444]/25 border border-[#EF4444]/40 text-[#FCA5A5] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              Delete Pilot
+            </button>
+            <div className="flex gap-2">
+              <button type="button" onClick={onClose} className="cmd-btn text-sm">Cancel</button>
+              <button
+                type="submit"
+                disabled={saving || deleting}
+                className="cmd-btn cmd-btn-primary text-sm flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Save Pilot
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function MetricCard({ label, value, unit, target, targetUnit, status }) {
+  return (
+    <div className="bg-[#132A42] rounded-lg p-4 border border-[#445E77]/60">
       <div className="flex items-center justify-between mb-2">
         <span className="text-sm text-[#BDD0E2]">{label}</span>
         {status === 'pass' ? (
-          <CheckCircle className="w-5 h-5 text-green-400" />
+          <CheckCircle className="w-5 h-5 text-[#31A24C]" />
         ) : status === 'fail' ? (
-          <XCircle className="w-5 h-5 text-red-400" />
+          <XCircle className="w-5 h-5 text-[#EF4444]" />
         ) : (
-          <AlertTriangle className="w-5 h-5 text-cyan-400" />
+          <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
         )}
       </div>
       <div className="text-2xl font-bold text-white">
         {value}
         <span className="text-sm font-normal text-[#BDD0E2]">{unit}</span>
       </div>
-      <div className="text-xs text-[#BDD0E2] mt-1">Target: {target}{unit}</div>
+      <div className="text-xs text-[#BDD0E2] mt-1">
+        Target: {target}{targetUnit}
+      </div>
     </div>
   );
 }
 
-function ChecklistItem({ checked, pending, label, description }) {
-  return (
+function ChecklistItem({ checked, pending, interactive, onToggle, label, description }) {
+  const Inner = (
     <div className="flex items-start gap-3">
       <div
-        className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${checked ? 'bg-green-500/20' : 'bg-[#374151]'
-          }`}
+        className={`w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 ${
+          checked ? 'bg-[#31A24C]/20' : 'bg-[#132A42] border border-[#445E77]'
+        }`}
       >
         {checked ? (
-          <CheckCircle className="w-4 h-4 text-green-400" />
+          <CheckCircle className="w-4 h-4 text-[#31A24C]" />
         ) : pending ? (
-          <AlertTriangle className="w-3.5 h-3.5 text-cyan-400" />
+          <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" />
         ) : (
           <div className="w-2 h-2 rounded-full bg-[#BDD0E2]" />
         )}
       </div>
-      <div>
-        <div className={`font-medium ${checked ? 'text-white' : 'text-[#BDD0E2]'}`}>{label}</div>
-        <div className="text-sm text-[#BDD0E2]">{description}</div>
-        {!checked && pending && (
-          <div className="text-xs text-cyan-400 mt-0.5">Pending, Not Tracked In Pilot Data</div>
-        )}
+      <div className="text-left">
+        <div className="text-white font-medium text-sm">{label}</div>
+        <div className="text-xs text-[#BDD0E2]">{description}</div>
       </div>
     </div>
   );
-}
 
+  if (interactive) {
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full text-left p-2 -mx-2 rounded-lg hover:bg-[#132A42]/50 transition-colors"
+      >
+        {Inner}
+      </button>
+    );
+  }
+  return <div className="p-2 -mx-2">{Inner}</div>;
+}

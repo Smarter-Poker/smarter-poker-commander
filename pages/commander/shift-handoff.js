@@ -1,15 +1,16 @@
 /**
  * Shift Handoff
  * /commander/shift-handoff
- * Outgoing floor passes context to incoming shift
+ * Outgoing floor passes live room context, cage counts, active promos, and open issues to incoming shift
+ * with verified 4-digit PIN counter-signature on Acknowledge.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  ArrowRightLeft, CheckCircle2, Clock, Users, AlertTriangle,
-  Loader2, Send, FileText, Star, ListChecks, MessageSquare, LayoutGrid,
-  ChevronDown, ChevronUp, ArrowLeft
+  CheckCircle2, Clock, Users, AlertTriangle, Loader2, Send, FileText,
+  Star, ListChecks, MessageSquare, LayoutGrid, ChevronDown, ChevronUp,
+  ArrowLeft, DollarSign, Gift, Bell, Copy, Printer, Lock, RefreshCw, Search
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -18,83 +19,180 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
-import { apiData, apiError, apiFailed, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import LoadError from '../../src/components/commander/shared/LoadError';
+
+function extractErrorMessage(json, fallback) {
+  if (!json || typeof json !== 'object') return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '$0.00';
+  const sign = n < 0 ? '-' : '';
+  return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export default function ShiftHandoff() {
   // The handoff timestamp is read in the browser only (SSR and first render must match).
   const [now] = useClientNow({ intervalMs: 30000 });
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-shift-handoff'); }, []);
+
   const [staff, setStaff] = useState(null);
   const [mode, setMode] = useState('menu'); // menu | create | history
   const [handoffs, setHandoffs] = useState([]);
+  const [livePreview, setLivePreview] = useState(null);
+  const [staffRoster, setStaffRoster] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [acknowledgingId, setAcknowledgingId] = useState(null);
   const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
   const [expandedId, setExpandedId] = useState(null);
 
-  // Form state
+  // History filters
+  const [historyFilter, setHistoryFilter] = useState('all'); // all | pending | acknowledged
+  const [historySearch, setHistorySearch] = useState('');
+
+  // Create form state
   const [notes, setNotes] = useState('');
   const [issues, setIssues] = useState('');
   const [vipAlerts, setVipAlerts] = useState('');
   const [pendingActions, setPendingActions] = useState('');
-  const [incomingName, setIncomingName] = useState('');
+  const [selectedIncomingId, setSelectedIncomingId] = useState('');
+  const [customIncomingName, setCustomIncomingName] = useState('');
+  const [cashDrawerCount, setCashDrawerCount] = useState('');
+  const [chipRackCount, setChipRackCount] = useState('');
 
+  // PIN Counter-Signature Acknowledge Modal state (SH-P1-2)
+  const [ackModalHandoff, setAckModalHandoff] = useState(null);
+  const [ackPin, setAckPin] = useState('');
+  const [ackPinError, setAckPinError] = useState('');
+
+  // Single Toast auto-dismiss (SH-P0-6: removed competing manual setTimeouts)
   useEffect(() => {
-    const _c = new AbortController();
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
+  // Auth guard on mount (SH-P0-2: removed unused AbortController)
+  useEffect(() => {
     const stored = getStaffSession();
-    if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+    if (!stored) {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return undefined;
+    }
     try {
       const s = JSON.parse(stored);
-      if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+      if (!s.venue_id) {
+        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+        return undefined;
+      }
       setStaff(s);
-    } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    return () => _c.abort();
-  }, []);
+    } catch {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
+    return undefined;
+  }, [router]);
 
-  // fetchHandoffs declared FIRST - must precede useEffect/useCommanderSync that reference it
-  const fetchHandoffs = async (signal) => {
+  // SH-P0-2: Memoized fetchHandoffs guarded by staff?.venue_id, ignoring AbortError BEFORE setLoadError
+  const fetchHandoffs = useCallback(async (signal) => {
+    if (!staff?.venue_id) return;
     setLoading(true);
     try {
-const res = await commanderFetch(`/api/commander/shift-handoff?venue_id=${staff.venue_id}&limit=30`, { ...(signal instanceof AbortSignal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (apiFailed(res, json)) { setLoadError(apiError(res, json, 'Shift Handoffs')); return; }
+      const opts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(
+        `/api/commander/shift-handoff?venue_id=${staff.venue_id}&limit=30&include_live=1`,
+        opts
+      );
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setLoadError(apiError(res, json, 'Shift Handoffs'));
+        return;
+      }
       setLoadError('');
-      if (json.success) setHandoffs(asArray(apiData(json).handoffs));
-    } catch (err) { setLoadError('Could Not Load Shift Handoffs'); if (err.name !== 'AbortError') console.warn(err); }
-    finally { setLoading(false); }
-  };
-
-  useEffect(() => {
-    const _c = new AbortController();
-
-    if (staff?.venue_id) fetchHandoffs(_c.signal);
-    return () => _c.abort();
+      const d = apiData(json);
+      setHandoffs(asArray(d.handoffs));
+      if (d.live_preview && typeof d.live_preview === 'object') {
+        setLivePreview(d.live_preview);
+      }
+      if (Array.isArray(d.staff_roster)) {
+        setStaffRoster(d.staff_roster);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.warn('[ShiftHandoff] Fetch error:', err);
+      setLoadError('Could Not Load Shift Handoffs');
+    } finally {
+      setLoading(false);
+    }
   }, [staff]);
 
-  // Commander Data Bus - sync handoffs across tabs
-  useCommanderSync(staff?.venue_id || '', fetchHandoffs, { entities: ['staff'] });
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
+    const ctrl = new AbortController();
+    fetchHandoffs(ctrl.signal);
+    return () => ctrl.abort();
+  }, [staff, fetchHandoffs]);
+
+  // Commander Data Bus - wrap callback to avoid passing entity string as AbortSignal
+  useCommanderSync(staff?.venue_id || '', () => fetchHandoffs(), { entities: ['staff'] });
+
+  // Live cage variance calculation in Create mode
+  const liveCage = asObject(livePreview?.cage_summary);
+  const expectedDrawer = asNumber(liveCage.expected_cash_drawer, 0);
+  const parsedCashCount = cashDrawerCount.trim() === '' ? null : Number(cashDrawerCount);
+  const hasCashCount = parsedCashCount !== null && Number.isFinite(parsedCashCount);
+  const liveCashVariance = hasCashCount ? Math.round((parsedCashCount - expectedDrawer) * 100) / 100 : null;
+
+  // SH-P1-3: 1-click Copy Open Incidents & Pending Floor Calls into Issues field
+  const handleCopyLiveIssues = () => {
+    const lines = [];
+    for (const inc of asArray(livePreview?.open_incidents)) {
+      lines.push(`[${String(inc.severity || 'medium').toUpperCase()} Incident] ${inc.description || inc.incident_type}`);
+    }
+    for (const fc of asArray(livePreview?.pending_floor_calls)) {
+      lines.push(`[Floor Call T${fc.table_number || '?'}] ${fc.reason || 'Assistance'} (${fc.status || 'pending'})`);
+    }
+    if (lines.length === 0) {
+      setToast({ type: 'error', msg: 'No Open Incidents Or Floor Calls To Copy' });
+      return;
+    }
+    setIssues((prev) => (prev.trim() ? `${prev.trim()}\n${lines.join('\n')}` : lines.join('\n')));
+    setToast({ type: 'success', msg: `Copied ${lines.length} Open Item(s) Into Active Issues` });
+  };
 
   const handleSubmit = async () => {
+    if (submitting) return;
     if (!notes.trim() && !issues.trim()) {
       setToast({ type: 'error', msg: 'Add Notes Or Issues Before Submitting' });
-      setTimeout(() => setToast(null), 3000);
       return;
     }
     setSubmitting(true);
     try {
-const res = await commanderFetch('/api/commander/shift-handoff', {
+      const selectedStaff = staffRoster.find((s) => String(s.id) === String(selectedIncomingId));
+      const resolvedIncomingName = selectedIncomingId === '__custom__'
+        ? customIncomingName.trim()
+        : (selectedStaff?.display_name || customIncomingName.trim() || null);
+      const resolvedIncomingId = selectedStaff?.id || null;
+
+      const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -104,53 +202,185 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
           issues: issues.trim() || null,
           vip_alerts: vipAlerts.trim() || null,
           pending_actions: pendingActions.trim() || null,
-          incoming_staff_name: incomingName.trim() || null
-        })
+          incoming_staff_id: resolvedIncomingId,
+          incoming_staff_name: resolvedIncomingName,
+          cash_drawer_count: hasCashCount ? parsedCashCount : null,
+          chip_rack_count: chipRackCount.trim() !== '' && Number.isFinite(Number(chipRackCount))
+            ? Number(chipRackCount)
+            : null,
+        }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
-        setNotes(''); setIssues(''); setVipAlerts(''); setPendingActions(''); setIncomingName('');
-        setMode('history');
-        fetchHandoffs();
-        broadcastChange('staff');
-        busEmit.sessionEnd('commander-shift-handoff');
-      } else {
-        setToast({ type: 'error', msg: json.error?.message || 'Failed To Submit' });
+      // SH-P0-6: Parse JSON before checking !res.ok
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Submit Handoff (${res.status})`) });
+        return;
       }
+
+      setToast({ type: 'success', msg: 'Shift Handoff Submitted' });
+      setNotes('');
+      setIssues('');
+      setVipAlerts('');
+      setPendingActions('');
+      setSelectedIncomingId('');
+      setCustomIncomingName('');
+      setCashDrawerCount('');
+      setChipRackCount('');
+      setMode('history');
+      fetchHandoffs();
+      broadcastChange('staff');
     } catch (err) {
-      setToast({ type: 'error', msg: 'Network Error' });
+      console.warn('[ShiftHandoff] Submit error:', err);
+      setToast({ type: 'error', msg: 'Network Error. Please Try Again.' });
+    } finally {
+      setSubmitting(false);
     }
-    finally { setSubmitting(false); setTimeout(() => setToast(null), 3000); }
   };
 
-  const handleAcknowledge = async (handoffId) => {
+  // SH-P0-4 + SH-P1-2: Acknowledge Handoff with 4-digit PIN Counter-Signature + 409 handling
+  const submitAcknowledgeWithPin = useCallback(async () => {
+    if (!ackModalHandoff || ackPin.length !== 4 || acknowledgingId) return;
+    setAcknowledgingId(ackModalHandoff.id);
+    setAckPinError('');
     try {
-const res = await commanderFetch('/api/commander/shift-handoff', {
+      const res = await commanderFetch('/api/commander/shift-handoff', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          handoff_id: handoffId,
-          staff_name: staff.name || staff.display_name || 'Floor Staff'
-        })
+          handoff_id: ackModalHandoff.id,
+          pin_code: ackPin,
+          staff_name: staff?.name || staff?.display_name || 'Floor Staff',
+        }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setToast({ type: 'success', msg: 'Handoff Acknowledged' });
-        fetchHandoffs();
-        broadcastChange('staff');
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        const msg = extractErrorMessage(json, res.status === 409 ? 'Handoff Already Acknowledged' : 'Could Not Acknowledge Handoff');
+        setAckPinError(msg);
+        setToast({ type: 'error', msg });
+        setAckPin('');
+        if (res.status === 409) {
+          setAckModalHandoff(null);
+          fetchHandoffs();
+        }
+        return;
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', msg: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setTimeout(() => setToast(null), 3000); }
+
+      const verifiedName = apiData(json)?.handoff?.incoming_staff_name || 'Incoming Floor';
+      setAckModalHandoff(null);
+      setAckPin('');
+      setToast({ type: 'success', msg: `Handoff Acknowledged By ${verifiedName}` });
+      fetchHandoffs();
+      broadcastChange('staff');
+    } catch (err) {
+      console.warn('[ShiftHandoff] Acknowledge error:', err);
+      setAckPinError('Connection Error. Please Try Again.');
+    } finally {
+      setAcknowledgingId(null);
+    }
+  }, [ackModalHandoff, ackPin, acknowledgingId, staff, fetchHandoffs]);
+
+  // Keyboard support for PIN Counter-Signature Modal
+  useEffect(() => {
+    if (!ackModalHandoff) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setAckModalHandoff(null);
+        setAckPin('');
+        setAckPinError('');
+      } else if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        setAckPinError('');
+        setAckPin((prev) => (prev.length < 4 ? prev + e.key : prev));
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setAckPinError('');
+        setAckPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter' && ackPin.length === 4 && !acknowledgingId) {
+        e.preventDefault();
+        submitAcknowledgeWithPin();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ackModalHandoff, ackPin, acknowledgingId, submitAcknowledgeWithPin]);
+
+  const handlePrintHandoff = (h) => {
+    const cage = asObject(h.cage_snapshot);
+    const tables = asArray(h.table_snapshot);
+    const promos = asArray(h.active_promotions);
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <title>Shift Handoff Report</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .meta { border-bottom: 2px solid #111; padding-bottom: 10px; margin-bottom: 16px; font-size: 13px; }
+    h2 { font-size: 14px; text-transform: uppercase; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin: 16px 0 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+    td { padding: 6px 4px; border-bottom: 1px solid #eee; }
+    td.val { text-align: right; font-weight: 600; }
+    .box { background: #f5f5f5; padding: 10px; border-radius: 6px; white-space: pre-wrap; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>Shift Handoff Report</h1>
+  <div class="meta">
+    <div><strong>Outgoing Floor:</strong> ${escapeHtml(h.outgoing_staff_name || 'Floor Staff')}</div>
+    <div><strong>Incoming Floor:</strong> ${escapeHtml(h.incoming_staff_name || 'Pending')}</div>
+    <div><strong>Status:</strong> ${escapeHtml(h.status === 'acknowledged' ? 'Acknowledged' : 'Pending')}</div>
+    <div><strong>Submitted:</strong> ${escapeHtml(formatTime(h.handoff_time || h.created_at))}</div>
+    ${h.acknowledged_at ? `<div><strong>Acknowledged At:</strong> ${escapeHtml(formatTime(h.acknowledged_at))}</div>` : ''}
+  </div>
+  <h2>Floor &amp; Cage Snapshot</h2>
+  <table>
+    <tr><td>Open Tables / Seated Players / Waitlist / Open Incidents</td><td class="val">${escapeHtml(h.open_tables_count)} / ${escapeHtml(h.active_players_count)} / ${escapeHtml(h.waitlist_count)} / ${escapeHtml(h.open_incidents_count)}</td></tr>
+    ${h.cage_snapshot ? `
+    <tr><td>Cage Buy-Ins / Cash-Outs / Net Drop</td><td class="val">${escapeHtml(formatMoney(cage.total_buy_ins))} / ${escapeHtml(formatMoney(cage.total_cash_outs))} / ${escapeHtml(formatMoney(cage.net_drop))}</td></tr>
+    <tr><td>Cash Drawer Count / Expected / Variance</td><td class="val">${cage.cash_drawer_count != null ? escapeHtml(formatMoney(cage.cash_drawer_count)) : 'N/A'} / ${escapeHtml(formatMoney(cage.expected_cash_drawer))} / ${cage.cash_variance != null ? escapeHtml(formatMoney(cage.cash_variance)) : 'N/A'}</td></tr>
+    <tr><td>Chip Rack Count</td><td class="val">${cage.chip_rack_count != null ? escapeHtml(formatMoney(cage.chip_rack_count)) : 'N/A'}</td></tr>
+    ` : ''}
+  </table>
+  ${tables.length > 0 ? `<h2>Tables (${tables.length})</h2><table>${tables.map((t) => `<tr><td>T${escapeHtml(t.table_number)} - ${escapeHtml(t.game)}</td><td class="val">${escapeHtml(t.players)}/${escapeHtml(t.max_seats)}</td></tr>`).join('')}</table>` : ''}
+  ${promos.length > 0 ? `<h2>Active Promotions</h2><div class="box">${escapeHtml(promos.map((p) => p.name).join(', '))}</div>` : ''}
+  ${h.notes ? `<h2>Floor Notes</h2><div class="box">${escapeHtml(h.notes)}</div>` : ''}
+  ${h.issues ? `<h2>Active Issues</h2><div class="box">${escapeHtml(h.issues)}</div>` : ''}
+  ${h.vip_alerts ? `<h2>VIP / Player Alerts</h2><div class="box">${escapeHtml(h.vip_alerts)}</div>` : ''}
+  ${h.pending_actions ? `<h2>Pending Actions</h2><div class="box">${escapeHtml(h.pending_actions)}</div>` : ''}
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=800,height=900');
+    if (!win) return;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
   };
 
-  const pendingHandoffs = handoffs.filter(h => h.status === 'pending');
+  const pendingHandoffs = handoffs.filter((h) => h.status === 'pending');
+
+  const filteredHandoffs = handoffs
+    .filter((h) => {
+      if (historyFilter === 'pending') return h.status === 'pending';
+      if (historyFilter === 'acknowledged') return h.status === 'acknowledged';
+      return true;
+    })
+    .filter((h) => {
+      const q = historySearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        String(h.outgoing_staff_name || '').toLowerCase().includes(q) ||
+        String(h.incoming_staff_name || '').toLowerCase().includes(q) ||
+        String(h.notes || '').toLowerCase().includes(q) ||
+        String(h.issues || '').toLowerCase().includes(q) ||
+        String(h.vip_alerts || '').toLowerCase().includes(q)
+      );
+    });
 
   const formatTime = (ts) => {
     if (!ts) return '';
     const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
     return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
   };
 
@@ -162,31 +392,50 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18]" style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
-        {/* Header */}
         <PageBar
           title="Shift Handoff"
-          summary="Pass Floor Context To The Incoming Shift. Write Up What The Next Shift Needs To Know, Or Read And Acknowledge A Handoff Left For You."
+          summary="Pass Floor Context, Cage Bankroll Counts, Active Promotions, And Open Issues To The Incoming Shift, And Counter-Sign Handoffs With A 4-Digit Staff PIN."
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          {pendingHandoffs.length > 0 && (
-            <div className="bg-[#EF4444] text-white rounded-full px-3 py-0.5 text-xs font-bold animate-pulse">
-              {pendingHandoffs.length} Pending
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {pendingHandoffs.length > 0 && (
+              <div className="bg-[#EF4444] text-white rounded-full px-3 py-0.5 text-xs font-bold">
+                {pendingHandoffs.length} Pending
+              </div>
+            )}
+            <button
+              onClick={() => fetchHandoffs()}
+              aria-label="Refresh Handoffs"
+              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-white"
+            >
+              <RefreshCw size={15} />
+            </button>
+          </div>
         </PageBar>
 
         {/* Toast */}
         {toast && (
-          <div className={`mx-4 mt-3 px-4 py-2.5 rounded-lg text-sm font-semibold ${toast.type === 'success' ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30' : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'}`}>
+          <div className={`mx-4 mt-3 px-4 py-2.5 rounded-lg text-sm font-semibold ${
+            toast.type === 'success'
+              ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+              : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30'
+          }`}>
             {toast.msg}
           </div>
         )}
 
-        <div className="p-4 max-w-xl mx-auto">
+        <div className="p-4 max-w-2xl mx-auto space-y-3">
+          {/* SH-P0-3: LoadError visible in ALL modes (menu, create, history)! */}
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
+          )}
+
           {/* Back to Menu button in create/history modes */}
           {mode !== 'menu' && (
-            <button onClick={() => setMode('menu')}
-              className="flex items-center gap-2 text-[#BDD0E2] hover:text-white text-sm font-medium mb-4 transition-colors">
+            <button
+              onClick={() => setMode('menu')}
+              className="flex items-center gap-2 text-[#BDD0E2] hover:text-white text-sm font-medium transition-colors"
+            >
               <ArrowLeft size={16} /> Back To Menu
             </button>
           )}
@@ -194,48 +443,64 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
           {/* Menu Mode */}
           {mode === 'menu' && (
             <div className="flex flex-col gap-3">
+              {loading && (
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3 text-sm text-[#BDD0E2]">
+                  <Loader2 size={18} className="text-[#86DAFF] animate-spin" />
+                  <span>Checking Pending Shift Handoffs...</span>
+                </div>
+              )}
+
               {/* Pending alert */}
-              {pendingHandoffs.length > 0 && (
+              {!loading && pendingHandoffs.length > 0 && (
                 <div className="bg-[#22D3EE]/10 border-2 border-[#22D3EE]/40 rounded-xl p-4">
                   <div className="flex items-center gap-2 mb-3">
                     <AlertTriangle size={18} className="text-[#22D3EE]" />
                     <span className="text-[#22D3EE] font-bold text-sm">Incoming Handoff Waiting</span>
                   </div>
-                  {pendingHandoffs.map(h => (
+                  {pendingHandoffs.map((h) => (
                     <div key={h.id} className="bg-[#0A1829] rounded-lg p-3 mt-2 border border-[#445E77]">
-                      <div className="text-white font-semibold text-sm">From: {h.outgoing_staff_name}</div>
-                      <div className="text-[#BDD0E2] text-xs">{formatTime(h.handoff_time || h.created_at)}</div>
-                      <div className="text-[#BDD0E2] text-xs mt-1">
-                        {h.open_tables_count} tables, {h.active_players_count} players, {h.waitlist_count} waiting
+                      <div className="text-white font-semibold text-sm">
+                        From: {h.outgoing_staff_name}
+                        {h.incoming_staff_name ? ` To ${h.incoming_staff_name}` : ''}
                       </div>
-                      <button onClick={() => { setExpandedId(h.id); setMode('history'); }}
-                        className="mt-3 w-full bg-[#0C55C0] text-white rounded-lg py-2 text-sm font-bold">
-                        Review & Acknowledge
+                      <div className="text-[#BDD0E2] text-xs mt-0.5">{formatTime(h.handoff_time || h.created_at)}</div>
+                      <div className="text-[#BDD0E2] text-xs mt-1">
+                        {h.open_tables_count} Tables, {h.active_players_count} Players, {h.waitlist_count} Waiting, {h.open_incidents_count} Open Incidents
+                      </div>
+                      <button
+                        onClick={() => { setExpandedId(h.id); setMode('history'); }}
+                        className="mt-3 w-full bg-[#0C55C0] text-white rounded-lg py-2.5 text-sm font-bold hover:bg-[#0A4AA8]"
+                      >
+                        Review &amp; Acknowledge With PIN
                       </button>
                     </div>
                   ))}
                 </div>
               )}
 
-              <button onClick={() => setMode('create')}
-                className="bg-[#0A1829] border-2 border-[#1981EC]/40 rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#1981EC] transition-colors">
+              <button
+                onClick={() => setMode('create')}
+                className="bg-[#0A1829] border-2 border-[#1981EC]/40 rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#1981EC] transition-colors"
+              >
                 <div className="w-12 h-12 rounded-xl bg-[#0C55C0]/15 flex items-center justify-center flex-shrink-0">
                   <Send size={22} className="text-[#86DAFF]" />
                 </div>
                 <div>
                   <div className="text-white font-bold text-base">Create Handoff</div>
-                  <div className="text-[#BDD0E2] text-sm">Document Floor State And Pass To Next Shift</div>
+                  <div className="text-[#BDD0E2] text-sm">Document Floor State, Cage Bankroll, And Open Issues For Next Shift</div>
                 </div>
               </button>
 
-              <button onClick={() => setMode('history')}
-                className="bg-[#0A1829] border-2 border-[#445E77] rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#5A7590] transition-colors">
+              <button
+                onClick={() => setMode('history')}
+                className="bg-[#0A1829] border-2 border-[#445E77] rounded-xl p-5 flex items-center gap-4 text-left hover:border-[#5A7590] transition-colors"
+              >
                 <div className="w-12 h-12 rounded-xl bg-[#132A42] flex items-center justify-center flex-shrink-0">
                   <FileText size={22} className="text-[#BDD0E2]" />
                 </div>
                 <div>
                   <div className="text-white font-bold text-base">Handoff History</div>
-                  <div className="text-[#BDD0E2] text-sm">View Past Shift Handoffs And Notes</div>
+                  <div className="text-[#BDD0E2] text-sm">Review, Counter-Sign, And Print Past Shift Handoffs</div>
                 </div>
               </button>
             </div>
@@ -245,18 +510,163 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
           {mode === 'create' && (
             <div className="flex flex-col gap-3">
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <div className="text-white font-bold text-sm">Outgoing Floor: {staff?.name || staff?.display_name || 'Staff'}</div>
+                <div className="text-white font-bold text-sm">Outgoing Floor: {staff?.name || staff?.display_name || 'Floor Staff'}</div>
                 <div className="text-[#BDD0E2] text-xs mt-1">{formatClientDateTime(now)}</div>
               </div>
 
-              {/* Incoming staff (optional) */}
-              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77]">
-                <label className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5 mb-2">
-                  <Users size={14} /> Incoming Staff Name (Optional)
+              {/* SH-P1-3: Live Pre-Submit Room Preview Card */}
+              {livePreview && (
+                <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">Live Snapshot Preview (Attached Automatically)</span>
+                    {(asArray(livePreview.open_incidents).length > 0 || asArray(livePreview.pending_floor_calls).length > 0) && (
+                      <button
+                        type="button"
+                        onClick={handleCopyLiveIssues}
+                        className="px-2.5 py-1 rounded-lg bg-[#0C55C0]/20 border border-[#1981EC]/50 text-xs font-semibold text-[#86DAFF] flex items-center gap-1 hover:bg-[#0C55C0]/30"
+                      >
+                        <Copy size={12} /> Copy Open Issues Into Form
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {[
+                      { label: 'Tables', val: livePreview.tables_count ?? 0, icon: LayoutGrid, color: '#1981EC' },
+                      { label: 'Players', val: livePreview.total_players ?? 0, icon: Users, color: '#31A24C' },
+                      { label: 'Waiting', val: livePreview.waitlist_count ?? 0, icon: Clock, color: '#22D3EE' },
+                      { label: 'Incidents', val: livePreview.incidents_count ?? 0, icon: AlertTriangle, color: '#EF4444' },
+                    ].map((s) => (
+                      <div key={s.label} className="text-center py-2 px-1 bg-[#040D18] rounded-lg border border-[#2A4560]">
+                        <s.icon size={14} color={s.color} style={{ margin: '0 auto 2px' }} />
+                        <div className="text-white text-lg font-extrabold">{s.val}</div>
+                        <div className="text-[#9FB3C8] text-xs">{s.label}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Auto-pulled active promos & floor calls */}
+                  {asArray(livePreview.active_promotions).length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-[#31A24C]">
+                      <Gift size={13} />
+                      <span className="font-semibold">Active Promos:</span>
+                      <span className="text-[#BDD0E2]">
+                        {asArray(livePreview.active_promotions).map((p) => p.name).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {asArray(livePreview.pending_floor_calls).length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap text-xs text-[#22D3EE]">
+                      <Bell size={13} />
+                      <span className="font-semibold">Pending Floor Calls:</span>
+                      <span className="text-[#BDD0E2]">
+                        {asArray(livePreview.pending_floor_calls).map((fc) => `T${fc.table_number || '?'} (${fc.reason})`).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* SH-P1-1: Cage Bankroll / Chip Drawer Count & Variance Snapshot */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                <div className="flex items-center gap-2">
+                  <DollarSign size={16} className="text-[#31A24C]" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-white">Cage Bankroll &amp; Drawer Snapshot</span>
+                </div>
+
+                {livePreview && (
+                  <div className="grid grid-cols-3 gap-2 text-center">
+                    <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                      <div className="text-xs text-[#9FB3C8]">Buy-Ins</div>
+                      <div className="text-sm font-bold text-[#31A24C]">{formatMoney(liveCage.total_buy_ins)}</div>
+                    </div>
+                    <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                      <div className="text-xs text-[#9FB3C8]">Cash-Outs</div>
+                      <div className="text-sm font-bold text-[#EF4444]">{formatMoney(liveCage.total_cash_outs)}</div>
+                    </div>
+                    <div className="bg-[#040D18] rounded-lg p-2 border border-[#2A4560]">
+                      <div className="text-xs text-[#9FB3C8]">Expected Cash</div>
+                      <div className="text-sm font-bold text-[#86DAFF]">{formatMoney(expectedDrawer)}</div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-[#BDD0E2] font-semibold block mb-1">Cash Drawer Count ($ Optional)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={cashDrawerCount}
+                      onChange={(e) => setCashDrawerCount(e.target.value)}
+                      placeholder="Physical Cash Count..."
+                      className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#BDD0E2] font-semibold block mb-1">Chip Rack Count ($ Optional)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={chipRackCount}
+                      onChange={(e) => setChipRackCount(e.target.value)}
+                      placeholder="Cage Chip Rack Value..."
+                      className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                    />
+                  </div>
+                </div>
+
+                {hasCashCount && (
+                  <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs font-bold ${
+                    liveCashVariance === 0
+                      ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                      : liveCashVariance > 0
+                        ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                        : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                  }`}>
+                    <span>{liveCashVariance === 0 ? 'Cash Drawer Balanced' : liveCashVariance > 0 ? 'Drawer Over' : 'Drawer Short'}</span>
+                    <span>{liveCashVariance > 0 ? '+' : ''}{formatMoney(liveCashVariance)}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* SH-P1-2: Incoming Manager / Floor Dropdown (with free-text fallback) */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-2">
+                <label className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5">
+                  <Users size={14} /> Incoming Manager / Floor (Optional)
                 </label>
-                <input value={incomingName} onChange={e => setIncomingName(e.target.value)}
-                  placeholder="Who's Taking Over?"
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#65676B]" />
+                {staffRoster.length > 0 ? (
+                  <>
+                    <select
+                      value={selectedIncomingId}
+                      onChange={(e) => setSelectedIncomingId(e.target.value)}
+                      className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                    >
+                      <option value="">Any Incoming Manager / Floor...</option>
+                      {staffRoster.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.display_name} ({String(s.role || 'floor').toUpperCase()})
+                        </option>
+                      ))}
+                      <option value="__custom__">Other (Enter Name Manually)...</option>
+                    </select>
+                    {selectedIncomingId === '__custom__' && (
+                      <input
+                        value={customIncomingName}
+                        onChange={(e) => setCustomIncomingName(e.target.value)}
+                        placeholder="Enter Incoming Manager Name..."
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                      />
+                    )}
+                  </>
+                ) : (
+                  <input
+                    value={customIncomingName}
+                    onChange={(e) => setCustomIncomingName(e.target.value)}
+                    placeholder="Who Is Taking Over?"
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                  />
+                )}
               </div>
 
               {/* General notes */}
@@ -264,9 +674,14 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
                 <label className="text-[#BDD0E2] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <MessageSquare size={14} /> Floor Notes *
                 </label>
-                <textarea value={notes} onChange={e => setNotes(e.target.value)} rows={4}
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={4}
                   placeholder="General Floor State - How The Room Is Running, Player Mood, Game Quality, Upcoming Events..."
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#1981EC] placeholder-[#65676B]" style={{ fontFamily: 'inherit' }} />
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                  style={{ fontFamily: 'inherit' }}
+                />
               </div>
 
               {/* Active issues */}
@@ -274,9 +689,14 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
                 <label className="text-[#EF4444] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <AlertTriangle size={14} /> Active Issues
                 </label>
-                <textarea value={issues} onChange={e => setIssues(e.target.value)} rows={3}
+                <textarea
+                  value={issues}
+                  onChange={(e) => setIssues(e.target.value)}
+                  rows={3}
                   placeholder="Player Disputes, Equipment Problems, Short-Staffed, Anything Needing Attention..."
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#EF4444]/50 placeholder-[#65676B]" style={{ fontFamily: 'inherit' }} />
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#EF4444]/60 placeholder-[#93A9C0]"
+                  style={{ fontFamily: 'inherit' }}
+                />
               </div>
 
               {/* VIP alerts */}
@@ -284,9 +704,14 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
                 <label className="text-[#22D3EE] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <Star size={14} /> VIP / Player Alerts
                 </label>
-                <textarea value={vipAlerts} onChange={e => setVipAlerts(e.target.value)} rows={2}
+                <textarea
+                  value={vipAlerts}
+                  onChange={(e) => setVipAlerts(e.target.value)}
+                  rows={2}
                   placeholder="VIPs In The Room, Player To Watch, High Rollers Expected..."
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#22D3EE]/50 placeholder-[#65676B]" style={{ fontFamily: 'inherit' }} />
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#22D3EE]/60 placeholder-[#93A9C0]"
+                  style={{ fontFamily: 'inherit' }}
+                />
               </div>
 
               {/* Pending actions */}
@@ -294,19 +719,27 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
                 <label className="text-[#86DAFF] font-semibold text-xs flex items-center gap-1.5 mb-2">
                   <ListChecks size={14} /> Pending Actions
                 </label>
-                <textarea value={pendingActions} onChange={e => setPendingActions(e.target.value)} rows={2}
+                <textarea
+                  value={pendingActions}
+                  onChange={(e) => setPendingActions(e.target.value)}
+                  rows={2}
                   placeholder="Table Changes Planned, Games To Open/Close, Promotions To Run..."
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#1981EC]/50 placeholder-[#65676B]" style={{ fontFamily: 'inherit' }} />
+                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm resize-y focus:outline-none focus:border-[#1981EC]/60 placeholder-[#93A9C0]"
+                  style={{ fontFamily: 'inherit' }}
+                />
               </div>
 
-              <button onClick={handleSubmit} disabled={submitting}
-                className="w-full bg-[#0C55C0] text-white rounded-xl py-3.5 text-base font-bold flex items-center justify-center gap-2 disabled:opacity-60">
+              <button
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="w-full bg-[#0C55C0] text-white rounded-xl py-3.5 text-base font-bold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-60"
+              >
                 {submitting ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
                 Submit Handoff
               </button>
 
-              <div className="text-[#65676B] text-xs text-center">
-                Floor Snapshot (Tables, Players, Waitlist) Is Captured Automatically
+              <div className="text-[#9FB3C8] text-xs text-center">
+                Floor, Cage, Active Promotions, And Open Incidents Snapshots Are Captured Automatically
               </div>
             </div>
           )}
@@ -314,66 +747,157 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
           {/* History Mode */}
           {mode === 'history' && (
             <div className="flex flex-col gap-3">
+              {/* History search + status filter */}
+              <div className="flex flex-wrap gap-2 items-center">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search size={15} className="text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search Handoffs By Staff Or Notes..."
+                    className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                  />
+                </div>
+                <div className="flex gap-1">
+                  {[
+                    { value: 'all', label: 'All' },
+                    { value: 'pending', label: 'Pending' },
+                    { value: 'acknowledged', label: 'Acknowledged' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.value}
+                      onClick={() => setHistoryFilter(tab.value)}
+                      className={`px-3 py-2 rounded-lg text-xs font-semibold ${
+                        historyFilter === tab.value
+                          ? 'bg-[#0C55C0] text-white'
+                          : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {loading ? (
                 <div className="text-center py-12"><Loader2 size={28} className="text-[#86DAFF] animate-spin mx-auto" /></div>
-              ) : loadError ? (
-            <LoadError message={loadError} onRetry={() => fetchHandoffs()} />
-          ) : handoffs.length === 0 ? (
-                <div className="text-center py-12">
+              ) : loadError ? null : filteredHandoffs.length === 0 ? (
+                <div className="text-center py-12 bg-[#0A1829] border border-[#445E77] rounded-xl">
                   <FileText size={32} className="text-[#7F97B0] mx-auto mb-2" />
-                  <p className="text-[#65676B]">No Handoffs Recorded Yet</p>
+                  <p className="text-[#9FB3C8] text-sm">
+                    {historySearch || historyFilter !== 'all' ? 'No Handoffs Match Your Filter' : 'No Handoffs Recorded Yet'}
+                  </p>
                 </div>
-              ) : handoffs.map(h => {
+              ) : filteredHandoffs.map((h) => {
                 const isExpanded = expandedId === h.id;
-                const tables = h.table_snapshot || [];
+                const tables = asArray(h.table_snapshot);
+                const cage = h.cage_snapshot ? asObject(h.cage_snapshot) : null;
+                const promos = asArray(h.active_promotions);
                 return (
-                  <div key={h.id} className={`bg-[#0A1829] rounded-xl border-2 overflow-hidden ${h.status === 'pending' ? 'border-[#22D3EE]/40' : 'border-[#445E77]'}`}>
-                    {/* Header */}
-                    <button onClick={() => setExpandedId(isExpanded ? null : h.id)}
-                      className="w-full px-4 py-3 flex items-center gap-3 text-left bg-transparent border-none cursor-pointer">
-                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${h.status === 'acknowledged' ? 'bg-[#31A24C]/15' : 'bg-[#22D3EE]/15'}`}>
-                        {h.status === 'acknowledged' ? <CheckCircle2 size={18} className="text-[#31A24C]" /> : <Clock size={18} className="text-[#22D3EE]" />}
+                  <div
+                    key={h.id}
+                    className={`bg-[#0A1829] rounded-xl border-2 overflow-hidden ${
+                      h.status === 'pending' ? 'border-[#22D3EE]/40' : 'border-[#445E77]'
+                    }`}
+                  >
+                    <button
+                      onClick={() => setExpandedId(isExpanded ? null : h.id)}
+                      className="w-full px-4 py-3 flex items-center gap-3 text-left bg-transparent border-none cursor-pointer"
+                    >
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                        h.status === 'acknowledged' ? 'bg-[#31A24C]/15' : 'bg-[#22D3EE]/15'
+                      }`}>
+                        {h.status === 'acknowledged'
+                          ? <CheckCircle2 size={18} className="text-[#31A24C]" />
+                          : <Clock size={18} className="text-[#22D3EE]" />}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-white font-bold text-sm truncate">
-                          {h.outgoing_staff_name} {h.incoming_staff_name ? ` → ${h.incoming_staff_name}` : ''}
+                          {h.outgoing_staff_name} {h.incoming_staff_name ? ` -> ${h.incoming_staff_name}` : ''}
                         </div>
                         <div className="text-[#BDD0E2] text-xs">{formatTime(h.handoff_time || h.created_at)}</div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${h.status === 'acknowledged' ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'}`}>
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded ${
+                          h.status === 'acknowledged' ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                        }`}>
                           {h.status === 'acknowledged' ? 'ACK' : 'PENDING'}
                         </span>
-                        {isExpanded ? <ChevronUp size={16} className="text-[#65676B]" /> : <ChevronDown size={16} className="text-[#65676B]" />}
+                        {isExpanded ? <ChevronUp size={16} className="text-[#9FB3C8]" /> : <ChevronDown size={16} className="text-[#9FB3C8]" />}
                       </div>
                     </button>
 
                     {isExpanded && (
-                      <div className="px-4 pb-4 border-t border-[#445E77]">
+                      <div className="px-4 pb-4 border-t border-[#445E77] space-y-3">
+                        <div className="flex justify-end pt-3">
+                          <button
+                            onClick={() => handlePrintHandoff(h)}
+                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                          >
+                            <Printer size={13} /> Print Handoff
+                          </button>
+                        </div>
+
                         {/* Floor snapshot */}
-                        <div className="grid grid-cols-4 gap-2 mt-3">
+                        <div className="grid grid-cols-4 gap-2">
                           {[
                             { label: 'Tables', val: h.open_tables_count, icon: LayoutGrid, color: '#1981EC' },
                             { label: 'Players', val: h.active_players_count, icon: Users, color: '#31A24C' },
                             { label: 'Waiting', val: h.waitlist_count, icon: Clock, color: '#22D3EE' },
                             { label: 'Incidents', val: h.open_incidents_count, icon: AlertTriangle, color: '#EF4444' },
-                          ].map(s => (
+                          ].map((s) => (
                             <div key={s.label} className="text-center py-2 px-1 bg-[#040D18] rounded-lg">
                               <s.icon size={14} color={s.color} style={{ margin: '0 auto 2px' }} />
                               <div className="text-white text-lg font-extrabold">{s.val}</div>
-                              <div className="text-[#65676B] text-[10px]">{s.label}</div>
+                              <div className="text-[#9FB3C8] text-xs">{s.label}</div>
                             </div>
                           ))}
                         </div>
 
+                        {/* Cage bankroll snapshot (SH-P1-1) */}
+                        {cage && (
+                          <div className="bg-[#040D18] border border-[#2A4560] rounded-lg p-3 space-y-1.5">
+                            <div className="text-xs font-bold uppercase tracking-wider text-[#31A24C]">Cage Snapshot</div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                              <div className="text-[#BDD0E2]">Net Drop: <strong className="text-[#86DAFF]">{formatMoney(cage.net_drop)}</strong></div>
+                              <div className="text-[#BDD0E2]">Expected Cash: <strong className="text-white">{formatMoney(cage.expected_cash_drawer)}</strong></div>
+                              {cage.cash_drawer_count != null && (
+                                <div className="text-[#BDD0E2]">Cash Count: <strong className="text-white">{formatMoney(cage.cash_drawer_count)}</strong></div>
+                              )}
+                              {cage.chip_rack_count != null && (
+                                <div className="text-[#BDD0E2]">Chip Rack: <strong className="text-white">{formatMoney(cage.chip_rack_count)}</strong></div>
+                              )}
+                              {cage.cash_variance != null && (
+                                <div className={Number(cage.cash_variance) === 0 ? 'text-[#31A24C]' : Number(cage.cash_variance) < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
+                                  Variance: <strong>{Number(cage.cash_variance) > 0 ? '+' : ''}{formatMoney(cage.cash_variance)}</strong>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Active promotions snapshot */}
+                        {promos.length > 0 && (
+                          <div>
+                            <div className="text-[#31A24C] text-xs font-bold mb-1 tracking-wider uppercase">Active Promotions</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {promos.map((p, i) => (
+                                <span key={p.id || i} className="text-xs px-2 py-0.5 rounded bg-[#31A24C]/15 text-[#31A24C] font-medium">
+                                  {p.name}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         {/* Table detail */}
                         {tables.length > 0 && (
-                          <div className="mt-3">
-                            <div className="text-[#65676B] text-[10px] font-bold mb-2 tracking-wider">TABLE SNAPSHOT</div>
+                          <div>
+                            <div className="text-[#9FB3C8] text-xs font-bold mb-2 tracking-wider uppercase">Table Snapshot</div>
                             <div className="flex flex-col gap-1">
                               {tables.map((t, i) => (
                                 <div key={i} className="flex items-center gap-2 px-3 py-2 bg-[#040D18] rounded-lg text-xs">
-                                  <span className="text-[#86DAFF] font-bold min-w-[24px]">T{t.table_number}</span>
+                                  <span className="text-[#86DAFF] font-bold min-w-[28px]">T{t.table_number}</span>
                                   <span className="flex-1 text-[#BDD0E2]">{t.game}</span>
                                   <span className={`font-bold ${t.players >= t.max_seats ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
                                     {t.players}/{t.max_seats}
@@ -386,40 +910,44 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
 
                         {/* Notes sections */}
                         {h.notes && (
-                          <div className="mt-3">
-                            <div className="text-[#65676B] text-[10px] font-bold mb-1 tracking-wider">FLOOR NOTES</div>
+                          <div>
+                            <div className="text-[#9FB3C8] text-xs font-bold mb-1 tracking-wider uppercase">Floor Notes</div>
                             <div className="text-[#F2F7FF] text-sm whitespace-pre-wrap leading-relaxed">{h.notes}</div>
                           </div>
                         )}
                         {h.issues && (
-                          <div className="mt-3">
-                            <div className="text-[#EF4444] text-[10px] font-bold mb-1 tracking-wider">ACTIVE ISSUES</div>
-                            <div className="text-[#F2F7FF] text-sm whitespace-pre-wrap leading-relaxed bg-[#EF4444]/10 p-3 rounded-lg border border-[#EF4444]/20">{h.issues}</div>
+                          <div>
+                            <div className="text-[#EF4444] text-xs font-bold mb-1 tracking-wider uppercase">Active Issues</div>
+                            <div className="text-[#F2F7FF] text-sm whitespace-pre-wrap leading-relaxed bg-[#EF4444]/10 p-3 rounded-lg border border-[#EF4444]/25">{h.issues}</div>
                           </div>
                         )}
                         {h.vip_alerts && (
-                          <div className="mt-3">
-                            <div className="text-[#22D3EE] text-[10px] font-bold mb-1 tracking-wider">VIP / PLAYER ALERTS</div>
+                          <div>
+                            <div className="text-[#22D3EE] text-xs font-bold mb-1 tracking-wider uppercase">VIP / Player Alerts</div>
                             <div className="text-[#F2F7FF] text-sm whitespace-pre-wrap leading-relaxed">{h.vip_alerts}</div>
                           </div>
                         )}
                         {h.pending_actions && (
-                          <div className="mt-3">
-                            <div className="text-[#86DAFF] text-[10px] font-bold mb-1 tracking-wider">PENDING ACTIONS</div>
+                          <div>
+                            <div className="text-[#86DAFF] text-xs font-bold mb-1 tracking-wider uppercase">Pending Actions</div>
                             <div className="text-[#F2F7FF] text-sm whitespace-pre-wrap leading-relaxed">{h.pending_actions}</div>
                           </div>
                         )}
 
-                        {/* Acknowledge button */}
+                        {/* Acknowledge button -> opens 4-digit PIN Counter-Signature Modal */}
                         {h.status === 'pending' && (
-                          <button onClick={() => handleAcknowledge(h.id)}
-                            className="mt-4 w-full bg-[#31A24C] text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 active:bg-[#2a8f42]">
-                            <CheckCircle2 size={18} /> Acknowledge Handoff
+                          <button
+                            disabled={acknowledgingId === h.id}
+                            onClick={() => { setAckModalHandoff(h); setAckPin(''); setAckPinError(''); }}
+                            className="w-full bg-[#31A24C] text-white rounded-lg py-3 text-sm font-bold flex items-center justify-center gap-2 hover:bg-[#2A8F42] disabled:opacity-50"
+                          >
+                            {acknowledgingId === h.id ? <Loader2 size={18} className="animate-spin" /> : <Lock size={16} />}
+                            Acknowledge Handoff (PIN Sign-Off)
                           </button>
                         )}
 
                         {h.acknowledged_at && (
-                          <div className="mt-3 text-xs text-[#31A24C] font-semibold text-center">
+                          <div className="text-xs text-[#31A24C] font-semibold text-center pt-1">
                             Acknowledged By {h.incoming_staff_name} At {formatTime(h.acknowledged_at)}
                           </div>
                         )}
@@ -432,6 +960,86 @@ const res = await commanderFetch('/api/commander/shift-handoff', {
           )}
         </div>
       </div>
+
+      {/* 4-Digit PIN Counter-Signature Modal (SH-P1-2) */}
+      {ackModalHandoff && (
+        <div
+          className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
+          onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-sm bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 space-y-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-white">Incoming Shift PIN Sign-Off</h3>
+            <p className="text-xs text-[#BDD0E2]">
+              Enter Incoming Staff 4-Digit PIN To Counter-Sign Custody Transfer From {ackModalHandoff.outgoing_staff_name}
+            </p>
+
+            {ackPinError && (
+              <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+                {ackPinError}
+              </div>
+            )}
+
+            <div className="flex justify-center gap-3 my-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center text-xl font-bold ${
+                    ackPin.length > i
+                      ? 'border-[#1981EC] bg-[#0C55C0]/20 text-white'
+                      : 'border-[#445E77] bg-[#040D18] text-[#7F97B0]'
+                  }`}
+                >
+                  {ackPin[i] ? '*' : ''}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 max-w-[240px] mx-auto">
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => {
+                if (key === null) return <div key={idx} />;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setAckPinError('');
+                      if (key === 'del') setAckPin((p) => p.slice(0, -1));
+                      else if (ackPin.length < 4) setAckPin((p) => p + key);
+                    }}
+                    className="py-3 rounded-xl bg-[#132A42] text-white text-lg font-semibold hover:bg-[#1B3753]"
+                  >
+                    {key === 'del' ? 'Del' : key}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => { setAckModalHandoff(null); setAckPin(''); setAckPinError(''); }}
+                className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-sm font-semibold text-[#BDD0E2]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={ackPin.length !== 4 || Boolean(acknowledgingId)}
+                onClick={submitAcknowledgeWithPin}
+                className="flex-1 py-2.5 rounded-xl bg-[#31A24C] text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-40"
+              >
+                {acknowledgingId ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />}
+                Confirm PIN
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </CommanderLayout>
   );
 }

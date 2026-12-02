@@ -1,0 +1,48 @@
+{
+  "name": "Club Commander",
+  "short_name": "Commander",
+  "description": "Club Commander Poker Room Operations Suite — Digital Waitlist, Floor Map, Tournament Clock, Cashier & TV Displays.",
+  "start_url": "/commander/dashboard",
+  "scope": "/commander/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#040D18",
+  "theme_color": "#040D18",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/images/commander/icons/mg-floor-map.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/images/commander/icons/mg-floor-map.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Waitlist Desk",
+      "short_name": "Waitlist",
+      "url": "/commander/waitlist/desk"
+    },
+    {
+      "name": "Player Kiosk",
+      "short_name": "Kiosk",
+      "url": "/commander/kiosk"
+    },
+    {
+      "name": "TV Displays",
+      "short_name": "Displays",
+      "url": "/commander/displays"
+    },
+    {
+      "name": "Print Station",
+      "short_name": "Print",
+      "url": "/commander/print-station"
+    }
+  ]
+}

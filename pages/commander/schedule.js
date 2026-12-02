@@ -1,43 +1,64 @@
 /**
  * Staff Schedule - Weekly Shift Planner
  * /commander/schedule
- * SmarterPoker Dark Theme
- * 
- * Full weekly scheduling system for all staff roles:
- * - Week grid view with day columns and staff rows
- * - Add/edit/delete shifts
- * - Role filter tabs (All, Dealers, Floor, Cashiers, Security, Managers)
- * - Send schedule to all staff via SMS/Email
- * - 6 months of demo data for Dealers, Floor, Cashier, Security
+ * Wave 5A: Removed all mock/demo fallbacks, added auth guard + real LoadError,
+ * Edit Shift modal (PATCH) + confirmed Delete, split shifts, Copy Previous Week,
+ * Daily Role Coverage Gap footer + overlap detection, Broadcast contact readiness,
+ * CSV export, and @media print wall schedule.
+ * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Calendar, Users, Plus, X, Clock, Send, ChevronLeft, ChevronRight, Loader2, RefreshCw, MessageSquare, Mail, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  Users,
+  Plus,
+  X,
+  Clock,
+  Send,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  RefreshCw,
+  MessageSquare,
+  Mail,
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  Download,
+  Printer,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Edit2,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { titleCase } from '../../src/lib/commander/formatters';
-import PageHelp from '../../src/components/commander/shared/PageHelp';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { addDaysToKey, browserTimeZone, businessDateKey, formatDateKey, startOfWeekKey } from '../../src/lib/commander/businessDate';
+import {
+  addDaysToKey,
+  browserTimeZone,
+  businessDateKey,
+  formatDateKey,
+  startOfWeekKey,
+} from '../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
 // ═══════════════════════════════════════════════════════════════
 
-// Weeks are pure date-key arithmetic in the venue's calendar (2026-11-28).
-// They went through local Dates and toISOString(), so from 6 PM Central the
-// "today" highlight and Sunday-of-this-week were already tomorrow's.
 function getWeekStart(todayKey) {
-  return startOfWeekKey(todayKey, 0); // Sunday on or before today
+  return startOfWeekKey(todayKey, 0);
 }
 
-/** Today at the venue, or (before the zone is known) on this device. */
 function todayKeyOr(todayKey) {
   return todayKey || businessDateKey(new Date(), browserTimeZone());
 }
@@ -52,7 +73,7 @@ function getWeekDays(weekStart, todayKey) {
       label: formatDateKey(key, { weekday: 'short' }),
       dayNum: Number(key.slice(8, 10)),
       month: formatDateKey(key, { month: 'short' }),
-      isToday: key === todayKey
+      isToday: key === todayKey,
     });
   }
   return days;
@@ -71,146 +92,88 @@ function shiftHours(start, end) {
   const [sh, sm] = start.split(':').map(Number);
   const [eh, em] = end.split(':').map(Number);
   let mins = (eh * 60 + em) - (sh * 60 + sm);
-  if (mins < 0) mins += 24 * 60; // overnight shift
-  return Math.round(mins / 60 * 10) / 10;
+  if (mins <= 0) mins += 24 * 60;
+  return Math.round((mins / 60) * 10) / 10;
+}
+
+function toMinutesRange(startTime, endTime) {
+  const [sh, sm] = String(startTime || '00:00').split(':').map(Number);
+  const [eh, em] = String(endTime || '00:00').split(':').map(Number);
+  const start = sh * 60 + sm;
+  let end = eh * 60 + em;
+  if (end <= start) end += 24 * 60;
+  return [start, end];
+}
+
+export function shiftsOverlapClient(aStart, aEnd, bStart, bEnd) {
+  const [s1, e1] = toMinutesRange(aStart, aEnd);
+  const [s2, e2] = toMinutesRange(bStart, bEnd);
+  return s1 < e2 && s2 < e1;
+}
+
+function extractError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
+
+function escapeCsvCell(v) {
+  const s = String(v ?? '');
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+const ROLE_LABELS = {
+  owner: 'Owner',
+  manager: 'Manager',
+  dualrate: 'Dual Rate',
+  floor: 'Floor',
+  cashier: 'Cashier',
+  brush: 'Brush',
+  dealer: 'Dealer',
+  security: 'Security',
+  staff: 'Staff',
+};
+
+function formatRoleLabel(role) {
+  if (!role) return 'Staff';
+  const lower = String(role).toLowerCase();
+  return ROLE_LABELS[lower] || titleCase(lower);
 }
 
 const ROLE_FILTERS = [
   { value: 'all', label: 'All Staff', color: '#1981EC' },
-  { value: 'dealer', label: 'Dealers', color: '#6B7280' },
-  { value: 'floor', label: 'Floor', color: '#059669' },
-  { value: 'cashier', label: 'Cashiers', color: '#0EA5C6' },
+  { value: 'dealer', label: 'Dealers', color: '#9FB3C8' },
+  { value: 'floor', label: 'Floor', color: '#10B981' },
+  { value: 'cashier', label: 'Cashiers', color: '#22D3EE' },
   { value: 'security', label: 'Security', color: '#EF4444' },
-  { value: 'manager', label: 'Managers', color: '#2563EB' },
+  { value: 'manager', label: 'Managers', color: '#3B82F6' },
   { value: 'brush', label: 'Brush', color: '#5AA9FF' },
-  { value: 'owner', label: 'Owner', color: '#3B82F6' },
+  { value: 'owner', label: 'Owner', color: '#86DAFF' },
   { value: 'dualrate', label: 'Dual Rate', color: '#0EA5E9' },
 ];
 
-// titleCase imported from '@/lib/commander/formatters'
-
 const ROLE_COLORS = {
-  owner: '#3B82F6', manager: '#2563EB', floor: '#059669',
-  cashier: '#0EA5C6', brush: '#5AA9FF', dealer: '#6B7280',
-  security: '#EF4444', dualrate: '#0EA5E9', staff: '#6B7280'
+  owner: '#86DAFF',
+  manager: '#3B82F6',
+  floor: '#10B981',
+  cashier: '#22D3EE',
+  brush: '#5AA9FF',
+  dealer: '#9FB3C8',
+  security: '#EF4444',
+  dualrate: '#0EA5E9',
+  staff: '#9FB3C8',
 };
 
-// ═══════════════════════════════════════════════════════════════
-// MOCK DATA - 6 MONTHS OF SCHEDULES
-// ═══════════════════════════════════════════════════════════════
-
-const MOCK_STAFF = [
-  // Dealers - Club JAQK Demo Staff
-  { id: 'demo-d1', display_name: 'Marcus Chen', role: 'dealer', is_active: true },
-  { id: 'demo-d2', display_name: 'Sarah Williams', role: 'dealer', is_active: true },
-  { id: 'demo-d3', display_name: 'Jake Morrison', role: 'dealer', is_active: true },
-  { id: 'demo-d4', display_name: 'Lisa Park', role: 'dealer', is_active: true },
-  { id: 'demo-d5', display_name: 'Tommy Nguyen', role: 'dealer', is_active: true },
-  { id: 'demo-d6', display_name: 'Rachel Adams', role: 'dealer', is_active: true },
-  // Floor - Club JAQK Demo Staff
-  { id: 'demo-f1', display_name: 'Mike Torres', role: 'floor', is_active: true },
-  { id: 'demo-f2', display_name: 'Diana Reyes', role: 'floor', is_active: true },
-  { id: 'demo-f3', display_name: 'Chris Banks', role: 'floor', is_active: true },
-  // Cashier - Club JAQK Demo Staff
-  { id: 'demo-c1', display_name: 'Amy Rodriguez', role: 'cashier', is_active: true },
-  { id: 'demo-c2', display_name: 'Kevin Patel', role: 'cashier', is_active: true },
-  { id: 'demo-c3', display_name: 'Nina Foster', role: 'cashier', is_active: true },
-  // Security - Club JAQK Demo Staff
-  { id: 'demo-s1', display_name: 'Ray Johnson', role: 'security', is_active: true },
-  { id: 'demo-s2', display_name: 'Victor Cruz', role: 'security', is_active: true },
-  { id: 'demo-s3', display_name: 'Tony Martinez', role: 'security', is_active: true },
-  // Manager - Club JAQK Demo Staff
-  { id: 'demo-m1', display_name: 'Daniel Bekavac', role: 'manager', is_active: true },
-];
-
-// Shift patterns by role - realistic poker room schedules
-const SHIFT_PATTERNS = {
-  dealer: [
-    { start: '10:00', end: '18:00' },  // Day
-    { start: '14:00', end: '22:00' },  // Swing
-    { start: '18:00', end: '02:00' },  // Night
-    { start: '08:00', end: '16:00' },  // Morning
-    { start: '12:00', end: '20:00' },  // Mid
-  ],
-  floor: [
-    { start: '10:00', end: '20:00' },  // Day (long)
-    { start: '14:00', end: '00:00' },  // Swing (long)
-    { start: '18:00', end: '04:00' },  // Night (long)
-  ],
-  cashier: [
-    { start: '09:00', end: '17:00' },  // Morning
-    { start: '13:00', end: '21:00' },  // Afternoon
-    { start: '17:00', end: '01:00' },  // Evening
-  ],
-  security: [
-    { start: '10:00', end: '22:00' },  // Day (12hr)
-    { start: '22:00', end: '10:00' },  // Night (12hr)
-    { start: '14:00', end: '02:00' },  // Swing (12hr)
-  ],
-  manager: [
-    { start: '10:00', end: '20:00' },
-    { start: '14:00', end: '00:00' },
-  ] };
-
-// Staff weekly schedule patterns (which days each person works)
-const STAFF_SCHEDULES = {
-  'demo-d1': [1, 2, 3, 4, 5],       // Mon-Fri
-  'demo-d2': [0, 1, 2, 3, 4],       // Sun-Thu
-  'demo-d3': [2, 3, 4, 5, 6],       // Tue-Sat
-  'demo-d4': [0, 3, 4, 5, 6],       // Sun, Wed-Sat
-  'demo-d5': [1, 2, 5, 6, 0],       // Mon, Tue, Fri-Sun
-  'demo-d6': [0, 1, 4, 5, 6],       // Sun, Mon, Thu-Sat
-  'demo-f1': [1, 2, 3, 4, 5],       // Mon-Fri
-  'demo-f2': [0, 2, 3, 5, 6],       // Sun, Tue, Wed, Fri, Sat
-  'demo-f3': [0, 1, 4, 5, 6],       // Sun, Mon, Thu-Sat
-  'demo-c1': [1, 2, 3, 4, 5],       // Mon-Fri
-  'demo-c2': [0, 2, 4, 5, 6],       // Sun, Tue, Thu-Sat
-  'demo-c3': [0, 1, 3, 5, 6],       // Sun, Mon, Wed, Fri, Sat
-  'demo-s1': [0, 1, 2, 3],          // Sun-Wed (security 12hr shifts, fewer days)
-  'demo-s2': [3, 4, 5, 6],          // Wed-Sat
-  'demo-s3': [0, 1, 5, 6],          // Sun, Mon, Fri, Sat
-  'demo-m1': [1, 2, 3, 4, 5],       // Mon-Fri
+const DEFAULT_COVERAGE_TARGETS = {
+  dealer: 2,
+  floor: 1,
+  cashier: 1,
+  security: 0,
 };
-
-// Preferred shift index per staff member (which shift pattern they usually work)
-const STAFF_SHIFT_IDX = {
-  'demo-d1': 0, 'demo-d2': 1, 'demo-d3': 2, 'demo-d4': 0,
-  'demo-d5': 1, 'demo-d6': 2,
-  'demo-f1': 0, 'demo-f2': 1, 'demo-f3': 2,
-  'demo-c1': 0, 'demo-c2': 1, 'demo-c3': 2,
-  'demo-s1': 0, 'demo-s2': 1, 'demo-s3': 2,
-  'demo-m1': 0 };
-
-function generateMockShifts(todayKey) {
-  const shifts = [];
-  // Generate 6 months: 3 months back + 3 months forward (26 weeks), from the
-  // Sunday on or before thirteen weeks ago.
-  const startKey = startOfWeekKey(addDaysToKey(todayKeyOr(todayKey), -91), 0);
-
-  for (let week = 0; week < 26; week++) {
-    for (const person of MOCK_STAFF) {
-      const workDays = STAFF_SCHEDULES[person.id] || [1, 2, 3, 4, 5];
-      const shiftIdx = STAFF_SHIFT_IDX[person.id] || 0;
-      const patterns = SHIFT_PATTERNS[person.role] || SHIFT_PATTERNS.dealer;
-      const shift = patterns[shiftIdx % patterns.length];
-
-      for (const dayOfWeek of workDays) {
-        const dateStr = addDaysToKey(startKey, (week * 7) + dayOfWeek);
-
-        shifts.push({
-          id: `mock-${person.id}-${dateStr}`,
-          staff_id: person.id,
-          staff_name: person.display_name,
-          staff_role: person.role,
-          shift_date: dateStr,
-          start_time: shift.start,
-          end_time: shift.end,
-          notes: null });
-      }
-    }
-  }
-  return shifts;
-}
 
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
@@ -219,104 +182,153 @@ function generateMockShifts(todayKey) {
 export default function StaffSchedule() {
   const router = useRouter();
   useEffect(() => { busEmit.sessionStart('commander-schedule'); }, []);
-  // Null on the server and the first client render (hydration law); set to
-  // this week at the venue once the business date is known.
+
   const today = useBusinessToday();
+  const [currentStaff, setCurrentStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
   const [weekStart, setWeekStart] = useState(null);
+
   useEffect(() => {
-    if (today) setWeekStart(prev => prev || getWeekStart(today));
+    if (today) setWeekStart((prev) => prev || getWeekStart(today));
   }, [today]);
-  const [shifts, setShifts] = useState([]);
-  const [allStaff, setAllStaff] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [roleFilter, setRoleFilter] = useState('all');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addDate, setAddDate] = useState(null);
-  const [addStaffId, setAddStaffId] = useState(null);
-  const [showBroadcastModal, setShowBroadcastModal] = useState(false);
-  const [broadcasting, setBroadcasting] = useState(false);
-  const [broadcastResult, setBroadcastResult] = useState(null);
-  const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  // Auth guard on mount (SC-P0-2)
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
-  const [usingMockData, setUsingMockData] = useState(false);
-
-  // Post-write cooldown - suppress Supabase Realtime echo after local writes
-  // When we create/delete a shift, the DB change fires a Realtime event
-  // back to this same tab. Without this guard, we get a double-fetch.
-  const lastWriteRef = useRef(0);
-  const WRITE_COOLDOWN_MS = 2000;
-  const getHeaders = () => {
-return { 'Content-Type': 'application/json' };
-  };
-
-  // Fetch shifts + staff
-  const fetchData = useCallback(async () => {
-    if (!weekStart) return;
-    const venueId = getVenueId();
-    if (!venueId) {
-      // No venue - use mock data
-      setAllStaff(MOCK_STAFF);
-      setShifts(generateMockShifts(today));
-      setUsingMockData(true);
-      setLoading(false);
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch(() => {});
       return;
     }
     try {
-      const headers = getHeaders();
-      const [shiftsRes, staffRes] = await Promise.all([
-        commanderFetch(`/api/commander/schedule/shifts?venue_id=${venueId}&week_start=${weekStart}`, { headers }).then(r => r.json()).catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/staff?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ success: false }))
-      ]);
-      const realShifts = shiftsRes.success ? (shiftsRes.data || []) : [];
-      const rawStaff = staffRes.success
-        ? (Array.isArray(staffRes.data) ? staffRes.data : staffRes.data?.staff || [])
-        : [];
-      const activeStaff = rawStaff.filter(s => s.is_active !== false);
-
-      // Only fall back to mock data if NO real staff exist at all
-      // This ensures linked venues (e.g. Club JAQK) always show real staff
-      // even when they have zero shifts for the selected week
-      if (activeStaff.length === 0) {
-        setAllStaff(MOCK_STAFF);
-        setShifts(generateMockShifts(today));
-        setUsingMockData(true);
-      } else {
-        setAllStaff(activeStaff);
-        setShifts(realShifts);
-        setUsingMockData(false);
+      const parsed = JSON.parse(stored);
+      if (!parsed.venue_id) {
+        router.push('/commander/login').catch(() => {});
+        return;
       }
-    } catch (err) {
-      console.warn('[Schedule] fetch error:', err);
-      // Fallback to mock data on error
-      setAllStaff(MOCK_STAFF);
-      setShifts(generateMockShifts(today));
-      setUsingMockData(true);
+      setCurrentStaff(parsed);
+      setVenueId(parsed.venue_id);
+    } catch {
+      router.push('/commander/login').catch(() => {});
     }
-    finally { setLoading(false); }
-  }, [weekStart, today]);
+  }, [router]);
 
-  useEffect(() => { const _c = new AbortController(); fetchData(_c.signal); return () => _c.abort(); }, [fetchData]);
+  const [shifts, setShifts] = useState([]);
+  const [allStaff, setAllStaff] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [searchTerm, setSearchTerm] = useState('');
 
-  // Commander Data Bus - sync staff/schedule across tabs
-  // Listen for both 'staff' changes (new employees) and 'settings' changes (schedule shifts)
-  // Use a guarded callback to skip Supabase echo refetches within WRITE_COOLDOWN_MS of a local write
+  // Shift Add/Edit modal state
+  const [shiftModalState, setShiftModalState] = useState(null); // { mode: 'add'|'edit', shift?, defaultDate?, defaultStaffId? }
+
+  // Copy Previous Week modal state
+  const [showCopyConfirm, setShowCopyConfirm] = useState(false);
+  const [copyingWeek, setCopyingWeek] = useState(false);
+
+  // Coverage targets state (persisted per venue in localStorage)
+  const [coverageTargets, setCoverageTargets] = useState(DEFAULT_COVERAGE_TARGETS);
+  const [showCoverageConfig, setShowCoverageConfig] = useState(false);
+
+  // Broadcast modal state
+  const [showBroadcastModal, setShowBroadcastModal] = useState(false);
+  const [broadcasting, setBroadcasting] = useState(false);
+  const [broadcastResult, setBroadcastResult] = useState(null);
+
+  // Single authoritative toast state & timer (SC-P0-7)
+  const [toast, setToast] = useState(null);
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const showToast = useCallback((msg, type = 'success') => {
+    setToast({ msg, type });
+  }, []);
+
+  // Load saved coverage targets per venue
+  useEffect(() => {
+    if (!venueId) return;
+    try {
+      const raw = localStorage.getItem(`commander_schedule_targets_${venueId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setCoverageTargets({ ...DEFAULT_COVERAGE_TARGETS, ...parsed });
+        }
+      }
+    } catch { /* ignore */ }
+  }, [venueId]);
+
+  const updateCoverageTarget = (roleKey, val) => {
+    const next = { ...coverageTargets, [roleKey]: Math.max(0, parseInt(val, 10) || 0) };
+    setCoverageTargets(next);
+    if (venueId) {
+      try { localStorage.setItem(`commander_schedule_targets_${venueId}`, JSON.stringify(next)); } catch { /* ignore */ }
+    }
+  };
+
+  const isManager = Boolean(
+    currentStaff && (
+      currentStaff.role === 'owner' ||
+      currentStaff.role === 'manager' ||
+      currentStaff.permissions?.manage_staff === true
+    )
+  );
+
+  // Post-write cooldown to suppress Realtime echo double-fetch
+  const lastWriteRef = useRef(0);
+  const WRITE_COOLDOWN_MS = 2000;
+
+  // Fetch shifts + privacy-safe active staff roster from schedule/shifts (SC-P0-1 & SC-P0-2)
+  const fetchData = useCallback(async (signal) => {
+    if (!weekStart || !venueId) return;
+    setLoading(true);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/schedule/shifts?venue_id=${venueId}&week_start=${weekStart}`,
+        signal ? { signal } : {}
+      );
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setLoadError(apiError(res, json, 'Staff Schedule'));
+        return;
+      }
+      setLoadError('');
+      const payload = apiData(json);
+      const shiftRows = Array.isArray(json?.data)
+        ? json.data
+        : asArray(payload.shifts);
+      const staffRows = asArray(payload.staff);
+
+      setShifts(shiftRows);
+      setAllStaff(staffRows.filter((s) => s.is_active !== false));
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.warn('[Schedule] fetch error:', err);
+      setLoadError('Could Not Load Staff Schedule');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [weekStart, venueId]);
+
+  useEffect(() => {
+    if (!weekStart || !venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchData(ctrl.signal);
+    return () => ctrl.abort();
+  }, [weekStart, venueId, fetchData]);
+
   const guardedFetch = useCallback(() => {
     const elapsed = Date.now() - lastWriteRef.current;
-    if (elapsed < WRITE_COOLDOWN_MS) {
-      // Skip - this is a Supabase echo from our own write
-      return;
-    }
+    if (elapsed < WRITE_COOLDOWN_MS) return;
     fetchData();
   }, [fetchData]);
-  useCommanderSync(getVenueId(), guardedFetch, { entities: ['staff', 'settings'] });
 
-  // Navigation
+  useCommanderSync(venueId, () => guardedFetch(), { entities: ['staff', 'settings'] });
+
+  // Week navigation
   const changeWeek = (delta) => {
     if (!weekStart) return;
     setWeekStart(addDaysToKey(weekStart, delta * 7));
@@ -326,403 +338,759 @@ return { 'Content-Type': 'application/json' };
     setWeekStart(getWeekStart(todayKeyOr(today)));
   };
 
-  // Create shift
+  // Create shift (POST)
   const createShift = async (data) => {
-    if (usingMockData) {
-      // Add to mock shifts locally
-      const newShift = {
-        id: `mock-new-${Date.now()}`,
-        ...data };
-      setShifts(prev => [...prev, newShift]);
-      setShowAddModal(false);
-      showToast('Shift Added', 'success');
-      return;
-    }
     try {
-      const venueId = getVenueId();
       const res = await commanderFetch('/api/commander/schedule/shifts', {
         method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ venue_id: venueId, ...data })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, ...data }),
       });
-      if (!res.ok) throw new Error('Request Failed');
-      const result = await res.json();
-      if (result.success) {
+      const result = await readJson(res);
+      if (res.ok && result?.success) {
         lastWriteRef.current = Date.now();
         broadcastChange('staff');
         fetchData();
-        setShowAddModal(false);
+        setShiftModalState(null);
         showToast('Shift Added', 'success');
-      } else {
-        showToast(result.error?.message || 'Failed To Add Shift', 'error');
+        return { success: true };
       }
-    } catch (err) {
-      showToast('Network Error', 'error');
+      const msg = extractError(result, `Failed To Add Shift (${res.status})`);
+      showToast(msg, 'error');
+      return { success: false, error: msg };
+    } catch {
+      showToast('Network Error. Please Try Again.', 'error');
+      return { success: false, error: 'Network Error. Please Try Again.' };
     }
   };
 
-  // Delete shift
-  const deleteShift = async (shiftId) => {
-    if (usingMockData) {
-      setShifts(prev => prev.filter(s => s.id !== shiftId));
-      showToast('Shift Deleted', 'success');
-      return;
-    }
+  // Update shift (PATCH - SC-P0-5)
+  const updateShift = async (shiftId, data) => {
     try {
-      const venueId = getVenueId();
+      const res = await commanderFetch('/api/commander/schedule/shifts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: shiftId, venue_id: venueId, ...data }),
+      });
+      const result = await readJson(res);
+      if (res.ok && result?.success) {
+        lastWriteRef.current = Date.now();
+        broadcastChange('staff');
+        fetchData();
+        setShiftModalState(null);
+        showToast('Shift Updated', 'success');
+        return { success: true };
+      }
+      const msg = extractError(result, `Failed To Update Shift (${res.status})`);
+      showToast(msg, 'error');
+      return { success: false, error: msg };
+    } catch {
+      showToast('Network Error. Please Try Again.', 'error');
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  };
+
+  // Delete shift (DELETE - with failure branch SC-P0-7)
+  const deleteShift = async (shiftId) => {
+    try {
       const res = await commanderFetch(`/api/commander/schedule/shifts?id=${shiftId}&venue_id=${venueId}`, {
         method: 'DELETE',
-        headers: getHeaders()
       });
-      if (!res.ok) throw new Error('Request Failed');
-      const result = await res.json();
-      if (result.success) {
+      const result = await readJson(res);
+      if (res.ok && result?.success) {
         lastWriteRef.current = Date.now();
         broadcastChange('staff');
         fetchData();
+        setShiftModalState(null);
         showToast('Shift Deleted', 'success');
+        return { success: true };
       }
-    } catch (err) {
-      showToast('Failed To Delete', 'error');
+      const msg = extractError(result, `Failed To Delete Shift (${res.status})`);
+      showToast(msg, 'error');
+      return { success: false, error: msg };
+    } catch {
+      showToast('Failed To Delete Shift. Please Try Again.', 'error');
+      return { success: false, error: 'Failed To Delete Shift' };
     }
   };
 
-  // Broadcast
+  // Copy Previous Week (SC-P1-1)
+  const handleCopyPreviousWeek = async () => {
+    if (!weekStart || !venueId) return;
+    const prevWeekStart = addDaysToKey(weekStart, -7);
+    setCopyingWeek(true);
+    try {
+      const res = await commanderFetch('/api/commander/schedule/shifts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'copy_week',
+          venue_id: venueId,
+          source_week_start: prevWeekStart,
+          target_week_start: weekStart,
+        }),
+      });
+      const result = await readJson(res);
+      if (res.ok && result?.success) {
+        const d = apiData(result);
+        lastWriteRef.current = Date.now();
+        broadcastChange('staff');
+        fetchData();
+        setShowCopyConfirm(false);
+        showToast(
+          `Copied ${d.copied || 0} Shifts${d.skipped ? ` (${d.skipped} Skipped)` : ''}`,
+          'success'
+        );
+      } else {
+        showToast(extractError(result, 'Failed To Copy Previous Week'), 'error');
+      }
+    } catch {
+      showToast('Network Error. Please Try Again.', 'error');
+    } finally {
+      setCopyingWeek(false);
+    }
+  };
+
+  // Broadcast schedule
   const broadcastSchedule = async (channel) => {
     setBroadcasting(true);
     setBroadcastResult(null);
     try {
-      const venueId = getVenueId();
       const res = await commanderFetch('/api/commander/schedule/broadcast', {
         method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ venue_id: venueId, week_start: weekStart, channel })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, week_start: weekStart, channel }),
       });
-      if (!res.ok) throw new Error('Request Failed');
-      const result = await res.json();
-      if (result.success) {
-        setBroadcastResult(result.data);
-        showToast(`Schedule Sent To ${apiData(result).sent} Staff`, 'success');
+      const result = await readJson(res);
+      if (res.ok && result?.success) {
+        const d = apiData(result);
+        setBroadcastResult(d);
+        showToast(`Schedule Sent To ${d.notified_staff ?? d.sent ?? 0} Staff`, 'success');
       } else {
-        showToast(result.error?.message || 'Broadcast Failed', 'error');
+        showToast(extractError(result, `Broadcast Failed (${res.status})`), 'error');
       }
-    } catch (err) {
-      showToast('Network Error', 'error');
+    } catch {
+      showToast('Network Error. Please Try Again.', 'error');
+    } finally {
+      setBroadcasting(false);
     }
-    setBroadcasting(false);
   };
 
-  const showToast = (msg, type) => {
-    setToast({ msg, type });
-    setTimeout(() => setToast(null), 3000);
-  };
-
-  // Computed - filter shifts for current week
-  const weekDays = getWeekDays(weekStart, today);
+  // Computed week data
+  const weekDays = useMemo(() => getWeekDays(weekStart, today), [weekStart, today]);
   const weekLabel = weekDays.length
-    ? `${weekDays[0].month} ${weekDays[0].dayNum} – ${weekDays[6].month} ${weekDays[6].dayNum}`
+    ? `${weekDays[0].month} ${weekDays[0].dayNum} - ${weekDays[6].month} ${weekDays[6].dayNum}`
     : '';
-  const weekDates = new Set(weekDays.map(d => d.date));
-  const weekShifts = shifts.filter(s => weekDates.has(s.shift_date));
+  const prevWeekStart = weekStart ? addDaysToKey(weekStart, -7) : null;
+  const prevWeekDays = useMemo(() => getWeekDays(prevWeekStart, today), [prevWeekStart, today]);
+  const prevWeekLabel = prevWeekDays.length
+    ? `${prevWeekDays[0].month} ${prevWeekDays[0].dayNum} - ${prevWeekDays[6].month} ${prevWeekDays[6].dayNum}`
+    : '';
 
-  const filteredStaff = roleFilter === 'all'
-    ? allStaff
-    : allStaff.filter(s => s.role === roleFilter);
+  const weekDates = useMemo(() => new Set(weekDays.map((d) => d.date)), [weekDays]);
+  const weekShifts = useMemo(() => shifts.filter((s) => weekDates.has(s.shift_date)), [shifts, weekDates]);
 
-  // Stats (for current week only)
+  const filteredStaff = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return allStaff.filter((s) => {
+      if (roleFilter !== 'all' && s.role !== roleFilter) return false;
+      if (!q) return true;
+      const name = (s.display_name || s.name || '').toLowerCase();
+      return name.includes(q) || formatRoleLabel(s.role).toLowerCase().includes(q);
+    });
+  }, [allStaff, roleFilter, searchTerm]);
+
   const totalShifts = weekShifts.length;
   const totalHours = weekShifts.reduce((sum, s) => sum + shiftHours(s.start_time, s.end_time), 0);
-  const staffWithShifts = new Set(weekShifts.map(s => s.staff_id)).size;
+  const scheduledStaffIds = useMemo(() => new Set(weekShifts.map((s) => String(s.staff_id))), [weekShifts]);
+  const staffWithShifts = scheduledStaffIds.size;
 
-  // Get shifts for a specific staff member on a specific date
-  const getShiftsFor = (staffId, date) => weekShifts.filter(s => s.staff_id === staffId && s.shift_date === date);
+  // Contact readiness for BroadcastModal (SC-P1-3)
+  const contactReadiness = useMemo(() => {
+    const scheduled = allStaff.filter((s) => scheduledStaffIds.has(String(s.id)));
+    return {
+      total: scheduled.length,
+      withPhone: scheduled.filter((s) => s.has_phone).length,
+      withEmail: scheduled.filter((s) => s.has_email).length,
+    };
+  }, [allStaff, scheduledStaffIds]);
+
+  const getShiftsFor = (staffId, date) =>
+    weekShifts.filter((s) => String(s.staff_id) === String(staffId) && s.shift_date === date);
+
+  // Daily role coverage calculation (SC-P1-2)
+  const dailyCoverage = useMemo(() => {
+    const staffRoleById = Object.fromEntries(allStaff.map((s) => [String(s.id), s.role || 'staff']));
+    return weekDays.map((day) => {
+      const dayShifts = weekShifts.filter((s) => s.shift_date === day.date);
+      const uniqueByRole = { dealer: new Set(), floor: new Set(), cashier: new Set(), security: new Set(), all: new Set() };
+      for (const s of dayShifts) {
+        const sid = String(s.staff_id);
+        const role = staffRoleById[sid] || s.staff_role || 'staff';
+        uniqueByRole.all.add(sid);
+        if (uniqueByRole[role]) uniqueByRole[role].add(sid);
+      }
+      const counts = {
+        dealer: uniqueByRole.dealer.size,
+        floor: uniqueByRole.floor.size,
+        cashier: uniqueByRole.cashier.size,
+        security: uniqueByRole.security.size,
+        total: uniqueByRole.all.size,
+      };
+      const gaps = [];
+      for (const rk of ['dealer', 'floor', 'cashier', 'security']) {
+        const target = coverageTargets[rk] || 0;
+        if (target > 0 && counts[rk] < target) {
+          gaps.push({ role: rk, label: formatRoleLabel(rk), have: counts[rk], need: target });
+        }
+      }
+      return { date: day.date, counts, gaps };
+    });
+  }, [weekDays, weekShifts, allStaff, coverageTargets]);
+
+  const totalGapCount = dailyCoverage.reduce((sum, d) => sum + d.gaps.length, 0);
+
+  // Export CSV (SC-P1-3)
+  const handleExportCsv = () => {
+    if (weekShifts.length === 0) return;
+    const headers = ['Date', 'Employee', 'Role', 'Start Time', 'End Time', 'Hours', 'Notes'];
+    const rows = weekShifts.map((s) => [
+      s.shift_date,
+      s.staff_name || allStaff.find((st) => String(st.id) === String(s.staff_id))?.display_name || 'Staff',
+      formatRoleLabel(s.staff_role),
+      formatTime12(s.start_time),
+      formatTime12(s.end_time),
+      String(shiftHours(s.start_time, s.end_time)),
+      s.notes || '',
+    ]);
+    const csv = [headers, ...rows].map((r) => r.map(escapeCsvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `staff-schedule-${weekStart || 'week'}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  if (!currentStaff) {
+    return (
+      <CommanderLayout title="Staff Schedule" backHref="/commander/dashboard?card=staff">
+        <div className="cmd-page flex items-center justify-center min-h-[60vh]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+        </div>
+      </CommanderLayout>
+    );
+  }
 
   return (
     <CommanderLayout title="Staff Schedule" backHref="/commander/dashboard?card=staff">
       <SEOHead title="Commander - Staff Schedule" description="Weekly Staff Scheduling For Club Commander." noindex={true} />
 
-      {/* ══ EXTERIOR FRAME - 2px border matching other Commander pages ══ */}
-      <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: "var(--font-inter), -apple-system, sans-serif", border: '2px solid #2A4560' }}>
-
-        {/* Demo Banner */}
-        {usingMockData && (
-          <div style={{ background: '#1981EC15', borderBottom: '2px solid #1981EC30', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
-            <AlertCircle size={14} color="#1981EC" />
-            <span style={{ fontSize: 12, color: '#1981EC', fontWeight: 600 }}>Demo Mode - Showing Sample Schedule Data (6 Months)</span>
-          </div>
-        )}
-
-        {/* Header Bar */}
-        <div data-page-bar="" style={{ background: '#0A1829', borderBottom: '2px solid #2A4560', padding: '6px 16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 1200, margin: '0 auto' }}>
-            <h1 className="sr-only">Staff Schedule</h1>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button onClick={fetchData} aria-label="Refresh" style={{ width: 44, height: 44, borderRadius: 8, background: 'transparent', border: '1px solid #2A4560', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Refresh">
-                <RefreshCw size={16} color="#BDD0E2" />
+      <div className="cmd-page schedule-print-root">
+        {/* Shared PageBar (hidden on print) */}
+        <div className="no-print">
+          <PageBar
+            title="Staff Schedule"
+            summary="The Week's Shifts For Every Staff Member. Use The Arrows To Change Week, Today To Jump Back, Tap Any Day Or Shift Card To Add Or Edit A Shift, Copy Previous Week, Review Daily Coverage Gaps, Print Wall Schedules, Or Send Schedule Notifications."
+            status={currentStaff.venue_name || 'Venue'}
+            className="max-w-6xl mx-auto px-4 py-1.5"
+          >
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => fetchData()}
+                aria-label="Refresh Schedule"
+                title="Refresh Schedule"
+                className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+              >
+                <RefreshCw className="w-4 h-4" />
               </button>
               <button
-                onClick={() => setShowBroadcastModal(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', borderRadius: 8, background: '#1981EC', color: 'white', border: '1px solid #1981EC80', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                type="button"
+                onClick={() => window.print()}
+                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF] inline-flex items-center gap-1.5"
+                title="Print Wall Schedule"
               >
-                <Send size={14} />
-                <span>Send Schedule</span>
+                <Printer className="w-4 h-4 text-[#86DAFF]" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={weekShifts.length === 0}
+                className="h-11 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] hover:border-[#86DAFF] inline-flex items-center gap-1.5 disabled:opacity-50"
+                title="Export CSV"
+              >
+                <Download className="w-4 h-4 text-[#10B981]" />
+                <span>CSV</span>
+              </button>
+              {isManager && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowCopyConfirm(true)}
+                    disabled={!weekStart}
+                    className="h-11 px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] inline-flex items-center gap-1.5"
+                  >
+                    <Copy className="w-4 h-4" />
+                    <span>Copy Prev Week</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowBroadcastModal(true)}
+                    className="h-11 px-3.5 rounded-lg bg-[#0C55C0] border border-[#86DAFF]/50 text-xs font-semibold text-white hover:bg-[#1981EC] inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>Send Schedule</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </PageBar>
+        </div>
+
+        {/* Print-Only Header */}
+        <div className="print-only-header">
+          <h2>{currentStaff.venue_name || 'Club Commander'} - Weekly Staff Schedule</h2>
+          <p>{weekLabel} ({totalShifts} Shifts, {totalHours.toFixed(1)} Hours)</p>
+        </div>
+
+        <main className="max-w-6xl mx-auto px-4 py-4 space-y-4">
+          {!isManager && (
+            <div className="no-print p-3 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs text-[#86DAFF] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>Viewing Venue Schedule In Read-Only Mode. Managers And Owners Can Edit Shifts.</span>
+            </div>
+          )}
+
+          {/* Week Navigator */}
+          <div className="no-print cmd-panel px-4 py-3 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => changeWeek(-1)}
+              aria-label="Previous Week"
+              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+            >
+              <ChevronLeft className="w-5 h-5" />
+            </button>
+            <div className="text-center">
+              <p className="text-base font-bold text-white">{weekLabel || 'Loading Week...'}</p>
+              <button
+                type="button"
+                onClick={goToday}
+                className="mt-1 px-3 py-1 text-xs font-semibold text-[#86DAFF] border border-[#86DAFF]/40 rounded-md hover:bg-[#0C55C0]/20"
+              >
+                Jump To Today
               </button>
             </div>
-            <PageHelp
-              title="Staff Schedule"
-              summary="The Week's Shifts For Every Staff Member. Use The Arrows To Change Week, Today To Jump Back, Tap A Day To Add Or Edit A Shift, And Send Schedule To Text Everyone Their Shifts."
-            />
-          </div>
-        </div>
-
-        {/* Week Navigator */}
-        <div style={{ background: '#0A1829', borderBottom: '2px solid #2A4560', padding: '8px 16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', maxWidth: 1200, margin: '0 auto' }}>
-            <button onClick={() => changeWeek(-1)} style={{ padding: 8, borderRadius: 8, background: 'transparent', border: '1px solid #2A4560', cursor: 'pointer' }}>
-              <ChevronLeft size={20} color="#BDD0E2" />
-            </button>
-            <div style={{ textAlign: 'center' }}>
-              <p style={{ fontSize: 16, fontWeight: 700, color: 'white', margin: 0 }}>{weekLabel}</p>
-              <button onClick={goToday} style={{ fontSize: 12, color: '#1981EC', fontWeight: 600, background: 'none', border: '1px solid #1981EC40', borderRadius: 4, cursor: 'pointer', padding: '2px 8px' }}>Today</button>
-            </div>
-            <button onClick={() => changeWeek(1)} style={{ padding: 8, borderRadius: 8, background: 'transparent', border: '1px solid #2A4560', cursor: 'pointer' }}>
-              <ChevronRight size={20} color="#BDD0E2" />
+            <button
+              type="button"
+              onClick={() => changeWeek(1)}
+              aria-label="Next Week"
+              className="w-11 h-11 rounded-lg bg-[#040D18] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-white hover:border-[#86DAFF]"
+            >
+              <ChevronRight className="w-5 h-5" />
             </button>
           </div>
-        </div>
 
-        {/* Stats Bar */}
-        <div style={{ padding: '12px 16px', maxWidth: 1200, margin: '0 auto' }}>
-          <div style={{ display: 'flex', gap: 8 }}>
+          {/* Stats Bar */}
+          <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
-              { value: totalShifts, label: 'Shifts', color: '#1981EC' },
-              { value: `${totalHours.toFixed(0)}h`, label: 'Hours', color: '#31A24C' },
-              { value: staffWithShifts, label: 'Scheduled', color: '#22D3EE' },
-              { value: allStaff.length, label: 'Total Staff', color: '#F2F7FF' },
+              { value: totalShifts, label: 'Shifts', color: '#86DAFF' },
+              { value: `${totalHours.toFixed(1)}h`, label: 'Scheduled Hours', color: '#10B981' },
+              { value: staffWithShifts, label: 'Staff Scheduled', color: '#22D3EE' },
+              {
+                value: totalGapCount > 0 ? `${totalGapCount} Gaps` : `${allStaff.length} Active`,
+                label: totalGapCount > 0 ? 'Coverage Alerts' : 'Active Staff',
+                color: totalGapCount > 0 ? '#EF4444' : '#F2F7FF',
+              },
             ].map((stat, i) => (
-              <div key={i} style={{
-                flex: 1, background: `${stat.color}10`, border: `1px solid ${stat.color}40`,
-                borderRadius: 12, padding: '8px 12px', textAlign: 'center'
-              }}>
-                <p style={{ fontSize: 18, fontWeight: 800, color: stat.color, margin: 0 }}>{stat.value}</p>
-                <p style={{ fontSize: 10, color: '#BDD0E2', margin: 0, textTransform: 'capitalize' }}>{stat.label}</p>
+              <div
+                key={i}
+                className="cmd-panel p-3 text-center"
+              >
+                <p className="text-xl font-extrabold" style={{ color: stat.color }}>{stat.value}</p>
+                <p className="text-xs text-[#BDD0E2] mt-0.5">{stat.label}</p>
               </div>
             ))}
           </div>
-        </div>
 
-        {/* Role Filter */}
-        <div style={{ padding: '0 16px 12px', maxWidth: 1200, margin: '0 auto', overflowX: 'auto' }}>
-          <div style={{ display: 'flex', gap: 6, minWidth: 'max-content' }}>
-            {ROLE_FILTERS.map(f => {
-              const count = f.value === 'all' ? allStaff.length : allStaff.filter(s => s.role === f.value).length;
-              if (f.value !== 'all' && count === 0) return null;
-              return (
+          {/* Search + Role Filter Pills + Coverage Target Config */}
+          <div className="no-print space-y-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="Filter Staff By Name Or Role..."
+                  aria-label="Filter Staff"
+                  className="cmd-input w-full h-10 pl-9 pr-3 text-sm"
+                />
+              </div>
+              {isManager && (
                 <button
-                  key={f.value}
-                  onClick={() => setRoleFilter(f.value)}
-                  style={{
-                    padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                    cursor: 'pointer', transition: 'all 0.15s',
-                    border: roleFilter === f.value ? `1px solid ${f.color}60` : '1px solid #3A5873',
-                    background: roleFilter === f.value ? `${f.color}25` : '#2A4560',
-                    color: roleFilter === f.value ? f.color : '#BDD0E2' }}
+                  type="button"
+                  onClick={() => setShowCoverageConfig((prev) => !prev)}
+                  className="h-10 px-3 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
                 >
-                  {titleCase(f.label)} ({count})
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#86DAFF]" />
+                  <span>Coverage Targets</span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Week Grid */}
-        {loading ? (
-          <div style={{ padding: '80px 0', display: 'flex', justifyContent: 'center' }}>
-            <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
-          </div>
-        ) : filteredStaff.length === 0 ? (
-          <div style={{ padding: '64px 16px', textAlign: 'center' }}>
-            <Users size={48} color="#2A4560" style={{ margin: '0 auto 12px' }} />
-            <p style={{ fontSize: 18, fontWeight: 700, color: 'white', margin: '0 0 4px' }}>No Staff Found</p>
-            <p style={{ fontSize: 14, color: '#BDD0E2' }}>
-              {roleFilter !== 'all' ? 'Try A Different Role Filter Or ' : ''}
-              Add Staff On The <button onClick={() => router.push('/commander/staff')} style={{ color: '#1981EC', background: 'none', border: '1px solid #1981EC40', borderRadius: 4, padding: '2px 6px', cursor: 'pointer' }}>Staff Management</button> Page.
-            </p>
-          </div>
-        ) : (
-          <div style={{ padding: '0 8px 96px', maxWidth: 1200, margin: '0 auto' }}>
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 700, border: '1px solid #2A4560' }}>
-                <thead>
-                  <tr style={{ borderBottom: '2px solid #2A4560' }}>
-                    <th style={{
-                      position: 'sticky', left: 0, background: '#0A1829', zIndex: 10,
-                      width: 150, padding: '8px', textAlign: 'left', fontSize: 11,
-                      fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1,
-                      borderRight: '1px solid #2A4560'
-                    }}>
-                      Employee
-                    </th>
-                    {weekDays.map(day => (
-                      <th key={day.date} style={{
-                        padding: '8px 4px', textAlign: 'center', minWidth: 100,
-                        background: day.isToday ? '#1981EC10' : '#0A1829',
-                        borderRight: '1px solid #2A4560'
-                      }}>
-                        <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', margin: 0 }}>{titleCase(day.label)}</p>
-                        <p style={{ fontSize: 14, fontWeight: 800, color: day.isToday ? '#1981EC' : 'white', margin: 0 }}>{day.dayNum}</p>
-                      </th>
-                    ))}
-                    <th style={{ padding: '8px', textAlign: 'center', width: 64, background: '#0A1829' }}>
-                      <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', margin: 0 }}>Hours</p>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredStaff.map(person => {
-                    const personWeekShifts = weekShifts.filter(s => s.staff_id === person.id);
-                    const personHours = personWeekShifts.reduce((sum, s) => sum + shiftHours(s.start_time, s.end_time), 0);
-                    const roleColor = ROLE_COLORS[person.role] || '#6B7280';
-                    return (
-                      <tr key={person.id} style={{ borderTop: '1px solid #2A4560' }}>
-                        {/* Staff Name */}
-                        <td style={{ position: 'sticky', left: 0, background: '#040D18', zIndex: 10, padding: '8px', borderRight: '1px solid #2A4560' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div style={{
-                              width: 28, height: 28, borderRadius: '50%', display: 'flex',
-                              alignItems: 'center', justifyContent: 'center', fontSize: 10,
-                              fontWeight: 800, color: 'white', background: roleColor + '40',
-                              flexShrink: 0
-                            }}>
-                              {(person.display_name || person.name || '?')[0]?.toUpperCase()}
-                            </div>
-                            <div style={{ minWidth: 0 }}>
-                              <p style={{ fontSize: 13, fontWeight: 600, color: 'white', margin: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 110 }}>
-                                {titleCase(person.display_name || person.name || 'Staff')}
-                              </p>
-                              <p style={{ fontSize: 10, color: roleColor, margin: 0, textTransform: 'capitalize', fontWeight: 600 }}>
-                                {titleCase(person.role || 'staff')}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        {/* Day cells */}
-                        {weekDays.map(day => {
-                          const dayShifts = getShiftsFor(person.id, day.date);
-                          return (
-                            <td key={day.date} style={{
-                              padding: '4px', verticalAlign: 'top',
-                              background: day.isToday ? '#1981EC10' : 'transparent',
-                              borderRight: '1px solid #2A456030'
-                            }}>
-                              {dayShifts.length > 0 ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                  {dayShifts.map(s => (
-                                    <div
-                                      key={s.id}
-                                      style={{
-                                        position: 'relative', borderRadius: 8, padding: '4px 6px',
-                                        fontSize: 10, fontWeight: 600, cursor: 'pointer',
-                                        background: roleColor + '15', border: `1px solid ${roleColor}40`,
-                                        color: roleColor, transition: 'all 0.15s'
-                                      }}
-                                    >
-                                      <p style={{ margin: 0, lineHeight: 1.3 }}>{formatTime12(s.start_time)}</p>
-                                      <p style={{ margin: 0, lineHeight: 1.3 }}>{formatTime12(s.end_time)}</p>
-                                      {/* Delete on hover - using CSS class isn't available, show always on mobile */}
-                                      <button
-                                        onClick={(e) => { e.stopPropagation(); deleteShift(s.id); }}
-                                        style={{
-                                          position: 'absolute', top: -6, right: -6, width: 16, height: 16,
-                                          borderRadius: '50%', background: '#EF4444', color: 'white',
-                                          border: 'none', cursor: 'pointer', display: 'flex',
-                                          alignItems: 'center', justifyContent: 'center', opacity: 0.7,
-                                          fontSize: 8
-                                        }}
-                                        title="Delete Shift"
-                                      >
-                                        <X size={10} />
-                                      </button>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <button
-                                  onClick={() => { setAddDate(day.date); setAddStaffId(person.id); setShowAddModal(true); }}
-                                  style={{
-                                    width: '100%', height: 40, borderRadius: 8,
-                                    border: '1px dashed #2A456050', background: 'transparent',
-                                    cursor: 'pointer', display: 'flex', alignItems: 'center',
-                                    justifyContent: 'center', transition: 'all 0.15s'
-                                  }}
-                                >
-                                  <Plus size={12} color="#2A4560" />
-                                </button>
-                              )}
-                            </td>
-                          );
-                        })}
-                        {/* Weekly hours */}
-                        <td style={{ padding: '8px', textAlign: 'center' }}>
-                          <p style={{
-                            fontSize: 14, fontWeight: 800, margin: 0,
-                            color: personHours >= 40 ? '#EF4444' : personHours > 0 ? 'white' : '#2A4560'
-                          }}>
-                            {personHours > 0 ? `${personHours}h` : '-'}
-                          </p>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              )}
             </div>
 
-            {/* Add Shift FAB */}
-            <button
-              onClick={() => { setAddDate(null); setAddStaffId(null); setShowAddModal(true); }}
-              style={{
-                position: 'fixed', bottom: 24, right: 24, width: 56, height: 56,
-                borderRadius: '50%', background: '#1981EC', color: 'white', border: '2px solid #1981EC80',
-                boxShadow: '0 4px 20px #1981EC30', display: 'flex', alignItems: 'center',
-                justifyContent: 'center', cursor: 'pointer', zIndex: 20
-              }}
-            >
-              <Plus size={28} />
-            </button>
+            {showCoverageConfig && isManager && (
+              <div className="cmd-panel p-3 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { key: 'dealer', label: 'Min Dealers / Day' },
+                  { key: 'floor', label: 'Min Floor / Day' },
+                  { key: 'cashier', label: 'Min Cashiers / Day' },
+                  { key: 'security', label: 'Min Security / Day' },
+                ].map((item) => (
+                  <div key={item.key}>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">{item.label}</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="50"
+                      value={coverageTargets[item.key]}
+                      onChange={(e) => updateCoverageTarget(item.key, e.target.value)}
+                      className="cmd-input w-full h-9 px-2.5 text-sm"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {ROLE_FILTERS.map((f) => {
+                const count = f.value === 'all' ? allStaff.length : allStaff.filter((s) => s.role === f.value).length;
+                if (f.value !== 'all' && count === 0) return null;
+                const active = roleFilter === f.value;
+                return (
+                  <button
+                    key={f.value}
+                    type="button"
+                    onClick={() => setRoleFilter(f.value)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                    }`}
+                  >
+                    {f.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        )}
+
+          {/* Schedule Grid / LoadError / Empty State */}
+          {loading ? (
+            <div className="py-16 flex justify-center">
+              <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+            </div>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchData()} />
+          ) : allStaff.length === 0 ? (
+            <div className="cmd-panel p-10 text-center space-y-3">
+              <Users className="w-12 h-12 text-[#7F97B0] mx-auto" />
+              <h2 className="text-lg font-bold text-white">No Active Staff Found</h2>
+              <p className="text-sm text-[#BDD0E2]">
+                Add Active Employees On The Staff Management Page To Build Your Weekly Schedule.
+              </p>
+              <button
+                type="button"
+                onClick={() => router.push('/commander/staff')}
+                className="cmd-btn cmd-btn-primary px-5 py-2.5 text-sm"
+              >
+                Go To Staff Management
+              </button>
+            </div>
+          ) : filteredStaff.length === 0 ? (
+            <div className="cmd-panel p-8 text-center">
+              <p className="text-sm text-[#BDD0E2]">No Staff Matched Your Filter Criteria.</p>
+            </div>
+          ) : (
+            <div className="pb-20">
+              <div className="overflow-x-auto cmd-panel">
+                <table className="w-full border-collapse min-w-[760px] schedule-table">
+                  <thead>
+                    <tr className="border-b-2 border-[#445E77] bg-[#0A1829]">
+                      <th className="sticky left-0 bg-[#0A1829] z-10 w-44 p-3 text-left text-xs font-bold text-[#BDD0E2] uppercase tracking-wider border-r border-[#445E77]">
+                        Employee
+                      </th>
+                      {weekDays.map((day) => (
+                        <th
+                          key={day.date}
+                          className={`p-2.5 text-center min-w-[108px] border-r border-[#445E77] ${
+                            day.isToday ? 'bg-[#0C55C0]/20' : 'bg-[#0A1829]'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#BDD0E2]">{titleCase(day.label)}</p>
+                          <p className={`text-sm font-extrabold ${day.isToday ? 'text-[#86DAFF]' : 'text-white'}`}>
+                            {day.month} {day.dayNum}
+                          </p>
+                        </th>
+                      ))}
+                      <th className="p-2.5 text-center w-20 bg-[#0A1829] text-xs font-bold text-[#BDD0E2] uppercase">
+                        Hours
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {filteredStaff.map((person) => {
+                      const personWeekShifts = weekShifts.filter((s) => String(s.staff_id) === String(person.id));
+                      const personHours = personWeekShifts.reduce((sum, s) => sum + shiftHours(s.start_time, s.end_time), 0);
+                      const roleColor = ROLE_COLORS[person.role] || '#9FB3C8';
+
+                      return (
+                        <tr key={person.id} className="border-t border-[#2A4560]">
+                          {/* Employee Name */}
+                          <td className="sticky left-0 bg-[#040D18] z-10 p-2.5 border-r border-[#445E77]">
+                            <div className="flex items-center gap-2.5">
+                              <div
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-extrabold text-white flex-shrink-0 no-print"
+                                style={{ background: `${roleColor}35`, border: `1px solid ${roleColor}66` }}
+                              >
+                                {(person.display_name || '?')[0]?.toUpperCase()}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-white truncate max-w-[125px]">
+                                  {titleCase(person.display_name || 'Staff')}
+                                </p>
+                                <p className="text-xs font-semibold" style={{ color: roleColor }}>
+                                  {formatRoleLabel(person.role)}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Day Cells */}
+                          {weekDays.map((day) => {
+                            const dayShifts = getShiftsFor(person.id, day.date);
+                            return (
+                              <td
+                                key={day.date}
+                                className={`p-1.5 align-top border-r border-[#2A4560]/60 ${
+                                  day.isToday ? 'bg-[#0C55C0]/10' : ''
+                                }`}
+                              >
+                                <div className="flex flex-col gap-1.5">
+                                  {dayShifts.map((s) => (
+                                    <button
+                                      key={s.id}
+                                      type="button"
+                                      disabled={!isManager}
+                                      onClick={() => {
+                                        if (isManager) {
+                                          setShiftModalState({ mode: 'edit', shift: s });
+                                        }
+                                      }}
+                                      className={`w-full text-left rounded-lg px-2 py-1.5 text-xs font-semibold transition-colors ${
+                                        isManager ? 'cursor-pointer hover:brightness-125' : 'cursor-default'
+                                      }`}
+                                      style={{
+                                        background: `${roleColor}1A`,
+                                        border: `1px solid ${roleColor}55`,
+                                        color: '#F2F7FF',
+                                      }}
+                                      title={isManager ? 'Tap To Edit Or Delete Shift' : undefined}
+                                    >
+                                      <div className="leading-snug">{formatTime12(s.start_time)}</div>
+                                      <div className="leading-snug text-[#BDD0E2]">{formatTime12(s.end_time)}</div>
+                                      {s.notes && (
+                                        <div className="text-xs text-[#86DAFF] truncate mt-0.5">{s.notes}</div>
+                                      )}
+                                    </button>
+                                  ))}
+
+                                  {isManager && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setShiftModalState({
+                                          mode: 'add',
+                                          defaultDate: day.date,
+                                          defaultStaffId: person.id,
+                                        })
+                                      }
+                                      aria-label={`Add Shift For ${person.display_name} On ${day.label} ${day.dayNum}`}
+                                      title="Add Shift"
+                                      className={`no-print w-full rounded-lg border border-dashed border-[#445E77]/70 hover:border-[#86DAFF] hover:bg-[#0C55C0]/15 flex items-center justify-center text-[#7F97B0] hover:text-[#86DAFF] transition-colors ${
+                                        dayShifts.length > 0 ? 'h-7' : 'h-11'
+                                      }`}
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          })}
+
+                          {/* Weekly Hours */}
+                          <td className="p-2.5 text-center">
+                            <p
+                              className={`text-sm font-extrabold ${
+                                personHours > 40
+                                  ? 'text-[#EF4444]'
+                                  : personHours > 0
+                                    ? 'text-white'
+                                    : 'text-[#7F97B0]'
+                              }`}
+                            >
+                              {personHours > 0 ? `${personHours}h` : '-'}
+                            </p>
+                            {personHours > 40 && (
+                              <span className="text-xs text-[#FCA5A5] font-semibold">OT</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+
+                  {/* Daily Role Coverage Gap Summary Footer Row (SC-P1-2) */}
+                  <tfoot>
+                    <tr className="border-t-2 border-[#445E77] bg-[#0A1829]">
+                      <td className="sticky left-0 bg-[#0A1829] z-10 p-2.5 border-r border-[#445E77]">
+                        <p className="text-xs font-bold text-[#86DAFF] uppercase">Daily Coverage</p>
+                        <p className="text-xs text-[#9FB3C8]">Staff &amp; Gap Check</p>
+                      </td>
+                      {dailyCoverage.map((col) => (
+                        <td key={col.date} className="p-2 align-top border-r border-[#445E77]/60 text-center">
+                          <div className="text-xs font-bold text-white mb-1">{col.counts.total} Total</div>
+                          <div className="flex flex-wrap justify-center gap-1 text-xs">
+                            <span className={col.counts.dealer < coverageTargets.dealer ? 'text-[#FCA5A5] font-bold' : 'text-[#BDD0E2]'}>
+                              D:{col.counts.dealer}
+                            </span>
+                            <span className={col.counts.floor < coverageTargets.floor ? 'text-[#FCA5A5] font-bold' : 'text-[#10B981]'}>
+                              F:{col.counts.floor}
+                            </span>
+                            <span className={col.counts.cashier < coverageTargets.cashier ? 'text-[#FCA5A5] font-bold' : 'text-[#22D3EE]'}>
+                              C:{col.counts.cashier}
+                            </span>
+                            {coverageTargets.security > 0 || col.counts.security > 0 ? (
+                              <span className={col.counts.security < coverageTargets.security ? 'text-[#FCA5A5] font-bold' : 'text-[#BDD0E2]'}>
+                                S:{col.counts.security}
+                              </span>
+                            ) : null}
+                          </div>
+                          {col.gaps.length > 0 ? (
+                            <div className="mt-1 px-1.5 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs font-semibold text-[#FCA5A5]">
+                              {col.gaps.map((g) => `-${g.need - g.have} ${g.label}`).join(', ')}
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-xs text-[#10B981] font-semibold">Covered</div>
+                          )}
+                        </td>
+                      ))}
+                      <td className="p-2 text-center">
+                        <p className="text-xs font-bold text-[#86DAFF]">{totalHours.toFixed(0)}h</p>
+                        <p className="text-xs text-[#9FB3C8]">Week</p>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* Add Shift FAB (Managers only) */}
+              {isManager && (
+                <button
+                  type="button"
+                  onClick={() => setShiftModalState({ mode: 'add', defaultDate: null, defaultStaffId: null })}
+                  aria-label="Add Shift"
+                  title="Add Shift"
+                  className="no-print fixed bottom-6 right-6 w-14 h-14 rounded-full bg-[#0C55C0] border-2 border-[#86DAFF]/60 text-white shadow-lg flex items-center justify-center hover:bg-[#1981EC] z-20"
+                >
+                  <Plus className="w-7 h-7" />
+                </button>
+              )}
+            </div>
+          )}
+        </main>
 
         {/* Toast */}
         {toast && (
-          <div style={{
-            position: 'fixed', top: 80, left: '50%', transform: 'translateX(-50%)',
-            zIndex: 50, padding: '10px 16px', borderRadius: 12, fontSize: 13, fontWeight: 600,
-            boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-            background: toast.type === 'success' ? '#31A24C' : '#EF4444', color: 'white'
-          }}>
+          <div
+            role="status"
+            className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-sm font-semibold text-white shadow-xl"
+            style={{ background: toast.type === 'success' ? '#31A24C' : '#EF4444' }}
+          >
             {toast.msg}
           </div>
         )}
 
-        {/* Add Shift Modal */}
-        {showAddModal && (
-          <AddShiftModal
+        {/* Add / Edit Shift Modal */}
+        {shiftModalState && (
+          <ShiftModal
+            mode={shiftModalState.mode}
+            shift={shiftModalState.shift || null}
             allStaff={allStaff}
-            defaultDate={addDate}
-            defaultStaffId={addStaffId}
+            existingShifts={weekShifts}
+            defaultDate={shiftModalState.defaultDate}
+            defaultStaffId={shiftModalState.defaultStaffId}
             weekDays={weekDays}
-            onClose={() => setShowAddModal(false)}
-            onSubmit={createShift}
+            onClose={() => setShiftModalState(null)}
+            onCreate={createShift}
+            onUpdate={updateShift}
+            onDelete={deleteShift}
           />
         )}
 
-        {/* Broadcast Modal */}
+        {/* Copy Previous Week Confirm Modal */}
+        {showCopyConfirm && (
+          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setShowCopyConfirm(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="copy-week-title"
+              className="cmd-panel w-full max-w-md p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 id="copy-week-title" className="text-lg font-bold text-white flex items-center gap-2">
+                  <Copy className="w-5 h-5 text-[#86DAFF]" />
+                  Copy Previous Week
+                </h2>
+                <button type="button" onClick={() => setShowCopyConfirm(false)} aria-label="Close Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-sm text-[#BDD0E2]">
+                Copy All Scheduled Shifts From <strong className="text-white">{prevWeekLabel}</strong> Into <strong className="text-white">{weekLabel}</strong>? Duplicate Shifts Already On This Week Will Be Skipped Automatically.
+              </p>
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setShowCopyConfirm(false)} className="flex-1 h-11 cmd-btn cmd-btn-secondary">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={copyingWeek}
+                  onClick={handleCopyPreviousWeek}
+                  className="flex-1 h-11 cmd-btn cmd-btn-primary disabled:opacity-50"
+                >
+                  {copyingWeek ? 'Copying...' : 'Copy Shifts'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Broadcast Modal with Contact Readiness Preview */}
         {showBroadcastModal && (
           <BroadcastModal
             weekLabel={weekLabel}
             totalShifts={totalShifts}
             staffCount={staffWithShifts}
+            contactReadiness={contactReadiness}
             broadcasting={broadcasting}
             result={broadcastResult}
             onSend={broadcastSchedule}
@@ -732,40 +1100,110 @@ return { 'Content-Type': 'application/json' };
       </div>
 
       <InlineStyle css={`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .print-only-header { display: none; }
+        @media print {
+          .no-print, header, nav, [data-page-image-header], [data-page-bar] { display: none !important; }
+          .print-only-header { display: block !important; margin-bottom: 12px; color: #000 !important; }
+          .print-only-header h2 { margin: 0; font-size: 18px; font-weight: 800; color: #000 !important; }
+          .print-only-header p { margin: 2px 0 0; font-size: 12px; color: #333 !important; }
+          .schedule-print-root, .schedule-print-root * {
+            background: #FFFFFF !important;
+            color: #111111 !important;
+            border-color: #999999 !important;
+            box-shadow: none !important;
+          }
+          .schedule-table { width: 100% !important; min-width: 0 !important; font-size: 11px !important; }
+        }
       `} />
     </CommanderLayout>
   );
 }
 
 // ═══════════════════════════════════════════════════════════════
-// ADD SHIFT MODAL
+// ADD / EDIT SHIFT MODAL (With Overlap Detection & Confirmed Delete)
 // ═══════════════════════════════════════════════════════════════
 
-function AddShiftModal({ allStaff, defaultDate, defaultStaffId, weekDays, onClose, onSubmit }) {
-  const [staffId, setStaffId] = useState(defaultStaffId || '');
-  const [date, setDate] = useState(defaultDate || weekDays[0]?.date || '');
-  const [startTime, setStartTime] = useState('14:00');
-  const [endTime, setEndTime] = useState('22:00');
-  const [notes, setNotes] = useState('');
+function ShiftModal({
+  mode,
+  shift,
+  allStaff,
+  existingShifts,
+  defaultDate,
+  defaultStaffId,
+  weekDays,
+  onClose,
+  onCreate,
+  onUpdate,
+  onDelete,
+}) {
+  const isEditing = mode === 'edit' && Boolean(shift);
+  const [staffId, setStaffId] = useState(shift?.staff_id || defaultStaffId || '');
+  const [date, setDate] = useState(shift?.shift_date || defaultDate || weekDays[0]?.date || '');
+  const [startTime, setStartTime] = useState(shift?.start_time ? shift.start_time.slice(0, 5) : '14:00');
+  const [endTime, setEndTime] = useState(shift?.end_time ? shift.end_time.slice(0, 5) : '22:00');
+  const [notes, setNotes] = useState(shift?.notes || '');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [formError, setFormError] = useState('');
 
-  const selectedStaff = allStaff.find(s => s.id === staffId);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const selectedStaff = allStaff.find((s) => String(s.id) === String(staffId));
   const hours = shiftHours(startTime, endTime);
+
+  // Client-side overlap check against other shifts for same staff on same day
+  const overlappingShift = useMemo(() => {
+    if (!staffId || !date || !startTime || !endTime) return null;
+    return existingShifts.find(
+      (s) =>
+        String(s.staff_id) === String(staffId) &&
+        s.shift_date === date &&
+        (!isEditing || String(s.id) !== String(shift.id)) &&
+        shiftsOverlapClient(startTime, endTime, s.start_time, s.end_time)
+    );
+  }, [staffId, date, startTime, endTime, existingShifts, isEditing, shift]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setFormError('');
     if (!staffId || !date || !startTime || !endTime) return;
+    if (overlappingShift) {
+      setFormError(
+        `Overlaps Existing Shift (${formatTime12(overlappingShift.start_time)} - ${formatTime12(overlappingShift.end_time)})`
+      );
+      return;
+    }
     setSaving(true);
-    await onSubmit({
+    const payload = {
       staff_id: staffId,
-      staff_name: selectedStaff?.display_name || selectedStaff?.name || '',
-      staff_role: selectedStaff?.role || 'staff',
+      staff_name: selectedStaff?.display_name || shift?.staff_name || '',
+      staff_role: selectedStaff?.role || shift?.staff_role || 'staff',
       shift_date: date,
       start_time: startTime,
       end_time: endTime,
-      notes: notes.trim() || null
-    });
+      notes: notes.trim() || null,
+    };
+    const res = isEditing ? await onUpdate(shift.id, payload) : await onCreate(payload);
+    if (res && !res.success) {
+      setFormError(res.error || 'Failed To Save Shift');
+    }
+    setSaving(false);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setSaving(true);
+    const res = await onDelete(shift.id);
+    if (res && !res.success) {
+      setFormError(res.error || 'Failed To Delete Shift');
+    }
     setSaving(false);
   };
 
@@ -777,109 +1215,180 @@ function AddShiftModal({ allStaff, defaultDate, defaultStaffId, weekDays, onClos
     { label: 'Graveyard', start: '22:00', end: '06:00' },
   ];
 
-  const inputStyle = {
-    width: '100%', height: 48, padding: '0 12px', background: '#2A4560',
-    color: 'white', borderRadius: 8, border: '1px solid #3A5873', fontSize: 14,
-    outline: 'none', boxSizing: 'border-box'
-  };
-
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16 }} onClick={onClose}>
-      <div style={{ background: '#0A1829', borderRadius: 16, width: '100%', maxWidth: 420, border: '2px solid #2A4560', boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }} onClick={e => e.stopPropagation()}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottom: '1px solid #2A4560' }}>
-          <h2 style={{ fontSize: 18, fontWeight: 800, color: 'white', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Plus size={20} color="#1981EC" /> Add Shift
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shift-modal-title"
+        className="cmd-panel w-full max-w-md max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+          <h2 id="shift-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
+            {isEditing ? <Edit2 className="w-5 h-5 text-[#86DAFF]" /> : <Plus className="w-5 h-5 text-[#86DAFF]" />}
+            {isEditing ? 'Edit Shift' : 'Add Shift'}
           </h2>
-          <button onClick={onClose} style={{ padding: 8, borderRadius: 8, background: 'transparent', border: 'none', cursor: 'pointer' }}>
-            <X size={20} color="#BDD0E2" />
+          <button type="button" onClick={onClose} aria-label="Close Shift Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
+            <X className="w-5 h-5" />
           </button>
         </div>
-        <form onSubmit={handleSubmit} style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Employee picker */}
+
+        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+          {formError && (
+            <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5]">
+              {formError}
+            </div>
+          )}
+
+          {overlappingShift && !formError && (
+            <div role="alert" className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/40 text-xs text-[#FCA5A5] flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+              <span>
+                Conflicts With Existing Shift ({formatTime12(overlappingShift.start_time)} - {formatTime12(overlappingShift.end_time)})
+              </span>
+            </div>
+          )}
+
+          {/* Employee Picker */}
           <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'white', marginBottom: 4 }}>Employee</label>
-            <select value={staffId} onChange={e => setStaffId(e.target.value)} style={{ ...inputStyle, border: '1px solid #3A5873' }} required>
+            <label className="block text-sm font-semibold text-white mb-1">Employee</label>
+            <select
+              value={staffId}
+              onChange={(e) => setStaffId(e.target.value)}
+              className="cmd-input w-full h-11 px-3 text-sm"
+              required
+            >
               <option value="">Select Employee...</option>
-              {allStaff.map(s => (
+              {allStaff.map((s) => (
                 <option key={s.id} value={s.id}>
-                  {titleCase(s.display_name || s.name || 'Staff')} - {titleCase(s.role || 'staff')}
+                  {titleCase(s.display_name || 'Staff')} - {formatRoleLabel(s.role)}
                 </option>
               ))}
             </select>
           </div>
 
-          {/* Date picker */}
+          {/* Date Picker */}
           <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'white', marginBottom: 4 }}>Date</label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
-              {weekDays.map(day => (
-                <button key={day.date} type="button" onClick={() => setDate(day.date)}
-                  style={{
-                    padding: '8px 0', borderRadius: 8, fontSize: 11, fontWeight: 600, cursor: 'pointer',
-                    border: 'none', textAlign: 'center',
-                    background: date === day.date ? '#1981EC' : day.isToday ? '#1981EC10' : '#2A4560',
-                    color: date === day.date ? 'white' : day.isToday ? '#1981EC' : '#BDD0E2',
-                    outline: day.isToday && date !== day.date ? '1px solid #1981EC30' : 'none' }}>
-                  <p style={{ margin: 0 }}>{day.label}</p>
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 800 }}>{day.dayNum}</p>
+            <label className="block text-sm font-semibold text-white mb-1">Day</label>
+            <div className="grid grid-cols-7 gap-1">
+              {weekDays.map((day) => (
+                <button
+                  key={day.date}
+                  type="button"
+                  onClick={() => setDate(day.date)}
+                  className={`py-2 rounded-lg text-xs font-semibold text-center border transition-colors ${
+                    date === day.date
+                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      : day.isToday
+                        ? 'bg-[#0C55C0]/15 border-[#86DAFF]/40 text-[#86DAFF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                  }`}
+                >
+                  <div>{day.label}</div>
+                  <div className="text-sm font-extrabold">{day.dayNum}</div>
                 </button>
               ))}
             </div>
           </div>
 
-          {/* Quick presets */}
+          {/* Quick Presets */}
           <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'white', marginBottom: 4 }}>Quick Presets</label>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-              {presets.map(p => (
-                <button key={p.label} type="button"
-                  onClick={() => { setStartTime(p.start); setEndTime(p.end); }}
-                  style={{
-                    padding: '4px 10px', borderRadius: 16, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                    border: startTime === p.start && endTime === p.end ? '1px solid #1981EC60' : '1px solid #3A5873',
-                    background: startTime === p.start && endTime === p.end ? '#1981EC' : '#2A4560',
-                    color: startTime === p.start && endTime === p.end ? 'white' : '#BDD0E2' }}>
-                  {titleCase(p.label)}
-                </button>
-              ))}
+            <label className="block text-sm font-semibold text-white mb-1">Quick Presets</label>
+            <div className="flex flex-wrap gap-1.5">
+              {presets.map((p) => {
+                const active = startTime === p.start && endTime === p.end;
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => { setStartTime(p.start); setEndTime(p.end); setFormError(''); }}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                      active
+                        ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Time pickers */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          {/* Time Pickers */}
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#BDD0E2', marginBottom: 4 }}>Start Time</label>
-              <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} style={inputStyle} required />
+              <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Start Time</label>
+              <input
+                type="time"
+                value={startTime}
+                onChange={(e) => { setStartTime(e.target.value); setFormError(''); }}
+                className="cmd-input w-full h-11 px-3 text-sm"
+                required
+              />
             </div>
             <div>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#BDD0E2', marginBottom: 4 }}>End Time</label>
-              <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} style={inputStyle} required />
+              <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">End Time</label>
+              <input
+                type="time"
+                value={endTime}
+                onChange={(e) => { setEndTime(e.target.value); setFormError(''); }}
+                className="cmd-input w-full h-11 px-3 text-sm"
+                required
+              />
             </div>
           </div>
 
           {hours > 0 && (
-            <p style={{ fontSize: 12, color: '#BDD0E2', textAlign: 'center', margin: 0 }}>
-              <Clock size={12} style={{ display: 'inline', verticalAlign: -2, marginRight: 4 }} />{hours} Hours
+            <p className="text-xs text-[#86DAFF] text-center flex items-center justify-center gap-1.5 font-semibold">
+              <Clock className="w-3.5 h-3.5" />
+              <span>{hours} Hours</span>
             </p>
           )}
 
           {/* Notes */}
           <div>
-            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#BDD0E2', marginBottom: 4 }}>Notes (Optional)</label>
-            <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
-              placeholder="e.g., Training shift, Cover for John..."
-              style={{ ...inputStyle, height: 40 }} />
+            <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Notes (Optional)</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="e.g., Training Shift, Cover For Main Game..."
+              className="cmd-input w-full h-10 px-3 text-sm"
+            />
           </div>
 
+          {/* Delete Shift (Edit mode only, with confirmation step) */}
+          {isEditing && (
+            <div className="pt-2 border-t border-[#445E77]">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleConfirmDelete}
+                className={`w-full h-10 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  confirmDelete
+                    ? 'bg-[#EF4444] text-white'
+                    : 'bg-[#EF4444]/10 border border-[#EF4444]/40 text-[#FCA5A5] hover:bg-[#EF4444]/20'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{confirmDelete ? 'Tap Again To Confirm Delete Shift' : 'Delete Shift'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Submit */}
-          <div style={{ display: 'flex', gap: 12, paddingTop: 4 }}>
-            <button type="button" onClick={onClose}
-              style={{ flex: 1, height: 48, background: '#2A4560', color: 'white', borderRadius: 12, fontWeight: 600, fontSize: 14, border: '1px solid #3A5873', cursor: 'pointer' }}>
+          <div className="flex gap-3 pt-1">
+            <button type="button" onClick={onClose} className="flex-1 h-11 cmd-btn cmd-btn-secondary">
               Cancel
             </button>
-            <button type="submit" disabled={saving || !staffId || !date}
-              style={{ flex: 1, height: 48, background: '#1981EC', color: 'white', borderRadius: 12, fontWeight: 600, fontSize: 14, border: '1px solid #1981EC80', cursor: 'pointer', opacity: (saving || !staffId || !date) ? 0.5 : 1 }}>
-              {saving ? 'Adding...' : 'Add Shift'}
+            <button
+              type="submit"
+              disabled={saving || !staffId || !date || Boolean(overlappingShift)}
+              className="flex-1 h-11 cmd-btn cmd-btn-primary disabled:opacity-50"
+            >
+              {saving ? 'Saving...' : isEditing ? 'Save Shift' : 'Add Shift'}
             </button>
           </div>
         </form>
@@ -889,55 +1398,111 @@ function AddShiftModal({ allStaff, defaultDate, defaultStaffId, weekDays, onClos
 }
 
 // ═══════════════════════════════════════════════════════════════
-// BROADCAST MODAL
+// BROADCAST MODAL (With Staff Contact Readiness Indicator)
 // ═══════════════════════════════════════════════════════════════
 
-function BroadcastModal({ weekLabel, totalShifts, staffCount, broadcasting, result, onSend, onClose }) {
+function BroadcastModal({
+  weekLabel,
+  totalShifts,
+  staffCount,
+  contactReadiness,
+  broadcasting,
+  result,
+  onSend,
+  onClose,
+}) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const missingPhone = Math.max(0, (contactReadiness?.total || 0) - (contactReadiness?.withPhone || 0));
+  const missingEmail = Math.max(0, (contactReadiness?.total || 0) - (contactReadiness?.withEmail || 0));
+
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: 16 }} onClick={onClose}>
-      <div style={{ background: '#0A1829', borderRadius: 16, width: '100%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }} onClick={e => e.stopPropagation()}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottom: '1px solid #2A4560' }}>
-          <h2 style={{ fontSize: 18, fontWeight: 800, color: 'white', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Send size={20} color="#1981EC" /> Send Schedule
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="broadcast-modal-title"
+        className="cmd-panel w-full max-w-sm"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+          <h2 id="broadcast-modal-title" className="text-lg font-bold text-white flex items-center gap-2">
+            <Send className="w-5 h-5 text-[#86DAFF]" />
+            Send Schedule
           </h2>
-          <button onClick={onClose} style={{ padding: 8, borderRadius: 8, background: 'transparent', border: 'none', cursor: 'pointer' }}>
-            <X size={20} color="#BDD0E2" />
+          <button type="button" onClick={onClose} aria-label="Close Broadcast Dialog" className="p-2 text-[#BDD0E2] hover:text-white">
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ background: '#040D18', borderRadius: 12, padding: 12, textAlign: 'center', border: '1px solid #2A4560' }}>
-            <p style={{ fontSize: 13, color: '#BDD0E2', margin: '0 0 4px' }}>{weekLabel}</p>
-            <p style={{ fontSize: 24, fontWeight: 800, color: 'white', margin: '0 0 4px' }}>{totalShifts} Shifts</p>
-            <p style={{ fontSize: 12, color: '#BDD0E2', margin: 0 }}>For {staffCount} Employees</p>
+        <div className="p-4 space-y-4">
+          <div className="bg-[#040D18] rounded-xl p-3 text-center border border-[#445E77]">
+            <p className="text-xs text-[#BDD0E2]">{weekLabel}</p>
+            <p className="text-2xl font-extrabold text-white mt-0.5">{totalShifts} Shifts</p>
+            <p className="text-xs text-[#BDD0E2]">For {staffCount} Scheduled Staff</p>
           </div>
 
-          <p style={{ fontSize: 13, color: '#BDD0E2', textAlign: 'center', margin: 0 }}>
-            Each Employee Will Receive Their Personal Schedule.
-          </p>
+          {/* Contact Readiness Preview (SC-P1-3) */}
+          <div className="bg-[#0A1829] rounded-xl p-3 border border-[#445E77] space-y-1.5 text-xs">
+            <p className="font-bold text-[#86DAFF] uppercase">Contact Readiness</p>
+            <div className="flex items-center justify-between">
+              <span className="text-[#BDD0E2]">SMS Phone On File:</span>
+              <span className={missingPhone > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#10B981] font-semibold'}>
+                {contactReadiness?.withPhone || 0} / {contactReadiness?.total || 0}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-[#BDD0E2]">Email On File:</span>
+              <span className={missingEmail > 0 ? 'text-[#22D3EE] font-semibold' : 'text-[#10B981] font-semibold'}>
+                {contactReadiness?.withEmail || 0} / {contactReadiness?.total || 0}
+              </span>
+            </div>
+          </div>
 
           {result ? (
-            <div style={{ background: '#31A24C15', border: '1px solid #31A24C30', borderRadius: 12, padding: 16, textAlign: 'center' }}>
-              <CheckCircle2 size={32} color="#31A24C" style={{ margin: '0 auto 8px' }} />
-              <p style={{ fontSize: 14, fontWeight: 600, color: '#31A24C', margin: '0 0 4px' }}>Schedule Sent!</p>
-              <p style={{ fontSize: 12, color: '#BDD0E2', margin: 0 }}>
-                ✓ {result.sent} sent | - {result.skipped} skipped | ✗ {result.failed} failed
+            <div className="bg-[#31A24C]/15 border border-[#31A24C]/40 rounded-xl p-4 text-center space-y-1">
+              <CheckCircle2 className="w-8 h-8 text-[#10B981] mx-auto" />
+              <p className="text-sm font-bold text-[#10B981]">Schedule Sent</p>
+              <p className="text-xs text-[#BDD0E2]">
+                {result.notified_staff ?? result.sent ?? 0} Staff Notified | {result.skipped || 0} Skipped | {result.failed || 0} Failed
               </p>
+              {(result.sent_sms > 0 || result.sent_email > 0) && (
+                <p className="text-xs text-[#9FB3C8]">
+                  SMS: {result.sent_sms || 0} | Email: {result.sent_email || 0}
+                </p>
+              )}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button onClick={() => onSend('sms')} disabled={broadcasting}
-                style={{ height: 48, background: '#31A24C', color: 'white', borderRadius: 12, fontWeight: 600, fontSize: 14, border: '1px solid #31A24C80', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: broadcasting ? 0.5 : 1 }}>
-                {broadcasting ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <MessageSquare size={16} />}
-                {broadcasting ? 'Sending...' : 'Send Via Text (SMS)'}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => onSend('sms')}
+                disabled={broadcasting || totalShifts === 0}
+                className="w-full h-11 rounded-xl bg-[#31A24C] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-110 disabled:opacity-50"
+              >
+                {broadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageSquare className="w-4 h-4" />}
+                <span>{broadcasting ? 'Sending...' : 'Send Via SMS'}</span>
               </button>
-              <button onClick={() => onSend('email')} disabled={broadcasting}
-                style={{ height: 48, background: '#2A4560', color: 'white', borderRadius: 12, fontWeight: 600, fontSize: 14, border: '1px solid #3A5873', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, opacity: broadcasting ? 0.5 : 1 }}>
-                <Mail size={16} /> Send Via Email
+              <button
+                type="button"
+                onClick={() => onSend('email')}
+                disabled={broadcasting || totalShifts === 0}
+                className="w-full h-11 rounded-xl bg-[#132A42] border border-[#5A7590] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#1B3753] disabled:opacity-50"
+              >
+                <Mail className="w-4 h-4" />
+                <span>Send Via Email</span>
               </button>
-              <button onClick={() => onSend('both')} disabled={broadcasting}
-                style={{ height: 40, background: 'transparent', color: '#BDD0E2', borderRadius: 12, fontWeight: 600, fontSize: 12, border: '1px solid #2A4560', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                Send Both (SMS + Email)
+              <button
+                type="button"
+                onClick={() => onSend('both')}
+                disabled={broadcasting || totalShifts === 0}
+                className="w-full h-10 rounded-xl bg-transparent border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-2 hover:text-white disabled:opacity-50"
+              >
+                <span>Send Both (SMS + Email)</span>
               </button>
             </div>
           )}

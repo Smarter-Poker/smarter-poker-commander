@@ -1,6 +1,7 @@
 /**
  * Single Staff API - PATCH/DELETE /api/commander/staff/[id]
  * Update or deactivate a staff member
+ * Security: NEVER logs plaintext pin_code to commander_audit_logs.
  * Reference: API_REFERENCE.md - Staff Management section
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -21,8 +22,31 @@ function getSupabase() {
 
 const VALID_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'cashier', 'brush', 'dealer', 'security'];
 
+export function redactAuditUpdates(updates) {
+  if (!updates || typeof updates !== 'object') return {};
+  const out = { ...updates };
+  if (Object.prototype.hasOwnProperty.call(out, 'pin_code')) {
+    out.pin_code = '[REDACTED]';
+  }
+  if (Object.prototype.hasOwnProperty.call(out, 'pin_hash')) {
+    out.pin_hash = '[REDACTED]';
+  }
+  return out;
+}
+
+function sanitizeStaffRow(row, hadPin = false) {
+  if (!row || typeof row !== 'object') return row;
+  const { pin_code, pin_hash, ...rest } = row;
+  return {
+    ...rest,
+    has_pin: Boolean(pin_hash || pin_code || hadPin),
+  };
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -57,7 +81,6 @@ export default async function handler(req, res) {
 
 async function handlePatch(req, res, id) {
   try {
-    // Fetch the target staff member to get venue_id
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
       .select('id, venue_id, role')
@@ -71,9 +94,6 @@ async function handlePatch(req, res, id) {
       });
     }
 
-    // 2026-07-25 audit fix (P0): auth had been deleted behind a comment
-    // claiming middleware covered this route - it does not. Unauthenticated
-    // callers could escalate roles, reset PINs, or deactivate staff.
     const authResult = await verifyManagerSession(req, target.venue_id);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -82,9 +102,22 @@ async function handlePatch(req, res, id) {
       });
     }
 
-    const { role, permissions, pin_code, is_active, display_name, email, phone, id_type, id_number, id_state, id_expiry, date_of_birth } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const {
+      role,
+      permissions,
+      pin_code,
+      is_active,
+      display_name,
+      email,
+      phone,
+      id_type,
+      id_number,
+      id_state,
+      id_expiry,
+      date_of_birth,
+    } = body;
 
-    // Validate role if provided
     if (role && !VALID_ROLES.includes(role)) {
       return res.status(400).json({
         success: false,
@@ -103,32 +136,40 @@ async function handlePatch(req, res, id) {
     if (id_state !== undefined) updates.id_state = id_state;
     if (id_expiry !== undefined) updates.id_expiry = id_expiry;
     if (date_of_birth !== undefined) updates.date_of_birth = date_of_birth;
-    if (pin_code !== undefined) {
-      // Check for duplicate PIN at this venue (exclude self)
-      if (pin_code) {
-        // Duplicate-PIN check happens in the database via fn_staff_pin_taken, which
-        // compares the bcrypt pin_hash rather than reading the plaintext pin_code column.
-        const { data: pinTaken, error: pinCheckError } = await getSupabase()
-          .rpc('fn_staff_pin_taken', {
-            p_venue_id: String(target.venue_id),
-            p_pin: String(pin_code),
-            p_exclude_id: id
-          });
-        if (pinCheckError) {
-          console.warn('[staff] duplicate-PIN check failed:', pinCheckError.message || pinCheckError);
-        }
-        if (pinTaken) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'DUPLICATE_PIN', message: 'This PIN Is Already In Use By Another Employee At This Venue' }
-          });
-        }
+
+    // Only update PIN when a non-empty PIN is explicitly submitted (preserves existing bcrypt hash otherwise)
+    let updatingPin = false;
+    if (pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '') {
+      const cleanPin = String(pin_code).trim();
+      if (!/^\d{4}$/.test(cleanPin)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'PIN Must Be Exactly 4 Digits' }
+        });
       }
-      updates.pin_code = pin_code;
+
+      const { data: pinTaken, error: pinCheckError } = await getSupabase()
+        .rpc('fn_staff_pin_taken', {
+          p_venue_id: String(target.venue_id),
+          p_pin: cleanPin,
+          p_exclude_id: id
+        });
+      if (pinCheckError) {
+        console.warn('[staff] duplicate-PIN check failed:', pinCheckError.message || pinCheckError);
+      }
+      if (pinTaken) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'DUPLICATE_PIN', message: 'This PIN Is Already In Use By Another Employee At This Venue' }
+        });
+      }
+      updates.pin_code = cleanPin;
+      updatingPin = true;
     }
+
     if (is_active !== undefined) updates.is_active = is_active;
 
-    if (Object.keys(updates || {}).length === 0) {
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'No Valid Fields To Update' }
@@ -139,6 +180,7 @@ async function handlePatch(req, res, id) {
       .from('commander_staff')
       .update(updates)
       .eq('id', id)
+      .eq('venue_id', target.venue_id)
       .select(`
         *,
         profiles (
@@ -157,23 +199,21 @@ async function handlePatch(req, res, id) {
       });
     }
 
-    // 2026-07-25 audit fix: reuse the manager session verified at the top of
-    // this handler (previously this call was audit-logging only, not a gate).
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_UPDATE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,
         targetType: 'commander_staff',
-        targetName: staff.display_name || 'Staff',
-        changes: updates,
+        targetName: staff?.display_name || 'Staff',
+        changes: redactAuditUpdates(updates),
         req
       });
     }
 
     return res.status(200).json({
       success: true,
-      data: { staff }
+      data: { staff: sanitizeStaffRow(staff, updatingPin) }
     });
   } catch (error) {
     console.warn('Commander staff PATCH error:', error);
@@ -186,7 +226,6 @@ async function handlePatch(req, res, id) {
 
 async function handleDelete(req, res, id) {
   try {
-    // Fetch the target staff member to get venue_id
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
       .select('id, venue_id, role')
@@ -200,8 +239,6 @@ async function handleDelete(req, res, id) {
       });
     }
 
-    // 2026-07-25 audit fix (P0): auth restored - middleware never covered
-    // this route; anyone could deactivate any staff member (incl. the owner).
     const authResult = await verifyManagerSession(req, target.venue_id);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -210,7 +247,6 @@ async function handleDelete(req, res, id) {
       });
     }
 
-    // Prevent removing yourself
     if (String(authResult.staff.id) === String(id)) {
       return res.status(400).json({
         success: false,
@@ -218,11 +254,11 @@ async function handleDelete(req, res, id) {
       });
     }
 
-    // Soft delete - deactivate rather than hard delete
     const { data: staff, error: deleteError } = await getSupabase()
       .from('commander_staff')
       .update({ is_active: false })
       .eq('id', id)
+      .eq('venue_id', target.venue_id)
       .select()
       .maybeSingle();
 
@@ -234,25 +270,23 @@ async function handleDelete(req, res, id) {
       });
     }
 
-    // 2026-07-25 audit fix: reuse the manager session verified at the top of
-    // this handler (previously this call was audit-logging only, not a gate).
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_DELETE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,
         targetType: 'commander_staff',
-        targetName: staff.display_name || 'Staff',
+        targetName: staff?.display_name || 'Staff',
         req
       });
     }
 
     return res.status(200).json({
       success: true,
-      data: { staff, message: 'Staff Member Deactivated' }
+      data: { staff: sanitizeStaffRow(staff), message: 'Staff Member Deactivated' }
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander staff DELETE error:', error);
     return res.status(500).json({
       success: false,

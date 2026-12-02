@@ -1,34 +1,63 @@
 /**
  * System Information Page
  * /commander/system-info
- * TC equivalent: "System Information" tile - version, diagnostics, support
+ * TC equivalent: "System Information" tile - version, diagnostics, Realtime probe, Display/Print fleet & Support Export
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Server, Database, Wifi, Shield, Clock, RefreshCw,
+import {
+  Server, Database, Wifi, Shield, Clock, RefreshCw,
   CheckCircle, XCircle, AlertTriangle, Loader2, HelpCircle, Activity,
-  Users, Layout, Gamepad2, ExternalLink
+  Users, Layout, Gamepad2, ExternalLink, Copy, Check, Monitor, Printer, Download,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { supabase } from '../../src/lib/supabase';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { apiData, apiFailed, apiError, asArray, asObject, isPlainObject } from '../../src/lib/commander/apiShape';
 
 /** One shape for the system-info answer, whatever the server sent. */
 function normaliseInfo(json) {
   const d = apiData(json);
+  const displaysObj = asObject(d.displays);
+  const printObj = asObject(d.print_queue);
   return {
     ...d,
     counts: asObject(d.counts),
     health: asObject(d.health),
     recent_log: asArray(d.recent_log),
     venue: isPlainObject(d.venue) ? d.venue : null,
+    displays: {
+      total: Number(displaysObj.total) || 0,
+      online: Number(displaysObj.online) || 0,
+      offline: Number(displaysObj.offline) || 0,
+      devices: asArray(displaysObj.devices),
+    },
+    print_queue: {
+      pending: Number(printObj.pending) || 0,
+      failed: Number(printObj.failed) || 0,
+      last_printed_at: printObj.last_printed_at || null,
+    },
   };
+}
+
+function safeFormatDateTime(raw, options) {
+  if (!raw) return 'Unavailable';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return 'Unavailable';
+  return d.toLocaleString('en-US', options);
+}
+
+function safeFormatDate(raw) {
+  if (!raw) return 'Unavailable';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return 'Unavailable';
+  return d.toLocaleDateString('en-US');
 }
 
 export default function SystemInfoPage() {
@@ -40,23 +69,44 @@ export default function SystemInfoPage() {
   const [staff, setStaff] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [copiedDiag, setCopiedDiag] = useState(false);
+
+  // Live Supabase Realtime WebSocket Probe
+  const [realtimeProbe, setRealtimeProbe] = useState({
+    status: 'checking', // 'checking' | 'healthy' | 'error'
+    rttMs: null,
+    detail: 'Testing WebSocket...',
+  });
 
   useEffect(() => {
     const stored = getStaffSession();
-    if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+    if (!stored) {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return;
+    }
     try {
       const s = JSON.parse(stored);
-      if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+      if (!s.venue_id) {
+        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+        return;
+      }
       setStaff(s);
       setVenueName(s.venue_name || '');
-    } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
+    } catch {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
   }, [router]);
 
-  async function fetchInfo(showRefresh = false) {
+  // P0 #1: Options object signature so AbortSignal is NEVER coerced to boolean showRefresh
+  const fetchInfo = useCallback(async ({ showRefresh = false, signal } = {}) => {
     if (showRefresh) setRefreshing(true);
     try {
-const json = await commanderFetchJSON('/api/commander/system-info');
-      if (apiFailed(null, json) || !isPlainObject(json.data)) {
+      const json = await commanderFetchJSON(
+        '/api/commander/system-info',
+        signal ? { signal } : {}
+      );
+      if (apiFailed(null, json) || !isPlainObject(json?.data)) {
         setInfo(null);
         setLoadError(apiError(null, json, 'System Information'));
       } else {
@@ -64,202 +114,547 @@ const json = await commanderFetchJSON('/api/commander/system-info');
         setLoadError('');
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.warn(err);
       setInfo(null);
       setLoadError(`Could Not Load System Information${err?.message ? `: ${err.message}` : ''}`);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
     }
-    finally { setLoading(false); setRefreshing(false); }
+  }, []);
+
+  // P1 #1: Live Supabase Realtime WebSocket probe
+  const runRealtimeProbe = useCallback(() => {
+    if (typeof window === 'undefined' || !supabase?.channel) {
+      setRealtimeProbe({ status: 'warning', rttMs: null, detail: 'Realtime Client Unavailable' });
+      return () => {};
+    }
+    setRealtimeProbe({ status: 'checking', rttMs: null, detail: 'Connecting WebSocket...' });
+    const startedAt = performance.now();
+    const channelName = `cmd-health-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let settled = false;
+    const ch = supabase.channel(channelName);
+
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setRealtimeProbe({
+        status: 'error',
+        rttMs: null,
+        detail: 'WebSocket Timeout (Check Firewall)',
+      });
+      try { supabase.removeChannel(ch); } catch { /* ignore */ }
+    }, 8000);
+
+    ch.subscribe((status) => {
+      if (settled) return;
+      if (status === 'SUBSCRIBED') {
+        settled = true;
+        clearTimeout(timeoutId);
+        const rtt = Math.max(1, Math.round(performance.now() - startedAt));
+        setRealtimeProbe({
+          status: 'healthy',
+          rttMs: rtt,
+          detail: `Connected (${rtt}ms RTT)`,
+        });
+        try { supabase.removeChannel(ch); } catch { /* ignore */ }
+      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+        settled = true;
+        clearTimeout(timeoutId);
+        setRealtimeProbe({
+          status: 'error',
+          rttMs: null,
+          detail: `Realtime Status: ${status}`,
+        });
+        try { supabase.removeChannel(ch); } catch { /* ignore */ }
+      }
+    });
+
+    return () => {
+      settled = true;
+      clearTimeout(timeoutId);
+      try { supabase.removeChannel(ch); } catch { /* ignore */ }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!staff) return undefined;
+    const controller = new AbortController();
+    fetchInfo({ showRefresh: false, signal: controller.signal });
+    const cleanupRealtime = runRealtimeProbe();
+    return () => {
+      controller.abort();
+      cleanupRealtime();
+    };
+  }, [staff, fetchInfo, runRealtimeProbe]);
+
+  // Optional 30s auto-refresh
+  useEffect(() => {
+    if (!autoRefresh || !staff) return undefined;
+    const id = setInterval(() => {
+      fetchInfo({ showRefresh: true });
+    }, 30000);
+    return () => clearInterval(id);
+  }, [autoRefresh, staff, fetchInfo]);
+
+  function buildSupportDiagnostics() {
+    const isStandalone =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator?.standalone === true);
+    return {
+      generated_at: new Date().toISOString(),
+      version: info?.version || 'unknown',
+      commit_sha: info?.commit_sha || 'unknown',
+      environment: info?.environment || 'unknown',
+      venue_id: info?.venue?.id || staff?.venue_id || null,
+      venue_name: info?.venue?.name || venueName || null,
+      staff_role: staff?.role || 'unknown',
+      health: info?.health || {},
+      realtime_probe: realtimeProbe,
+      counts: info?.counts || {},
+      displays: {
+        total: info?.displays?.total || 0,
+        online: info?.displays?.online || 0,
+        offline: info?.displays?.offline || 0,
+      },
+      print_queue: info?.print_queue || {},
+      client: typeof navigator !== 'undefined'
+        ? {
+            online: navigator.onLine,
+            standalone_pwa: isStandalone,
+            viewport: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : null,
+            user_agent: navigator.userAgent,
+          }
+        : null,
+      recent_log: asArray(info?.recent_log).slice(0, 10).map((entry) => ({
+        action: String(entry?.action || 'Unknown'),
+        created_at: entry?.created_at || null,
+      })),
+    };
   }
 
-  useEffect(() => { if (staff) { const _c = new AbortController(); fetchInfo(_c.signal); return () => _c.abort(); } }, [staff]);
+  async function handleCopyDiagnostics() {
+    try {
+      const payload = JSON.stringify(buildSupportDiagnostics(), null, 2);
+      await navigator.clipboard.writeText(payload);
+      setCopiedDiag(true);
+      setTimeout(() => setCopiedDiag(false), 2500);
+    } catch {
+      // Fallback download if clipboard denied
+      handleDownloadDiagnostics();
+    }
+  }
+
+  function handleDownloadDiagnostics() {
+    const payload = JSON.stringify(buildSupportDiagnostics(), null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `commander-diagnostics-venue-${info?.venue?.id || staff?.venue_id || 'unknown'}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
 
   function StatusBadge({ status }) {
-    if (status === 'healthy') return <span className="flex items-center gap-1.5 text-[#31A24C] text-sm"><CheckCircle className="w-4 h-4" /> Healthy</span>;
-    if (status === 'error') return <span className="flex items-center gap-1.5 text-[#EF4444] text-sm"><XCircle className="w-4 h-4" /> Error</span>;
-    return <span className="flex items-center gap-1.5 text-[#22D3EE] text-sm"><AlertTriangle className="w-4 h-4" /> Warning</span>;
+    if (status === 'healthy') {
+      return (
+        <span className="flex items-center gap-1.5 text-[#31A24C] text-sm font-medium">
+          <CheckCircle className="w-4 h-4" /> Healthy
+        </span>
+      );
+    }
+    if (status === 'error') {
+      return (
+        <span className="flex items-center gap-1.5 text-[#EF4444] text-sm font-medium">
+          <XCircle className="w-4 h-4" /> Error
+        </span>
+      );
+    }
+    if (status === 'checking') {
+      return (
+        <span className="flex items-center gap-1.5 text-[#86DAFF] text-sm font-medium">
+          <Loader2 className="w-4 h-4 animate-spin" /> Checking
+        </span>
+      );
+    }
+    return (
+      <span className="flex items-center gap-1.5 text-[#22D3EE] text-sm font-medium">
+        <AlertTriangle className="w-4 h-4" /> Warning
+      </span>
+    );
   }
 
   return (
     <CommanderLayout title={`System Info | ${venueName || 'Commander'}`} backHref="/commander/dashboard?card=reports">
-    <>
-      <SEOHead
-                title="Commander - System Info"
-                description="Club Commander Poker Room Management Tool."
-                noindex={true}
-            />
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-        <PageBar
-          title="System Information"
-          summary="Version, Platform And Health Details For Your Commander Setup. Share This Page With Support When Something Is Not Working. Refresh Reloads The Latest Details."
-          status={venueName}
-          className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-50 px-4 py-1.5"
-          innerClassName="max-w-3xl mx-auto"
-        >
-          <button onClick={() => fetchInfo(true)} disabled={refreshing} aria-label="Refresh"
-            className="w-11 h-11 flex items-center justify-center hover:bg-[#132A42] rounded-lg ml-auto">
-            <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
-        </PageBar>
+      <>
+        <SEOHead
+          title="Commander - System Info"
+          description="Club Commander Poker Room Management Tool."
+          noindex={true}
+        />
+        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+          <PageBar
+            title="System Information"
+            summary="Version, Platform And Health Details For Your Commander Setup. Share This Page With Support When Something Is Not Working. Refresh Reloads The Latest Details."
+            status={venueName}
+            className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-50 px-4 py-1.5"
+            innerClassName="max-w-3xl mx-auto"
+          >
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => setAutoRefresh((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  autoRefresh
+                    ? 'bg-[#0C55C0] border-[#38BDF8] text-white'
+                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                }`}
+              >
+                {autoRefresh ? 'Auto 30s: On' : 'Auto 30s: Off'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  fetchInfo({ showRefresh: true });
+                  runRealtimeProbe();
+                }}
+                disabled={refreshing}
+                aria-label="Refresh"
+                className="w-11 h-11 flex items-center justify-center hover:bg-[#132A42] rounded-lg"
+              >
+                <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </PageBar>
 
-        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-          {loading ? (
-            <div className="py-16 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" /></div>
-          ) : !info ? (
-            <LoadError message={loadError || 'Could Not Load System Information'} onRetry={() => { setLoading(true); fetchInfo(); }} />
-          ) : (
-            <>
-              {/* Version & Platform */}
-              <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                  <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
-                    <Server className="w-5 h-5 text-[#86DAFF]" />
+          <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+            {loading ? (
+              <div className="py-16 text-center">
+                <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" />
+              </div>
+            ) : !info ? (
+              <LoadError
+                message={loadError || 'Could Not Load System Information'}
+                onRetry={() => {
+                  setLoading(true);
+                  fetchInfo({ showRefresh: false });
+                }}
+              />
+            ) : (
+              <>
+                {/* P1 #3: Support Diagnostics Export Bar */}
+                <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-white">Support Diagnostics Bundle</p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Redacted JSON Snapshot Of Version, SHA, Health Checks, And Hardware Fleet
+                    </p>
                   </div>
-                  <h2 className="font-semibold text-white">Platform</h2>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCopyDiagnostics}
+                      className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      {copiedDiag ? <Check className="w-4 h-4 text-[#31A24C]" /> : <Copy className="w-4 h-4" />}
+                      {copiedDiag ? 'Copied JSON' : 'Copy Support Diagnostics'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadDiagnostics}
+                      aria-label="Download Diagnostics JSON"
+                      className="px-3 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                    >
+                      <Download className="w-4 h-4" />
+                      Export JSON
+                    </button>
+                  </div>
                 </div>
-                <div className="divide-y divide-[#445E77]">
-                  <InfoRow label="Platform" value={info.platform} />
-                  <InfoRow label="Version" value={`v${info.version}`} />
-                  <InfoRow label="Build Date" value={info.build_date} />
-                  <InfoRow label="Environment" value={info.environment} badge />
-                  <InfoRow label="Server Time" value={new Date(info.server_time).toLocaleString()} />
-                  <InfoRow label="Availability" value={info.uptime_note} />
-                </div>
-              </section>
 
-              {/* Venue */}
-              {info.venue && (
+                {/* Version & Platform */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
                   <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#31A24C]/10 rounded-lg flex items-center justify-center">
-                      <Layout className="w-5 h-5 text-[#31A24C]" />
+                    <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
+                      <Server className="w-5 h-5 text-[#86DAFF]" />
                     </div>
-                    <h2 className="font-semibold text-white">Venue</h2>
+                    <h2 className="font-semibold text-white">Platform &amp; Build</h2>
                   </div>
                   <div className="divide-y divide-[#445E77]">
-                    <InfoRow label="Name" value={info.venue.name} />
-                    <InfoRow label="Venue ID" value={String(info.venue.id)} mono />
-                    <InfoRow label="Created" value={new Date(info.venue.created_at).toLocaleDateString()} />
+                    <InfoRow label="Platform" value={info.platform || 'Club Commander Cloud'} />
+                    <InfoRow label="Version" value={`v${info.version || '1.0.0'}`} mono />
+                    <InfoRow label="Commit SHA" value={info.commit_sha || 'Local Build'} mono />
+                    <InfoRow label="Build Date" value={safeFormatDate(info.build_date)} />
+                    <InfoRow label="Environment" value={info.environment || 'production'} badge />
+                    <InfoRow label="Server Time" value={safeFormatDateTime(info.server_time)} />
+                    <InfoRow label="Availability" value={info.uptime_note || 'Cloud-Hosted'} />
                   </div>
                 </section>
-              )}
 
-              {/* Health Checks */}
-              <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                  <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
-                    <Activity className="w-5 h-5 text-[#22D3EE]" />
+                {/* Venue */}
+                {info.venue && (
+                  <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                    <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
+                      <div className="w-10 h-10 bg-[#31A24C]/10 rounded-lg flex items-center justify-center">
+                        <Layout className="w-5 h-5 text-[#31A24C]" />
+                      </div>
+                      <h2 className="font-semibold text-white">Venue</h2>
+                    </div>
+                    <div className="divide-y divide-[#445E77]">
+                      <InfoRow label="Name" value={info.venue.name} />
+                      <InfoRow label="Venue ID" value={String(info.venue.id)} mono />
+                      {info.venue.timezone && <InfoRow label="Timezone" value={info.venue.timezone} mono />}
+                      <InfoRow label="Created" value={safeFormatDate(info.venue.created_at)} />
+                    </div>
+                  </section>
+                )}
+
+                {/* Health Checks + Live Realtime Probe */}
+                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                  <div className="p-4 border-b border-[#445E77] flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
+                        <Activity className="w-5 h-5 text-[#22D3EE]" />
+                      </div>
+                      <h2 className="font-semibold text-white">Health Checks</h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => runRealtimeProbe()}
+                      className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF] transition-colors"
+                    >
+                      Re-Test Realtime
+                    </button>
                   </div>
-                  <h2 className="font-semibold text-white">Health Checks</h2>
-                </div>
-                <div className="divide-y divide-[#445E77]">
-                  {Object.entries(info.health || {}).map(([key, check]) => (
-                    <div key={key} className="p-4 flex items-center justify-between">
+                  <div className="divide-y divide-[#445E77]">
+                    {/* Live Client-Side Supabase Realtime WebSocket Probe */}
+                    <div className="p-4 flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        {key === 'database' && <Database className="w-5 h-5 text-[#BDD0E2]" />}
-                        {key === 'api' && <Wifi className="w-5 h-5 text-[#BDD0E2]" />}
-                        {!['database', 'api'].includes(key) && <Shield className="w-5 h-5 text-[#BDD0E2]" />}
+                        <Wifi className="w-5 h-5 text-[#86DAFF]" />
                         <div>
-                          <p className="font-medium text-white capitalize">{key.replace(/_/g, ' ')}</p>
-                          {check.latency_ms > 0 && <p className="text-xs text-[#BDD0E2]">{check.latency_ms}ms Latency</p>}
-                          {check.error && <p className="text-xs text-[#EF4444]">{check.error}</p>}
+                          <p className="font-medium text-white">Supabase Realtime WebSocket</p>
+                          <p className="text-xs text-[#BDD0E2]">{realtimeProbe.detail}</p>
                         </div>
                       </div>
-                      <StatusBadge status={check.status} />
+                      <StatusBadge status={realtimeProbe.status} />
                     </div>
-                  ))}
-                </div>
-              </section>
 
-              {/* Resource Counts */}
-              <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                  <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                    <Gamepad2 className="w-5 h-5 text-[#5AA9FF]" />
-                  </div>
-                  <h2 className="font-semibold text-white">Resources</h2>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-0 divide-y sm:divide-y-0 divide-[#445E77]">
-                  {[
-                    { label: 'Tables', value: info.counts.tables, icon: Layout },
-                    { label: 'Active Staff', value: info.counts.active_staff, icon: Users },
-                    { label: 'Active Games', value: info.counts.active_games, icon: Gamepad2 },
-                    { label: 'Members', value: info.counts.total_members, icon: Users },
-                  ].map(item => (
-                    <div key={item.label} className="p-4 text-center border-r border-[#445E77] last:border-r-0">
-                      <p className="text-2xl font-bold text-white">{item.value}</p>
-                      <p className="text-xs text-[#BDD0E2] uppercase mt-1">{item.label}</p>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              {/* Recent System Log */}
-              {info.recent_log && info.recent_log.length > 0 && (
-                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                  <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                    <div className="w-10 h-10 bg-[#EF4444]/10 rounded-lg flex items-center justify-center">
-                      <Clock className="w-5 h-5 text-[#EF4444]" />
-                    </div>
-                    <h2 className="font-semibold text-white">Recent System Log</h2>
-                  </div>
-                  <div className="divide-y divide-[#445E77] max-h-80 overflow-y-auto">
-                    {info.recent_log.map(entry => (
-                      <div key={entry.id} className="p-3 px-4">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm text-white font-medium">{entry.action.replace(/_/g, ' ')}</span>
-                          <span className="text-xs text-[#BDD0E2]">
-                            {new Date(entry.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-                          </span>
+                    {Object.entries(info.health || {}).map(([key, check]) => (
+                      <div key={key} className="p-4 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          {key === 'database' && <Database className="w-5 h-5 text-[#BDD0E2]" />}
+                          {key === 'api' && <Server className="w-5 h-5 text-[#BDD0E2]" />}
+                          {key === 'displays' && <Monitor className="w-5 h-5 text-[#BDD0E2]" />}
+                          {key === 'print_queue' && <Printer className="w-5 h-5 text-[#BDD0E2]" />}
+                          {!['database', 'api', 'displays', 'print_queue'].includes(key) && (
+                            <Shield className="w-5 h-5 text-[#BDD0E2]" />
+                          )}
+                          <div>
+                            <p className="font-medium text-white capitalize">{key.replace(/_/g, ' ')}</p>
+                            {check?.latency_ms > 0 && (
+                              <p className="text-xs text-[#BDD0E2]">{check.latency_ms}ms Latency</p>
+                            )}
+                            {check?.detail && (
+                              <p className="text-xs text-[#BDD0E2]">{check.detail}</p>
+                            )}
+                            {check?.error && (
+                              <p className="text-xs text-[#EF4444]">{check.error}</p>
+                            )}
+                          </div>
                         </div>
-                        {entry.performed_by_name && <p className="text-xs text-[#BDD0E2]">by {entry.performed_by_name}</p>}
+                        <StatusBadge status={check?.status} />
                       </div>
                     ))}
                   </div>
                 </section>
-              )}
 
-              {/* Support */}
-              <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
-                  <div className="w-10 h-10 bg-[#14B8A6]/10 rounded-lg flex items-center justify-center">
-                    <HelpCircle className="w-5 h-5 text-[#14B8A6]" />
+                {/* P1 #2: Tablet / TV Display Fleet & Print Station Queue */}
+                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                  <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
+                        <Monitor className="w-5 h-5 text-[#86DAFF]" />
+                      </div>
+                      <div>
+                        <h2 className="font-semibold text-white">Display Fleet &amp; Print Station</h2>
+                        <p className="text-xs text-[#BDD0E2]">Live 2-Minute Heartbeat Status And Print Queue Health</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        href="/commander/displays"
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
+                      >
+                        Open Displays
+                      </Link>
+                      <Link
+                        href="/commander/print-station"
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
+                      >
+                        Open Print Station
+                      </Link>
+                    </div>
                   </div>
-                  <h2 className="font-semibold text-white">Support</h2>
-                </div>
-                <div className="divide-y divide-[#445E77]">
-                  <a href="https://smarter.poker/support" target="_blank" rel="noopener noreferrer"
-                    className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors">
-                    <span className="text-sm text-white">Support Center</span>
-                    <ExternalLink className="w-4 h-4 text-[#BDD0E2]" />
-                  </a>
-                  <a href="mailto:support@smarter.poker"
-                    className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors">
-                    <span className="text-sm text-white">Email Support</span>
-                    <span className="text-xs text-[#BDD0E2]">support@smarter.poker</span>
-                  </a>
-                  <div className="p-4 flex items-center justify-between">
-                    <span className="text-sm text-white">Staff User</span>
-                    <span className="text-xs text-[#BDD0E2]">{staff?.name || 'Unknown'} ({staff?.role || 'staff'})</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
+                    <div className="bg-[#0A1829] p-4 text-center">
+                      <p className="text-2xl font-bold text-[#31A24C]">{info.displays.online}</p>
+                      <p className="text-xs text-[#BDD0E2] mt-1">Displays Online</p>
+                    </div>
+                    <div className="bg-[#0A1829] p-4 text-center">
+                      <p className={`text-2xl font-bold ${info.displays.offline > 0 ? 'text-[#EF4444]' : 'text-white'}`}>
+                        {info.displays.offline}
+                      </p>
+                      <p className="text-xs text-[#BDD0E2] mt-1">Displays Offline</p>
+                    </div>
+                    <div className="bg-[#0A1829] p-4 text-center">
+                      <p className="text-2xl font-bold text-[#86DAFF]">{info.print_queue.pending}</p>
+                      <p className="text-xs text-[#BDD0E2] mt-1">Pending Prints</p>
+                    </div>
+                    <div className="bg-[#0A1829] p-4 text-center">
+                      <p className={`text-2xl font-bold ${info.print_queue.failed > 0 ? 'text-[#EF4444]' : 'text-white'}`}>
+                        {info.print_queue.failed}
+                      </p>
+                      <p className="text-xs text-[#BDD0E2] mt-1">Failed Prints</p>
+                    </div>
                   </div>
-                </div>
-              </section>
-            </>
-          )}
-        </main>
-      </div>
-    <InlineStyle css={`
-`} />
-    </>
+                  {info.displays.devices.length > 0 && (
+                    <div className="divide-y divide-[#445E77] border-t border-[#445E77]">
+                      {info.displays.devices.map((dev) => (
+                        <div key={dev.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
+                          <span className="text-white font-medium">
+                            {dev.device_name}{dev.table_number ? ` (Table ${dev.table_number})` : ''}
+                          </span>
+                          <div className="flex items-center gap-3">
+                            <span className="text-[#9FB3C8]">
+                              {dev.last_heartbeat ? safeFormatDateTime(dev.last_heartbeat, { hour: 'numeric', minute: '2-digit' }) : 'Never Seen'}
+                            </span>
+                            <span className={dev.online ? 'text-[#31A24C] font-semibold' : 'text-[#EF4444] font-semibold'}>
+                              {dev.online ? 'Online' : 'Offline'}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Resource Counts (clean gap-px separator grid) */}
+                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                  <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
+                    <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
+                      <Gamepad2 className="w-5 h-5 text-[#5AA9FF]" />
+                    </div>
+                    <h2 className="font-semibold text-white">Resources</h2>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
+                    {[
+                      { label: 'Tables', value: info.counts.tables ?? 0 },
+                      { label: 'Active Staff', value: info.counts.active_staff ?? 0 },
+                      { label: 'Active Games', value: info.counts.active_games ?? 0 },
+                      { label: 'Members', value: info.counts.total_members ?? 0 },
+                    ].map((item) => (
+                      <div key={item.label} className="bg-[#0A1829] p-4 text-center">
+                        <p className="text-2xl font-bold text-white">{item.value}</p>
+                        <p className="text-xs text-[#BDD0E2] uppercase mt-1">{item.label}</p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Recent System Log (P0 #4: null-safe action & timestamp formatting) */}
+                {info.recent_log.length > 0 && (
+                  <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                    <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
+                      <div className="w-10 h-10 bg-[#EF4444]/10 rounded-lg flex items-center justify-center">
+                        <Clock className="w-5 h-5 text-[#EF4444]" />
+                      </div>
+                      <h2 className="font-semibold text-white">Recent System Log</h2>
+                    </div>
+                    <div className="divide-y divide-[#445E77] max-h-80 overflow-y-auto">
+                      {info.recent_log.map((entry, idx) => (
+                        <div key={entry?.id || idx} className="p-3 px-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm text-white font-medium capitalize">
+                              {String(entry?.action || 'Unknown').replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-xs text-[#BDD0E2]">
+                              {safeFormatDateTime(entry?.created_at, {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: 'numeric',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          {entry?.performed_by_name && (
+                            <p className="text-xs text-[#BDD0E2]">By {entry.performed_by_name}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Support */}
+                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                  <div className="p-4 border-b border-[#445E77] flex items-center gap-3">
+                    <div className="w-10 h-10 bg-[#14B8A6]/10 rounded-lg flex items-center justify-center">
+                      <HelpCircle className="w-5 h-5 text-[#14B8A6]" />
+                    </div>
+                    <h2 className="font-semibold text-white">Support &amp; Troubleshooting</h2>
+                  </div>
+                  <div className="divide-y divide-[#445E77]">
+                    <Link
+                      href="/commander/docs/troubleshooting"
+                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
+                    >
+                      <span className="text-sm text-white">Troubleshooting Guide</span>
+                      <ExternalLink className="w-4 h-4 text-[#86DAFF]" />
+                    </Link>
+                    <a
+                      href="https://smarter.poker/support"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
+                    >
+                      <span className="text-sm text-white">Support Center</span>
+                      <ExternalLink className="w-4 h-4 text-[#BDD0E2]" />
+                    </a>
+                    <a
+                      href="mailto:support@smarter.poker"
+                      className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
+                    >
+                      <span className="text-sm text-white">Email Support</span>
+                      <span className="text-xs text-[#BDD0E2]">support@smarter.poker</span>
+                    </a>
+                    <div className="p-4 flex items-center justify-between">
+                      <span className="text-sm text-white">Staff User</span>
+                      <span className="text-xs text-[#BDD0E2]">
+                        {staff?.display_name || staff?.name || 'Unknown'} ({staff?.role || 'Staff'})
+                      </span>
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
+          </main>
+        </div>
+      </>
     </CommanderLayout>
   );
 }
 
 function InfoRow({ label, value, badge, mono }) {
   return (
-    <div className="p-4 flex items-center justify-between">
+    <div className="p-4 flex items-center justify-between gap-4">
       <span className="text-sm text-[#BDD0E2]">{label}</span>
       {badge ? (
-        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#31A24C]/10 text-[#31A24C] uppercase">{value}</span>
+        <span className="px-2.5 py-1 rounded-full text-xs font-medium bg-[#31A24C]/10 text-[#31A24C] uppercase">
+          {value}
+        </span>
       ) : (
         <span className={`text-sm text-white ${mono ? 'font-mono' : ''}`}>{value}</span>
       )}

@@ -1,18 +1,117 @@
 /**
  * Commander Settings Page - Venue and staff settings
- * Dark industrial sci-fi gaming theme
+ * Wave 5E: P0 security/resilience fixes + Table Captain 1:1+ parity sections
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Bell, Clock, Users, Save, Loader2, ChevronRight, DollarSign, Package, Image, Upload, X as XIcon, Shield } from 'lucide-react';
+import {
+  Bell, Clock, Users, Save, Loader2, ChevronRight, DollarSign, Package,
+  Image as ImageIcon, Upload, X as XIcon, Shield, Building2, Globe,
+  AlertTriangle, Send, KeyRound, Plus, RefreshCw, RotateCcw,
+} from 'lucide-react';
+import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
+
+const IANA_TIMEZONES = [
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Phoenix',
+  'America/Los_Angeles',
+  'America/Anchorage',
+  'Pacific/Honolulu',
+  'America/Detroit',
+  'America/Indiana/Indianapolis',
+  'America/Boise',
+  'America/Puerto_Rico',
+];
+
+const DEFAULT_FLOOR_CALL_TYPES = ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'];
+
+const DEFAULT_SETTINGS = {
+  auto_refresh_interval: 30,
+  default_wait_time_per_player: 15,
+  sms_notifications_enabled: true,
+  push_notifications_enabled: true,
+  max_waitlist_size: 50,
+  call_timeout_minutes: 5,
+  show_player_names_on_display: false,
+  venue_type: 'texas',
+  time_billing_rate: 12,
+  auto_comp_rate: 1,
+  bulk_time_packages: [],
+  security_gate_enabled: true,
+  // Room configuration
+  max_tables: 15,
+  default_seats_per_table: 9,
+  default_game_type: 'NLH',
+  default_stakes: '1/3',
+  default_starting_chips: 20000,
+  late_reg_levels: 6,
+  house_rules: '',
+  // Hard stop & business day
+  hard_stop_enabled: false,
+  hard_stop_time: '04:00',
+  business_day_rollover_hour: 4,
+  // SMS / Twilio
+  sms_cooldown_minutes: 5,
+  sms_seat_call_template:
+    'Your seat is ready at {{venue}}. Please check in at the brush desk within {{timeout}} minutes.',
+  sms_timeout_template:
+    'Your seat call at {{venue}} has timed out. Visit the front desk to rejoin the waitlist.',
+  twilio_configured: false,
+  // Kiosk / Floor calls / Per-game rates
+  kiosk_exit_pin: '',
+  floor_call_types: DEFAULT_FLOOR_CALL_TYPES,
+  game_rate_overrides: [],
+};
+
+const DEFAULT_PROFILE = {
+  name: '',
+  address: '',
+  city: '',
+  state: '',
+  zip: '',
+  phone: '',
+  website: '',
+  timezone: 'America/Chicago',
+  hours_of_operation: '',
+};
+
+function safeWriteSecurityGate(enabled) {
+  try {
+    localStorage.setItem('commander_security_gate', enabled === false ? 'off' : 'on');
+  } catch {
+    // Restricted/private storage
+  }
+}
+
+function hydratePackages(raw) {
+  return asArray(raw).map((pkg, idx) => ({
+    id: pkg?.id || `pkg-${idx + 1}`,
+    name: pkg?.name ?? '',
+    hours: Number(pkg?.hours) || 1,
+    price: Number(pkg?.price) || 0,
+    active: pkg?.active !== false,
+  }));
+}
+
+function hydrateOverrides(raw) {
+  return asArray(raw).map((item, idx) => ({
+    id: item?.id || `ovr-${idx + 1}`,
+    game: item?.game || 'NLH',
+    stakes: item?.stakes || '2/5',
+    time_rate: item?.time_rate ?? 12,
+    comp_rate: item?.comp_rate ?? 1,
+  }));
+}
 
 export default function CommanderSettingsPage() {
   const router = useRouter();
@@ -22,40 +121,56 @@ export default function CommanderSettingsPage() {
   const [venueId, setVenueId] = useState(null);
   const [venue, setVenue] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(null);
   const [error, setError] = useState(null);
   const [logoUrl, setLogoUrl] = useState(null);
+  const [logoLoadError, setLogoLoadError] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
+  const [logoDeleting, setLogoDeleting] = useState(false);
+  const [billingLoading, setBillingLoading] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
+  const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
 
-  // Settings state
-  const [settings, setSettings] = useState({
-    auto_refresh_interval: 30,
-    default_wait_time_per_player: 15,
-    sms_notifications_enabled: true,
-    push_notifications_enabled: true,
-    max_waitlist_size: 50,
-    call_timeout_minutes: 5,
-    show_player_names_on_display: false,
-    venue_type: 'texas',
-    time_billing_rate: 12,
-    auto_comp_rate: 1,
-    bulk_time_packages: [],
-    security_gate_enabled: true });
+  // Test SMS state
+  const [testSmsPhone, setTestSmsPhone] = useState('');
+  const [sendingTestSms, setSendingTestSms] = useState(false);
+  const [newCallType, setNewCallType] = useState('');
+
+  // Settings & Venue profile state
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [venueProfile, setVenueProfile] = useState(DEFAULT_PROFILE);
+  const [savedSnapshot, setSavedSnapshot] = useState({ settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE });
+
+  const isDirtyRef = useRef(false);
+  useEffect(() => { isDirtyRef.current = isDirty; }, [isDirty]);
+
+  // Warn on navigation away with unsaved edits
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onBeforeUnload = (e) => {
+      if (!isDirtyRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
 
   // Check staff session
   useEffect(() => {
     const storedStaff = getStaffSession();
     if (!storedStaff) {
-      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
       return;
     }
 
     try {
       const staffData = JSON.parse(storedStaff);
       if (!staffData.venue_id) {
-        router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
       setStaff(staffData);
@@ -64,133 +179,185 @@ export default function CommanderSettingsPage() {
         setVenue({ id: staffData.venue_id, name: staffData.venue_name });
       }
       setLoading(false);
-    } catch (err) {
-      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+    } catch {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
   }, [router]);
 
-  // Load venue settings
-  useEffect(() => {
-    if (!venueId) return;
-    const storedStaffData = getStaffSession();
-    if (!storedStaffData) return;
-    const controller = new AbortController();
-    try {
-      commanderFetch('/api/commander/settings', {
-        headers: { 'x-staff-session': storedStaffData },
-        signal: controller.signal,
-      })
-        .then(r => r.json())
-        .then(data => {
-          if (data?.data) {
-            setSettings(prev => ({
-              ...prev,
-              auto_refresh_interval: apiData(data).auto_refresh_interval ?? prev.auto_refresh_interval,
-              show_player_names_on_display: apiData(data).show_player_names_on_display ?? prev.show_player_names_on_display,
-              sms_notifications_enabled: apiData(data).sms_notifications_enabled ?? prev.sms_notifications_enabled,
-              push_notifications_enabled: apiData(data).push_notifications_enabled ?? prev.push_notifications_enabled,
-              max_waitlist_size: apiData(data).max_waitlist_size ?? prev.max_waitlist_size,
-              call_timeout_minutes: apiData(data).call_timeout_minutes ?? prev.call_timeout_minutes,
-              default_wait_time_per_player: apiData(data).default_wait_time_per_player ?? prev.default_wait_time_per_player,
-              venue_type: apiData(data).venue_type ?? prev.venue_type,
-              time_billing_rate: apiData(data).time_billing_rate ?? prev.time_billing_rate,
-              auto_comp_rate: apiData(data).auto_comp_rate ?? prev.auto_comp_rate,
-              bulk_time_packages: apiData(data).bulk_time_packages ?? prev.bulk_time_packages,
-              security_gate_enabled: apiData(data).security_gate_enabled ?? true }));
-            // Persist security gate state to localStorage for CommanderLayout
-            localStorage.setItem('commander_security_gate', apiData(data).security_gate_enabled === false ? 'off' : 'on');
-            // Load logo URL
-            if (apiData(data).club_logo_url !== undefined) {
-              setLogoUrl(apiData(data).club_logo_url || null);
-            }
-          }
-        })
-        .catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-    return () => controller.abort();
+  const applyServerPayload = useCallback((json) => {
+    const d = apiData(json);
+    const nextSettings = {
+      ...DEFAULT_SETTINGS,
+      auto_refresh_interval: d.auto_refresh_interval ?? DEFAULT_SETTINGS.auto_refresh_interval,
+      show_player_names_on_display: d.show_player_names_on_display ?? DEFAULT_SETTINGS.show_player_names_on_display,
+      sms_notifications_enabled: d.sms_notifications_enabled ?? DEFAULT_SETTINGS.sms_notifications_enabled,
+      push_notifications_enabled: d.push_notifications_enabled ?? DEFAULT_SETTINGS.push_notifications_enabled,
+      max_waitlist_size: d.max_waitlist_size ?? DEFAULT_SETTINGS.max_waitlist_size,
+      call_timeout_minutes: d.call_timeout_minutes ?? DEFAULT_SETTINGS.call_timeout_minutes,
+      default_wait_time_per_player: d.default_wait_time_per_player ?? DEFAULT_SETTINGS.default_wait_time_per_player,
+      venue_type: d.venue_type ?? DEFAULT_SETTINGS.venue_type,
+      time_billing_rate: d.time_billing_rate ?? DEFAULT_SETTINGS.time_billing_rate,
+      auto_comp_rate: d.auto_comp_rate ?? DEFAULT_SETTINGS.auto_comp_rate,
+      bulk_time_packages: hydratePackages(d.bulk_time_packages),
+      security_gate_enabled: d.security_gate_enabled ?? true,
+      max_tables: d.max_tables ?? DEFAULT_SETTINGS.max_tables,
+      default_seats_per_table: d.default_seats_per_table ?? DEFAULT_SETTINGS.default_seats_per_table,
+      default_game_type: d.default_game_type ?? DEFAULT_SETTINGS.default_game_type,
+      default_stakes: d.default_stakes ?? DEFAULT_SETTINGS.default_stakes,
+      default_starting_chips: d.default_starting_chips ?? DEFAULT_SETTINGS.default_starting_chips,
+      late_reg_levels: d.late_reg_levels ?? DEFAULT_SETTINGS.late_reg_levels,
+      house_rules: d.house_rules ?? '',
+      hard_stop_enabled: Boolean(d.hard_stop_enabled),
+      hard_stop_time: d.hard_stop_time || '04:00',
+      business_day_rollover_hour: d.business_day_rollover_hour ?? 4,
+      sms_cooldown_minutes: d.sms_cooldown_minutes ?? 5,
+      sms_seat_call_template: d.sms_seat_call_template || DEFAULT_SETTINGS.sms_seat_call_template,
+      sms_timeout_template: d.sms_timeout_template || DEFAULT_SETTINGS.sms_timeout_template,
+      twilio_configured: Boolean(d.twilio_configured),
+      kiosk_exit_pin: d.kiosk_exit_pin || '',
+      floor_call_types: asArray(d.floor_call_types).length > 0 ? asArray(d.floor_call_types) : DEFAULT_FLOOR_CALL_TYPES,
+      game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
+    };
+
+    const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
+    const nextProfile = {
+      name: vp.name || '',
+      address: vp.address || '',
+      city: vp.city || '',
+      state: vp.state || '',
+      zip: vp.zip || '',
+      phone: vp.phone || '',
+      website: vp.website || '',
+      timezone: vp.timezone || 'America/Chicago',
+      hours_of_operation: typeof vp.hours_of_operation === 'string'
+        ? vp.hours_of_operation
+        : (vp.hours_of_operation ? JSON.stringify(vp.hours_of_operation) : ''),
+    };
+
+    setSettings(nextSettings);
+    setVenueProfile(nextProfile);
+    setSavedSnapshot({ settings: nextSettings, profile: nextProfile });
+    if (nextProfile.name) {
+      setVenue((prev) => ({ ...(prev || {}), id: venueId, name: nextProfile.name }));
+    }
+    safeWriteSecurityGate(nextSettings.security_gate_enabled);
+    if (d.club_logo_url !== undefined) {
+      setLogoUrl(d.club_logo_url || null);
+      setLogoLoadError(false);
+    }
+    setSettingsLoaded(true);
+    setLoadError('');
+    setIsDirty(false);
+    setRemoteUpdatePending(false);
   }, [venueId]);
 
-  // Cross-tab + cross-device real-time sync - reload settings when changed from other pages
+  // Load venue settings (NO explicit x-staff-session header override -> preserves 401 self-heal!)
+  const fetchSettings = useCallback(async ({ signal } = {}) => {
+    if (!venueId) return;
+    try {
+      const res = await commanderFetch('/api/commander/settings', signal ? { signal } : {});
+      const json = await res.json().catch(() => null);
+      if (apiFailed(res, json) || !isPlainObject(json?.data)) {
+        setLoadError(apiError(res, json, 'Venue Settings'));
+        return;
+      }
+      applyServerPayload(json);
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.warn('[Settings] load error:', err?.message || err);
+      setLoadError('Could Not Load Venue Settings. Please Retry.');
+    }
+  }, [venueId, applyServerPayload]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchSettings({ signal: controller.signal });
+    return () => controller.abort();
+  }, [venueId, fetchSettings]);
+
+  // Cross-tab + cross-device sync — NEVER silently clobber unsaved edits!
   const syncSettings = useCallback(() => {
     if (!venueId) return;
-    const storedStaffData = getStaffSession();
-    if (!storedStaffData) return;
-    commanderFetch('/api/commander/settings', { headers: { 'x-staff-session': storedStaffData } })
-      .then(r => r.json())
-      .then(data => {
-        if (data?.data) {
-          setSettings(prev => ({
-            ...prev,
-            auto_refresh_interval: apiData(data).auto_refresh_interval ?? prev.auto_refresh_interval,
-            show_player_names_on_display: apiData(data).show_player_names_on_display ?? prev.show_player_names_on_display,
-            sms_notifications_enabled: apiData(data).sms_notifications_enabled ?? prev.sms_notifications_enabled,
-            push_notifications_enabled: apiData(data).push_notifications_enabled ?? prev.push_notifications_enabled,
-            max_waitlist_size: apiData(data).max_waitlist_size ?? prev.max_waitlist_size,
-            call_timeout_minutes: apiData(data).call_timeout_minutes ?? prev.call_timeout_minutes,
-            default_wait_time_per_player: apiData(data).default_wait_time_per_player ?? prev.default_wait_time_per_player,
-            venue_type: apiData(data).venue_type ?? prev.venue_type,
-            time_billing_rate: apiData(data).time_billing_rate ?? prev.time_billing_rate,
-            auto_comp_rate: apiData(data).auto_comp_rate ?? prev.auto_comp_rate,
-            bulk_time_packages: apiData(data).bulk_time_packages ?? prev.bulk_time_packages,
-            security_gate_enabled: apiData(data).security_gate_enabled ?? true }));
-          localStorage.setItem('commander_security_gate', apiData(data).security_gate_enabled === false ? 'off' : 'on');
-          if (apiData(data).club_logo_url !== undefined) setLogoUrl(apiData(data).club_logo_url || null);
-        }
-      })
-      .catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-  }, [venueId]);
+    if (isDirtyRef.current) {
+      setRemoteUpdatePending(true);
+      return;
+    }
+    fetchSettings();
+  }, [venueId, fetchSettings]);
 
-  useCommanderSync(venueId, syncSettings, { entities: ['settings'] });
+  useCommanderSync(venueId, () => syncSettings(), { entities: ['settings'] });
 
   async function handleSave() {
+    if (!settingsLoaded) return;
     setSaving(true);
     setError(null);
     setSuccess(null);
 
     try {
-      const staffSession = getStaffSession() || '';
-
-      if (!staffSession) {
-        setError('Authentication Required. Please Log In Again.');
+      if (settings.kiosk_exit_pin && !/^\d{4,8}$/.test(settings.kiosk_exit_pin)) {
+        setError('Kiosk Exit PIN Must Be 4-8 Digits');
         setSaving(false);
         return;
       }
 
-      // Save display/waitlist settings via PUT (upserts to commander_venue_settings)
-      // Note: hard_stop settings managed from Room Presets page
+      const payload = {
+        auto_refresh_interval: settings.auto_refresh_interval,
+        show_player_names_on_display: settings.show_player_names_on_display,
+        sms_notifications_enabled: settings.sms_notifications_enabled,
+        push_notifications_enabled: settings.push_notifications_enabled,
+        max_waitlist_size: settings.max_waitlist_size,
+        call_timeout_minutes: settings.call_timeout_minutes,
+        default_wait_time_per_player: settings.default_wait_time_per_player,
+        venue_type: settings.venue_type,
+        time_billing_rate: settings.time_billing_rate,
+        auto_comp_rate: settings.auto_comp_rate,
+        bulk_time_packages: settings.bulk_time_packages,
+        max_tables: settings.max_tables,
+        default_seats_per_table: settings.default_seats_per_table,
+        default_game_type: settings.default_game_type,
+        default_stakes: settings.default_stakes,
+        default_starting_chips: settings.default_starting_chips,
+        late_reg_levels: settings.late_reg_levels,
+        house_rules: settings.house_rules,
+        hard_stop_enabled: settings.hard_stop_enabled,
+        hard_stop_time: settings.hard_stop_time,
+        business_day_rollover_hour: settings.business_day_rollover_hour,
+        sms_cooldown_minutes: settings.sms_cooldown_minutes,
+        sms_seat_call_template: settings.sms_seat_call_template,
+        sms_timeout_template: settings.sms_timeout_template,
+        kiosk_exit_pin: settings.kiosk_exit_pin,
+        floor_call_types: settings.floor_call_types,
+        game_rate_overrides: settings.game_rate_overrides,
+        venue_profile: venueProfile,
+      };
+      if (staff?.role === 'owner') {
+        payload.security_gate_enabled = settings.security_gate_enabled;
+      }
+
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          auto_refresh_interval: settings.auto_refresh_interval,
-          show_player_names_on_display: settings.show_player_names_on_display,
-          sms_notifications_enabled: settings.sms_notifications_enabled,
-          push_notifications_enabled: settings.push_notifications_enabled,
-          max_waitlist_size: settings.max_waitlist_size,
-          call_timeout_minutes: settings.call_timeout_minutes,
-          default_wait_time_per_player: settings.default_wait_time_per_player,
-          venue_type: settings.venue_type,
-          time_billing_rate: settings.time_billing_rate,
-          auto_comp_rate: settings.auto_comp_rate,
-          bulk_time_packages: settings.bulk_time_packages,
-          security_gate_enabled: settings.security_gate_enabled
-        })
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error('Request Failed');
-
-      const data = await res.json();
-      if (data.success) {
-        broadcastChange('settings');
-        busEmit.celebration('confetti');
-        // Store security gate state for CommanderLayout to read
-        localStorage.setItem('commander_security_gate', settings.security_gate_enabled === false ? 'off' : 'on');
-        setSuccess('Settings Saved Successfully');
-        setIsDirty(false);
-        setTimeout(() => setSuccess(null), 3000);
-      } else {
-        setError(typeof data.error === 'string' ? data.error : (data.error?.message || 'Failed To Save Settings'));
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        const errMsg = typeof data?.error === 'string'
+          ? data.error
+          : (data?.error?.message || `Failed To Save Settings (${res.status})`);
+        setError(errMsg);
+        return;
       }
-    } catch (err) {
+
+      broadcastChange('settings');
+      busEmit.celebration('confetti');
+      safeWriteSecurityGate(settings.security_gate_enabled);
+      setSavedSnapshot({ settings, profile: venueProfile });
+      setSuccess('Settings Saved Successfully');
+      setIsDirty(false);
+      setRemoteUpdatePending(false);
+      setTimeout(() => setSuccess(null), 3500);
+    } catch {
       setError('Failed To Save Settings');
     } finally {
       setSaving(false);
@@ -198,42 +365,117 @@ export default function CommanderSettingsPage() {
   }
 
   async function handleToggle(key) {
-    const newValue = !settings[key];
-    setSettings(prev => ({ ...prev, [key]: newValue }));
+    if (!settingsLoaded) return;
+    if (key === 'security_gate_enabled' && staff?.role !== 'owner') {
+      setError('Only Venue Owners May Modify Security Gate Settings');
+      return;
+    }
 
-    // Auto-save toggle instantly
+    const newValue = !settings[key];
+    setSettings((prev) => ({ ...prev, [key]: newValue }));
+
     try {
-      const staffSession = getStaffSession();
       const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [key]: newValue })
+        body: JSON.stringify({ [key]: newValue }),
       });
-      if (!res.ok) throw new Error('Request Failed');
-      const data = await res.json();
-      if (data.success) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         broadcastChange('settings');
         if (key === 'security_gate_enabled') {
-          localStorage.setItem('commander_security_gate', newValue === false ? 'off' : 'on');
+          safeWriteSecurityGate(newValue);
         }
+        setSavedSnapshot((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, [key]: newValue },
+        }));
       } else {
-        // Rollback on server error
-        setSettings(prev => ({ ...prev, [key]: !newValue }));
-        setError(typeof data.error === 'string' ? data.error : 'Failed To Save Toggle');
-        setTimeout(() => setError(null), 3000);
+        setSettings((prev) => ({ ...prev, [key]: !newValue }));
+        const errMsg = typeof data?.error === 'string'
+          ? data.error
+          : (data?.error?.message || 'Failed To Save Toggle');
+        setError(errMsg);
+        setTimeout(() => setError(null), 3500);
       }
-    } catch (err) {
-      console.warn('Failed to auto-save toggle', err);
-      // Rollback on network error
-      setSettings(prev => ({ ...prev, [key]: !newValue }));
+    } catch {
+      setSettings((prev) => ({ ...prev, [key]: !newValue }));
       setError('Network Error Saving Toggle');
-      setTimeout(() => setError(null), 3000);
+      setTimeout(() => setError(null), 3500);
     }
   }
 
   function handleChange(key, value) {
-    setSettings(prev => ({ ...prev, [key]: value }));
+    setSettings((prev) => ({ ...prev, [key]: value }));
     setIsDirty(true);
+  }
+
+  function handleProfileChange(key, value) {
+    setVenueProfile((prev) => ({ ...prev, [key]: value }));
+    setIsDirty(true);
+  }
+
+  function handleDiscardChanges() {
+    setSettings(savedSnapshot.settings);
+    setVenueProfile(savedSnapshot.profile);
+    setIsDirty(false);
+    setRemoteUpdatePending(false);
+    setError(null);
+  }
+
+  async function handleSendTestSms() {
+    if (!testSmsPhone.trim()) {
+      setError('Enter A Phone Number For Test SMS');
+      return;
+    }
+    setSendingTestSms(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await commanderFetch('/api/commander/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test_sms', phone: testSmsPhone.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        setSuccess(data.message || 'Test SMS Sent Successfully');
+        setTimeout(() => setSuccess(null), 4000);
+      } else {
+        setError(typeof data?.error === 'string' ? data.error : (data?.error?.message || 'Failed To Send Test SMS'));
+      }
+    } catch {
+      setError('Network Error Sending Test SMS');
+    } finally {
+      setSendingTestSms(false);
+    }
+  }
+
+  async function handleOpenBillingPortal() {
+    setBillingLoading(true);
+    setError(null);
+    try {
+      const res = await commanderFetch('/api/commander/manage-subscription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ returnUrl: window.location.href }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.url) {
+        window.location.href = json.url;
+        return;
+      }
+      const errMsg = typeof json?.error === 'string'
+        ? json.error
+        : (json?.error?.message || 'Failed To Open Billing Portal');
+      setError(errMsg);
+      setTimeout(() => setError(null), 4000);
+    } catch {
+      setError('Network Error Opening Billing Portal');
+      setTimeout(() => setError(null), 4000);
+    } finally {
+      setBillingLoading(false);
+    }
   }
 
   if (!staff || loading) {
@@ -244,8 +486,12 @@ export default function CommanderSettingsPage() {
     );
   }
 
-  // Check if user has settings permission
-  const canManageSettings = staff.permissions?.manage_settings !== false;
+  // P0 #4: Use effective permissions + explicit role check instead of `!== false`
+  const effectivePerms = getEffectivePermissions(staff);
+  const canManageSettings =
+    effectivePerms.manage_settings === true &&
+    ['owner', 'manager'].includes(staff.role);
+  const controlsDisabled = !canManageSettings || !settingsLoaded;
 
   return (
     <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
@@ -257,60 +503,83 @@ export default function CommanderSettingsPage() {
         />
 
         <div className="cmd-page">
-          {/* Main Content */}
-          <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-            {/* Floating Save Bar - only shows when dirty */}
-            {canManageSettings && isDirty && (
-              <div style={{
-                position: 'sticky', top: 56, zIndex: 40,
-                background: 'linear-gradient(135deg, #1981EC 0%, #166FE5 100%)',
-                borderRadius: 12, padding: '12px 20px',
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                boxShadow: '0 4px 20px rgba(25, 129, 236,0.4)',
-                animation: 'slideDown 0.2s ease-out' }}>
-                <p style={{ color: '#fff', fontSize: 14, fontWeight: 600, margin: 0 }}>You Have Unsaved Changes</p>
+          <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+            {/* Initial Load Error */}
+            {loadError && !settingsLoaded && (
+              <LoadError
+                message={loadError}
+                onRetry={() => {
+                  setLoadError('');
+                  fetchSettings();
+                }}
+              />
+            )}
+
+            {/* Remote Sync Conflict Banner */}
+            {remoteUpdatePending && (
+              <div className="p-4 rounded-xl bg-[#0C55C0]/15 border border-[#38BDF8]/40 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-sm text-[#86DAFF]">
+                  <RefreshCw className="w-4 h-4 shrink-0" />
+                  <span>Settings Were Updated On Another Device.</span>
+                </div>
                 <button
-                  onClick={handleSave}
-                  disabled={saving}
-                  style={{
-                    display: 'flex', alignItems: 'center', gap: 6,
-                    padding: '8px 20px', borderRadius: 8,
-                    background: 'rgba(255,255,255,0.2)', color: '#fff',
-                    border: '1px solid rgba(255,255,255,0.3)',
-                    fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                    opacity: saving ? 0.6 : 1 }}
+                  type="button"
+                  onClick={() => fetchSettings()}
+                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold transition-colors"
                 >
-                  {saving ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                  {saving ? 'Saving...' : 'Save Changes'}
+                  Reload Latest
                 </button>
+              </div>
+            )}
+
+            {/* Floating Save Bar - only shows when dirty */}
+            {canManageSettings && settingsLoaded && isDirty && (
+              <div className="sticky top-14 z-40 rounded-xl p-3.5 px-5 bg-gradient-to-r from-[#0C55C0] to-[#1981EC] shadow-lg shadow-[#1981EC]/30 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-white text-sm font-semibold">You Have Unsaved Changes</p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDiscardChanges}
+                    disabled={saving}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Discard Changes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-white text-[#040D18] hover:bg-[#E0F2FE] text-xs font-bold transition-colors disabled:opacity-60"
+                  >
+                    {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                    {saving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
               </div>
             )}
 
             {/* Alerts */}
             {success && (
-              <div className="p-4 bg-[#31A24C]/10 rounded-xl">
+              <div className="p-4 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl">
                 <p className="text-sm text-[#31A24C] font-medium">{success}</p>
               </div>
             )}
             {error && (
-              <div className="p-4 bg-[#EF4444]/10 rounded-xl">
-                <p className="text-sm text-[#EF4444]">{error}</p>
+              <div className="p-4 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl">
+                <p className="text-sm text-[#FCA5A5]">{error}</p>
               </div>
             )}
 
             {!canManageSettings && (
-              <div className="p-4 bg-[#22D3EE]/10 rounded-xl">
+              <div className="p-4 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
                 <p className="text-sm text-[#22D3EE]">
-                  You Don't Have Permission To Modify Settings. Contact A Manager.
+                  You Do Not Have Permission To Modify Settings. Contact A Manager.
                 </p>
               </div>
             )}
 
-            {/* ── Security Gate Toggle (OWNER ONLY) ── */}
+            {/* Security Gate Toggle (OWNER ONLY) */}
             {staff.role === 'owner' && (
               <section className="cmd-panel">
                 <div className="p-4 border-b border-[#445E77]">
@@ -320,31 +589,36 @@ export default function CommanderSettingsPage() {
                     </div>
                     <div>
                       <h2 className="font-semibold text-white">Security Gate</h2>
-                      <p className="text-xs text-[#BDD0E2]">PIN verification for restricted pages (Owner Only)</p>
+                      <p className="text-xs text-[#BDD0E2]">PIN Verification For Restricted Pages (Owner Only)</p>
                     </div>
                   </div>
                 </div>
                 <div className="divide-y divide-[#445E77]">
-                  <div className="p-4 flex items-center justify-between">
+                  <div className="p-4 flex items-center justify-between gap-4">
                     <div>
                       <p className="font-medium text-white">Require PIN For Sensitive Pages</p>
                       <p className="text-sm text-[#BDD0E2]">Staff, Settings, Analytics, Reports, Close Day, Exports</p>
                     </div>
                     <button
+                      type="button"
                       onClick={() => handleToggle('security_gate_enabled')}
-                      className={`w-12 h-7 rounded-full transition-colors relative ${settings.security_gate_enabled ? 'bg-[#31A24C]' : 'bg-[#132A42]'
-                        }`}
+                      disabled={!settingsLoaded}
+                      aria-label="Toggle Security Gate"
+                      className={`w-12 h-7 rounded-full transition-colors relative shrink-0 ${
+                        settings.security_gate_enabled ? 'bg-[#31A24C]' : 'bg-[#132A42]'
+                      } disabled:opacity-50`}
                     >
                       <span
-                        className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${settings.security_gate_enabled ? 'right-1' : 'left-1'
-                          }`}
+                        className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                          settings.security_gate_enabled ? 'right-1' : 'left-1'
+                        }`}
                       />
                     </button>
                   </div>
                   {!settings.security_gate_enabled && (
                     <div className="px-4 py-3 bg-[#22D3EE]/5">
-                      <p className="text-xs text-[#22D3EE] flex items-center gap-1.5">
-                        Security Gate Is OFF - Restricted Pages Are Accessible Without PIN Verification
+                      <p className="text-xs text-[#22D3EE]">
+                        Security Gate Is Off - Restricted Pages Are Accessible Without PIN Verification
                       </p>
                     </div>
                   )}
@@ -352,12 +626,12 @@ export default function CommanderSettingsPage() {
               </section>
             )}
 
-            {/* ── Club Branding (Logo Upload) ── */}
+            {/* Club Branding (Logo Upload) */}
             <section className="cmd-panel">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#5AA9FF]/10 rounded-lg flex items-center justify-center">
-                    <Image className="w-5 h-5 text-[#5AA9FF]" />
+                    <ImageIcon className="w-5 h-5 text-[#5AA9FF]" />
                   </div>
                   <div>
                     <h2 className="font-semibold text-white">Club Branding</h2>
@@ -367,37 +641,39 @@ export default function CommanderSettingsPage() {
               </div>
               <div className="p-4">
                 <div className="flex items-center gap-6">
-                  {/* Logo Preview */}
-                  <div style={{
-                    width: 80, height: 80, borderRadius: 16, overflow: 'hidden',
-                    background: '#0A1829', border: '2px solid #2A4560',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    flexShrink: 0 }}>
-                    {logoUrl ? (
-                      <img src={logoUrl} alt="Club Logo" style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        onError={e => { e.target.style.display = 'none'; e.target.nextSibling.style.display = 'flex'; }} />
+                  {/* Logo Preview (P0 #2: state-driven fallback, zero nextSibling crash) */}
+                  <div className="w-20 h-20 rounded-2xl overflow-hidden bg-[#0A1829] border-2 border-[#2A4560] flex items-center justify-center shrink-0">
+                    {logoUrl && !logoLoadError ? (
+                      <img
+                        src={logoUrl}
+                        alt="Club Logo"
+                        className="w-full h-full object-cover"
+                        onError={() => setLogoLoadError(true)}
+                      />
                     ) : (
-                      <span style={{
-                        fontSize: 36, fontWeight: 900, color: '#445E77',
-                        fontFamily: "var(--font-orbitron), sans-serif", textTransform: 'uppercase' }}>
-                        {(venue?.name || 'P').charAt(0)}
+                      <span className="text-4xl font-black text-[#445E77] uppercase">
+                        {(venueProfile.name || venue?.name || 'P').charAt(0)}
                       </span>
                     )}
                   </div>
 
                   {/* Upload / Remove */}
                   <div className="flex-1 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <label className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium cursor-pointer transition-colors
-                        ${canManageSettings ? 'bg-[#0C55C0] text-white hover:bg-[#166FE5]' : 'bg-[#132A42] text-[#BDD0E2] cursor-not-allowed'}`}>
-                        {logoUploading ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Upload className="w-4 h-4" />
-                        )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label
+                        className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                          !controlsDisabled && !logoUploading
+                            ? 'bg-[#0C55C0] text-white hover:bg-[#0A4AA8] cursor-pointer'
+                            : 'bg-[#132A42] text-[#BDD0E2] cursor-not-allowed opacity-60'
+                        }`}
+                      >
+                        {logoUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                         {logoUploading ? 'Uploading...' : 'Upload Logo'}
-                        <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
-                          className="hidden" disabled={!canManageSettings || logoUploading}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                          className="hidden"
+                          disabled={controlsDisabled || logoUploading}
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
                             if (!file) return;
@@ -408,79 +684,321 @@ export default function CommanderSettingsPage() {
                             setLogoUploading(true);
                             setError(null);
                             try {
-                              const staffSession = getStaffSession() || '';
-                              // Read file as base64
                               const base64 = await new Promise((resolve, reject) => {
                                 const reader = new FileReader();
-                                reader.onload = () => resolve(reader.result.split(',')[1]);
+                                reader.onload = () => resolve(String(reader.result || '').split(',')[1]);
                                 reader.onerror = reject;
                                 reader.readAsDataURL(file);
                               });
                               const res = await commanderFetch('/api/commander/settings/logo', {
                                 method: 'POST',
-                                headers: {
-                                  'Content-Type': 'application/json'
-                                },
+                                headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify({
                                   data: base64,
                                   filename: file.name,
-                                  contentType: file.type
-                                })
+                                  contentType: file.type,
+                                }),
                               });
-                              if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-                              const json = await res.json();
-                              if (json.success) {
-                                setLogoUrl(apiData(json).club_logo_url);
-                                localStorage.removeItem('commander_branding');
+                              const json = await res.json().catch(() => ({}));
+                              if (res.ok && json.success) {
+                                setLogoUrl(apiData(json).club_logo_url || null);
+                                setLogoLoadError(false);
+                                try { localStorage.removeItem('commander_branding'); } catch { /* ignore */ }
                                 broadcastChange('settings');
-                                setSuccess('Logo Uploaded Successfully!');
+                                setSuccess('Logo Uploaded Successfully');
                                 setTimeout(() => setSuccess(null), 3000);
                               } else {
-                                const errMsg = typeof json.error === 'string' ? json.error : (json.error?.message || 'Upload Failed');
+                                const errMsg = typeof json?.error === 'string' ? json.error : (json?.error?.message || 'Upload Failed');
                                 setError(errMsg);
                               }
-                            } catch (err) { setError('Upload Failed: ' + (err.message || 'Network Error')); }
-                            setLogoUploading(false);
-                            e.target.value = '';
+                            } catch (err) {
+                              setError(`Upload Failed: ${err?.message || 'Network Error'}`);
+                            } finally {
+                              setLogoUploading(false);
+                              e.target.value = '';
+                            }
                           }}
                         />
                       </label>
                       {logoUrl && canManageSettings && (
-                        <button onClick={async () => {
-                          try {
-                            const staffSession = getStaffSession() || '';
-                            const json = await commanderFetchJSON('/api/commander/settings/logo', {
-                              method: 'DELETE'});
-                            if (json.success) {
-                              setLogoUrl(null);
-                              localStorage.removeItem('commander_branding');
-                              broadcastChange('settings');
-                              setSuccess('Logo Removed');
-                              setTimeout(() => setSuccess(null), 3000);
+                        <button
+                          type="button"
+                          disabled={logoDeleting}
+                          onClick={async () => {
+                            setLogoDeleting(true);
+                            setError(null);
+                            try {
+                              const json = await commanderFetchJSON('/api/commander/settings/logo', {
+                                method: 'DELETE',
+                              });
+                              if (json?.success) {
+                                setLogoUrl(null);
+                                setLogoLoadError(false);
+                                try { localStorage.removeItem('commander_branding'); } catch { /* ignore */ }
+                                broadcastChange('settings');
+                                setSuccess('Logo Removed');
+                                setTimeout(() => setSuccess(null), 3000);
+                              } else {
+                                setError(typeof json?.error === 'string' ? json.error : (json?.error?.message || 'Failed To Remove Logo'));
+                              }
+                            } catch {
+                              setError('Failed To Remove Logo');
+                            } finally {
+                              setLogoDeleting(false);
                             }
-                          } catch { setError('Failed To Remove Logo'); }
-                        }}
-                          className="flex items-center gap-1 px-3 py-2.5 rounded-lg text-sm font-medium text-[#EF4444] hover:bg-[#EF4444]/10 transition-colors"
+                          }}
+                          className="flex items-center gap-1 px-3 py-2.5 rounded-lg text-sm font-medium text-[#EF4444] hover:bg-[#EF4444]/10 transition-colors disabled:opacity-50"
                         >
-                          <XIcon className="w-4 h-4" />
+                          {logoDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <XIcon className="w-4 h-4" />}
                           Remove
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-[#9FB3C8]">PNG, JPG, WebP, or SVG. Max 5MB. Recommended: 200×200px square.</p>
+                    <p className="text-xs text-[#9FB3C8]">PNG, JPG, WebP, Or SVG. Max 5MB. Recommended: 200x200px Square.</p>
                   </div>
                 </div>
               </div>
             </section>
 
-            {/* Notifications */}
+            {/* P1 #1: Room Profile, Operating Hours & Room Defaults */}
             <section className="cmd-panel">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
-                    <Bell className="w-5 h-5 text-[#86DAFF]" />
+                    <Building2 className="w-5 h-5 text-[#86DAFF]" />
                   </div>
-                  <h2 className="font-semibold text-white">Notifications</h2>
+                  <div>
+                    <h2 className="font-semibold text-white">Room Profile &amp; Operating Hours</h2>
+                    <p className="text-xs text-[#BDD0E2]">Venue Details, Table Capacity, Game Defaults, And House Rules</p>
+                  </div>
+                </div>
+              </div>
+              <div className="p-4 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Room Name</label>
+                    <input
+                      type="text"
+                      value={venueProfile.name}
+                      onChange={(e) => handleProfileChange('name', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="Poker Room Name"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Room Phone</label>
+                    <input
+                      type="tel"
+                      value={venueProfile.phone}
+                      onChange={(e) => handleProfileChange('phone', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="(555) 555-5555"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Street Address</label>
+                    <input
+                      type="text"
+                      value={venueProfile.address}
+                      onChange={(e) => handleProfileChange('address', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="123 Main Street"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Website</label>
+                    <input
+                      type="url"
+                      value={venueProfile.website}
+                      onChange={(e) => handleProfileChange('website', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="https://yourpokerroom.com"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[#BDD0E2] mb-1">Operating Hours</label>
+                  <input
+                    type="text"
+                    value={venueProfile.hours_of_operation}
+                    onChange={(e) => handleProfileChange('hours_of_operation', e.target.value)}
+                    disabled={controlsDisabled}
+                    placeholder="Daily 10:00 AM - 4:00 AM"
+                    className="cmd-input w-full text-sm disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#445E77]">
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Default Game Type</label>
+                    <input
+                      type="text"
+                      value={settings.default_game_type}
+                      onChange={(e) => handleChange('default_game_type', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="NLH"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Default Stakes</label>
+                    <input
+                      type="text"
+                      value={settings.default_stakes}
+                      onChange={(e) => handleChange('default_stakes', e.target.value)}
+                      disabled={controlsDisabled}
+                      placeholder="1/3"
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                <div className="divide-y divide-[#445E77] -mx-4 border-t border-[#445E77]">
+                  <SettingNumber
+                    label="Max Tables"
+                    description="Total Physical Poker Tables Available In Room"
+                    value={settings.max_tables}
+                    onChange={(v) => handleChange('max_tables', v)}
+                    min={1}
+                    max={250}
+                    disabled={controlsDisabled}
+                  />
+                  <SettingNumber
+                    label="Default Seats Per Table"
+                    description="Standard Seat Count When Opening A New Table"
+                    value={settings.default_seats_per_table}
+                    onChange={(v) => handleChange('default_seats_per_table', v)}
+                    min={2}
+                    max={12}
+                    disabled={controlsDisabled}
+                  />
+                  <SettingNumber
+                    label="Default Tournament Starting Chips"
+                    description="Pre-Filled Starting Stack For New Tournaments"
+                    value={settings.default_starting_chips}
+                    onChange={(v) => handleChange('default_starting_chips', v)}
+                    min={100}
+                    max={10000000}
+                    step={500}
+                    disabled={controlsDisabled}
+                  />
+                  <SettingNumber
+                    label="Default Late Registration Levels"
+                    description="Levels Late Registration Remains Open"
+                    value={settings.late_reg_levels}
+                    onChange={(v) => handleChange('late_reg_levels', v)}
+                    min={0}
+                    max={30}
+                    disabled={controlsDisabled}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-[#BDD0E2] mb-1">House Rules Summary</label>
+                  <textarea
+                    rows={3}
+                    value={settings.house_rules}
+                    onChange={(e) => handleChange('house_rules', e.target.value)}
+                    disabled={controlsDisabled}
+                    placeholder="Enter Room-Specific House Rules Shown To Players And Staff..."
+                    className="cmd-input w-full text-sm disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* P1 #2 & #3: Timezone, Business-Day Rollover & Hard-Stop Controls */}
+            <section className="cmd-panel">
+              <div className="p-4 border-b border-[#445E77]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-[#22D3EE]/10 rounded-lg flex items-center justify-center">
+                    <Globe className="w-5 h-5 text-[#22D3EE]" />
+                  </div>
+                  <div>
+                    <h2 className="font-semibold text-white">Timezone, Business Day &amp; Hard-Stop</h2>
+                    <p className="text-xs text-[#BDD0E2]">Control Overnight Reporting Cutoffs And Automated Room Hard-Stop</p>
+                  </div>
+                </div>
+              </div>
+              <div className="divide-y divide-[#445E77]">
+                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-white">IANA Venue Timezone</p>
+                    <p className="text-sm text-[#BDD0E2]">Used For Business Dates, Reports, And Close-Day Cutoffs</p>
+                  </div>
+                  <select
+                    value={venueProfile.timezone}
+                    onChange={(e) => handleProfileChange('timezone', e.target.value)}
+                    disabled={controlsDisabled}
+                    className="cmd-input text-sm sm:w-60 disabled:opacity-50"
+                  >
+                    {IANA_TIMEZONES.map((tz) => (
+                      <option key={tz} value={tz}>{tz}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <SettingNumber
+                  label="Business-Day Rollover Hour (0-12)"
+                  description="Hour Overnight Poker Activity Rolls Into Next Business Day (4 = 4:00 AM)"
+                  value={settings.business_day_rollover_hour}
+                  onChange={(v) => handleChange('business_day_rollover_hour', v)}
+                  min={0}
+                  max={12}
+                  disabled={controlsDisabled}
+                />
+
+                <SettingToggle
+                  label="Hard-Stop Timer Enabled"
+                  description="Trigger Automated End-Of-Night Room Hard-Stop Alert"
+                  enabled={settings.hard_stop_enabled}
+                  onChange={() => handleToggle('hard_stop_enabled')}
+                  disabled={controlsDisabled}
+                />
+
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <p className="font-medium text-white">Hard-Stop Time</p>
+                    <p className="text-sm text-[#BDD0E2]">Local Time When Overnight Hard-Stop Triggers</p>
+                  </div>
+                  <input
+                    type="time"
+                    value={settings.hard_stop_time}
+                    onChange={(e) => handleChange('hard_stop_time', e.target.value)}
+                    disabled={controlsDisabled || !settings.hard_stop_enabled}
+                    className="cmd-input w-36 text-center text-sm disabled:opacity-50"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Notifications & P1 #4: Twilio Diagnostics, Cooldown, Templates & Test SMS */}
+            <section className="cmd-panel">
+              <div className="p-4 border-b border-[#445E77]">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
+                      <Bell className="w-5 h-5 text-[#86DAFF]" />
+                    </div>
+                    <div>
+                      <h2 className="font-semibold text-white">Notifications &amp; Twilio SMS</h2>
+                      <p className="text-xs text-[#BDD0E2]">Seat Calls, Push Alerts, Cooldowns, And Message Templates</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                      settings.twilio_configured
+                        ? 'bg-[#31A24C]/15 text-[#31A24C] border-[#31A24C]/30'
+                        : 'bg-[#22D3EE]/10 text-[#22D3EE] border-[#22D3EE]/30'
+                    }`}
+                  >
+                    {settings.twilio_configured ? 'Twilio Connected' : 'Twilio Unconfigured'}
+                  </span>
                 </div>
               </div>
               <div className="divide-y divide-[#445E77]">
@@ -489,15 +1007,69 @@ export default function CommanderSettingsPage() {
                   description="Send Text Messages When Calling Players"
                   enabled={settings.sms_notifications_enabled}
                   onChange={() => handleToggle('sms_notifications_enabled')}
-                  disabled={!canManageSettings}
+                  disabled={controlsDisabled}
                 />
                 <SettingToggle
                   label="Push Notifications"
                   description="Send App Notifications To Players"
                   enabled={settings.push_notifications_enabled}
                   onChange={() => handleToggle('push_notifications_enabled')}
-                  disabled={!canManageSettings}
+                  disabled={controlsDisabled}
                 />
+                <SettingNumber
+                  label="SMS Cooldown (Minutes)"
+                  description="Minimum Minutes Between Duplicate Alerts To The Same Player"
+                  value={settings.sms_cooldown_minutes}
+                  onChange={(v) => handleChange('sms_cooldown_minutes', v)}
+                  min={1}
+                  max={60}
+                  disabled={controlsDisabled}
+                />
+                <div className="p-4 space-y-3">
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Seat Call SMS Template</label>
+                    <textarea
+                      rows={2}
+                      value={settings.sms_seat_call_template}
+                      onChange={(e) => handleChange('sms_seat_call_template', e.target.value)}
+                      disabled={controlsDisabled}
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#BDD0E2] mb-1">Call Timeout SMS Template</label>
+                    <textarea
+                      rows={2}
+                      value={settings.sms_timeout_template}
+                      onChange={(e) => handleChange('sms_timeout_template', e.target.value)}
+                      disabled={controlsDisabled}
+                      className="cmd-input w-full text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  {canManageSettings && (
+                    <div className="pt-2 border-t border-[#445E77]">
+                      <label className="block text-xs text-[#BDD0E2] mb-1.5">Send Test SMS</label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="tel"
+                          value={testSmsPhone}
+                          onChange={(e) => setTestSmsPhone(e.target.value)}
+                          placeholder="+1 (555) 555-5555"
+                          className="cmd-input flex-1 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSendTestSms}
+                          disabled={sendingTestSms || !testSmsPhone.trim()}
+                          className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 transition-colors"
+                        >
+                          {sendingTestSms ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                          Send Test SMS
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
 
@@ -518,26 +1090,26 @@ export default function CommanderSettingsPage() {
                   value={settings.call_timeout_minutes}
                   onChange={(v) => handleChange('call_timeout_minutes', v)}
                   min={1}
-                  max={15}
-                  disabled={!canManageSettings}
+                  max={60}
+                  disabled={controlsDisabled}
                 />
                 <SettingNumber
                   label="Max Waitlist Size"
                   description="Maximum Players Per Waitlist"
                   value={settings.max_waitlist_size}
                   onChange={(v) => handleChange('max_waitlist_size', v)}
-                  min={10}
-                  max={100}
-                  disabled={!canManageSettings}
+                  min={5}
+                  max={500}
+                  disabled={controlsDisabled}
                 />
                 <SettingNumber
-                  label="Est. Wait Per Player (Min)"
+                  label="Estimated Wait Per Player (Min)"
                   description="Used To Calculate Wait Times"
                   value={settings.default_wait_time_per_player}
                   onChange={(v) => handleChange('default_wait_time_per_player', v)}
-                  min={5}
-                  max={60}
-                  disabled={!canManageSettings}
+                  min={1}
+                  max={120}
+                  disabled={controlsDisabled}
                 />
               </div>
             </section>
@@ -558,41 +1130,133 @@ export default function CommanderSettingsPage() {
                   description="Display Full Names On Public Screens"
                   enabled={settings.show_player_names_on_display}
                   onChange={() => handleToggle('show_player_names_on_display')}
-                  disabled={!canManageSettings}
+                  disabled={controlsDisabled}
                 />
                 <SettingNumber
                   label="Auto-Refresh Interval (Sec)"
                   description="How Often To Refresh Data"
                   value={settings.auto_refresh_interval}
                   onChange={(v) => handleChange('auto_refresh_interval', v)}
-                  min={10}
-                  max={120}
-                  disabled={!canManageSettings}
+                  min={5}
+                  max={300}
+                  disabled={controlsDisabled}
                 />
               </div>
             </section>
 
-            {/* Time Billing */}
+            {/* P1 #5: Kiosk Exit PIN, Floor Call Types & Per-Game Comp/Time Rate Overrides */}
+            <section className="cmd-panel">
+              <div className="p-4 border-b border-[#445E77]">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
+                    <KeyRound className="w-5 h-5 text-[#86DAFF]" />
+                  </div>
+                  <div>
+                    <h2 className="font-semibold text-white">Kiosk Lock &amp; Floor Call Types</h2>
+                    <p className="text-xs text-[#BDD0E2]">Configure Kiosk Exit PIN And Custom Floor Call Categories</p>
+                  </div>
+                </div>
+              </div>
+              <div className="p-4 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-white">Kiosk Exit PIN (4-8 Digits)</p>
+                    <p className="text-sm text-[#BDD0E2]">Required To Unlock Self-Service Check-In Kiosks</p>
+                  </div>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={settings.kiosk_exit_pin}
+                    onChange={(e) => handleChange('kiosk_exit_pin', e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    disabled={controlsDisabled}
+                    placeholder="4-8 Digits"
+                    className="cmd-input w-40 text-center text-sm disabled:opacity-50"
+                  />
+                </div>
+
+                <div className="pt-4 border-t border-[#445E77]">
+                  <p className="font-medium text-white mb-2">Floor Call Categories</p>
+                  <div className="flex flex-wrap gap-2 mb-3">
+                    {asArray(settings.floor_call_types).map((callType) => (
+                      <span
+                        key={callType}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-medium text-[#F2F7FF]"
+                      >
+                        {callType}
+                        {canManageSettings && (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${callType}`}
+                            onClick={() =>
+                              handleChange(
+                                'floor_call_types',
+                                settings.floor_call_types.filter((t) => t !== callType)
+                              )
+                            }
+                            className="text-[#9FB3C8] hover:text-[#EF4444]"
+                          >
+                            <XIcon className="w-3 h-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                  {canManageSettings && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={newCallType}
+                        onChange={(e) => setNewCallType(e.target.value)}
+                        placeholder="Add Floor Call Category..."
+                        className="cmd-input flex-1 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = newCallType.trim();
+                          if (!trimmed || settings.floor_call_types.includes(trimmed)) return;
+                          handleChange('floor_call_types', [...settings.floor_call_types, trimmed]);
+                          setNewCallType('');
+                        }}
+                        className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add Category
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Time Billing & Per-Game Overrides */}
             <section className="cmd-panel">
               <div className="p-4 border-b border-[#445E77]">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-[#0C55C0]/10 rounded-lg flex items-center justify-center">
                     <DollarSign className="w-5 h-5 text-[#86DAFF]" />
                   </div>
-                  <h2 className="font-semibold text-white">Time Billing</h2>
+                  <h2 className="font-semibold text-white">Time Billing &amp; Comps</h2>
                 </div>
               </div>
               <div className="divide-y divide-[#445E77]">
-                <div className="p-4 flex items-center justify-between">
+                <div className="p-4 flex items-center justify-between gap-4">
                   <div>
                     <p className="font-medium text-white">Venue Type</p>
                     <p className="text-sm text-[#BDD0E2]">Texas = Prepaid Time, Charity = No Time Billing</p>
                   </div>
                   <div className="flex rounded-lg overflow-hidden border border-[#445E77]">
-                    {['texas', 'charity'].map(t => (
-                      <button key={t} onClick={() => handleChange('venue_type', t)}
-                        disabled={!canManageSettings}
-                        className={`px-4 py-2 text-sm font-medium capitalize ${settings.venue_type === t ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'} disabled:opacity-50`}>
+                    {['texas', 'charity'].map((t) => (
+                      <button
+                        type="button"
+                        key={t}
+                        onClick={() => handleChange('venue_type', t)}
+                        disabled={controlsDisabled}
+                        className={`px-4 py-2 text-sm font-medium capitalize ${
+                          settings.venue_type === t ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                        } disabled:opacity-50`}
+                      >
                         {t}
                       </button>
                     ))}
@@ -603,9 +1267,9 @@ export default function CommanderSettingsPage() {
                   description="Hourly Rate Charged For Table Time"
                   value={settings.time_billing_rate}
                   onChange={(v) => handleChange('time_billing_rate', v)}
-                  min={1}
-                  max={100}
-                  disabled={!canManageSettings || settings.venue_type !== 'texas'}
+                  min={0}
+                  max={500}
+                  disabled={controlsDisabled || settings.venue_type !== 'texas'}
                 />
                 <SettingNumber
                   label="Auto-Comp Rate ($/Hour)"
@@ -613,10 +1277,128 @@ export default function CommanderSettingsPage() {
                   value={settings.auto_comp_rate}
                   onChange={(v) => handleChange('auto_comp_rate', v)}
                   min={0}
-                  max={25}
+                  max={100}
                   step={0.25}
-                  disabled={!canManageSettings}
+                  disabled={controlsDisabled}
                 />
+
+                {/* Per-Game Rate Overrides */}
+                <div className="p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="font-medium text-white">Per-Game Comp &amp; Time Overrides</p>
+                      <p className="text-xs text-[#BDD0E2]">Override Flat Room Rates For Specific Games Or Stakes</p>
+                    </div>
+                    {canManageSettings && (
+                      <button
+                        type="button"
+                        disabled={!settingsLoaded}
+                        onClick={() => {
+                          const next = [
+                            ...settings.game_rate_overrides,
+                            {
+                              id: `ovr-${Date.now()}`,
+                              game: 'PLO',
+                              stakes: '2/5',
+                              time_rate: settings.time_billing_rate,
+                              comp_rate: settings.auto_comp_rate,
+                            },
+                          ];
+                          handleChange('game_rate_overrides', next);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Override
+                      </button>
+                    )}
+                  </div>
+                  {settings.game_rate_overrides.length === 0 ? (
+                    <p className="text-xs text-[#9FB3C8]">No Per-Game Overrides Configured. All Games Use Default Rates.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {settings.game_rate_overrides.map((ovr, idx) => (
+                        <div key={ovr.id} className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end bg-[#040D18] p-3 rounded-lg border border-[#445E77]">
+                          <div>
+                            <label className="text-xs text-[#BDD0E2] block mb-1">Game</label>
+                            <input
+                              type="text"
+                              value={ovr.game}
+                              disabled={controlsDisabled}
+                              onChange={(e) => {
+                                const next = [...settings.game_rate_overrides];
+                                next[idx] = { ...next[idx], game: e.target.value };
+                                handleChange('game_rate_overrides', next);
+                              }}
+                              className="cmd-input w-full text-xs py-1.5"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-[#BDD0E2] block mb-1">Stakes</label>
+                            <input
+                              type="text"
+                              value={ovr.stakes}
+                              disabled={controlsDisabled}
+                              onChange={(e) => {
+                                const next = [...settings.game_rate_overrides];
+                                next[idx] = { ...next[idx], stakes: e.target.value };
+                                handleChange('game_rate_overrides', next);
+                              }}
+                              className="cmd-input w-full text-xs py-1.5"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-[#BDD0E2] block mb-1">Time $/Hr</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={500}
+                              value={ovr.time_rate}
+                              disabled={controlsDisabled}
+                              onChange={(e) => {
+                                const next = [...settings.game_rate_overrides];
+                                next[idx] = { ...next[idx], time_rate: Number(e.target.value) || 0 };
+                                handleChange('game_rate_overrides', next);
+                              }}
+                              className="cmd-input w-full text-xs py-1.5 text-center"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-xs text-[#BDD0E2] block mb-1">Comp $/Hr</label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={0.25}
+                              value={ovr.comp_rate}
+                              disabled={controlsDisabled}
+                              onChange={(e) => {
+                                const next = [...settings.game_rate_overrides];
+                                next[idx] = { ...next[idx], comp_rate: Number(e.target.value) || 0 };
+                                handleChange('game_rate_overrides', next);
+                              }}
+                              className="cmd-input w-full text-xs py-1.5 text-center"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            disabled={controlsDisabled}
+                            onClick={() =>
+                              handleChange(
+                                'game_rate_overrides',
+                                settings.game_rate_overrides.filter((item) => item.id !== ovr.id)
+                              )
+                            }
+                            aria-label="Remove Override"
+                            className="py-2 px-3 rounded-lg text-xs font-semibold text-[#EF4444] hover:bg-[#EF4444]/10 transition-colors"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
 
@@ -632,11 +1414,22 @@ export default function CommanderSettingsPage() {
                     <p className="text-xs text-[#BDD0E2]">Deals For Players Who Buy Time In Bulk</p>
                   </div>
                   {canManageSettings && (
-                    <button onClick={() => {
-                      const pkgs = [...(settings.bulk_time_packages || [])];
-                      pkgs.push({ name: '', hours: 5, price: 50, active: true });
-                      handleChange('bulk_time_packages', pkgs);
-                    }} className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-medium">
+                    <button
+                      type="button"
+                      disabled={!settingsLoaded}
+                      onClick={() => {
+                        const pkgs = [...(settings.bulk_time_packages || [])];
+                        pkgs.push({
+                          id: `pkg-${Date.now()}`,
+                          name: `Package ${pkgs.length + 1}`,
+                          hours: 5,
+                          price: 50,
+                          active: true,
+                        });
+                        handleChange('bulk_time_packages', pkgs);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-medium disabled:opacity-50"
+                    >
                       + Add Package
                     </button>
                   )}
@@ -650,49 +1443,79 @@ export default function CommanderSettingsPage() {
                   </div>
                 ) : (
                   settings.bulk_time_packages.map((pkg, idx) => (
-                    <div key={idx} className="p-4 space-y-3">
+                    <div key={pkg.id || idx} className="p-4 space-y-3">
                       <div className="flex items-center gap-2">
-                        <input type="text" value={pkg.name} placeholder={`Package ${idx + 1}`}
-                          onChange={e => {
+                        <input
+                          type="text"
+                          value={pkg.name}
+                          placeholder={`Package ${idx + 1}`}
+                          onChange={(e) => {
                             const pkgs = [...settings.bulk_time_packages];
                             pkgs[idx] = { ...pkgs[idx], name: e.target.value };
                             handleChange('bulk_time_packages', pkgs);
                           }}
-                          disabled={!canManageSettings}
-                          className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] disabled:opacity-50" />
-                        <button onClick={() => {
-                          const pkgs = settings.bulk_time_packages.filter((_, i) => i !== idx);
-                          handleChange('bulk_time_packages', pkgs);
-                        }} disabled={!canManageSettings}
-                          className="p-2 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg text-xs font-bold disabled:opacity-50">X</button>
+                          disabled={controlsDisabled}
+                          className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pkgs = settings.bulk_time_packages.filter((_, i) => i !== idx);
+                            handleChange('bulk_time_packages', pkgs);
+                          }}
+                          disabled={controlsDisabled}
+                          aria-label="Remove Package"
+                          className="p-2 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg text-xs font-bold disabled:opacity-50"
+                        >
+                          <XIcon className="w-4 h-4" />
+                        </button>
                       </div>
                       <div className="grid grid-cols-3 gap-2">
                         <div>
-                          <label className="text-[10px] text-[#BDD0E2] block mb-1">Hours</label>
-                          <input type="number" value={pkg.hours} min={1} max={100}
-                            onChange={e => {
+                          <label className="text-xs text-[#BDD0E2] block mb-1">Hours</label>
+                          <input
+                            type="number"
+                            value={pkg.hours}
+                            min={1}
+                            max={500}
+                            onChange={(e) => {
                               const pkgs = [...settings.bulk_time_packages];
-                              pkgs[idx] = { ...pkgs[idx], hours: parseInt(e.target.value) || 1 };
+                              const parsed = parseInt(e.target.value, 10);
+                              pkgs[idx] = { ...pkgs[idx], hours: Number.isFinite(parsed) ? Math.max(1, Math.min(500, parsed)) : 1 };
                               handleChange('bulk_time_packages', pkgs);
                             }}
-                            disabled={!canManageSettings}
-                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50" />
+                            disabled={controlsDisabled}
+                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                          />
                         </div>
                         <div>
-                          <label className="text-[10px] text-[#BDD0E2] block mb-1">Price ($)</label>
-                          <input type="number" value={pkg.price} min={0} step={0.01}
-                            onChange={e => {
+                          <label className="text-xs text-[#BDD0E2] block mb-1">Price ($)</label>
+                          <input
+                            type="number"
+                            value={pkg.price}
+                            min={0}
+                            max={50000}
+                            step={0.01}
+                            onChange={(e) => {
                               const pkgs = [...settings.bulk_time_packages];
-                              pkgs[idx] = { ...pkgs[idx], price: parseFloat(e.target.value) || 0 };
+                              const parsed = parseFloat(e.target.value);
+                              pkgs[idx] = { ...pkgs[idx], price: Number.isFinite(parsed) ? Math.max(0, Math.min(50000, parsed)) : 0 };
                               handleChange('bulk_time_packages', pkgs);
                             }}
-                            disabled={!canManageSettings}
-                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50" />
+                            disabled={controlsDisabled}
+                            className="w-full px-2 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm text-center focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                          />
                         </div>
                         <div>
-                          <label className="text-[10px] text-[#BDD0E2] block mb-1">Per Hr</label>
+                          <label className="text-xs text-[#BDD0E2] block mb-1">Per Hour</label>
                           <div className="px-2 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-sm text-center font-mono">
-                            <span className={pkg.hours > 0 && (pkg.price / pkg.hours) < settings.time_billing_rate ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}>
+                            <span
+                              className={
+                                pkg.hours > 0 && pkg.price / pkg.hours < settings.time_billing_rate
+                                  ? 'text-[#31A24C]'
+                                  : 'text-[#BDD0E2]'
+                              }
+                            >
                               ${pkg.hours > 0 ? (pkg.price / pkg.hours).toFixed(2) : '0.00'}
                             </span>
                           </div>
@@ -704,125 +1527,56 @@ export default function CommanderSettingsPage() {
               </div>
             </section>
 
+            {/* Quick Navigation Links */}
             <section className="cmd-panel divide-y divide-[#445E77]">
               {staff?.role === 'owner' && (
-                <button 
-                  onClick={async (e) => {
-                    const btn = e.currentTarget;
-                    btn.disabled = true;
-                    btn.style.opacity = '0.5';
-                    try {
-                      const staffSession = getStaffSession() || '';
-                      const res = await commanderFetch('/api/commander/manage-subscription', {
-                        method: 'POST',
-                        body: JSON.stringify({ returnUrl: window.location.href })
-                      });
-                      const json = await res.json();
-                      if (json.url) {
-                        window.location.href = json.url;
-                      } else {
-                        setError(json.error || 'Failed To Open Billing Portal');
-                        setTimeout(() => setError(null), 3000);
-                        btn.disabled = false;
-                        btn.style.opacity = '1';
-                      }
-                    } catch (err) {
-                      setError('Network Error Opening Billing Portal');
-                      setTimeout(() => setError(null), 3000);
-                      btn.disabled = false;
-                      btn.style.opacity = '1';
-                    }
-                  }}
-                  className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors relative overflow-hidden group text-left">
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#0C55C0]/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                <button
+                  type="button"
+                  disabled={billingLoading}
+                  onClick={handleOpenBillingPortal}
+                  className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors relative overflow-hidden group text-left disabled:opacity-50"
+                >
                   <div className="relative">
-                    <span className="font-bold text-[#86DAFF]">Manage Subscription & Billing</span>
+                    <span className="font-bold text-[#86DAFF]">Manage Subscription &amp; Billing</span>
                     <p className="text-xs text-[#BDD0E2]">View Invoices, Update Card, Cancel, Or Manage Commander Tier</p>
                   </div>
-                  <ChevronRight className="w-5 h-5 text-[#86DAFF] relative" />
+                  {billingLoading ? (
+                    <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin relative" />
+                  ) : (
+                    <ChevronRight className="w-5 h-5 text-[#86DAFF] relative" />
+                  )}
                 </button>
               )}
-              <button onClick={() => router.push('/commander/membership-plans')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <div>
-                  <span className="font-medium text-white">Membership Plans</span>
-                  <p className="text-xs text-[#BDD0E2]">Set Daily/Weekly/Monthly/Yearly Pricing Per Tier</p>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/game-types')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <div>
-                  <span className="font-medium text-white">Game Types</span>
-                  <p className="text-xs text-[#BDD0E2]">Configure Games, Stakes, Buy-Ins, Rake</p>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/room-presets')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <div>
-                  <span className="font-medium text-white">Room Presets</span>
-                  <p className="text-xs text-[#BDD0E2]">Saved Room Configurations For Quick Setup</p>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/tables')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Manage Tables</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/staff')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Manage Staff</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/dealers')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Manage Dealers</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/members')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Members</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/promotions')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Promotions</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/displays')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">TV Displays</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/reports')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Reports</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/time-billing')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <span className="font-medium text-white">Time Billing</span>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
-              <button onClick={() => router.push('/commander/system-info')}
-                className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left">
-                <div>
-                  <span className="font-medium text-white">System Information</span>
-                  <p className="text-xs text-[#BDD0E2]">Version, Diagnostics, Health Checks</p>
-                </div>
-                <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
-              </button>
+              {[
+                { label: 'Membership Plans', sub: 'Set Daily, Weekly, Monthly, And Yearly Pricing Per Tier', href: '/commander/membership-plans' },
+                { label: 'Game Types', sub: 'Configure Games, Stakes, Buy-Ins, And Rake', href: '/commander/game-types' },
+                { label: 'Room Presets', sub: 'Saved Room Configurations For Quick Setup', href: '/commander/room-presets' },
+                { label: 'Manage Tables', href: '/commander/tables' },
+                { label: 'Manage Staff', href: '/commander/staff' },
+                { label: 'Manage Dealers', href: '/commander/dealers' },
+                { label: 'Members', href: '/commander/members' },
+                { label: 'Promotions', href: '/commander/promotions' },
+                { label: 'TV Displays', href: '/commander/displays' },
+                { label: 'Reports', href: '/commander/reports' },
+                { label: 'Time Billing', href: '/commander/time-billing' },
+                { label: 'System Information', sub: 'Version, Diagnostics, And Health Checks', href: '/commander/system-info' },
+              ].map((item) => (
+                <button
+                  type="button"
+                  key={item.href}
+                  onClick={() => router.push(item.href)}
+                  className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors text-left"
+                >
+                  <div>
+                    <span className="font-medium text-white">{item.label}</span>
+                    {item.sub && <p className="text-xs text-[#BDD0E2]">{item.sub}</p>}
+                  </div>
+                  <ChevronRight className="w-5 h-5 text-[#7F97B0]" />
+                </button>
+              ))}
             </section>
           </main>
         </div>
-        <InlineStyle css={`
-          @keyframes slideDown {
-            from { opacity: 0; transform: translateY(-10px); }
-            to { opacity: 1; transform: translateY(0); }
-          }
-        `} />
       </>
     </CommanderLayout>
   );
@@ -830,42 +1584,70 @@ export default function CommanderSettingsPage() {
 
 function SettingToggle({ label, description, enabled, onChange, disabled }) {
   return (
-    <div className="p-4 flex items-center justify-between">
+    <div className="p-4 flex items-center justify-between gap-4">
       <div>
         <p className="font-medium text-white">{label}</p>
         <p className="text-sm text-[#BDD0E2]">{description}</p>
       </div>
       <button
+        type="button"
         onClick={onChange}
         disabled={disabled}
-        className={`w-12 h-7 rounded-full transition-colors relative ${enabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
-          } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
+        aria-label={label}
+        className={`w-12 h-7 rounded-full transition-colors relative shrink-0 ${
+          enabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
+        } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         <span
-          className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${enabled ? 'right-1' : 'left-1'
-            }`}
+          className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+            enabled ? 'right-1' : 'left-1'
+          }`}
         />
       </button>
     </div>
   );
 }
 
-function SettingNumber({ label, description, value, onChange, min, max, step, disabled }) {
+function SettingNumber({ label, description, value, onChange, min, max, step = 1, disabled }) {
+  const [draft, setDraft] = useState(String(value ?? min));
+
+  useEffect(() => {
+    setDraft(String(value ?? min));
+  }, [value, min]);
+
+  function commitValue(raw) {
+    const parsed = step < 1 ? parseFloat(raw) : parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value ?? min));
+      return;
+    }
+    const clamped = Math.max(min, Math.min(max, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onChange(clamped);
+  }
+
   return (
-    <div className="p-4 flex items-center justify-between">
+    <div className="p-4 flex items-center justify-between gap-4">
       <div>
         <p className="font-medium text-white">{label}</p>
         <p className="text-sm text-[#BDD0E2]">{description}</p>
       </div>
       <input
         type="number"
-        value={value}
-        onChange={(e) => onChange(step && step < 1 ? (parseFloat(e.target.value) || min) : (parseInt(e.target.value) || min))}
+        value={draft}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const parsed = step < 1 ? parseFloat(e.target.value) : parseInt(e.target.value, 10);
+          if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+            onChange(parsed);
+          }
+        }}
+        onBlur={() => commitValue(draft)}
         min={min}
         max={max}
-        step={step || 1}
+        step={step}
         disabled={disabled}
-        className="w-20 h-10 px-3 cmd-input text-center disabled:opacity-50 disabled:cursor-not-allowed"
+        className="w-24 h-10 px-3 cmd-input text-center disabled:opacity-50 disabled:cursor-not-allowed"
       />
     </div>
   );

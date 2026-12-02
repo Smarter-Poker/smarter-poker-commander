@@ -1,265 +1,544 @@
 /**
  * Analytics Daily Report
  * /commander/reports/analytics-daily
- * View aggregated daily analytics from cron + manual refresh
+ * Dark #SmarterDesign daily rollup console:
+ *  - On-demand calculation via POST /api/commander/analytics/daily (with blue info toast!)
+ *  - Accurate "Player-Days" labeling (never falsely summing daily unique counts across days)
+ *  - Full-range Sessions & Revenue charts (no silent 14-day clipping)
+ *  - Custom Date Range picker, Day-of-Week Average Comparison, CSV & Print, LoadError
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { BarChart3, Users, DollarSign, Clock, TrendingUp, Loader2, RefreshCw, Trophy, CreditCard, AlertTriangle, ArrowLeft } from 'lucide-react';
-import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession } from '../../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
+import {
+  Users, DollarSign, Clock, TrendingUp, Loader2, RefreshCw, Trophy,
+  CreditCard, AlertTriangle, Download, Printer, Play
+} from 'lucide-react';
+import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import { addDaysToKey, browserTimeZone, businessDateKey, formatDateKey } from '../../../src/lib/commander/businessDate';
-import useVenueTimeZone from '../../../src/hooks/useVenueTimeZone';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { addDaysToKey, dayOfWeekOfKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
+import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const RANGES = [
+  { v: 7, l: '7 Days' },
+  { v: 14, l: '14 Days' },
+  { v: 30, l: '30 Days' },
+  { v: 90, l: '90 Days' },
+  { v: 'custom', l: 'Custom' },
+];
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+function fmtMoney(v) {
+  return `$${asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+}
 
 export default function AnalyticsDailyReport() {
-  const venueTimeZone = useVenueTimeZone();
   useEffect(() => { busEmit.sessionStart('commander-reports-analytics-daily'); }, []);
   const router = useRouter();
+  const today = useBusinessToday();
+
   const [staff, setStaff] = useState(null);
+  const [staffChecked, setStaffChecked] = useState(false);
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [running, setRunning] = useState(false);
+
   const [range, setRange] = useState(14);
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
-    if (!toast) return;
+    if (!toast) return undefined;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {    const _c = new AbortController();
+  useEffect(() => {
+    if (today) {
+      setCustomEnd((prev) => prev || today);
+      setCustomStart((prev) => prev || addDaysToKey(today, -13));
+    }
+  }, [today]);
 
-    const stored = getStaffSession();
-    if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+  useEffect(() => {
     try {
-      const s = JSON.parse(stored);
-      if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
-      setStaff(s);
-    } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    return () => _c.abort();
-  }, []);
+      const s = getStaffData();
+      if (s?.venue_id) {
+        setStaff(s);
+      } else {
+        router.push('/commander/login').catch(() => {});
+      }
+    } catch {
+      router.push('/commander/login').catch(() => {});
+    }
+    setStaffChecked(true);
+  }, [router]);
 
-  useEffect(() => {    const _c = new AbortController();
+  const fetchAnalytics = useCallback(async (signal) => {
+    if (!staffChecked || !today) return;
+    if (!staff?.venue_id) {
+      setLoading(false);
+      setLoadError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
 
-    if (staff?.venue_id) fetchAnalytics();
-    return () => _c.abort();
-  }, [staff, range, venueTimeZone]);
+    const endDate = range === 'custom' ? customEnd : today;
+    const startDate = range === 'custom' ? customStart : addDaysToKey(today, -(Number(range) - 1));
+    if (!isDateKey(startDate) || !isDateKey(endDate)) return;
 
-  const fetchAnalytics = async(signal) => {
     setLoading(true);
     try {
-// The window ends on the venue's business date, not the UTC one.
-      const endDate = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
-      const startDate = addDaysToKey(endDate, -range);
-      const json = await commanderFetchJSON(`/api/commander/analytics/daily?venue_id=${staff.venue_id}&start_date=${startDate}&end_date=${endDate}&days=${range}`, {});
-      if (json.analytics) {
-        setData(Array.isArray(json.analytics) ? json.analytics : [json.analytics]);
-      } else if (json.data) {
-        setData(Array.isArray(json.data) ? json.data : [json.data]);
-      } else {
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        start_date: startDate,
+        end_date: endDate,
+      });
+      if (range !== 'custom') params.set('days', String(range));
+
+      const res = await commanderFetch(`/api/commander/analytics/daily?${params.toString()}`, { signal });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+
+      // /api/commander/analytics/daily returns { analytics: [...] } or { success: true, data: ... }
+      if (!res.ok || (json && json.error) || !json) {
         setData([]);
+        setLoadError(apiError(res, json, 'Daily Analytics'));
+        return;
       }
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  };
 
-  const handleManualRefresh = async () => {
-    setRefreshing(true);
-    try {
-// Trigger cron for yesterday
-      // Manual aggregate trigger removed 2026-04-27 (Phase 2B.3 cleanup).
-      // Aggregation now runs automatically every day at 03:00 UTC via Open Claw
-      // → workers VM (10.0.0.3:8081/cron/commander-daily-aggregate). Manual
-      // refresh just re-fetches current data; if yesterday's aggregate hasn't
-      // run yet, it'll appear after the next scheduled fire.
-      setToast({ type: 'info', msg: 'Aggregation Runs Automatically Daily At 03:00 UTC. Re-Fetching Current Data…' });
-      fetchAnalytics();
+      let rows = [];
+      if (Array.isArray(json.analytics)) rows = json.analytics;
+      else if (Array.isArray(json.data)) rows = json.data;
+      else if (Array.isArray(apiData(json).analytics)) rows = apiData(json).analytics;
+      else if (json.analytics && typeof json.analytics === 'object') rows = [json.analytics];
+
+      setData(rows);
+      setLoadError('');
     } catch (err) {
-      setLoading(false);
-      setToast({ type: 'error', msg: 'Network Error' });
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Daily Analytics');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
     }
-    finally { setRefreshing(false); setTimeout(() => setToast(null), 3000); }
+  }, [staffChecked, staff, today, range, customStart, customEnd]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchAnalytics(controller.signal);
+    return () => controller.abort();
+  }, [fetchAnalytics]);
+
+  const handleRunAnalyticsNow = async () => {
+    if (!staff?.venue_id || !today) return;
+    setRunning(true);
+    setToast({ type: 'info', msg: 'Calculating Daily Analytics Rollup...' });
+    try {
+      const yesterday = addDaysToKey(today, -1);
+      const [todayRes, yestRes] = await Promise.all([
+        commanderFetch('/api/commander/analytics/daily', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ venue_id: staff.venue_id, date: today }),
+        }),
+        commanderFetch('/api/commander/analytics/daily', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ venue_id: staff.venue_id, date: yesterday }),
+        }),
+      ]);
+
+      const todayJson = await readJson(todayRes);
+      if (!todayRes.ok || todayJson?.error) {
+        const msg = typeof todayJson?.error === 'string'
+          ? todayJson.error
+          : (todayJson?.error?.message || `Analytics Calculation Failed (${todayRes.status})`);
+        setToast({ type: 'error', msg });
+      } else {
+        const yestOk = yestRes.ok;
+        setToast({
+          type: 'success',
+          msg: yestOk ? 'Daily Analytics Refreshed For Today & Yesterday' : 'Daily Analytics Refreshed For Today',
+        });
+      }
+      await fetchAnalytics();
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Calculate Daily Analytics' });
+    } finally {
+      setRunning(false);
+    }
   };
 
-  // Calculate totals/averages across the date range
-  const totals = data.reduce((acc, d) => ({
-    sessions: acc.sessions + (d.total_sessions || 0),
-    players: acc.players + (d.unique_players || 0),
-    playHours: acc.playHours + parseFloat(d.total_play_hours || 0),
-    tableHours: acc.tableHours + parseFloat(d.table_hours || 0),
-    timeRevenue: acc.timeRevenue + parseFloat(d.time_revenue || 0),
-    tournamentFees: acc.tournamentFees + parseFloat(d.tournament_fees || 0),
-    cashIn: acc.cashIn + parseFloat(d.cash_in || 0),
-    cashOut: acc.cashOut + parseFloat(d.cash_out || 0),
-    netDrop: acc.netDrop + parseFloat(d.net_drop || 0),
-    waitlistEntries: acc.waitlistEntries + (d.waitlist_entries || 0),
-    waitlistSeated: acc.waitlistSeated + (d.waitlist_seated || 0),
-    noShows: acc.noShows + (d.waitlist_no_shows || 0),
-    incidents: acc.incidents + (d.incidents_count || 0),
-    promoValue: acc.promoValue + parseFloat(d.promotion_value_awarded || 0),
-    days: acc.days + 1
-  }), { sessions: 0, players: 0, playHours: 0, tableHours: 0, timeRevenue: 0, tournamentFees: 0, cashIn: 0, cashOut: 0, netDrop: 0, waitlistEntries: 0, waitlistSeated: 0, noShows: 0, incidents: 0, promoValue: 0, days: 0 });
+  const totals = useMemo(() => data.reduce((acc, d) => {
+    const playHours = asNumber(d.total_play_hours, 0);
+    const tableHours = asNumber(d.table_hours, playHours);
+    const timeRev = asNumber(d.time_revenue, 0);
+    const tourneyFees = asNumber(d.tournament_fees, 0);
+    const netDrop = asNumber(d.net_drop, asNumber(d.total_buyin, 0) - asNumber(d.total_cashout, 0));
+    return {
+      sessions: acc.sessions + asNumber(d.total_sessions, 0),
+      playerDays: acc.playerDays + asNumber(d.unique_players, 0),
+      playHours: acc.playHours + playHours,
+      tableHours: acc.tableHours + tableHours,
+      timeRevenue: acc.timeRevenue + timeRev,
+      tournamentFees: acc.tournamentFees + tourneyFees,
+      totalBuyin: acc.totalBuyin + asNumber(d.total_buyin, 0),
+      netDrop: acc.netDrop + netDrop,
+      waitlistEntries: acc.waitlistEntries + asNumber(d.waitlist_entries, 0),
+      waitlistSeated: acc.waitlistSeated + asNumber(d.waitlist_seated, 0),
+      noShows: acc.noShows + asNumber(d.waitlist_no_shows, 0),
+      incidents: acc.incidents + asNumber(d.incidents_count, 0),
+      promoValue: acc.promoValue + asNumber(d.promotion_value_awarded, 0),
+      days: acc.days + 1,
+    };
+  }, {
+    sessions: 0, playerDays: 0, playHours: 0, tableHours: 0,
+    timeRevenue: 0, tournamentFees: 0, totalBuyin: 0, netDrop: 0,
+    waitlistEntries: 0, waitlistSeated: 0, noShows: 0, incidents: 0,
+    promoValue: 0, days: 0,
+  }), [data]);
 
-  const avg = (v) => totals.days > 0 ? (v / totals.days).toFixed(1) : '0';
-  const fmt = (v) => `$${parseFloat(v || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  const sortedAsc = useMemo(() => [...data].sort((a, b) => (a.date > b.date ? 1 : -1)), [data]);
+  const sortedDesc = useMemo(() => [...data].sort((a, b) => (a.date > b.date ? -1 : 1)), [data]);
 
-  // Find max values for chart scaling
-  const maxSessions = Math.max(...data.map(d => d.total_sessions || 0), 1);
-  const maxRevenue = Math.max(...data.map(d => parseFloat(d.time_revenue || 0) + parseFloat(d.tournament_fees || 0)), 1);
+  const maxSessions = sortedAsc.reduce((m, d) => Math.max(m, asNumber(d.total_sessions)), 1);
+  const maxRevenue = sortedAsc.reduce(
+    (m, d) => Math.max(m, asNumber(d.time_revenue) + asNumber(d.tournament_fees)),
+    1
+  );
+
+  // Day-of-Week Average Performance Comparison (Sun-Sat)
+  const dowAverages = useMemo(() => {
+    const buckets = Array.from({ length: 7 }, (_, i) => ({
+      day: DAY_NAMES[i],
+      count: 0,
+      sessions: 0,
+      players: 0,
+      revenue: 0,
+    }));
+    data.forEach((d) => {
+      const dow = dayOfWeekOfKey(d.date);
+      if (!Number.isInteger(dow) || dow < 0 || dow > 6) return;
+      buckets[dow].count++;
+      buckets[dow].sessions += asNumber(d.total_sessions, 0);
+      buckets[dow].players += asNumber(d.unique_players, 0);
+      buckets[dow].revenue += asNumber(d.time_revenue, 0) + asNumber(d.tournament_fees, 0);
+    });
+    return buckets.map((b) => ({
+      day: b.day,
+      days: b.count,
+      avgSessions: b.count > 0 ? Math.round((b.sessions / b.count) * 10) / 10 : 0,
+      avgPlayers: b.count > 0 ? Math.round((b.players / b.count) * 10) / 10 : 0,
+      avgRevenue: b.count > 0 ? Math.round(b.revenue / b.count) : 0,
+    }));
+  }, [data]);
+
+  const avg = (v) => (totals.days > 0 ? (v / totals.days).toFixed(1) : '0');
+  const rangeLabel = range === 'custom'
+    ? `${customStart || '--'} To ${customEnd || '--'}`
+    : (RANGES.find((r) => r.v === range)?.l || '14 Days');
+
+  const handleExportCsv = () => {
+    downloadCsv({
+      filename: `analytics-daily-${range}-${today || 'export'}.csv`,
+      headers: ['Date', 'Sessions', 'Daily Players', 'Play Hours', 'Table Hours', 'Time Revenue', 'Tournament Fees', 'Total Buy-In', 'Waitlist Seated', 'No-Shows', 'Incidents'],
+      rows: sortedDesc.map((d) => [
+        d.date,
+        asNumber(d.total_sessions),
+        asNumber(d.unique_players),
+        asNumber(d.total_play_hours).toFixed(1),
+        asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1),
+        fmtMoney(d.time_revenue),
+        fmtMoney(d.tournament_fees),
+        fmtMoney(d.total_buyin),
+        asNumber(d.waitlist_seated),
+        asNumber(d.waitlist_no_shows),
+        asNumber(d.incidents_count),
+      ]),
+    });
+  };
+
+  const handlePrint = () => {
+    openPrintReport({
+      title: 'Analytics Daily Report',
+      subtitle: `Period: ${rangeLabel} (${totals.days} Recorded Days)`,
+      venueName: staff?.venue_name || '',
+      orientation: 'landscape',
+      summaryPairs: [
+        { label: 'Total Sessions', value: String(totals.sessions) },
+        { label: 'Player-Days', value: String(totals.playerDays) },
+        { label: 'Table / Play Hours', value: `${totals.tableHours.toFixed(1)}h` },
+        { label: 'House Revenue', value: fmtMoney(totals.timeRevenue + totals.tournamentFees) },
+      ],
+      sections: [
+        {
+          title: 'Day-Of-Week Averages',
+          headers: ['Day', 'Sample Days', 'Avg Sessions', 'Avg Players', 'Avg Revenue'],
+          rows: dowAverages.map((b) => [
+            b.day, String(b.days), String(b.avgSessions), String(b.avgPlayers), fmtMoney(b.avgRevenue),
+          ]),
+        },
+        {
+          title: 'Day-By-Day Detail',
+          headers: ['Date', 'Sessions', 'Players', 'Hours', 'Revenue', 'WL Seated', 'No-Shows'],
+          rows: sortedDesc.map((d) => [
+            d.date,
+            String(asNumber(d.total_sessions)),
+            String(asNumber(d.unique_players)),
+            asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1),
+            fmtMoney(asNumber(d.time_revenue) + asNumber(d.tournament_fees)),
+            String(asNumber(d.waitlist_seated)),
+            String(asNumber(d.waitlist_no_shows)),
+          ]),
+        },
+      ],
+    });
+  };
 
   return (
-    <>
+    <CommanderLayout title="Analytics Daily" backHref="/commander/reports">
       <SEOHead
         title="Commander - Analytics Daily"
-        description="Club Commander Poker Room Management Tool."
+        description="Club Commander Daily Rollup Analytics And Day-Of-Week Trends."
         noindex={true}
       />
-      <div style={{ minHeight: '100vh', background: '#F0F2F5', fontFamily: 'Inter, system-ui, sans-serif' }}>
-        {/* Header: back and refresh on the left, page help top right */}
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="Analytics Daily"
-          summary="Aggregated Daily Metrics, Auto-Runs At 4 AM. Pick A Range To See Sessions, Players, Table Hours, Revenue And Waitlist Conversion. Refresh Runs The Analytics Now."
-          style={{ background: '#0A1829', borderBottom: '1px solid #2A4560', padding: '6px 16px' }}
+          summary="View Daily Rollup Metrics, Compare Day-Of-Week Averages, Inspect Full-Range Session And Revenue Trends, Run On-Demand Analytics Calculations, Or Export CSV."
+          status={rangeLabel}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={() => router.push('/commander/reports')} aria-label="Back To Reports" style={{ background: 'white', border: 'none', borderRadius: 8, width: 44, height: 44, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}>
-            <ArrowLeft size={20} color="#1981EC" />
-          </button>
-          <button onClick={handleManualRefresh} disabled={refreshing}
-            style={{ background: '#1981EC', border: 'none', borderRadius: 8, padding: '0 12px', minHeight: 44, color: 'white', cursor: refreshing ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-            <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={handleRunAnalyticsNow}
+              disabled={running}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+            >
+              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+              Run Analytics Now
+            </button>
+            {data.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4 text-[#86DAFF]" /> Print
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => fetchAnalytics()}
+              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              aria-label="Refresh Analytics Daily"
+            >
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </PageBar>
 
         {toast && (
-          <div style={{ margin: 12, padding: '10px 14px', borderRadius: 8, background: toast.type === 'success' ? '#DEF7EC' : '#FEE2E2', color: toast.type === 'success' ? '#03543F' : '#991B1B', fontSize: 14, fontWeight: 600 }}>
+          <div
+            role="status"
+            className={`mx-4 mt-3 px-4 py-2.5 rounded-xl border text-xs font-semibold ${
+              toast.type === 'success'
+                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                : toast.type === 'info'
+                  ? 'bg-[#0C55C0]/20 border-[#1981EC]/50 text-[#86DAFF]'
+                  : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+            }`}
+          >
             {toast.msg}
           </div>
         )}
 
-        <div style={{ padding: 16, maxWidth: 700, margin: '0 auto' }}>
+        <div className="p-4 space-y-4">
           {/* Range Selector */}
-          <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
-            {[{ v: 7, l: '7 Days' }, { v: 14, l: '14 Days' }, { v: 30, l: '30 Days' }, { v: 90, l: '90 Days' }].map(r => (
-              <button key={r.v} onClick={() => setRange(r.v)}
-                style={{ flex: 1, padding: '8px 0', border: '2px solid', borderColor: range === r.v ? '#1981EC' : '#CED0D4', borderRadius: 8, background: range === r.v ? '#EBF5FF' : 'white', color: range === r.v ? '#1981EC' : '#65676B', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-                {r.l}
-              </button>
-            ))}
+          <div className="space-y-2">
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {RANGES.map((r) => (
+                <button
+                  type="button"
+                  key={String(r.v)}
+                  onClick={() => setRange(r.v)}
+                  className={`flex-1 min-w-[74px] py-2.5 px-3 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                    range === r.v ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                  }`}
+                >
+                  {r.l}
+                </button>
+              ))}
+            </div>
+            {range === 'custom' && (
+              <div className="flex flex-wrap items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+                <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                  <span>Start Date</span>
+                  <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                </label>
+                <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                  <span>End Date</span>
+                  <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+                </label>
+              </div>
+            )}
           </div>
 
           {loading ? (
-            <div style={{ textAlign: 'center', padding: 40 }}><Loader2 size={28} color="#1981EC" className="spin" /></div>
+            <div className="text-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto" /></div>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchAnalytics()} />
           ) : data.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: 40, color: '#65676B', background: 'white', borderRadius: 12 }}>
-              <div style={{ marginBottom: 10 }}>No Analytics Data For This Period</div>
-              <button onClick={handleManualRefresh} style={{ background: '#1981EC', color: 'white', border: 'none', borderRadius: 8, padding: '10px 20px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
-                Run Analytics Now
+            <div className="text-center py-14 bg-[#0A1829] border border-[#445E77] rounded-2xl space-y-3">
+              <p className="text-sm font-semibold text-[#BDD0E2]">No Analytics Data For This Period</p>
+              <button
+                type="button"
+                onClick={handleRunAnalyticsNow}
+                disabled={running}
+                className="bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg px-5 py-2.5 text-xs font-bold"
+              >
+                {running ? 'Running Rollup...' : 'Run Analytics Now'}
               </button>
             </div>
           ) : (
             <>
-              {/* Period Summary */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 16 }}>
+              {/* Period Summary KPIs */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {[
-                  { label: 'Total Sessions', val: totals.sessions, avg: avg(totals.sessions) + '/Day', icon: Users, color: '#1981EC' },
-                  { label: 'Unique Players', val: totals.players, avg: avg(totals.players) + '/Day', icon: Users, color: '#31A24C' },
-                  { label: 'Table Hours', val: totals.tableHours.toFixed(0), avg: avg(totals.tableHours) + '/Day', icon: Clock, color: '#22D3EE' },
-                  { label: 'Time Revenue', val: fmt(totals.timeRevenue), avg: fmt(totals.timeRevenue / Math.max(totals.days, 1)) + '/Day', icon: DollarSign, color: '#31A24C' },
-                  { label: 'Tournament Fees', val: fmt(totals.tournamentFees), avg: '', icon: Trophy, color: '#3B82F6' },
-                  { label: 'Net Drop', val: fmt(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#31A24C' : '#EF4444' },
-                  { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round(totals.waitlistSeated / totals.waitlistEntries * 100)}% Conv` : '', icon: TrendingUp, color: '#1981EC' },
+                  { label: 'Total Sessions', val: totals.sessions.toLocaleString(), avg: `${avg(totals.sessions)}/Day`, icon: Users, color: '#1981EC' },
+                  { label: 'Player-Days', val: totals.playerDays.toLocaleString(), avg: `${avg(totals.playerDays)} Players/Day`, icon: Users, color: '#31A24C' },
+                  { label: 'Table / Play Hours', val: `${totals.tableHours.toFixed(1)}h`, avg: `${avg(totals.tableHours)}h/Day`, icon: Clock, color: '#22D3EE' },
+                  { label: 'Time Revenue', val: fmtMoney(totals.timeRevenue), avg: `${fmtMoney(totals.timeRevenue / Math.max(totals.days, 1))}/Day`, icon: DollarSign, color: '#31A24C' },
+                  { label: 'Tournament Fees', val: fmtMoney(totals.tournamentFees), avg: '', icon: Trophy, color: '#3B82F6' },
+                  { label: 'Net Drop', val: fmtMoney(totals.netDrop), avg: '', icon: CreditCard, color: totals.netDrop >= 0 ? '#31A24C' : '#EF4444' },
+                  { label: 'Waitlist Seated', val: `${totals.waitlistSeated}/${totals.waitlistEntries}`, avg: totals.waitlistEntries > 0 ? `${Math.round((totals.waitlistSeated / totals.waitlistEntries) * 100)}% Conv` : '', icon: TrendingUp, color: '#86DAFF' },
                   { label: 'Incidents', val: totals.incidents, avg: '', icon: AlertTriangle, color: '#EF4444' },
-                ].map(c => (
-                  <div key={c.label} style={{ background: 'white', borderRadius: 10, padding: 14, border: '2px solid #F2F7FF' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                      <c.icon size={14} color={c.color} />
-                      <span style={{ fontSize: 12, color: '#65676B', fontWeight: 600 }}>{c.label}</span>
+                ].map((c) => (
+                  <div key={c.label} className="bg-[#0A1829] rounded-xl p-3.5 border border-[#445E77]">
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <c.icon className="w-4 h-4" style={{ color: c.color }} />
+                      <span className="text-xs text-[#BDD0E2] font-medium">{c.label}</span>
                     </div>
-                    <div style={{ fontSize: 20, fontWeight: 800, color: '#1C2526' }}>{c.val}</div>
-                    {c.avg && <div style={{ fontSize: 11, color: '#65676B', marginTop: 2 }}>{c.avg}</div>}
+                    <div className="text-xl font-bold text-white">{c.val}</div>
+                    {c.avg && <div className="text-xs text-[#93A9C0] mt-0.5">{c.avg}</div>}
                   </div>
                 ))}
               </div>
 
-              {/* Sessions Trend Chart */}
-              <div style={{ background: 'white', borderRadius: 12, padding: 16, border: '2px solid #F2F7FF', marginBottom: 12 }}>
-                <div style={{ fontWeight: 700, fontSize: 15, color: '#1C2526', marginBottom: 12 }}>Sessions Per Day</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {[...data].sort((a, b) => a.date > b.date ? 1 : -1).slice(-14).map(d => {
-                    const pct = ((d.total_sessions || 0) / maxSessions) * 100;
-                    const dateLabel = formatDateKey(d.date, { month: 'short', day: 'numeric' });
-                    return (
-                      <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <div style={{ fontSize: 11, color: '#65676B', minWidth: 50, textAlign: 'right' }}>{dateLabel}</div>
-                        <div style={{ flex: 1, height: 20, background: '#F0F2F5', borderRadius: 4, overflow: 'hidden' }}>
-                          <div style={{ height: '100%', width: `${Math.max(pct, 2)}%`, background: '#1981EC', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 6 }}>
-                            {pct > 15 && <span style={{ fontSize: 10, color: 'white', fontWeight: 700 }}>{d.total_sessions}</span>}
-                          </div>
-                        </div>
-                        {pct <= 15 && <span style={{ fontSize: 11, fontWeight: 600, color: '#444', minWidth: 20 }}>{d.total_sessions || 0}</span>}
-                      </div>
-                    );
-                  })}
+              {/* Day-of-Week Average Comparison */}
+              <div className="bg-[#0A1829] rounded-2xl p-4 border border-[#445E77]">
+                <h2 className="text-sm font-bold text-white mb-3">Day-Of-Week Average Performance</h2>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+                  {dowAverages.map((b) => (
+                    <div key={b.day} className="bg-[#040D18] border border-[#445E77]/60 rounded-xl p-2.5 text-center">
+                      <p className="text-xs font-bold text-[#86DAFF]">{b.day}</p>
+                      <p className="text-base font-bold text-white mt-1">{b.avgSessions}</p>
+                      <p className="text-xs text-[#93A9C0]">Sessions</p>
+                      <p className="text-xs text-[#31A24C] font-semibold mt-1">{fmtMoney(b.avgRevenue)}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
 
-              {/* Revenue Trend */}
-              <div style={{ background: 'white', borderRadius: 12, padding: 16, border: '2px solid #F2F7FF', marginBottom: 12 }}>
-                <div style={{ fontWeight: 700, fontSize: 15, color: '#1C2526', marginBottom: 12 }}>Revenue Per Day</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {[...data].sort((a, b) => a.date > b.date ? 1 : -1).slice(-14).map(d => {
-                    const rev = parseFloat(d.time_revenue || 0) + parseFloat(d.tournament_fees || 0);
-                    const pct = (rev / maxRevenue) * 100;
-                    const dateLabel = formatDateKey(d.date, { month: 'short', day: 'numeric' });
-                    return (
-                      <>
-                        <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <div style={{ fontSize: 11, color: '#65676B', minWidth: 50, textAlign: 'right' }}>{dateLabel}</div>
-                          <div style={{ flex: 1, height: 20, background: '#F0F2F5', borderRadius: 4, overflow: 'hidden' }}>
-                            <div style={{ height: '100%', width: `${Math.max(pct, 2)}%`, background: '#31A24C', borderRadius: 4, display: 'flex', alignItems: 'center', justifyContent: 'flex-end', paddingRight: 6 }}>
-                              {pct > 20 && <span style={{ fontSize: 10, color: 'white', fontWeight: 700 }}>{fmt(rev)}</span>}
+              {/* Full-Range Sessions & Revenue Trends (No Silent 14-Day Clip) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-[#0A1829] rounded-2xl p-4 border border-[#445E77]">
+                  <h2 className="text-sm font-bold text-white mb-3">Sessions Per Day ({sortedAsc.length} Days)</h2>
+                  <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                    {sortedAsc.map((d) => {
+                      const val = asNumber(d.total_sessions);
+                      const pct = (val / maxSessions) * 100;
+                      const dateLabel = formatDateKey(d.date, { month: 'short', day: 'numeric' });
+                      return (
+                        <div key={d.date} className="flex items-center gap-2">
+                          <div className="text-xs text-[#BDD0E2] w-14 text-right shrink-0">{dateLabel}</div>
+                          <div className="flex-1 h-5 bg-[#132A42] rounded overflow-hidden">
+                            <div className="h-full bg-[#1981EC] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, val > 0 ? 4 : 0)}%` }}>
+                              {pct > 18 && <span className="text-xs text-white font-bold">{val}</span>}
                             </div>
                           </div>
-                          {pct <= 20 && <span style={{ fontSize: 11, fontWeight: 600, color: '#444', minWidth: 30 }}>{fmt(rev)}</span>}
+                          {pct <= 18 && <span className="text-xs text-[#BDD0E2] w-8 shrink-0">{val}</span>}
                         </div>
-                      </>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-[#0A1829] rounded-2xl p-4 border border-[#445E77]">
+                  <h2 className="text-sm font-bold text-white mb-3">House Revenue Per Day ({sortedAsc.length} Days)</h2>
+                  <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                    {sortedAsc.map((d) => {
+                      const rev = asNumber(d.time_revenue) + asNumber(d.tournament_fees);
+                      const pct = (rev / maxRevenue) * 100;
+                      const dateLabel = formatDateKey(d.date, { month: 'short', day: 'numeric' });
+                      return (
+                        <div key={d.date} className="flex items-center gap-2">
+                          <div className="text-xs text-[#BDD0E2] w-14 text-right shrink-0">{dateLabel}</div>
+                          <div className="flex-1 h-5 bg-[#132A42] rounded overflow-hidden">
+                            <div className="h-full bg-[#31A24C] rounded flex items-center justify-end pr-2" style={{ width: `${Math.max(pct, rev > 0 ? 4 : 0)}%` }}>
+                              {pct > 24 && <span className="text-xs text-white font-bold">{fmtMoney(rev)}</span>}
+                            </div>
+                          </div>
+                          {pct <= 24 && <span className="text-xs text-[#BDD0E2] w-16 text-right shrink-0">{fmtMoney(rev)}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              {/* Day-by-Day Detail */}
-              <div style={{ background: 'white', borderRadius: 12, padding: 16, border: '2px solid #F2F7FF' }}>
-                <div style={{ fontWeight: 700, fontSize: 15, color: '#1C2526', marginBottom: 12 }}>Day-By-Day Detail</div>
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              {/* Day-by-Day Detail Table */}
+              <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                <div className="p-4 border-b border-[#445E77]">
+                  <h2 className="text-sm font-bold text-white">Day-By-Day Detail ({sortedDesc.length} Days)</h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-xs">
                     <thead>
-                      <tr style={{ background: '#F9FAFB' }}>
-                        {['Date', 'Sessions', 'Players', 'Table Hrs', 'Revenue', 'WL Seated', 'No-Show'].map(h => (
-                          <th key={h} style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 700, color: '#65676B', borderBottom: '2px solid #F2F7FF', whiteSpace: 'nowrap' }}>{h}</th>
-                        ))}
+                      <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
+                        <th className="p-3 text-left">Date</th>
+                        <th className="p-3 text-right">Sessions</th>
+                        <th className="p-3 text-right">Players</th>
+                        <th className="p-3 text-right">Hours</th>
+                        <th className="p-3 text-right">Revenue</th>
+                        <th className="p-3 text-right">WL Seated</th>
+                        <th className="p-3 text-right">No-Shows</th>
                       </tr>
                     </thead>
-                    <tbody>
-                      {[...data].sort((a, b) => a.date > b.date ? -1 : 1).map(d => (
-                        <tr key={d.date} style={{ borderBottom: '2px solid #F0F2F5' }}>
-                          <td style={{ padding: '8px 6px', fontWeight: 600, color: '#1C2526', whiteSpace: 'nowrap' }}>
+                    <tbody className="divide-y divide-[#445E77]/60">
+                      {sortedDesc.map((d) => (
+                        <tr key={d.date} className="hover:bg-[#132A42]/30">
+                          <td className="p-3 font-semibold text-white whitespace-nowrap">
                             {formatDateKey(d.date, { weekday: 'short', month: 'short', day: 'numeric' })}
                           </td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right' }}>{d.total_sessions || 0}</td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right' }}>{d.unique_players || 0}</td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right' }}>{parseFloat(d.table_hours || 0).toFixed(1)}</td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right', fontWeight: 600, color: '#31A24C' }}>
-                            {fmt(parseFloat(d.time_revenue || 0) + parseFloat(d.tournament_fees || 0))}
+                          <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.total_sessions)}</td>
+                          <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.unique_players)}</td>
+                          <td className="p-3 text-right text-[#86DAFF]">{asNumber(d.table_hours, asNumber(d.total_play_hours)).toFixed(1)}</td>
+                          <td className="p-3 text-right font-semibold text-[#31A24C]">
+                            {fmtMoney(asNumber(d.time_revenue) + asNumber(d.tournament_fees))}
                           </td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right' }}>{d.waitlist_seated || 0}</td>
-                          <td style={{ padding: '8px 6px', textAlign: 'right', color: (d.waitlist_no_shows || 0) > 0 ? '#EF4444' : '#65676B' }}>{d.waitlist_no_shows || 0}</td>
+                          <td className="p-3 text-right text-[#F2F7FF]">{asNumber(d.waitlist_seated)}</td>
+                          <td className={`p-3 text-right ${asNumber(d.waitlist_no_shows) > 0 ? 'text-[#EF4444] font-semibold' : 'text-[#93A9C0]'}`}>
+                            {asNumber(d.waitlist_no_shows)}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -270,8 +549,6 @@ export default function AnalyticsDailyReport() {
           )}
         </div>
       </div>
-      <InlineStyle css={`
-.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }`} />
-    </>
+    </CommanderLayout>
   );
 }

@@ -4,11 +4,14 @@
  * GET /api/commander/exports/hendon-mob?tournament_id=xxx - Export tournament for Hendon Mob
  *
  * Hendon Mob format requirements:
- * - CSV with specific columns
- * - Player names, finish positions, winnings
- * - Tournament details header
+ * - CSV or JSON with tournament details header and full finishing order
+ * - Uses actual_prizepool (falling back to guaranteed_pool)
+ * - Resolves walk-in player_name properly (never outputs 'Unknown' when player_name exists)
+ * - No 100-entry truncation
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardManager } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { withRateLimit } from '../../../src/lib/commander/rateLimit';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -16,42 +19,67 @@ import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/busin
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+/**
+ * Resolve First Name, Last Name, and Display Name for both registered app players
+ * and walk-in / card-scanned entries (where `entry.profiles` is null).
+ */
+export function resolveHendonPlayerNames(entry) {
+  const profile = entry?.profiles || null;
+  const rawDisplay = (
+    profile?.display_name ||
+    (profile?.first_name ? [profile.first_name, profile.last_name].filter(Boolean).join(' ') : '') ||
+    entry?.player_name ||
+    ''
+  ).trim();
+
+  const nameParts = rawDisplay ? rawDisplay.split(/\s+/) : [];
+  const firstName = (profile?.first_name || '').trim() || nameParts[0] || 'Guest';
+  const lastName = (profile?.last_name || '').trim() || nameParts.slice(1).join(' ');
+  const displayName = rawDisplay || [firstName, lastName].filter(Boolean).join(' ') || 'Guest';
+
+  return { firstName, lastName, displayName };
+}
+
+/**
+ * Resolve authoritative prize pool: actual_prizepool first, then sum of payouts, then guaranteed_pool.
+ */
+export function resolveHendonPrizePool(tournament, entries = []) {
+  const actual = Number(tournament?.actual_prizepool) || 0;
+  if (actual > 0) return actual;
+  const sumPayouts = (entries || []).reduce((sum, e) => sum + (Number(e?.payout_amount) || 0), 0);
+  if (sumPayouts > 0) return sumPayouts;
+  return Number(tournament?.guaranteed_pool) || 0;
 }
 
 async function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', ['GET']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   }
 
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
+    const staff = await guardManager(req, res);
+    if (!staff) return;
 
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
-    }
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { tournament_id, format = 'csv' } = req.query;
-
     if (!tournament_id) {
-      return res.status(400).json({ error: 'Tournament ID Required' });
+      return res.status(400).json({ success: false, error: 'Tournament ID Required' });
     }
 
+    const sb = getSupabase();
+
     // Get tournament details
-    const { data: tournament, error: tournamentError } = await getSupabase()
+    const { data: tournament, error: tournamentError } = await sb
       .from('commander_tournaments')
       .select(`
         *,
@@ -61,24 +89,13 @@ async function handler(req, res) {
       .maybeSingle();
 
     if (tournamentError || !tournament) {
-      return res.status(404).json({ error: 'Tournament Not Found' });
+      return res.status(404).json({ success: false, error: 'Tournament Not Found' });
     }
 
-    // Check if staff
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', tournament.venue_id)
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .maybeSingle();
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
-    if (!staff || !['owner', 'manager'].includes(staff.role)) {
-      return res.status(403).json({ error: 'Manager Access Required To Export' });
-    }
-
-    // Get tournament entries with results
-    const { data: entries, error: entriesError } = await getSupabase()
+    // Fetch ALL tournament entries (no 100-entry truncation)
+    const { data: entries, error: entriesError } = await sb
       .from('commander_tournament_entries')
       .select(`
         *,
@@ -86,89 +103,81 @@ async function handler(req, res) {
       `)
       .eq('tournament_id', tournament_id)
       .order('finish_position', { ascending: true, nullsFirst: false })
-          .limit(100);
+      .limit(5000);
 
     if (entriesError) throw entriesError;
 
-    // Log audit
+    const allEntries = Array.isArray(entries) ? entries : [];
+
     await logAction(AuditActions.EXPORT_DOWNLOAD, {
       venueId: tournament.venue_id,
-      userId: user.id,
+      userId: staff.user_id || staff.linked_user_id || staff.id,
       staffId: staff.id,
       actorType: 'staff',
       targetType: 'tournament',
       targetId: tournament_id,
-      metadata: { format: 'hendon_mob' },
-      req
+      metadata: { format: format === 'json' ? 'hendon_mob_json' : 'hendon_mob_csv' },
+      req,
     });
 
-    // Build Hendon Mob format
-    if (format === 'json') {
-      return res.status(200).json(buildHendonMobJSON(tournament, entries));
+    if (String(format).toLowerCase() === 'json') {
+      const jsonPayload = buildHendonMobJSON(tournament, allEntries);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="hendon_mob_${tournament_id}.json"`);
+      return res.status(200).json(jsonPayload);
     }
 
-    // CSV format (default)
-    const csv = buildHendonMobCSV(tournament, entries);
+    const csv = buildHendonMobCSV(tournament, allEntries);
 
-    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="hendon_mob_${tournament_id}.csv"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(csv);
-
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Hendon Mob export error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
 /**
  * Build Hendon Mob CSV format
- *
- * Hendon Mob CSV format:
- * Tournament Name, Date, Buy-in, Entries, Prize Pool
- * Position, Player Name, Prize, Country, City
- *
- * Exported (2026-08-20) so the end-of-event packet at
- * /api/commander/tournaments/:id/export can serve a Hendon Mob sheet by
- * REUSING this builder rather than growing a second copy of the format that
- * would drift the first time Hendon changes a column.
+ * Exported so /api/commander/tournaments/:id/export reuses the single source of truth.
  */
-export function buildHendonMobCSV(tournament, entries) {
+export function buildHendonMobCSV(tournament, entries = []) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
   const lines = [];
   const venue = tournament.poker_venues;
+  const prizePool = resolveHendonPrizePool(tournament, safeEntries);
 
-  // Tournament header info
   lines.push('# HENDON MOB TOURNAMENT IMPORT FORMAT');
   lines.push(`# Generated: ${new Date().toISOString()}`);
   lines.push('');
 
-  // Tournament details section
   lines.push('[TOURNAMENT]');
   lines.push(`Name,${escapeCSV(tournament.name)}`);
-  lines.push(`Date,${formatDate(tournament.scheduled_start, venueTimeZone(tournament.poker_venues))}`);
-  lines.push(`Venue,${escapeCSV(venue?.name || 'Unknown')}`);
+  lines.push(`Date,${formatDate(tournament.scheduled_start || tournament.actual_start, venueTimeZone(tournament.poker_venues))}`);
+  lines.push(`Venue,${escapeCSV(venue?.name || 'Venue')}`);
   lines.push(`City,${escapeCSV(venue?.city || '')}`);
   lines.push(`State,${escapeCSV(venue?.state || '')}`);
   lines.push(`Country,${escapeCSV(venue?.country || 'USA')}`);
   lines.push(`Buy-in,${tournament.buyin_amount || 0}`);
   lines.push(`Fee,${tournament.buyin_fee || 0}`);
   lines.push(`Total Buy-in,${(tournament.buyin_amount || 0) + (tournament.buyin_fee || 0)}`);
-  const totalRebuys = entries.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
-  const totalAddons = entries.filter(e => e.addon_taken).length;
-  lines.push(`Entries,${tournament.current_entries || entries.length}`);
+  const totalRebuys = safeEntries.reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
+  const totalAddons = safeEntries.filter(e => e.addon_taken).length;
+  lines.push(`Entries,${tournament.current_entries || safeEntries.length}`);
   lines.push(`Rebuys,${totalRebuys}`);
   lines.push(`Add-ons,${totalAddons}`);
-  lines.push(`Prize Pool,${tournament.guaranteed_pool || 0}`);
+  lines.push(`Prize Pool,${prizePool}`);
   lines.push(`Game Type,${(tournament.tournament_type || 'freezeout').toUpperCase()}`);
   lines.push(`Tournament Type,${tournament.tournament_type || 'freezeout'}`);
   lines.push('');
 
-  // Results section
   lines.push('[RESULTS]');
   lines.push('Position,First Name,Last Name,Display Name,Prize,Country,City,State,Player ID');
 
-  // Sort by finish position (ITM first, then eliminated players)
-  const sortedEntries = [...entries].sort((a, b) => {
+  const sortedEntries = [...safeEntries].sort((a, b) => {
     if (a.finish_position && b.finish_position) {
       return a.finish_position - b.finish_position;
     }
@@ -177,14 +186,11 @@ export function buildHendonMobCSV(tournament, entries) {
     return 0;
   });
 
-  // Only include players with finish positions (ITM or all finishers)
   const resultsEntries = sortedEntries.filter(e => e.finish_position);
 
   for (const entry of resultsEntries) {
     const profile = entry.profiles;
-    const firstName = profile?.first_name || profile?.display_name?.split(' ')[0] || 'Unknown';
-    const lastName = profile?.last_name || profile?.display_name?.split(' ').slice(1).join(' ') || '';
-    const displayName = profile?.display_name || entry.player_name || 'Unknown';
+    const { firstName, lastName, displayName } = resolveHendonPlayerNames(entry);
     const prize = entry.payout_amount || 0;
     const country = profile?.country || 'USA';
     const city = profile?.city || '';
@@ -200,7 +206,7 @@ export function buildHendonMobCSV(tournament, entries) {
       escapeCSV(country),
       escapeCSV(city),
       escapeCSV(state),
-      playerId
+      playerId,
     ].join(','));
   }
 
@@ -214,10 +220,12 @@ export function buildHendonMobCSV(tournament, entries) {
 /**
  * Build Hendon Mob JSON format
  */
-export function buildHendonMobJSON(tournament, entries) {
+export function buildHendonMobJSON(tournament, entries = []) {
+  const safeEntries = Array.isArray(entries) ? entries : [];
   const venue = tournament.poker_venues;
+  const prizePool = resolveHendonPrizePool(tournament, safeEntries);
 
-  const sortedEntries = [...entries].sort((a, b) => {
+  const sortedEntries = [...safeEntries].sort((a, b) => {
     if (a.finish_position && b.finish_position) {
       return a.finish_position - b.finish_position;
     }
@@ -231,57 +239,60 @@ export function buildHendonMobJSON(tournament, entries) {
     generated_at: new Date().toISOString(),
     tournament: {
       name: tournament.name,
-      date: formatDate(tournament.scheduled_start, venueTimeZone(tournament.poker_venues)),
+      date: formatDate(tournament.scheduled_start || tournament.actual_start, venueTimeZone(tournament.poker_venues)),
       venue: {
-        name: venue?.name || 'Unknown',
+        name: venue?.name || 'Venue',
         city: venue?.city || '',
         state: venue?.state || '',
-        country: venue?.country || 'USA'
+        country: venue?.country || 'USA',
       },
       buy_in: tournament.buyin_amount || 0,
       fee: tournament.buyin_fee || 0,
       total_buy_in: (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0),
-      entries: tournament.current_entries || entries.length,
-      rebuys: entries.reduce((sum, e) => sum + (e.rebuy_count || 0), 0),
-      addons: entries.filter(e => e.addon_taken).length,
-      prize_pool: tournament.guaranteed_pool || 0,
+      entries: tournament.current_entries || safeEntries.length,
+      rebuys: safeEntries.reduce((sum, e) => sum + (e.rebuy_count || 0), 0),
+      addons: safeEntries.filter(e => e.addon_taken).length,
+      prize_pool: prizePool,
       game_type: (tournament.tournament_type || 'freezeout').toUpperCase(),
-      tournament_type: tournament.tournament_type || 'freezeout'
+      tournament_type: tournament.tournament_type || 'freezeout',
     },
     results: sortedEntries
       .filter(e => e.finish_position)
       .map(entry => {
         const profile = entry.profiles;
+        const { firstName, lastName, displayName } = resolveHendonPlayerNames(entry);
         return {
           position: entry.finish_position,
-          first_name: profile?.first_name || profile?.display_name?.split(' ')[0] || 'Unknown',
-          last_name: profile?.last_name || profile?.display_name?.split(' ').slice(1).join(' ') || '',
-          display_name: profile?.display_name || entry.player_name || 'Unknown',
+          first_name: firstName,
+          last_name: lastName,
+          display_name: displayName,
           prize: entry.payout_amount || 0,
           country: profile?.country || 'USA',
           city: profile?.city || '',
           state: profile?.state || '',
           player_id: entry.player_id || null,
-          smarter_poker_id: entry.player_id || null
+          smarter_poker_id: entry.player_id || null,
         };
       }),
     summary: {
       total_paid: sortedEntries.filter(e => e.payout_amount > 0).length,
-      total_prize_money: sortedEntries.reduce((sum, e) => sum + (e.payout_amount || 0), 0)
-    }
+      total_prize_money: sortedEntries.reduce((sum, e) => sum + (e.payout_amount || 0), 0),
+    },
   };
 }
 
 function escapeCSV(value) {
   if (value === null || value === undefined) return '';
   const str = String(value);
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return `"${str.replace(/"/g, '""')}"`;
+  let safe = str;
+  if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safe;
 }
 
-/** The event's date at the venue, YYYY-MM-DD (it was the UTC date). */
+/** The event's date at the venue, YYYY-MM-DD (not UTC). */
 function formatDate(dateStr, timeZone) {
   if (!dateStr) return '';
   return businessDateKey(new Date(dateStr), timeZone) || '';

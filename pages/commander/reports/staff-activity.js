@@ -1,159 +1,654 @@
 /**
- * Staff Activity Log
+ * Staff Activity & Audit Trail
  * /commander/reports/staff-activity
+ * 3-Tab Accountability Center:
+ *  1. Incidents & Floor Calls (status filter, search, date+time, extracted Table badge)
+ *  2. Venue Audit Trail via /api/commander/reports/audit-logs (outside Admin PIN middleware!)
+ *     with real staff names, working category/search/date filters, and Load More pagination
+ *  3. Staff Shifts & Cashier Activity (hours clocked, transactions/volume/voids, incidents resolved)
  */
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/router';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Activity, Loader2, Shield } from 'lucide-react';
+import {
+  Activity, Loader2, Shield, RefreshCw, Download, Printer,
+  Search, Clock, Users
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
-import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession } from '../../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
+import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
+import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const TYPE_COLORS = {
+  floor_call: '#22D3EE',
+  dispute: '#EF4444',
+  incident: '#EF4444',
+  maintenance: '#BDD0E2',
+  general: '#1981EC',
+};
+
+function extractTableFromIncident(item) {
+  if (item?.table_number) return String(item.table_number);
+  const m = String(item?.description || '').match(/\[Table\s+([^\]]+)\]/i);
+  return m ? m[1].trim() : '';
+}
+
+function fmtDateTime(ts) {
+  if (!ts) return '--';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '--';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function fmtMoney(v) {
+  return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
 export default function StaffActivity() {
   useEffect(() => { busEmit.sessionStart('commander-reports-staff-activity'); }, []);
-  const router = useRouter();
+  const today = useBusinessToday();
+
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [staffChecked, setStaffChecked] = useState(false);
+
   const [activeTab, setActiveTab] = useState('incidents');
-  const [auditLogs, setAuditLogs] = useState([]);
-  const [auditLoading, setAuditLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
+
+  // Incidents state
   const [activities, setActivities] = useState([]);
+  const [incidentsLoading, setIncidentsLoading] = useState(true);
+  const [incidentsError, setIncidentsError] = useState('');
+  const [incidentStatusFilter, setIncidentStatusFilter] = useState('all');
+  const [incidentSearch, setIncidentSearch] = useState('');
+
+  // Audit logs state
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditHasMore, setAuditHasMore] = useState(false);
+  const [auditFilters, setAuditFilters] = useState({ category: '', search: '', dateFrom: '', dateTo: '' });
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const [auditLoaded, setAuditLoaded] = useState(false);
+
+  // Shifts & Cashier Accountability state
+  const [shiftData, setShiftData] = useState(null);
+  const [shiftStart, setShiftStart] = useState('');
+  const [shiftEnd, setShiftEnd] = useState('');
+  const [shiftLoading, setShiftLoading] = useState(false);
+  const [shiftError, setShiftError] = useState('');
 
   useEffect(() => {
-    const fetchActivity = async () => {
-      const controller = new AbortController();
-      const { signal } = controller;
-      try {
-const json = await commanderFetchJSON('/api/commander/incidents?status=all&limit=50', {});
-        // Incidents API nests under data.incidents - data itself is an object
-        if (json.success) setActivities(json.data?.incidents || (Array.isArray(json.data) ? json.data : []));
-      } catch (err) { console.warn(err); }
-      finally { setLoading(false); }
-    };
-    fetchActivity();
+    try {
+      const s = getStaffData();
+      if (s?.venue_id) setVenueId(s.venue_id);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+    setStaffChecked(true);
   }, []);
 
-  const fetchAuditLogs = async (filters = {}) => {
+  useEffect(() => {
+    if (today) {
+      setShiftEnd((prev) => prev || today);
+      setShiftStart((prev) => prev || addDaysToKey(today, -6));
+    }
+  }, [today]);
+
+  const fetchIncidents = useCallback(async (signal) => {
+    if (!staffChecked) return;
+    if (!venueId) {
+      setIncidentsLoading(false);
+      setIncidentsError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
+    setIncidentsLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=${incidentStatusFilter}&limit=100`, { signal });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setActivities([]);
+        setIncidentsError(apiError(res, json, 'Staff Incidents'));
+        return;
+      }
+      const list = asArray(apiData(json).incidents);
+      setActivities(list.length > 0 ? list : asArray(json?.data));
+      setIncidentsError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setIncidentsError('Could Not Load Staff Incidents');
+    } finally {
+      if (!signal?.aborted) setIncidentsLoading(false);
+    }
+  }, [staffChecked, venueId, incidentStatusFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchIncidents(controller.signal);
+    return () => controller.abort();
+  }, [fetchIncidents]);
+
+  const fetchAuditLogs = useCallback(async (filters = auditFilters, pageNum = 1, append = false) => {
+    if (!venueId) {
+      setAuditError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
     setAuditLoading(true);
     try {
-const params = new URLSearchParams();
-      // The audit-logs API requires venue_id and nests its payload under data
-      let venueId = null;
-      try { venueId = JSON.parse(getStaffSession() || '{}').venue_id; } catch { /* ignore */ }
-      if (!venueId) { setAuditLoading(false); return; }
-      params.set('venue_id', venueId);
-      if (filters.action) params.set('action', filters.action);
+      const params = new URLSearchParams({
+        venue_id: String(venueId),
+        view: 'audit',
+        page: String(pageNum),
+        limit: '50',
+      });
+      if (filters.category) params.set('category', filters.category);
+      if (filters.search) params.set('search', filters.search);
+      if (filters.dateFrom) params.set('date_from', filters.dateFrom);
+      if (filters.dateTo) params.set('date_to', filters.dateTo);
 
-      const data = await commanderFetchJSON(`/api/commander/admin/audit-logs?${params}`, {});
-      if (data.success && data.data) {
-        setAuditLogs(asArray(apiData(data).logs));
+      // Uses venue-scoped /api/commander/reports/audit-logs (outside Admin PIN middleware!)
+      const res = await commanderFetch(`/api/commander/reports/audit-logs?${params.toString()}`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        if (!append) setAuditLogs([]);
+        setAuditError(apiError(res, json, 'Audit Logs'));
+        return;
       }
-    } catch (err) {
-      console.warn('Audit logs fetch error:', err);
+      const payload = apiData(json);
+      const nextLogs = asArray(payload.logs);
+      setAuditLogs((prev) => (append ? [...prev, ...nextLogs] : nextLogs));
+      setAuditTotal(asNumber(payload.total, nextLogs.length));
+      setAuditPage(pageNum);
+      setAuditHasMore(Boolean(payload.hasMore));
+      setAuditError('');
+      setAuditLoaded(true);
+    } catch {
+      setAuditError('Could Not Load Audit Logs');
     } finally {
       setAuditLoading(false);
     }
-  };
+  }, [venueId, auditFilters]);
+
+  const fetchShiftSummary = useCallback(async (signal) => {
+    if (!venueId || !isDateKey(shiftStart) || !isDateKey(shiftEnd)) return;
+    setShiftLoading(true);
+    try {
+      const params = new URLSearchParams({
+        venue_id: String(venueId),
+        view: 'shifts',
+        date_from: shiftStart,
+        date_to: shiftEnd,
+      });
+      const res = await commanderFetch(`/api/commander/reports/audit-logs?${params.toString()}`, { signal });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setShiftData(null);
+        setShiftError(apiError(res, json, 'Staff Shift Summary'));
+        return;
+      }
+      setShiftData(apiData(json));
+      setShiftError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setShiftError('Could Not Load Staff Shift Summary');
+    } finally {
+      if (!signal?.aborted) setShiftLoading(false);
+    }
+  }, [venueId, shiftStart, shiftEnd]);
 
   useEffect(() => {
-    if (activeTab === 'audit' && auditLogs.length === 0) {
-      fetchAuditLogs();
+    if (activeTab === 'audit' && venueId && !auditLoaded) {
+      fetchAuditLogs(auditFilters, 1, false);
     }
-  }, [activeTab]);
+  }, [activeTab, venueId, auditLoaded, auditFilters, fetchAuditLogs]);
 
-  const typeColors = {
-    floor_call: '#22D3EE',
-    dispute: '#EF4444',
-    incident: '#EF4444',
-    maintenance: '#BDD0E2',
-    general: '#1981EC'
+  useEffect(() => {
+    if (activeTab !== 'shifts' || !venueId) return;
+    const controller = new AbortController();
+    fetchShiftSummary(controller.signal);
+    return () => controller.abort();
+  }, [activeTab, venueId, fetchShiftSummary]);
+
+  const handleAuditFilterChange = (nextFilters) => {
+    setAuditFilters(nextFilters);
+    fetchAuditLogs(nextFilters, 1, false);
+  };
+
+  const handleLoadMoreAudit = () => {
+    fetchAuditLogs(auditFilters, auditPage + 1, true);
+  };
+
+  const filteredIncidents = useMemo(() => {
+    const q = incidentSearch.trim().toLowerCase();
+    if (!q) return activities;
+    return activities.filter((a) =>
+      String(a.description || '').toLowerCase().includes(q)
+      || String(a.incident_type || '').toLowerCase().includes(q)
+      || String(a.severity || '').toLowerCase().includes(q)
+    );
+  }, [activities, incidentSearch]);
+
+  const shiftStaff = asArray(shiftData?.staff);
+  const shiftTotals = asObject(shiftData?.totals);
+
+  const handleRefreshActive = () => {
+    if (activeTab === 'incidents') fetchIncidents();
+    else if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
+    else fetchShiftSummary();
+  };
+
+  const handleExportCsv = () => {
+    if (activeTab === 'incidents') {
+      downloadCsv({
+        filename: `staff-incidents-${today || 'export'}.csv`,
+        headers: ['Timestamp', 'Type', 'Table', 'Severity', 'Status', 'Description'],
+        rows: filteredIncidents.map((a) => [
+          fmtDateTime(a.created_at),
+          a.incident_type || 'general',
+          extractTableFromIncident(a),
+          a.severity || 'normal',
+          a.incident_status || '',
+          a.description || '',
+        ]),
+      });
+    } else if (activeTab === 'audit') {
+      downloadCsv({
+        filename: `venue-audit-logs-${today || 'export'}.csv`,
+        headers: ['Timestamp', 'Category', 'Action', 'Staff Member', 'Target', 'Status'],
+        rows: auditLogs.map((l) => [
+          fmtDateTime(l.created_at),
+          l.action_category || '',
+          l.action || '',
+          l.staff_name || l.actor_name || 'System',
+          l.target_name || l.target_id || '',
+          l.status || 'success',
+        ]),
+      });
+    } else {
+      downloadCsv({
+        filename: `staff-shifts-${shiftStart}-to-${shiftEnd}.csv`,
+        headers: ['Staff Member', 'Role', 'Shifts', 'Hours Clocked', 'Cashier Txns', 'Volume Processed', 'Voids Processed', 'Incidents Resolved'],
+        rows: shiftStaff.map((s) => [
+          s.display_name,
+          s.role,
+          s.shifts_count,
+          s.hours_clocked,
+          s.transactions_processed,
+          fmtMoney(s.volume_processed),
+          s.voids_processed,
+          s.incidents_resolved,
+        ]),
+      });
+    }
+  };
+
+  const handlePrint = () => {
+    if (activeTab === 'shifts') {
+      openPrintReport({
+        title: 'Staff Shifts & Cashier Accountability',
+        subtitle: `Period: ${shiftStart} To ${shiftEnd}`,
+        venueName,
+        summaryPairs: [
+          { label: 'Total Hours Clocked', value: `${asNumber(shiftTotals.total_hours)}h` },
+          { label: 'Cashier Transactions', value: String(asNumber(shiftTotals.total_transactions)) },
+          { label: 'Volume Processed', value: fmtMoney(shiftTotals.total_volume) },
+          { label: 'Voids Processed', value: String(asNumber(shiftTotals.total_voids)) },
+        ],
+        sections: [
+          {
+            title: 'Per-Staff Breakdown',
+            headers: ['Staff', 'Role', 'Shifts', 'Hours', 'Txns', 'Volume', 'Voids', 'Resolved'],
+            rows: shiftStaff.map((s) => [
+              s.display_name,
+              s.role,
+              String(s.shifts_count),
+              `${s.hours_clocked}h`,
+              String(s.transactions_processed),
+              fmtMoney(s.volume_processed),
+              String(s.voids_processed),
+              String(s.incidents_resolved),
+            ]),
+          },
+        ],
+      });
+      return;
+    }
+
+    if (activeTab === 'audit') {
+      openPrintReport({
+        title: 'Venue Staff Audit Trail',
+        subtitle: `${auditLogs.length} Loaded Of ${auditTotal} Total Entries`,
+        venueName,
+        sections: [
+          {
+            title: 'Audit Entries',
+            headers: ['Timestamp', 'Staff', 'Category', 'Action', 'Target'],
+            rows: auditLogs.map((l) => [
+              fmtDateTime(l.created_at),
+              l.staff_name || l.actor_name || 'System',
+              l.action_category || '',
+              String(l.action || '').replace(/_/g, ' '),
+              l.target_name || l.target_id || '',
+            ]),
+          },
+        ],
+      });
+      return;
+    }
+
+    openPrintReport({
+      title: 'Staff Incidents & Floor Calls',
+      subtitle: `Filter: ${incidentStatusFilter}`,
+      venueName,
+      sections: [
+        {
+          title: `Incidents (${filteredIncidents.length})`,
+          headers: ['Timestamp', 'Type', 'Table', 'Status', 'Description'],
+          rows: filteredIncidents.map((a) => [
+            fmtDateTime(a.created_at),
+            String(a.incident_type || 'general').replace(/_/g, ' '),
+            extractTableFromIncident(a) || '--',
+            a.incident_status || '--',
+            a.description || '',
+          ]),
+        },
+      ],
+    });
   };
 
   return (
-    <CommanderLayout title="Staff Activity" backHref="/commander/dashboard?card=reports">
-      <>
-        <SEOHead
-          title="Commander - Staff Activity"
-          description="Club Commander Poker Room Management Tool."
-          noindex={true}
-        />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-          <div className="bg-[#0A1829] border-b border-[#445E77]">
-            <PageBar
-              title="Staff Operations"
-              summary="What Your Staff Have Done. Incidents And Floor Calls Lists The Floor's Recent Work, And Audit Trail Records Every Sensitive Action With Who Did It And When."
-              className="px-4 py-1.5"
-            />
-            <div className="flex px-4 gap-4 pb-0">
+    <CommanderLayout title="Staff Activity" backHref="/commander/reports">
+      <SEOHead
+        title="Commander - Staff Activity"
+        description="Club Commander Staff Operations, Venue Audit Trail, And Shift Accountability."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <div className="bg-[#0A1829] border-b border-[#445E77]">
+          <PageBar
+            title="Staff Operations"
+            summary="Review Floor Incidents, Search The Venue-Scoped Staff Audit Trail With Real Actor Names, And Track Staff Hours, Cashier Transactions, Voids, And Resolved Incidents."
+            className="px-4 py-1.5"
+          >
+            <div className="flex items-center gap-2 ml-auto">
               <button
-                onClick={() => setActiveTab('incidents')}
-                className={`py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'incidents' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-                  }`}
+                type="button"
+                onClick={handleExportCsv}
+                className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
               >
-                Incidents & Floor Calls
+                <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
               </button>
               <button
-                onClick={() => setActiveTab('audit')}
-                className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'audit' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
-                  }`}
+                type="button"
+                onClick={handlePrint}
+                className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
               >
-                <Shield size={16} /> Audit Trail
+                <Printer className="w-4 h-4" /> Print
+              </button>
+              <button
+                type="button"
+                onClick={handleRefreshActive}
+                className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+                aria-label="Refresh Staff Activity"
+              >
+                <RefreshCw className="w-4 h-4 text-[#BDD0E2]" />
               </button>
             </div>
+          </PageBar>
+
+          <div className="flex px-4 gap-4 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveTab('incidents')}
+              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                activeTab === 'incidents' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+              }`}
+            >
+              <Activity size={16} /> Incidents & Floor Calls
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('audit')}
+              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                activeTab === 'audit' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+              }`}
+            >
+              <Shield size={16} /> Audit Trail
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('shifts')}
+              className={`flex items-center gap-2 py-3 text-sm font-medium border-b-2 whitespace-nowrap transition-colors ${
+                activeTab === 'shifts' ? 'border-[#1981EC] text-[#86DAFF]' : 'border-transparent text-[#BDD0E2] hover:text-white'
+              }`}
+            >
+              <Clock size={16} /> Staff Shifts & Cashier Activity
+            </button>
           </div>
-          <div className="p-4">
-            {activeTab === 'incidents' ? (
-              loading ? (
+        </div>
+
+        <div className="p-4">
+          {activeTab === 'incidents' && (
+            <div className="space-y-3">
+              {/* Filter Bar */}
+              <div className="flex flex-wrap items-center gap-2 justify-between">
+                <div className="flex gap-1.5">
+                  {['all', 'open', 'resolved'].map((st) => (
+                    <button
+                      type="button"
+                      key={st}
+                      onClick={() => setIncidentStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize ${
+                        incidentStatusFilter === st ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={incidentSearch}
+                    onChange={(e) => setIncidentSearch(e.target.value)}
+                    placeholder="Search Incidents..."
+                    aria-label="Search Incidents"
+                    className="pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] w-52"
+                  />
+                </div>
+              </div>
+
+              {incidentsLoading ? (
                 <div className="py-12 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
-              ) : activities.length === 0 ? (
-                <div className="text-center py-16">
+              ) : incidentsError ? (
+                <LoadError message={incidentsError} onRetry={() => fetchIncidents()} />
+              ) : filteredIncidents.length === 0 ? (
+                <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
                   <Activity className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
-                  <p className="text-[#BDD0E2]">No Activity Logged Yet</p>
-                  <p className="text-xs text-[#BDD0E2]/60 mt-1">Floor Calls, Incidents, And Actions Will Appear Here</p>
+                  <p className="text-[#BDD0E2] font-medium">No Activity Logged Yet</p>
+                  <p className="text-xs text-[#93A9C0] mt-1">Floor Calls, Incidents, And Actions Will Appear Here</p>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {activities.map(a => (
-                    <div key={a.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-start gap-3">
-                      <div className="w-3 h-3 rounded-full mt-1 flex-shrink-0"
-                        style={{ backgroundColor: typeColors[a.incident_type] || '#BDD0E2' }} />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-0.5">
-                          <span className="text-xs font-medium text-[#BDD0E2] uppercase">{a.incident_type?.replace('_', ' ')}</span>
-                          {a.table_number && <span className="text-xs text-[#BDD0E2]">• Table {a.table_number}</span>}
-                          <span className="text-xs text-[#BDD0E2]/50">
-                            {a.created_at ? new Date(a.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}
-                          </span>
+                  {filteredIncidents.map((a) => {
+                    const tableNum = extractTableFromIncident(a);
+                    return (
+                      <div key={a.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-start gap-3">
+                        <div
+                          className="w-3 h-3 rounded-full mt-1.5 shrink-0"
+                          style={{ backgroundColor: TYPE_COLORS[a.incident_type] || '#BDD0E2' }}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap mb-1">
+                            <span className="text-xs font-semibold text-[#86DAFF] uppercase">
+                              {String(a.incident_type || 'general').replace(/_/g, ' ')}
+                            </span>
+                            {tableNum && (
+                              <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-white">
+                                Table {tableNum}
+                              </span>
+                            )}
+                            {a.severity && (
+                              <span className={`text-xs px-2 py-0.5 rounded capitalize ${
+                                a.severity === 'high' || a.severity === 'critical'
+                                  ? 'bg-[#EF4444]/20 text-[#EF4444]'
+                                  : 'bg-[#132A42] text-[#BDD0E2]'
+                              }`}>
+                                {a.severity}
+                              </span>
+                            )}
+                            <span className="text-xs text-[#93A9C0]">{fmtDateTime(a.created_at)}</span>
+                          </div>
+                          <p className="text-sm text-[#F2F7FF]">{a.description}</p>
                         </div>
-                        <p className="text-sm text-[#F2F7FF]">{a.description}</p>
+                        <span className={`text-xs px-2.5 py-1 rounded-full capitalize shrink-0 ${
+                          a.incident_status === 'open'
+                            ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                            : a.incident_status === 'resolved'
+                              ? 'bg-[#31A24C]/20 text-[#31A24C]'
+                              : 'bg-[#132A42] text-[#BDD0E2]'
+                        }`}>
+                          {a.incident_status || 'logged'}
+                        </span>
                       </div>
-                      <span className={`text-xs px-2 py-0.5 rounded-full ${a.incident_status === 'open' ? 'bg-[#22D3EE]/20 text-[#22D3EE]' :
-                        a.incident_status === 'resolved' ? 'bg-[#31A24C]/20 text-[#31A24C]' :
-                          'bg-[#132A42] text-[#BDD0E2]'
-                        }`}>{a.incident_status}</span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
-              )) : (
-              <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                <AuditLogViewer
-                  logs={auditLogs}
-                  total={auditLogs.length}
-                  isLoading={auditLoading}
-                  onFilterChange={fetchAuditLogs}
-                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'audit' && (
+            <div className="space-y-3">
+              {auditError ? (
+                <LoadError message={auditError} onRetry={() => fetchAuditLogs(auditFilters, 1, false)} />
+              ) : (
+                <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                  <AuditLogViewer
+                    logs={auditLogs}
+                    total={auditTotal}
+                    isLoading={auditLoading}
+                    onFilterChange={handleAuditFilterChange}
+                    onLoadMore={handleLoadMoreAudit}
+                    hasMore={auditHasMore}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'shifts' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+                <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    value={shiftStart}
+                    onChange={(e) => setShiftStart(e.target.value)}
+                    className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
+                <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    value={shiftEnd}
+                    onChange={(e) => setShiftEnd(e.target.value)}
+                    className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                  />
+                </label>
               </div>
-            )}
-          </div>
+
+              {shiftLoading ? (
+                <div className="py-16 text-center"><Loader2 className="w-7 h-7 text-[#86DAFF] animate-spin mx-auto" /></div>
+              ) : shiftError ? (
+                <LoadError message={shiftError} onRetry={() => fetchShiftSummary()} />
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
+                      <Users className="w-4 h-4 text-[#86DAFF] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.staff_count)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Staff Roster</p>
+                    </div>
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
+                      <Clock className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.total_hours)}h</p>
+                      <p className="text-xs text-[#BDD0E2]">Hours Clocked</p>
+                    </div>
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
+                      <Activity className="w-4 h-4 text-[#31A24C] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-white">{asNumber(shiftTotals.total_transactions)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Cashier Txns</p>
+                    </div>
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
+                      <Shield className="w-4 h-4 text-[#31A24C] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-[#31A24C]">{fmtMoney(shiftTotals.total_volume)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Volume Processed</p>
+                    </div>
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
+                      <Shield className="w-4 h-4 text-[#EF4444] mx-auto mb-1" />
+                      <p className="text-xl font-bold text-[#EF4444]">{asNumber(shiftTotals.total_voids)}</p>
+                      <p className="text-xs text-[#BDD0E2]">Voids Processed</p>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
+                            <th className="p-3">Staff Member</th>
+                            <th className="p-3">Role</th>
+                            <th className="p-3 text-right">Shifts</th>
+                            <th className="p-3 text-right">Hours</th>
+                            <th className="p-3 text-right">Cashier Txns</th>
+                            <th className="p-3 text-right">Volume</th>
+                            <th className="p-3 text-right">Voids</th>
+                            <th className="p-3 text-right">Incidents Resolved</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#445E77]/60">
+                          {shiftStaff.map((s) => (
+                            <tr key={s.staff_id} className="hover:bg-[#132A42]/30">
+                              <td className="p-3 font-semibold text-white">{s.display_name}</td>
+                              <td className="p-3 text-[#86DAFF] capitalize">{s.role}</td>
+                              <td className="p-3 text-right text-[#F2F7FF]">{s.shifts_count}</td>
+                              <td className="p-3 text-right text-white font-semibold">{s.hours_clocked}h</td>
+                              <td className="p-3 text-right text-[#F2F7FF]">{s.transactions_processed}</td>
+                              <td className="p-3 text-right text-[#31A24C] font-semibold">{fmtMoney(s.volume_processed)}</td>
+                              <td className="p-3 text-right text-[#EF4444] font-semibold">{s.voids_processed}</td>
+                              <td className="p-3 text-right text-[#22D3EE]">{s.incidents_resolved}</td>
+                            </tr>
+                          ))}
+                          {shiftStaff.length === 0 && (
+                            <tr>
+                              <td colSpan={8} className="p-8 text-center text-[#BDD0E2]">No Staff Shift Records For This Period</td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
-        <InlineStyle css={`
-`} />
-      </>
+      </div>
     </CommanderLayout>
   );
 }

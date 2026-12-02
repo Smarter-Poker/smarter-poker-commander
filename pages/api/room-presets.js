@@ -1,109 +1,118 @@
 /**
  * Daily Presets API (formerly Room Presets)
- * GET    /api/commander/room-presets - List presets for venue
- * POST   /api/commander/room-presets - Create new preset
- * PUT    /api/commander/room-presets?id=X - Update preset
- * DELETE /api/commander/room-presets?id=X - Delete preset
- * POST   /api/commander/room-presets?id=X&action=apply - Apply preset (opens tables, activates promotions, creates tournaments)
+ * GET    /api/commander/room-presets - List presets for venue (owner, manager, dualrate, floor)
+ * POST   /api/commander/room-presets - Create new preset (owner, manager)
+ * PUT    /api/commander/room-presets?id=X - Update preset (owner, manager)
+ * DELETE /api/commander/room-presets?id=X - Delete preset (owner, manager)
+ * POST   /api/commander/room-presets?id=X&action=apply - Apply preset (owner, manager, dualrate, floor)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardManager } from '../../src/lib/commander/auth';
+import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const READ_AND_APPLY_ROLES = ['owner', 'manager', 'dualrate', 'floor'];
+const MANAGE_ROLES = ['owner', 'manager'];
+
+/**
+ * Normalize game type to canonical lowercase code (e.g. 'NLH' -> 'nlh', 'Pot Limit Omaha' -> 'plo').
+ */
+export function normalizeGameType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return 'nlh';
+  if (s === 'no limit hold\'em' || s === 'no-limit hold\'em' || s === 'no limit holdem' || s === 'holdem' || s === 'nlhe') return 'nlh';
+  if (s === 'pot limit omaha' || s === 'pot-limit omaha' || s === 'omaha') return 'plo';
+  if (s === 'plo hi-lo' || s === 'plo8' || s === 'omaha hi-lo' || s === 'o8') return 'plo8';
+  if (s === 'limit hold\'em' || s === 'limit holdem' || s === 'lhe') return 'limit';
+  if (s === 'big o' || s === 'bigo') return 'big_o';
+  if (s === 'mixed game' || s === 'mixed') return 'mixed';
+  if (s === 'stud' || s === '7 card stud') return 'stud';
+  return s.replace(/\s+/g, '_');
+}
+
+function normalizePreset(row) {
+  if (!row) return null;
+  const config = row.tables || {};
+  const isNewFormat =
+    Array.isArray(config?.tables) ||
+    Array.isArray(config?.promotions) ||
+    Array.isArray(config?.tournaments);
+  return {
+    ...row,
+    tables: isNewFormat ? (config.tables || []) : (Array.isArray(config) ? config : []),
+    promotions: isNewFormat ? (config.promotions || []) : [],
+    tournaments: isNewFormat ? (config.tournaments || []) : [],
+  };
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardManager(req, res); if (!_g) return;
+    // RP-P0-1: Use guardStaff at top so floor & dualrate can GET and Apply (matching roleAccess.js)
+    const _g = await guardStaff(req, res);
+    if (!_g) return;
 
     try {
-      // 2026-08-20 audit fix: the venue used to be re-read from the RAW
-      // x-staff-session header. guardManager above already verified and
-      // resolved the session, so take the venue from its result and never
-      // parse the client-supplied header again.
       let venueId = _g.venue_id;
-
-      // Fallback: try Bearer token for backward compatibility
       if (!venueId) {
-        try {
-          const authHeader = req.headers.authorization;
-          if (authHeader) {
-            const token = authHeader.replace('Bearer ', '');
-            const { data: authData } = await getSupabase().auth.getUser(token);
-            const user = authData?.user;
-            if (user) {
-              // MULTI-CLUB FIX: limit(1) — unscoped maybeSingle errors for
-              // users with staff rows at 2+ venues
-              const { data: staff } = await getSupabase()
-                .from('commander_staff')
-                .select('venue_id')
-                .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-                .eq('is_active', true)
-                .limit(1)
-                .maybeSingle();
-              venueId = staff?.venue_id;
-            }
-          }
-        } catch (e) { console.warn('[App] Handled exception:', e); }
+        return res.status(403).json({ success: false, error: 'Could Not Determine Venue' });
       }
 
-      if (!venueId) return res.status(403).json({ success: false, error: 'Could Not Determine Venue' });
+      if (req.query.venue_id !== undefined && req.query.venue_id !== '') {
+        if (denyCrossVenue(res, _g, { venue_id: req.query.venue_id }, 'Venue')) return;
+      }
 
-      // 2026-08-20 audit fix: role/name/identity came from the RAW header and
-      // defaulted to 'owner' when it failed to parse. They now come from the
-      // session guardManager already verified.
-      const staffRole = _g.role || 'owner';
-      const staffName = _g.display_name || 'Staff';
+      const staffRole = String(_g.role || '').toLowerCase();
+      const staffName = _g.display_name || _g.name || 'Staff';
       const staffUserId = _g.user_id || _g.linked_user_id || _g.id || null;
 
-      // Helper: normalize a preset row from DB into frontend-friendly shape
-      // DB stores { tables: [...], promotions: [...], tournaments: [...] } all inside `tables` JSONB
-      function normalizePreset(row) {
-        const config = row.tables || {};
-        // Handle old-format presets where tables is the config itself (object like {total:16, nlh_1_2:6})
-        // or new format where tables is an object with .tables, .promotions, .tournaments arrays
-        const isNewFormat = Array.isArray(config?.tables) || Array.isArray(config?.promotions) || Array.isArray(config?.tournaments);
-        return {
-          ...row,
-          tables: isNewFormat ? (config.tables || []) : (Array.isArray(config) ? config : []),
-          promotions: isNewFormat ? (config.promotions || []) : [],
-          tournaments: isNewFormat ? (config.tournaments || []) : [],
-        };
-      }
-
-      // GET - List all presets
+      // GET - List all presets (owner, manager, dualrate, floor)
       if (req.method === 'GET') {
+        if (!READ_AND_APPLY_ROLES.includes(staffRole)) {
+          return res.status(403).json({ success: false, error: 'Floor Or Manager Access Required' });
+        }
+
         const { data, error } = await getSupabase()
           .from('commander_room_presets')
           .select('*')
           .eq('venue_id', venueId)
           .order('name', { ascending: true })
-              .limit(100);
+          .limit(100);
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
         return res.status(200).json({ success: true, data: (data || []).map(normalizePreset) });
       }
 
-      // POST - Create or Apply
+      // POST - Apply or Create
       if (req.method === 'POST') {
         // ═══════════════════════════════════════════════════════════════
         // APPLY PRESET - Opens tables, activates promotions, creates tournaments
         // ═══════════════════════════════════════════════════════════════
         if (req.query.action === 'apply' && req.query.id) {
-          const { data: rawPreset, error: fetchErr } = await getSupabase()
+          if (!READ_AND_APPLY_ROLES.includes(staffRole)) {
+            return res.status(403).json({ success: false, error: 'Floor Or Manager Access Required' });
+          }
+
+          const supabase = getSupabase();
+          const { data: rawPreset, error: fetchErr } = await supabase
             .from('commander_room_presets')
             .select('*')
             .eq('id', req.query.id)
@@ -115,83 +124,189 @@ export default async function handler(req, res) {
           }
 
           const preset = normalizePreset(rawPreset);
-          const results = { games_opened: 0, promotions_activated: 0, tournaments_created: 0 };
+          const results = {
+            tables_requested: 0,
+            games_opened: 0,
+            tables_skipped: 0,
+            opened_tables: [],
+            conflicts: [],
+            promotions_activated: 0,
+            tournaments_created: 0,
+            warnings: [],
+          };
 
-          // ── 1. OPEN TABLES ──
-          const tables = preset.tables || [];
-          if (tables.length > 0) {
-            const { data: availableTables } = await getSupabase()
+          // ── 1. OPEN TABLES (supports physical table_numbers mapping + auto-assign fallback) ──
+          const tableConfigs = preset.tables || [];
+          if (tableConfigs.length > 0) {
+            const { data: allVenueTables, error: tblFetchErr } = await supabase
               .from('commander_tables')
-              .select('id, table_number, status')
+              .select('id, table_number, status, mode, game_type, stakes')
               .eq('venue_id', venueId)
-              .eq('status', 'available')
               .order('table_number', { ascending: true })
-                  .limit(100)
+              .limit(200);
 
-            let tableIdx = 0;
-            for (const config of tables) {
-              for (let i = 0; i < (config.count || 1); i++) {
-                if (tableIdx >= (availableTables || []).length) break;
-                const table = availableTables[tableIdx];
-                tableIdx++;
+            if (tblFetchErr) {
+              return res.status(500).json({ success: false, error: 'Failed To Load Venue Tables' });
+            }
 
-                await getSupabase().from('commander_games').insert({
-                  venue_id: venueId,
-                  table_id: table.id,
-                  game_type: config.short_code || config.game_type_name || 'NLH',
-                  stakes: config.stakes,
-                  min_buyin: config.min_buyin || 100,
-                  max_buyin: config.max_buyin || 0,
-                  max_players: config.max_players || 9,
-                  status: 'waiting',
-                  started_at: new Date().toISOString()
-                });
+            const tableByNumber = new Map();
+            const availableQueue = [];
+            for (const t of (allVenueTables || [])) {
+              tableByNumber.set(Number(t.table_number), t);
+              if (t.status === 'available') {
+                availableQueue.push(t);
+              }
+            }
+            const claimedIds = new Set();
 
-                await getSupabase().from('commander_tables')
+            const claimNextAvailable = () => {
+              while (availableQueue.length > 0) {
+                const candidate = availableQueue.shift();
+                if (!claimedIds.has(candidate.id)) {
+                  claimedIds.add(candidate.id);
+                  return candidate;
+                }
+              }
+              return null;
+            };
+
+            for (const config of tableConfigs) {
+              const pinnedNumbers = Array.isArray(config.table_numbers)
+                ? config.table_numbers.map((n) => Number(n)).filter((n) => Number.isFinite(n) && n > 0)
+                : [];
+              const targetCount = pinnedNumbers.length > 0
+                ? pinnedNumbers.length
+                : Math.max(1, parseInt(config.count, 10) || 1);
+              results.tables_requested += targetCount;
+
+              const canonicalGameType = normalizeGameType(config.short_code || config.game_type || config.game_type_name || 'nlh');
+              const stakesStr = config.stakes || '';
+
+              const tablesToOpen = [];
+              if (pinnedNumbers.length > 0) {
+                for (const num of pinnedNumbers) {
+                  const found = tableByNumber.get(num);
+                  if (!found) {
+                    results.conflicts.push({ table_number: num, reason: 'Table Does Not Exist' });
+                    results.tables_skipped++;
+                  } else if (found.status !== 'available' || claimedIds.has(found.id)) {
+                    results.conflicts.push({
+                      table_number: num,
+                      reason: `Table ${num} Is Already ${found.status === 'in_use' ? 'In Use' : found.status}`,
+                    });
+                    results.tables_skipped++;
+                  } else {
+                    claimedIds.add(found.id);
+                    tablesToOpen.push(found);
+                  }
+                }
+              } else {
+                for (let i = 0; i < targetCount; i++) {
+                  const nextAvail = claimNextAvailable();
+                  if (!nextAvail) {
+                    results.tables_skipped++;
+                    break;
+                  }
+                  tablesToOpen.push(nextAvail);
+                }
+              }
+
+              for (const table of tablesToOpen) {
+                const { data: createdGame, error: gameErr } = await supabase
+                  .from('commander_games')
+                  .insert({
+                    venue_id: venueId,
+                    table_id: table.id,
+                    game_type: canonicalGameType,
+                    stakes: stakesStr,
+                    min_buyin: config.min_buyin || 100,
+                    max_buyin: config.max_buyin || 0,
+                    max_players: config.max_players || 9,
+                    status: 'waiting',
+                    started_at: new Date().toISOString(),
+                  })
+                  .select('id')
+                  .maybeSingle();
+
+                if (gameErr || !createdGame?.id) {
+                  results.warnings.push(`Failed To Open Game On Table ${table.table_number}`);
+                  results.tables_skipped++;
+                  continue;
+                }
+
+                const { error: tblUpdateErr } = await supabase
+                  .from('commander_tables')
                   .update({
                     status: 'in_use',
-                    game_type: config.short_code || config.game_type_name || 'NLH',
-                    stakes: config.stakes
+                    mode: 'cash',
+                    current_game_id: createdGame.id,
+                    game_type: canonicalGameType,
+                    stakes: stakesStr,
                   })
-                  .eq('id', table.id);
+                  .eq('id', table.id)
+                  .eq('venue_id', venueId);
+
+                if (tblUpdateErr) {
+                  results.warnings.push(`Game Created But Failed To Update Table ${table.table_number}`);
+                  continue;
+                }
 
                 results.games_opened++;
+                results.opened_tables.push({
+                  table_id: table.id,
+                  table_number: table.table_number,
+                  game_id: createdGame.id,
+                  game_type: canonicalGameType,
+                  stakes: stakesStr,
+                });
               }
+            }
+
+            if (results.tables_requested > 0 && results.games_opened === 0) {
+              results.warnings.push('No Available Tables Were Found To Open For This Preset');
+            } else if (results.games_opened < results.tables_requested) {
+              results.warnings.push(
+                `Opened ${results.games_opened} Of ${results.tables_requested} Requested Tables (${results.tables_skipped} Unavailable Or Occupied)`
+              );
             }
           }
 
-          // ── 2. ACTIVATE PROMOTIONS ──
+          // ── 2. ACTIVATE PROMOTIONS (count actual rows updated) ──
           const promotionIds = preset.promotions || [];
           if (promotionIds.length > 0) {
-            const { error: promoErr } = await getSupabase()
+            const { data: updatedPromos, error: promoErr } = await supabase
               .from('commander_promotions')
               .update({ is_active: true, status: 'active' })
               .in('id', promotionIds)
-              .eq('venue_id', venueId);
+              .eq('venue_id', venueId)
+              .select('id');
 
-            if (!promoErr) {
-              results.promotions_activated = promotionIds.length;
+            if (promoErr) {
+              results.warnings.push('Some Promotions Could Not Be Activated');
+            } else {
+              results.promotions_activated = (updatedPromos || []).length;
             }
           }
 
-          // ── 3. CREATE TOURNAMENT INSTANCES ──
+          // ── 3. CREATE TOURNAMENT INSTANCES (venue timezone via businessDateKey + zonedTimeToDate) ──
           const tournamentTemplates = preset.tournaments || [];
           if (tournamentTemplates.length > 0) {
-            const today = new Date();
+            const venueTz = await fetchVenueTimeZone(supabase, venueId);
+            const now = new Date();
+            const todayKey = businessDateKey(now, venueTz);
+
             for (const tmpl of tournamentTemplates) {
-              // Calculate scheduled start from offset or explicit time
               let scheduledStart;
-              if (tmpl.start_time) {
-                // start_time is "HH:MM" format - combine with today's date
-                const [h, m] = tmpl.start_time.split(':').map(Number);
-                scheduledStart = new Date(today.getFullYear(), today.getMonth(), today.getDate(), h, m);
+              if (tmpl.start_time && /^\d{1,2}:\d{2}/.test(String(tmpl.start_time))) {
+                const [h, m] = String(tmpl.start_time).split(':').map(Number);
+                scheduledStart = zonedTimeToDate(todayKey, venueTz, h, m) || new Date(now.getTime() + 3600000);
               } else if (tmpl.start_time_offset_minutes) {
-                scheduledStart = new Date(today.getTime() + tmpl.start_time_offset_minutes * 60000);
+                scheduledStart = new Date(now.getTime() + Number(tmpl.start_time_offset_minutes) * 60000);
               } else {
-                scheduledStart = new Date(today.getTime() + 3600000); // default: 1 hour from now
+                scheduledStart = new Date(now.getTime() + 3600000);
               }
 
-              const { error: tErr } = await getSupabase().from('commander_tournaments').insert({
+              const { error: tErr } = await supabase.from('commander_tournaments').insert({
                 venue_id: venueId,
                 name: tmpl.name || 'Daily Tournament',
                 description: tmpl.description || null,
@@ -200,7 +315,7 @@ export default async function handler(req, res) {
                 buyin_fee: tmpl.buyin_fee || 0,
                 starting_chips: tmpl.starting_chips || 10000,
                 scheduled_start: scheduledStart.toISOString(),
-                registration_opens: new Date().toISOString(),
+                registration_opens: now.toISOString(),
                 late_registration_levels: tmpl.late_registration_levels || 6,
                 max_entries: tmpl.max_entries || null,
                 guaranteed_pool: tmpl.guaranteed_pool || 0,
@@ -217,67 +332,99 @@ export default async function handler(req, res) {
                 bounty_amount: tmpl.bounty_amount || null,
                 broadcast_to_smarter: tmpl.broadcast_to_smarter !== false,
                 status: 'scheduled',
-                settings: tmpl.settings || {}
+                settings: tmpl.settings || {},
               });
 
-              if (!tErr) results.tournaments_created++;
+              if (tErr) {
+                results.warnings.push(`Failed To Create Tournament "${tmpl.name || 'Daily Tournament'}"`);
+              } else {
+                results.tournaments_created++;
+              }
             }
           }
 
-          // Update last_applied_at
-          await getSupabase().from('commander_room_presets')
-            .update({ last_applied_at: new Date().toISOString() })
-            .eq('id', preset.id);
+          // Mark room open when tables or tournaments launched
+          if (results.games_opened > 0 || results.tournaments_created > 0) {
+            await supabase
+              .from('commander_venue_settings')
+              .upsert({
+                venue_id: venueId,
+                room_open: true,
+                updated_at: new Date().toISOString(),
+                updated_by: staffUserId,
+              }, { onConflict: 'venue_id' });
+          }
 
-          // Log it
-          await getSupabase().from('commander_system_log').insert({
-            venue_id: venueId,
-            action: 'daily_preset_applied',
-            details: {
-              preset_id: preset.id,
-              preset_name: preset.name,
-              ...results
-            },
-            performed_by: staffUserId,
-            performed_by_name: staffName
-          });
+          // Update last_applied_at
+          await supabase
+            .from('commander_room_presets')
+            .update({ last_applied_at: new Date().toISOString() })
+            .eq('id', preset.id)
+            .eq('venue_id', venueId);
+
+          // Log it (non-fatal)
+          try {
+            await supabase.from('commander_system_log').insert({
+              venue_id: venueId,
+              action: 'daily_preset_applied',
+              details: {
+                preset_id: preset.id,
+                preset_name: preset.name,
+                ...results,
+              },
+              performed_by: staffUserId,
+              performed_by_name: staffName,
+            });
+          } catch (logErr) {
+            console.warn('[room-presets] system log warning:', logErr?.message || logErr);
+          }
 
           return res.status(200).json({
             success: true,
-            data: { preset_name: preset.name, ...results }
+            data: { preset_name: preset.name, ...results },
           });
         }
 
         // ═══════════════════════════════════════════════════════════════
-        // CREATE NEW PRESET
+        // CREATE NEW PRESET (owner / manager only)
         // ═══════════════════════════════════════════════════════════════
-        if (!['owner', 'manager'].includes(staffRole)) {
+        if (!MANAGE_ROLES.includes(staffRole)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
 
-        const { name, description, tables: tableConfigs, promotions, tournaments,
-          is_default, start_time, day_of_week } = req.body;
-        if (!name) return res.status(400).json({ success: false, error: 'Preset Name Required' });
+        const {
+          name,
+          description,
+          tables: tableConfigs,
+          promotions,
+          tournaments,
+          is_default,
+          start_time,
+          day_of_week,
+        } = req.body || {};
 
-        // Pack tables, promotions, tournaments into single JSONB `tables` column
+        if (!String(name || '').trim()) {
+          return res.status(400).json({ success: false, error: 'Preset Name Required' });
+        }
+
         const tablesJsonb = {
-          tables: tableConfigs || [],
-          promotions: promotions || [],
-          tournaments: tournaments || [],
+          tables: Array.isArray(tableConfigs) ? tableConfigs : [],
+          promotions: Array.isArray(promotions) ? promotions : [],
+          tournaments: Array.isArray(tournaments) ? tournaments : [],
         };
+
+        const hasSchedule = Boolean(start_time && Array.isArray(day_of_week) && day_of_week.length > 0);
 
         const { data, error } = await getSupabase()
           .from('commander_room_presets')
           .insert({
             venue_id: venueId,
-            name,
-            description: description || null,
+            name: String(name).trim(),
+            description: description ? String(description).trim() : null,
             tables: tablesJsonb,
-            is_default: is_default || false,
-            auto_apply_schedule: start_time && day_of_week
-              ? { start_time, day_of_week }
-              : null,
-            created_by: staffUserId
+            is_default: Boolean(is_default),
+            auto_apply_schedule: hasSchedule ? { start_time, day_of_week } : null,
+            created_by: staffUserId,
           })
           .select()
           .maybeSingle();
@@ -286,9 +433,9 @@ export default async function handler(req, res) {
         return res.status(201).json({ success: true, data: normalizePreset(data) });
       }
 
-      // PUT - Update preset
+      // PUT - Update preset (owner / manager only)
       if (req.method === 'PUT') {
-        if (!['owner', 'manager'].includes(staffRole)) {
+        if (!MANAGE_ROLES.includes(staffRole)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
 
@@ -296,26 +443,22 @@ export default async function handler(req, res) {
         if (!id) return res.status(400).json({ success: false, error: 'Preset ID Required' });
 
         const updates = {};
-        // Simple scalar fields
-        if (req.body.name !== undefined) updates.name = req.body.name;
-        if (req.body.description !== undefined) updates.description = req.body.description;
-        if (req.body.is_default !== undefined) updates.is_default = req.body.is_default;
+        if (req.body?.name !== undefined) updates.name = String(req.body.name).trim();
+        if (req.body?.description !== undefined) updates.description = req.body.description ? String(req.body.description).trim() : null;
+        if (req.body?.is_default !== undefined) updates.is_default = Boolean(req.body.is_default);
 
-        // Pack tables/promotions/tournaments into single JSONB `tables` column
-        if (req.body.tables !== undefined || req.body.promotions !== undefined || req.body.tournaments !== undefined) {
+        if (req.body?.tables !== undefined || req.body?.promotions !== undefined || req.body?.tournaments !== undefined) {
           updates.tables = {
-            tables: req.body.tables || [],
-            promotions: req.body.promotions || [],
-            tournaments: req.body.tournaments || [],
+            tables: Array.isArray(req.body.tables) ? req.body.tables : [],
+            promotions: Array.isArray(req.body.promotions) ? req.body.promotions : [],
+            tournaments: Array.isArray(req.body.tournaments) ? req.body.tournaments : [],
           };
         }
 
-        // Build auto_apply_schedule from start_time + day_of_week
-        if (req.body.start_time !== undefined || req.body.day_of_week !== undefined) {
-          updates.auto_apply_schedule = {
-            start_time: req.body.start_time || null,
-            day_of_week: req.body.day_of_week || null
-          };
+        if (req.body?.start_time !== undefined || req.body?.day_of_week !== undefined) {
+          const st = req.body.start_time || null;
+          const dow = Array.isArray(req.body.day_of_week) && req.body.day_of_week.length > 0 ? req.body.day_of_week : null;
+          updates.auto_apply_schedule = (st && dow) ? { start_time: st, day_of_week: dow } : null;
         }
 
         const { data, error } = await getSupabase()
@@ -327,12 +470,13 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        if (!data) return res.status(404).json({ success: false, error: 'Preset Not Found' });
         return res.status(200).json({ success: true, data: normalizePreset(data) });
       }
 
-      // DELETE
+      // DELETE - Remove preset (owner / manager only)
       if (req.method === 'DELETE') {
-        if (!['owner', 'manager'].includes(staffRole)) {
+        if (!MANAGE_ROLES.includes(staffRole)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
 
@@ -354,9 +498,8 @@ export default async function handler(req, res) {
       console.warn('Daily presets API error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

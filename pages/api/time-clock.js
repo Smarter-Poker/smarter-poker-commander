@@ -1,50 +1,171 @@
 /**
- * Time Clock API - Staff Clock In/Out
- * POST: Clock in or out via QR code scan
- * GET: List today's time clock entries for a venue
+ * Time Clock API - Staff Clock-In / Clock-Out, Breaks & Manager Corrections
+ * GET:   List time clock entries (today + overnight open shifts, or week/pay_period/custom range) + overtime rollup
+ * POST:  Clock-In, Clock-Out, Start Break, or End Break via 4-Digit PIN or QR Code
+ * PATCH: Manager Force Clock-Out or Timecard Edit (audit logged)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
-import { guardStaff } from '../../src/lib/commander/auth';
+import { guardStaff, verifyManagerSession } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import {
+  addDaysToKey,
+  businessDateKey,
+  businessDayRange,
+  isDateKey,
+  startOfWeekKey,
+} from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const DOUBLE_PUNCH_COOLDOWN_MS = 15 * 1000;
+const PIN_MAX_PER_MINUTE = 8;
+const PIN_WINDOW_MINUTES = 1;
+const PIN_LOCKOUT_MINUTES = 5;
+
+const BREAK_START_RE = /\[BREAK_START:([^\]]+)\]/;
+const BREAK_MINS_RE = /\[BREAK_MINS:(\d+(?:\.\d+)?)\]/;
+
+export function parseBreakMeta(row) {
+  const rawNotes = typeof row?.notes === 'string' ? row.notes : '';
+  const startMatch = BREAK_START_RE.exec(rawNotes);
+  const minsMatch = BREAK_MINS_RE.exec(rawNotes);
+
+  const breakStart = row?.break_start || (startMatch ? startMatch[1] : null);
+  const breakMinutes = Number.isFinite(Number(row?.break_minutes))
+    ? Math.max(0, Number(row.break_minutes))
+    : (minsMatch ? Math.max(0, Number(minsMatch[1])) : 0);
+
+  const cleanNotes = rawNotes
+    .replace(BREAK_START_RE, '')
+    .replace(BREAK_MINS_RE, '')
+    .trim();
+
+  return {
+    on_break: Boolean(breakStart && !row?.clock_out),
+    break_start: row?.clock_out ? null : breakStart,
+    break_minutes: Math.round(breakMinutes),
+    clean_notes: cleanNotes,
+  };
+}
+
+export function encodeNotesWithBreak(cleanNotes, breakStart, breakMinutes) {
+  const parts = [];
+  const trimmed = String(cleanNotes || '').trim();
+  if (trimmed) parts.push(trimmed);
+  const mins = Math.max(0, Math.round(Number(breakMinutes) || 0));
+  if (mins > 0) parts.push(`[BREAK_MINS:${mins}]`);
+  if (breakStart) parts.push(`[BREAK_START:${breakStart}]`);
+  return parts.join(' ').trim() || null;
+}
+
+export function computeNetHoursWorked(clockInIso, clockOutIso, breakMinutes = 0) {
+  const startMs = new Date(clockInIso).getTime();
+  const endMs = new Date(clockOutIso).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) return 0;
+  const grossMins = (endMs - startMs) / 60000;
+  const netMins = Math.max(0, grossMins - Math.max(0, Number(breakMinutes) || 0));
+  return Math.round((netMins / 60) * 100) / 100;
+}
+
+function isMissingColumnError(err) {
+  if (!err) return false;
+  const msg = String(err.message || '');
+  return err.code === '42703' || err.code === 'PGRST204' || /column .* does not exist/i.test(msg);
+}
+
+async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload) {
+  const first = await sb
+    .from('commander_time_clock')
+    .update(primaryPayload)
+    .eq('id', id)
+    .eq('venue_id', venueId)
+    .select()
+    .maybeSingle();
+
+  if (!first.error) return first;
+  if (!fallbackPayload || !isMissingColumnError(first.error)) return first;
+
+  const second = await sb
+    .from('commander_time_clock')
+    .update(fallbackPayload)
+    .eq('id', id)
+    .eq('venue_id', venueId)
+    .select()
+    .maybeSingle();
+
+  if (!second.error) return second;
+  if (!isMissingColumnError(second.error)) return second;
+
+  // Final minimal fallback without notes if notes column does not exist
+  const { notes: _omit, ...minimal } = fallbackPayload;
+  if (Object.keys(minimal).length === 0) return second;
+  return sb
+    .from('commander_time_clock')
+    .update(minimal)
+    .eq('id', id)
+    .eq('venue_id', venueId)
+    .select()
+    .maybeSingle();
+}
+
+function getRateKey(req, venueId) {
+  const fwd = req.headers['x-forwarded-for'];
+  const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+  return `${ip}:${venueId}`;
+}
+
+async function checkPinRateLimit(req, venueId) {
+  try {
+    const key = getRateKey(req, venueId);
+    const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: key,
+      p_endpoint: 'time-clock/pin',
+      p_max_requests: PIN_MAX_PER_MINUTE,
+      p_window_minutes: PIN_WINDOW_MINUTES,
+      p_lockout_minutes: PIN_LOCKOUT_MINUTES,
+    });
+    if (error) return { ok: true };
+    if (data && data.allowed === false) {
+      return { ok: false, retry: data.retry_after || 60 };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-
-    // 2026-08-20 audit fix: the guard only ran for writes, leaving the GET
-    // public - it returns every staff clock-in/out entry plus staff names and
-    // roles for any venue_id (an employee timesheet). Staff auth now applies to
-    // both methods and the venue comes from the verified session.
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
 
     const _scopeVenueId = req.method === 'GET' ? req.query.venue_id : req.body?.venue_id;
-    if (_scopeVenueId && _staff.venue_id !== undefined && _staff.venue_id !== null
-        && String(_staff.venue_id) !== String(_scopeVenueId)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    if (_scopeVenueId && denyCrossVenue(res, _staff, { venue_id: _scopeVenueId }, 'Time Clock')) {
+      return;
     }
 
-      if (req.method === 'GET') return handleGet(req, res);
-      if (req.method === 'POST') return handlePost(req, res);
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-
+    if (req.method === 'GET') return handleGet(req, res, _staff);
+    if (req.method === 'POST') return handlePost(req, res, _staff);
+    if (req.method === 'PATCH') return handlePatch(req, res);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -52,187 +173,588 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res) {
-    try {
-        const { venue_id, date } = req.query;
-        if (!venue_id) return res.status(400).json({ success: false, error: 'venue_id required' });
-
-        // Default to today at the venue. The day runs local midnight to local
-        // midnight (setHours() on the server was UTC on Vercel).
-        const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-        const dayKey = isDateKey(String(date || '')) ? String(date)
-          : businessDateKey(date ? new Date(date) : new Date(), timeZone);
-        const range = businessDayRange(dayKey, timeZone);
-        if (!range) return res.status(400).json({ success: false, error: 'date must be YYYY-MM-DD' });
-        const start = new Date(range.start);
-        const end = new Date(new Date(range.end).getTime() - 1);
-
-        const { data, error } = await getSupabase()
-            .from('commander_time_clock')
-            .select('*')
-            .eq('venue_id', venue_id)
-            .gte('clock_in', start.toISOString())
-            .lte('clock_in', end.toISOString())
-            .order('clock_in', { ascending: false })
-                .limit(100);
-
-        if (error) throw error;
-
-        // Enrich with staff names
-        const staffIds = [...new Set((data || []).map(e => e.staff_id))];
-        let staffMap = {};
-        if (staffIds.length > 0) {
-            const { data: staffList } = await getSupabase()
-                .from('commander_staff')
-                .select('id, display_name, role, qr_code')
-                .in('id', staffIds)
-                    .limit(100)
-            if (staffList) {
-                staffMap = Object.fromEntries(staffList.map(s => [s.id, s]));
-            }
-        }
-
-        const entries = (data || []).map(e => ({
-            ...e,
-            staff_name: staffMap[e.staff_id]?.display_name || 'Unknown',
-            staff_role: staffMap[e.staff_id]?.role || 'unknown',
-        }));
-
-        // Summary
-        const onShift = entries.filter(e => !e.clock_out);
-        const totalHours = entries
-            .filter(e => e.hours_worked)
-            .reduce((sum, e) => sum + parseFloat(e.hours_worked || 0), 0);
-
-        return res.status(200).json({
-            success: true,
-            data: {
-                entries,
-                summary: {
-                    total_entries: entries.length,
-                    on_shift: onShift.length,
-                    total_hours: Math.round(totalHours * 100) / 100,
-                }
-            }
-        });
-    } catch (err) {
-        console.warn('Time clock GET error:', err);
-        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+async function handleGet(req, res, authStaff) {
+  try {
+    const { date, start_date, end_date, range = 'today' } = req.query;
+    const venue_id = req.query.venue_id || authStaff?.venue_id;
+    if (!venue_id) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
+
+    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
+    const todayKey = businessDateKey(new Date(), timeZone);
+
+    let startKey = todayKey;
+    let endKey = todayKey;
+    let includeOvernightOpen = true;
+
+    if (start_date || end_date) {
+      if (start_date && !isDateKey(String(start_date))) {
+        return res.status(400).json({ success: false, error: 'Start Date Must Be YYYY-MM-DD' });
+      }
+      if (end_date && !isDateKey(String(end_date))) {
+        return res.status(400).json({ success: false, error: 'End Date Must Be YYYY-MM-DD' });
+      }
+      startKey = String(start_date || end_date);
+      endKey = String(end_date || start_date);
+      includeOvernightOpen = endKey >= todayKey;
+    } else if (range === 'week') {
+      startKey = startOfWeekKey(todayKey, 0) || addDaysToKey(todayKey, -6);
+      endKey = todayKey;
+      includeOvernightOpen = true;
+    } else if (range === 'pay_period') {
+      startKey = addDaysToKey(todayKey, -13);
+      endKey = todayKey;
+      includeOvernightOpen = true;
+    } else if (date) {
+      if (!isDateKey(String(date))) {
+        return res.status(400).json({ success: false, error: 'Date Must Be YYYY-MM-DD' });
+      }
+      startKey = String(date);
+      endKey = String(date);
+      includeOvernightOpen = startKey === todayKey;
+    }
+
+    const startBounds = businessDayRange(startKey, timeZone);
+    const endBounds = businessDayRange(endKey, timeZone);
+    if (!startBounds || !endBounds) {
+      return res.status(400).json({ success: false, error: 'Invalid Date Range' });
+    }
+
+    const rangeStartIso = startBounds.start;
+    const rangeEndIso = new Date(new Date(endBounds.end).getTime() - 1).toISOString();
+
+    const rangeQuery = getSupabase()
+      .from('commander_time_clock')
+      .select('*')
+      .eq('venue_id', venue_id)
+      .gte('clock_in', rangeStartIso)
+      .lte('clock_in', rangeEndIso)
+      .order('clock_in', { ascending: false })
+      .limit(1000);
+
+    // Overnight shift fix (TC-P0-6): always pull open shifts (clock_out IS NULL)
+    // when viewing today or a range covering today so staff who clocked in before
+    // midnight stay visible as On Shift past midnight.
+    const openQuery = includeOvernightOpen
+      ? getSupabase()
+          .from('commander_time_clock')
+          .select('*')
+          .eq('venue_id', venue_id)
+          .is('clock_out', null)
+          .order('clock_in', { ascending: false })
+          .limit(200)
+      : Promise.resolve({ data: [], error: null });
+
+    const [rangeResult, openResult] = await Promise.all([rangeQuery, openQuery]);
+    if (rangeResult.error) throw rangeResult.error;
+
+    const mergedMap = new Map();
+    for (const row of openResult.data || []) {
+      mergedMap.set(row.id, row);
+    }
+    for (const row of rangeResult.data || []) {
+      mergedMap.set(row.id, row);
+    }
+    const mergedRows = [...mergedMap.values()].sort(
+      (a, b) => new Date(b.clock_in).getTime() - new Date(a.clock_in).getTime()
+    );
+
+    const staffIds = [...new Set(mergedRows.map((e) => e.staff_id).filter(Boolean))];
+    let staffMap = {};
+    if (staffIds.length > 0) {
+      const { data: staffList } = await getSupabase()
+        .from('commander_staff')
+        .select('id, display_name, role, qr_code')
+        .in('id', staffIds)
+        .limit(500);
+      if (staffList) {
+        staffMap = Object.fromEntries(staffList.map((s) => [s.id, s]));
+      }
+    }
+
+    const entries = mergedRows.map((row) => {
+      const meta = parseBreakMeta(row);
+      const clockInDayKey = businessDateKey(new Date(row.clock_in), timeZone);
+      return {
+        ...row,
+        staff_name: staffMap[row.staff_id]?.display_name || 'Unknown',
+        staff_role: staffMap[row.staff_id]?.role || 'unknown',
+        on_break: meta.on_break,
+        break_start: meta.break_start,
+        break_minutes: meta.break_minutes,
+        clean_notes: meta.clean_notes,
+        is_overnight: Boolean(!row.clock_out && clockInDayKey && clockInDayKey < todayKey),
+      };
+    });
+
+    // Per-employee rollup + weekly >40h overtime computation
+    const byStaffMap = new Map();
+    const staffWeekHours = new Map(); // `${staff_id}:${weekStart}` -> hours
+
+    for (const entry of entries) {
+      const sid = String(entry.staff_id);
+      if (!byStaffMap.has(sid)) {
+        byStaffMap.set(sid, {
+          staff_id: entry.staff_id,
+          staff_name: entry.staff_name,
+          staff_role: entry.staff_role,
+          shifts: 0,
+          total_hours: 0,
+          regular_hours: 0,
+          overtime_hours: 0,
+          break_minutes: 0,
+          on_shift: false,
+        });
+      }
+      const agg = byStaffMap.get(sid);
+      agg.shifts += 1;
+      agg.break_minutes += entry.break_minutes || 0;
+      if (!entry.clock_out) agg.on_shift = true;
+
+      const hrs = parseFloat(entry.hours_worked || 0) || 0;
+      if (hrs > 0) {
+        agg.total_hours += hrs;
+        const dayK = businessDateKey(new Date(entry.clock_in), timeZone) || todayKey;
+        const wk = startOfWeekKey(dayK, 0) || dayK;
+        const wkKey = `${sid}:${wk}`;
+        staffWeekHours.set(wkKey, (staffWeekHours.get(wkKey) || 0) + hrs);
+      }
+    }
+
+    // Calculate regular vs overtime (>40h/week)
+    const overtimeByStaff = new Map();
+    for (const [wkKey, hrs] of staffWeekHours.entries()) {
+      const sid = wkKey.split(':')[0];
+      const ot = Math.max(0, hrs - 40);
+      overtimeByStaff.set(sid, (overtimeByStaff.get(sid) || 0) + ot);
+    }
+
+    let totalHours = 0;
+    let totalOvertime = 0;
+    const by_staff = [...byStaffMap.values()].map((agg) => {
+      const ot = Math.round((overtimeByStaff.get(String(agg.staff_id)) || 0) * 100) / 100;
+      const tot = Math.round(agg.total_hours * 100) / 100;
+      const reg = Math.round(Math.max(0, tot - ot) * 100) / 100;
+      totalHours += tot;
+      totalOvertime += ot;
+      return {
+        ...agg,
+        total_hours: tot,
+        regular_hours: reg,
+        overtime_hours: ot,
+      };
+    }).sort((a, b) => b.total_hours - a.total_hours);
+
+    const onShift = entries.filter((e) => !e.clock_out);
+    const onBreak = entries.filter((e) => e.on_break);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        entries,
+        by_staff,
+        summary: {
+          total_entries: entries.length,
+          on_shift: onShift.length,
+          on_break: onBreak.length,
+          total_hours: Math.round(totalHours * 100) / 100,
+          regular_hours: Math.round(Math.max(0, totalHours - totalOvertime) * 100) / 100,
+          overtime_hours: Math.round(totalOvertime * 100) / 100,
+          start_date: startKey,
+          end_date: endKey,
+        },
+      },
+    });
+  } catch (err) {
+    console.warn('Time clock GET error:', err);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
 }
 
-async function handlePost(req, res) {
-    try {
-        const { venue_id, qr_code, action } = req.body;
-        if (!venue_id || !qr_code) {
-            return res.status(400).json({ success: false, error: 'venue_id and qr_code required' });
-        }
+async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
+  const sb = getSupabase();
 
-        // Look up staff member by QR code
-        const { data: staffList } = await getSupabase()
-            .from('commander_staff')
-            .select('id, display_name, role, venue_id, is_active')
-            .eq('qr_code', qr_code)
-            .eq('venue_id', venue_id)
-            .eq('is_active', true)
-            .limit(1);
-
-        let staff = staffList?.[0] || null;
-        if (!staff) {
-            // Also try looking up via commander_members QR code
-            const { data: memberList } = await getSupabase()
-                .from('commander_members')
-                .select('id, qr_code')
-                .eq('qr_code', qr_code)
-                .eq('venue_id', venue_id)
-                .limit(1);
-
-            if (memberList?.[0]) {
-                // Find staff linked to this member
-                const { data: linkedStaff } = await getSupabase()
-                    .from('commander_staff')
-                    .select('id, display_name, role, venue_id, is_active')
-                    .eq('member_id', memberList[0].id)
-                    .eq('is_active', true)
-                    .limit(1);
-
-                if (!linkedStaff?.[0]) {
-                    return res.status(404).json({ success: false, error: 'No Active Staff Member Found For This QR Code' });
-                }
-                staff = linkedStaff[0];
-            } else {
-                return res.status(404).json({ success: false, error: 'Invalid QR Code Or Staff Not Found' });
-            }
-        }
-
-        const staffId = staff.id;
-        const staffName = staff.display_name || 'Unknown';
-
-        // Check for open shift (clocked in but not out)
-        const { data: openShift } = await getSupabase()
-            .from('commander_time_clock')
-            .select('id, clock_in')
-            .eq('staff_id', staffId)
-            .eq('venue_id', venue_id)
-            .is('clock_out', null)
-            .order('clock_in', { ascending: false })
-            .limit(1);
-
-        if (openShift?.[0]) {
-            // Clock OUT - close the open shift
-            const clockIn = new Date(openShift[0].clock_in);
-            const clockOut = new Date();
-            const hoursWorked = Math.round(((clockOut - clockIn) / 3600000) * 100) / 100;
-
-            const { data: updated, error } = await getSupabase()
-                .from('commander_time_clock')
-                .update({ clock_out: clockOut.toISOString(), hours_worked: hoursWorked })
-                .eq('id', openShift[0].id)
-                .select()
-                .maybeSingle();
-
-            if (error) throw error;
-
-            return res.status(200).json({
-                success: true,
-                data: {
-                    action: 'clock_out',
-                    staff_name: staffName,
-                    staff_role: staff?.role,
-                    clock_in: openShift[0].clock_in,
-                    clock_out: clockOut.toISOString(),
-                    hours_worked: hoursWorked,
-                    entry: updated,
-                }
-            });
-        } else {
-            // Clock IN - create new entry
-            const { data: entry, error } = await getSupabase()
-                .from('commander_time_clock')
-                .insert({
-                    venue_id,
-                    staff_id: staffId,
-                    clock_in: new Date().toISOString(),
-                })
-                .select()
-                .maybeSingle();
-
-            if (error) throw error;
-
-            return res.status(201).json({
-                success: true,
-                data: {
-                    action: 'clock_in',
-                    staff_name: staffName,
-                    staff_role: staff?.role,
-                    clock_in: entry.clock_in,
-                    entry,
-                }
-            });
-        }
-    } catch (err) {
-        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-        console.warn('Time clock POST error:', err);
-        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  // 1. 4-Digit PIN punch (Table Captain wall-tablet primary flow)
+  if (pin_code) {
+    const cleanPin = String(pin_code).trim();
+    if (!/^\d{4}$/.test(cleanPin)) {
+      res.status(400).json({ success: false, error: 'PIN Must Be Exactly 4 Digits' });
+      return null;
     }
+
+    const rl = await checkPinRateLimit(req, venue_id);
+    if (!rl.ok) {
+      res.setHeader('Retry-After', rl.retry);
+      res.status(429).json({ success: false, error: `Too Many PIN Attempts. Try Again In ${rl.retry}s.` });
+      return null;
+    }
+
+    const { data: matchedStaffId, error: rpcError } = await sb
+      .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
+
+    if (rpcError || !matchedStaffId) {
+      res.status(401).json({ success: false, error: 'Invalid 4-Digit PIN' });
+      return null;
+    }
+
+    const { data: staffRow } = await sb
+      .from('commander_staff')
+      .select('id, display_name, role, venue_id, is_active')
+      .eq('id', matchedStaffId)
+      .eq('venue_id', venue_id)
+      .eq('is_active', true)
+      .maybeSingle();
+
+    if (!staffRow) {
+      res.status(404).json({ success: false, error: 'No Active Staff Member Found For This PIN' });
+      return null;
+    }
+    return staffRow;
+  }
+
+  // 2. QR Code punch
+  const cleanQr = String(qr_code || '').trim();
+  const { data: staffList } = await sb
+    .from('commander_staff')
+    .select('id, display_name, role, venue_id, is_active')
+    .eq('qr_code', cleanQr)
+    .eq('venue_id', venue_id)
+    .eq('is_active', true)
+    .limit(1);
+
+  if (staffList?.[0]) return staffList[0];
+
+  const { data: memberList } = await sb
+    .from('commander_members')
+    .select('id, qr_code')
+    .eq('qr_code', cleanQr)
+    .eq('venue_id', venue_id)
+    .limit(1);
+
+  if (memberList?.[0]) {
+    // TC-P0-6: strictly scope member_id lookup to this venue_id
+    const { data: linkedStaff } = await sb
+      .from('commander_staff')
+      .select('id, display_name, role, venue_id, is_active')
+      .eq('member_id', memberList[0].id)
+      .eq('venue_id', venue_id)
+      .eq('is_active', true)
+      .limit(1);
+
+    if (linkedStaff?.[0]) return linkedStaff[0];
+    res.status(404).json({ success: false, error: 'No Active Staff Member Found For This QR Code' });
+    return null;
+  }
+
+  res.status(404).json({ success: false, error: 'Invalid QR Code Or Staff Not Found' });
+  return null;
+}
+
+async function handlePost(req, res, authStaff) {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const venue_id = body.venue_id || authStaff?.venue_id;
+    const { qr_code, pin_code, action = 'auto', force = false } = body;
+
+    if (!venue_id || (!qr_code && !pin_code)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Venue ID And Either PIN Or QR Code Are Required',
+      });
+    }
+
+    const staff = await resolveStaffForPunch(req, res, venue_id, qr_code, pin_code);
+    if (!staff) return; // response already sent
+
+    const staffId = staff.id;
+    const staffName = staff.display_name || 'Unknown';
+    const sb = getSupabase();
+
+    const { data: openShifts } = await sb
+      .from('commander_time_clock')
+      .select('*')
+      .eq('staff_id', staffId)
+      .eq('venue_id', venue_id)
+      .is('clock_out', null)
+      .order('clock_in', { ascending: false })
+      .limit(1);
+
+    const openShift = openShifts?.[0] || null;
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    // ── Break Start ──
+    if (action === 'break_start') {
+      if (!openShift) {
+        return res.status(400).json({
+          success: false,
+          error: `${staffName} Must Clock In Before Starting A Break`,
+        });
+      }
+      const meta = parseBreakMeta(openShift);
+      if (meta.on_break) {
+        return res.status(409).json({
+          success: false,
+          error: `${staffName} Is Already On Break`,
+        });
+      }
+      const nextNotes = encodeNotesWithBreak(meta.clean_notes, nowIso, meta.break_minutes);
+      const { data: updated, error } = await safeUpdateEntry(
+        sb,
+        openShift.id,
+        venue_id,
+        { break_start: nowIso, break_minutes: meta.break_minutes, notes: nextNotes },
+        { notes: nextNotes }
+      );
+      if (error) throw error;
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          action: 'break_start',
+          staff_name: staffName,
+          staff_role: staff.role,
+          break_start: nowIso,
+          break_minutes: meta.break_minutes,
+          entry: updated,
+        },
+      });
+    }
+
+    // ── Break End ──
+    if (action === 'break_end') {
+      if (!openShift) {
+        return res.status(400).json({
+          success: false,
+          error: `${staffName} Does Not Have An Active Shift`,
+        });
+      }
+      const meta = parseBreakMeta(openShift);
+      if (!meta.on_break || !meta.break_start) {
+        return res.status(400).json({
+          success: false,
+          error: `${staffName} Is Not Currently On Break`,
+        });
+      }
+      const addedMins = Math.max(1, Math.round((now.getTime() - new Date(meta.break_start).getTime()) / 60000));
+      const totalBreakMins = meta.break_minutes + addedMins;
+      const nextNotes = encodeNotesWithBreak(meta.clean_notes, null, totalBreakMins);
+
+      const { data: updated, error } = await safeUpdateEntry(
+        sb,
+        openShift.id,
+        venue_id,
+        { break_start: null, break_minutes: totalBreakMins, notes: nextNotes },
+        { notes: nextNotes }
+      );
+      if (error) throw error;
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          action: 'break_end',
+          staff_name: staffName,
+          staff_role: staff.role,
+          break_minutes: totalBreakMins,
+          break_ended_at: nowIso,
+          entry: updated,
+        },
+      });
+    }
+
+    // ── Clock Out (explicit or auto toggle when open shift exists) ──
+    if (openShift && (action === 'auto' || action === 'clock_out')) {
+      const elapsedMs = now.getTime() - new Date(openShift.clock_in).getTime();
+      if (!force && elapsedMs >= 0 && elapsedMs < DOUBLE_PUNCH_COOLDOWN_MS) {
+        return res.status(429).json({
+          success: false,
+          error: `${staffName} Just Clocked In. Wait A Few Seconds Before Clocking Out.`,
+        });
+      }
+
+      const meta = parseBreakMeta(openShift);
+      let totalBreakMins = meta.break_minutes;
+      if (meta.on_break && meta.break_start) {
+        const openBreakMins = Math.max(0, Math.round((now.getTime() - new Date(meta.break_start).getTime()) / 60000));
+        totalBreakMins += openBreakMins;
+      }
+
+      const hoursWorked = computeNetHoursWorked(openShift.clock_in, nowIso, totalBreakMins);
+      const nextNotes = encodeNotesWithBreak(meta.clean_notes, null, totalBreakMins);
+
+      const { data: updated, error } = await safeUpdateEntry(
+        sb,
+        openShift.id,
+        venue_id,
+        { clock_out: nowIso, hours_worked: hoursWorked, break_start: null, break_minutes: totalBreakMins, notes: nextNotes },
+        { clock_out: nowIso, hours_worked: hoursWorked, notes: nextNotes }
+      );
+      if (error) throw error;
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          action: 'clock_out',
+          staff_name: staffName,
+          staff_role: staff.role,
+          clock_in: openShift.clock_in,
+          clock_out: nowIso,
+          hours_worked: hoursWorked,
+          break_minutes: totalBreakMins,
+          entry: updated,
+        },
+      });
+    }
+
+    if (action === 'clock_out' && !openShift) {
+      return res.status(400).json({
+        success: false,
+        error: `${staffName} Is Not Currently Clocked In`,
+      });
+    }
+
+    if (action === 'clock_in' && openShift) {
+      return res.status(409).json({
+        success: false,
+        error: `${staffName} Is Already Clocked In`,
+      });
+    }
+
+    // ── Clock In ──
+    const { data: entry, error } = await sb
+      .from('commander_time_clock')
+      .insert({
+        venue_id,
+        staff_id: staffId,
+        clock_in: nowIso,
+      })
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        action: 'clock_in',
+        staff_name: staffName,
+        staff_role: staff.role,
+        clock_in: entry.clock_in,
+        entry,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Time clock POST error:', err);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}
+
+async function handlePatch(req, res) {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { id, venue_id, action, clock_in, clock_out, break_minutes, notes } = body;
+
+    if (!id || !venue_id) {
+      return res.status(400).json({ success: false, error: 'Entry ID And Venue ID Are Required' });
+    }
+
+    // Manager-only timecard corrections / Force Clock-Out
+    const authResult = await verifyManagerSession(req, venue_id);
+    if (authResult.error) {
+      return res.status(authResult.error.status).json({
+        success: false,
+        error: authResult.error.message,
+      });
+    }
+
+    const sb = getSupabase();
+    const { data: existing, error: fetchErr } = await sb
+      .from('commander_time_clock')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return res.status(404).json({ success: false, error: 'Time Clock Entry Not Found' });
+    }
+
+    if (denyCrossVenue(res, { venue_id }, existing, 'Time Clock Entry')) return;
+
+    const meta = parseBreakMeta(existing);
+    const nextClockIn = clock_in || existing.clock_in;
+    let nextClockOut = clock_out !== undefined ? clock_out : existing.clock_out;
+    let nextBreakMins = break_minutes !== undefined ? Math.max(0, Math.round(Number(break_minutes) || 0)) : meta.break_minutes;
+    let nextBreakStart = meta.break_start;
+    const nextCleanNotes = notes !== undefined ? String(notes || '').trim() : meta.clean_notes;
+
+    if (action === 'force_clock_out') {
+      nextClockOut = new Date().toISOString();
+      if (meta.on_break && meta.break_start) {
+        const added = Math.max(0, Math.round((new Date(nextClockOut).getTime() - new Date(meta.break_start).getTime()) / 60000));
+        nextBreakMins += added;
+      }
+      nextBreakStart = null;
+    } else if (nextClockOut) {
+      nextBreakStart = null;
+    }
+
+    if (nextClockOut && new Date(nextClockOut).getTime() < new Date(nextClockIn).getTime()) {
+      return res.status(400).json({
+        success: false,
+        error: 'Clock-Out Time Cannot Be Earlier Than Clock-In Time',
+      });
+    }
+
+    const nextHours = nextClockOut
+      ? computeNetHoursWorked(nextClockIn, nextClockOut, nextBreakMins)
+      : null;
+    const encodedNotes = encodeNotesWithBreak(nextCleanNotes, nextBreakStart, nextBreakMins);
+
+    const primary = {
+      clock_in: nextClockIn,
+      clock_out: nextClockOut || null,
+      hours_worked: nextHours,
+      break_start: nextBreakStart,
+      break_minutes: nextBreakMins,
+      notes: encodedNotes,
+    };
+    const fallback = {
+      clock_in: nextClockIn,
+      clock_out: nextClockOut || null,
+      hours_worked: nextHours,
+      notes: encodedNotes,
+    };
+
+    const { data: updated, error: updateErr } = await safeUpdateEntry(sb, id, venue_id, primary, fallback);
+    if (updateErr) throw updateErr;
+
+    if (authResult.staff) {
+      await logAction(AuditActions.STAFF_UPDATE, {
+        venueId: venue_id,
+        staffId: authResult.staff.id,
+        targetId: id,
+        targetType: 'commander_time_clock',
+        targetName: action === 'force_clock_out' ? 'Force Clock-Out' : 'Timecard Edit',
+        changes: {
+          clock_in: nextClockIn,
+          clock_out: nextClockOut || null,
+          hours_worked: nextHours,
+          break_minutes: nextBreakMins,
+          notes: nextCleanNotes || null,
+        },
+        req,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: { entry: updated },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Time clock PATCH error:', err);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
 }

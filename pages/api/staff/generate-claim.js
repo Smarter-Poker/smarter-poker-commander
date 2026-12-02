@@ -1,11 +1,11 @@
 /**
  * Generate Claim Code API - POST /api/commander/staff/generate-claim
- * Owner/manager generates a claim code for a staff member
- * Employee uses this code to link their Smarter.Poker account
+ * Owner/manager generates a claim code for a staff member (supports both
+ * Owner JWT and signed PIN-terminal manager sessions via verifyManagerSession).
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { verifyManagerSession, guardOwnerStaff } from '../../../src/lib/commander/auth';
+import { verifyManagerSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -19,112 +19,100 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: OWNER - requires owner role
 export default async function handler(req, res) {
   try {
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-          if (!applyRateLimit(req, res, LIMITS.write)) return;
-      }
+    res.setHeader('Cache-Control', 'private, no-store');
 
-
-    // Auth guard
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      const _staff = await guardOwnerStaff(req, res);
-      if (!_staff) return;
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-      if (req.method !== 'POST') {
-          return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    try {
+      const { venue_id, staff_id } = req.body || {};
+
+      if (!venue_id || !staff_id) {
+        return res.status(400).json({ success: false, error: 'Venue ID And Staff ID Are Required' });
       }
 
-      try {
-          const { venue_id, staff_id } = req.body;
-
-          if (!venue_id || !staff_id) {
-              return res.status(400).json({ success: false, error: 'venue_id and staff_id required' });
-          }
-
-          // Require owner or manager auth
-          const authResult = await verifyManagerSession(req, venue_id);
-          if (authResult.error) {
-              return res.status(authResult.error.status).json({
-                  success: false,
-                  error: authResult.error.message,
-              });
-          }
-
-          // Verify staff exists at this venue
-          const { data: staff, error: staffErr } = await getSupabase()
-              .from('commander_staff')
-              .select('id, display_name, role, linked_user_id, email')
-              .eq('id', staff_id)
-              .eq('venue_id', venue_id)
-              .eq('is_active', true)
-              .maybeSingle();
-
-          if (staffErr || !staff) {
-              return res.status(404).json({ success: false, error: 'Staff Member Not Found' });
-          }
-
-          if (staff.linked_user_id) {
-              return res.status(400).json({
-                  success: false,
-                  error: 'This Staff Member Is Already Linked To A Smarter.Poker Account',
-              });
-          }
-
-          // Invalidate any existing unclaimed tokens for this staff member
-          await getSupabase()
-              .from('staff_claim_tokens')
-              .update({ expires_at: new Date().toISOString() })
-              .eq('staff_id', staff_id)
-              .is('claimed_by', null);
-
-          // Generate a unique 6-character alphanumeric code
-          const token = crypto.randomBytes(4).toString('hex').substring(0, 6).toUpperCase();
-
-          const { data: claim, error: insertErr } = await getSupabase()
-              .from('staff_claim_tokens')
-              .insert({
-                  venue_id,
-                  staff_id,
-                  token,
-                  expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-              })
-              .select()
-              .maybeSingle();
-
-          if (insertErr) {
-              console.warn('Generate claim error:', insertErr);
-              return res.status(500).json({ success: false, error: 'Failed To Generate Claim Code' });
-          }
-
-          // Get venue name for the claim URL display
-          const { data: venue } = await getSupabase()
-              .from('poker_venues')
-              .select('name')
-              .eq('id', venue_id)
-              .maybeSingle();
-
-          return res.status(201).json({
-              success: true,
-              data: {
-                  token: claim.token,
-                  expires_at: claim.expires_at,
-                  claim_url: `https://smarter.poker/claim/${claim.token}`,
-                  staff_name: staff.display_name,
-                  venue_name: venue?.name || 'Unknown Venue',
-              },
-          });
-
-          // Execute audit log after returning response if possible, or just before
-      } catch (err) {
-          console.warn('Generate claim code error:', err);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      // Authenticate owner or manager (works for both Supabase JWT and PIN-terminal sessions)
+      const authResult = await verifyManagerSession(req, venue_id);
+      if (authResult.error) {
+        return res.status(authResult.error.status).json({
+          success: false,
+          error: authResult.error.message,
+        });
       }
+
+      const { data: staff, error: staffErr } = await getSupabase()
+        .from('commander_staff')
+        .select('id, display_name, role, linked_user_id, email')
+        .eq('id', staff_id)
+        .eq('venue_id', venue_id)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (staffErr || !staff) {
+        return res.status(404).json({ success: false, error: 'Staff Member Not Found' });
+      }
+
+      if (staff.linked_user_id) {
+        return res.status(400).json({
+          success: false,
+          error: 'This Staff Member Is Already Linked To A Smarter.Poker Account',
+        });
+      }
+
+      await getSupabase()
+        .from('staff_claim_tokens')
+        .update({ expires_at: new Date().toISOString() })
+        .eq('staff_id', staff_id)
+        .is('claimed_by', null);
+
+      const token = crypto.randomBytes(4).toString('hex').substring(0, 6).toUpperCase();
+
+      const { data: claim, error: insertErr } = await getSupabase()
+        .from('staff_claim_tokens')
+        .insert({
+          venue_id,
+          staff_id,
+          token,
+          expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        })
+        .select()
+        .maybeSingle();
+
+      if (insertErr || !claim) {
+        console.warn('Generate claim error:', insertErr);
+        return res.status(500).json({ success: false, error: 'Failed To Generate Claim Code' });
+      }
+
+      const { data: venue } = await getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', venue_id)
+        .maybeSingle();
+
+      return res.status(201).json({
+        success: true,
+        data: {
+          token: claim.token,
+          expires_at: claim.expires_at,
+          claim_url: `https://smarter.poker/claim/${claim.token}`,
+          staff_name: staff.display_name,
+          venue_name: venue?.name || 'Unknown Venue',
+        },
+      });
+    } catch (err) {
+      console.warn('Generate claim code error:', err);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

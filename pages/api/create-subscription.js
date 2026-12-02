@@ -184,26 +184,34 @@ export default async function handler(req, res) {
           .limit(1);
 
         if (existingEmailSub && existingEmailSub.length > 0) {
-          const venueName = existingEmailSub[0].venue?.name || 'a venue';
+          const venueName = existingEmailSub[0].venue?.name || 'A Venue';
           return res.status(400).json({
-            error: `An active Club Commander account already exists for ${email} (${venueName}). Please check "I already have a Smarter.Poker account" and sign in to add another venue.`
+            error: `An Active Club Commander Account Already Exists For ${email} (${venueName}). Please Sign In To Add Another Venue.`
           });
         }
       }
 
       // ─── Duplicate prevention: check if a Commander venue already exists at this address ──
+      // Scope duplicate address check by city + state as well so identical street
+      // addresses in different cities/states do not falsely collide.
       const hasAddress = clubInfo.address && clubInfo.address.trim();
       if (hasAddress) {
-        const { data: existingAddrVenue } = await getSupabase()
+        let addrQuery = getSupabase()
           .from('poker_venues')
           .select('id, name')
           .eq('address', clubInfo.address.trim())
-          .eq('commander_enabled', true)
-          .limit(1);
+          .eq('commander_enabled', true);
+        if (clubInfo.city && clubInfo.city.trim()) {
+          addrQuery = addrQuery.ilike('city', clubInfo.city.trim());
+        }
+        if (clubInfo.state && clubInfo.state.trim()) {
+          addrQuery = addrQuery.ilike('state', clubInfo.state.trim());
+        }
+        const { data: existingAddrVenue } = await addrQuery.limit(1);
 
         if (existingAddrVenue && existingAddrVenue.length > 0) {
           return res.status(400).json({
-            error: `A Club Commander venue already exists at this address (${existingAddrVenue[0].name}). If this is your venue, please sign in instead.`
+            error: `A Club Commander Venue Already Exists At This Address (${existingAddrVenue[0].name}). Please Sign In Instead.`
           });
         }
       }
@@ -231,7 +239,7 @@ export default async function handler(req, res) {
         }
         if ((authedUser.email || '').toLowerCase().trim() !== email) {
           return res.status(403).json({
-            error: 'The signed-in account does not match the email entered. Sign in with that account or use its email.',
+            error: 'The Signed-In Account Does Not Match The Email Entered. Sign In With That Account Or Use Its Email.',
             code: 'EMAIL_MISMATCH'
           });
         }
@@ -280,7 +288,7 @@ export default async function handler(req, res) {
           // email by "registering" with it. Route them through the
           // authenticated existing-account path instead.
           return res.status(400).json({
-            error: 'An account with this email already exists. Please check "I already have a Smarter.Poker account", sign in, and try again.',
+            error: 'An Account With This Email Already Exists. Please Check Existing Account, Sign In, And Try Again.',
             code: 'ACCOUNT_EXISTS'
           });
         } else {
@@ -393,18 +401,18 @@ export default async function handler(req, res) {
       let stripeCustomerId = null;
       let stripeSubscriptionId = null;
 
-      // SECURITY: Payment is required ONLY IF they have already used their free trial.
-      // Or if they explicitly passed skipPayment=false (though No-CC is the default now)
+      // SECURITY: Payment is required ONLY IF they have already used their free trial
+      // AND billing is not waived via COMMANDER_FREE_MODE / skipPayment.
       const hasRealStripeConfig = process.env.STRIPE_SECRET_KEY &&
         TIER_PRICES[tier].priceId &&
         !['price_home_game', 'price_charity', 'price_club'].includes(TIER_PRICES[tier].priceId);
 
-      const requiresPaymentNow = hasUsedFreeTrial;
+      const requiresPaymentNow = hasUsedFreeTrial && !skipPayment && !COMMANDER_FREE_MODE;
 
       if (requiresPaymentNow && hasRealStripeConfig) {
         if (!paymentMethodId) {
            await doRollback();
-           return res.status(400).json({ error: 'Free trial already used. A valid payment method is required to activate an additional venue.' });
+           return res.status(400).json({ error: 'Free Trial Already Used. A Valid Payment Method Is Required To Activate An Additional Venue.' });
         }
         
         const customer = await stripe.customers.create({

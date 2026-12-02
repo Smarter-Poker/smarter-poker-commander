@@ -22,17 +22,13 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
     // IP rate limit (abuse prevention).
-    // 2026-09-03: raised from 5/min. This route is now also the silent
-    // self-heal for stale staff sessions (commanderFetch 401 retry, dashboard
-    // guard, club switcher), and a whole poker room's phones share one carrier
-    // NAT address - at 5/min the second manager to open the app on their
-    // phone was getting 429 => "No active subscription". Still a hard cap;
-    // the per-token identity limit below is what actually protects the data.
     const fwd = req.headers['x-forwarded-for'];
     const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
     const rl = checkMemoryRateLimit(`chksub:${ip}`, 40, 60000);
@@ -42,15 +38,13 @@ export default async function handler(req, res) {
           return res.status(405).json({ error: 'Method Not Allowed' });
       }
 
-      // BUG #260 FIX: Require JWT auth - previously accepted arbitrary userId from body,
-      // allowing anyone to look up any user's subscription details and venue info.
+      // Require JWT auth - always resolve identity from verified Supabase token.
       const token = req.headers.authorization?.replace('Bearer ', '');
       if (!token) {
           return res.status(401).json({ error: 'Authentication Required' });
       }
 
-      // Per-identity limit: one user cannot burn the whole IP budget, and a
-      // stolen token cannot be used to enumerate quickly.
+      // Per-identity limit: one user cannot burn the whole IP budget.
       const tokenRl = checkMemoryRateLimit(`chksub:tok:${token.slice(-32)}`, 12, 60000);
       if (!tokenRl.allowed) { return res.status(429).json({ error: 'Too Many Requests' }); }
 
@@ -64,19 +58,16 @@ export default async function handler(req, res) {
       const userId = user.id;
 
       try {
-          // Multi-club support (2026-08-19): a user may own several active
-          // subscriptions. If the client passes preferred_venue_id (the venue
-          // they last switched to via the hamburger switcher), log them into
-          // THAT venue - still filtered by owner_id, so it can never resolve
-          // to a venue they don't own. Otherwise fall back to the newest sub.
           const preferredVenueId = req.body?.preferred_venue_id;
+          const hasPreferred = preferredVenueId !== undefined && preferredVenueId !== null && preferredVenueId !== '';
 
+          // Path 1: Owner subscription check (honoring preferred_venue_id)
           let query = getSupabase()
               .from('commander_subscriptions')
               .select('*, venue:poker_venues(*)')
               .eq('owner_id', userId)
               .in('status', ['active', 'trialing']);
-          if (preferredVenueId !== undefined && preferredVenueId !== null && preferredVenueId !== '') {
+          if (hasPreferred) {
               query = query.eq('venue_id', preferredVenueId);
           }
           let { data: subs, error } = await query
@@ -88,8 +79,59 @@ export default async function handler(req, res) {
               return res.status(500).json({ error: 'Failed To Check Subscription' });
           }
 
-          // Preferred venue no longer valid (sub canceled, etc.) - fall back
-          if (!subs?.length && preferredVenueId) {
+          // Preferred venue no longer valid for owner - check if user is staff at preferred venue
+          // before falling back to another owned venue.
+          if (!subs?.length && hasPreferred) {
+              const { data: prefStaff } = await getSupabase()
+                  .from('commander_staff')
+                  .select('id, venue_id, role, display_name, permissions, is_active')
+                  .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
+                  .eq('venue_id', preferredVenueId)
+                  .eq('is_active', true)
+                  .limit(1)
+                  .maybeSingle();
+
+              if (prefStaff) {
+                  const { data: venueSub } = await getSupabase()
+                      .from('commander_subscriptions')
+                      .select('*, venue:poker_venues(*)')
+                      .eq('venue_id', prefStaff.venue_id)
+                      .in('status', ['active', 'trialing'])
+                      .order('created_at', { ascending: false })
+                      .limit(1)
+                      .maybeSingle();
+
+                  let resolvedSub = venueSub;
+                  if (!resolvedSub) {
+                      const { data: venueRow } = await getSupabase()
+                          .from('poker_venues')
+                          .select('*')
+                          .eq('id', prefStaff.venue_id)
+                          .eq('commander_enabled', true)
+                          .maybeSingle();
+                      if (venueRow) {
+                          resolvedSub = {
+                              venue_id: venueRow.id,
+                              status: 'active',
+                              tier: venueRow.commander_tier || 'club',
+                              venue: venueRow,
+                          };
+                      }
+                  }
+
+                  if (resolvedSub) {
+                      const staff_session = signStaffSession({
+                          id: prefStaff.id,
+                          user_id: userId,
+                          venue_id: prefStaff.venue_id,
+                          role: prefStaff.role || 'staff',
+                          display_name: prefStaff.display_name || user.user_metadata?.full_name || user.email,
+                          permissions: prefStaff.permissions || {},
+                      });
+                      return res.status(200).json({ subscription: resolvedSub, staff_session });
+                  }
+              }
+
               const fallback = await getSupabase()
                   .from('commander_subscriptions')
                   .select('*, venue:poker_venues(*)')
@@ -106,21 +148,82 @@ export default async function handler(req, res) {
 
           const subscription = subs?.[0] || null;
 
-          if (!subscription) {
-              return res.status(404).json({ error: 'No Active Subscription Found' });
+          if (subscription) {
+              const staff_session = signStaffSession({
+                  user_id: userId,
+                  venue_id: subscription.venue_id,
+                  role: 'owner',
+              });
+
+              return res.status(200).json({ subscription, staff_session });
           }
 
-          // 2026-07-25 audit fix: issue the HMAC-signed owner staff session
-          // here (the only server round-trip during owner login). login.js
-          // stores this as `commander_staff`; unsigned sessions are rejected
-          // by verifyStaffSession.
-          const staff_session = signStaffSession({
-              user_id: userId,
-              venue_id: subscription.venue_id,
-              role: 'owner',
-          });
+          // Path 2: Non-owner commander_staff member (managers, floor, brush, dualrate, dealers)
+          // Match either user_id or linked_user_id and resolve their venue's active subscription.
+          const { data: staffRows, error: staffErr } = await getSupabase()
+              .from('commander_staff')
+              .select('id, venue_id, role, display_name, permissions, is_active')
+              .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
+              .eq('is_active', true)
+              .limit(10);
 
-          return res.status(200).json({ subscription, staff_session });
+          if (staffErr) {
+              console.warn('Staff lookup error:', staffErr.message);
+              return res.status(500).json({ error: 'Failed To Check Staff Access' });
+          }
+
+          const activeStaffRows = (staffRows || []).filter((s) => s.venue_id !== null && s.venue_id !== undefined);
+          if (activeStaffRows.length > 0) {
+              const orderedRows = hasPreferred
+                  ? [
+                      ...activeStaffRows.filter((s) => String(s.venue_id) === String(preferredVenueId)),
+                      ...activeStaffRows.filter((s) => String(s.venue_id) !== String(preferredVenueId)),
+                    ]
+                  : activeStaffRows;
+
+              for (const staffRow of orderedRows) {
+                  const { data: venueSub } = await getSupabase()
+                      .from('commander_subscriptions')
+                      .select('*, venue:poker_venues(*)')
+                      .eq('venue_id', staffRow.venue_id)
+                      .in('status', ['active', 'trialing'])
+                      .order('created_at', { ascending: false })
+                      .limit(1)
+                      .maybeSingle();
+
+                  let resolvedSub = venueSub;
+                  if (!resolvedSub) {
+                      const { data: venueRow } = await getSupabase()
+                          .from('poker_venues')
+                          .select('*')
+                          .eq('id', staffRow.venue_id)
+                          .eq('commander_enabled', true)
+                          .maybeSingle();
+                      if (venueRow) {
+                          resolvedSub = {
+                              venue_id: venueRow.id,
+                              status: 'active',
+                              tier: venueRow.commander_tier || 'club',
+                              venue: venueRow,
+                          };
+                      }
+                  }
+
+                  if (resolvedSub) {
+                      const staff_session = signStaffSession({
+                          id: staffRow.id,
+                          user_id: userId,
+                          venue_id: staffRow.venue_id,
+                          role: staffRow.role || 'staff',
+                          display_name: staffRow.display_name || user.user_metadata?.full_name || user.email,
+                          permissions: staffRow.permissions || {},
+                      });
+                      return res.status(200).json({ subscription: resolvedSub, staff_session });
+                  }
+              }
+          }
+
+          return res.status(404).json({ error: 'No Active Subscription Found' });
       } catch (err) {
           console.warn('check-subscription error:', err);
           return res.status(500).json({ error: 'Internal Server Error' });

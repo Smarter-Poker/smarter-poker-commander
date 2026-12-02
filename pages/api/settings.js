@@ -1,92 +1,401 @@
 /**
  * Venue Settings API
- * GET /api/commander/settings - Get venue settings
- * PUT /api/commander/settings - Update venue settings (room_open, etc)
+ * GET  /api/commander/settings - Get venue settings + room profile + Twilio status
+ * PUT  /api/commander/settings - Update venue settings (security_gate_enabled is OWNER ONLY)
+ * POST /api/commander/settings - Execute manager actions (e.g. action: 'test_sms')
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
+import { isValidTimeZone } from '../../src/lib/commander/businessDate';
+import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const ALLOWED_FIELDS = [
+  'room_open',
+  'default_game_type',
+  'default_stakes',
+  'max_tables',
+  'default_seats_per_table',
+  'time_billing_rate',
+  'auto_comp_rate',
+  'venue_type',
+  'bulk_time_packages',
+  'club_logo_url',
+  'late_reg_levels',
+  'default_starting_chips',
+  'house_rules',
+  'hard_stop_enabled',
+  'hard_stop_time',
+  'last_hard_stop_date',
+  'auto_refresh_interval',
+  'show_player_names_on_display',
+  'sms_notifications_enabled',
+  'push_notifications_enabled',
+  'max_waitlist_size',
+  'call_timeout_minutes',
+  'default_wait_time_per_player',
+  'desk_customization',
+  'security_gate_enabled',
+];
+
+const NUMERIC_BOUNDS = {
+  max_tables: { min: 1, max: 250, integer: true },
+  default_seats_per_table: { min: 2, max: 12, integer: true },
+  time_billing_rate: { min: 0, max: 500, integer: false },
+  auto_comp_rate: { min: 0, max: 100, integer: false },
+  late_reg_levels: { min: 0, max: 30, integer: true },
+  default_starting_chips: { min: 100, max: 10000000, integer: true },
+  auto_refresh_interval: { min: 5, max: 300, integer: true },
+  max_waitlist_size: { min: 5, max: 500, integer: true },
+  call_timeout_minutes: { min: 1, max: 60, integer: true },
+  default_wait_time_per_player: { min: 1, max: 120, integer: true },
+};
+
+const EXTENDED_CONFIG_KEYS = [
+  'business_day_rollover_hour',
+  'sms_cooldown_minutes',
+  'sms_seat_call_template',
+  'sms_timeout_template',
+  'kiosk_exit_pin',
+  'floor_call_types',
+  'game_rate_overrides',
+];
+
+const ALLOWED_VENUE_PROFILE_FIELDS = [
+  'name',
+  'address',
+  'city',
+  'state',
+  'zip',
+  'phone',
+  'website',
+  'timezone',
+  'hours_of_operation',
+];
+
+function isTwilioConfigured() {
+  return Boolean(
+    process.env.TWILIO_ACCOUNT_SID &&
+      process.env.TWILIO_AUTH_TOKEN &&
+      (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
+  );
+}
+
+function validateSettingsPayload(updates) {
+  for (const [key, bounds] of Object.entries(NUMERIC_BOUNDS)) {
+    if (updates[key] === undefined || updates[key] === null) continue;
+    const n = Number(updates[key]);
+    if (!Number.isFinite(n)) {
+      return `Invalid Numeric Value For ${key.replace(/_/g, ' ')}`;
     }
-    return _supabase;
+    if (n < bounds.min || n > bounds.max) {
+      return `${key.replace(/_/g, ' ')} Must Be Between ${bounds.min} And ${bounds.max}`;
+    }
+  }
+
+  if (updates.bulk_time_packages !== undefined) {
+    if (!Array.isArray(updates.bulk_time_packages)) {
+      return 'Bulk Time Packages Must Be A List';
+    }
+    for (const pkg of updates.bulk_time_packages) {
+      if (!pkg || typeof pkg !== 'object') return 'Invalid Bulk Time Package Entry';
+      const hours = Number(pkg.hours);
+      const price = Number(pkg.price);
+      if (!Number.isFinite(hours) || hours < 1 || hours > 500) {
+        return 'Bulk Package Hours Must Be Between 1 And 500';
+      }
+      if (!Number.isFinite(price) || price < 0 || price > 50000) {
+        return 'Bulk Package Price Must Be Between 0 And 50000';
+      }
+    }
+  }
+
+  if (updates.business_day_rollover_hour !== undefined) {
+    const h = Number(updates.business_day_rollover_hour);
+    if (!Number.isInteger(h) || h < 0 || h > 12) {
+      return 'Business-Day Rollover Hour Must Be Between 0 And 12';
+    }
+  }
+
+  if (updates.sms_cooldown_minutes !== undefined) {
+    const m = Number(updates.sms_cooldown_minutes);
+    if (!Number.isInteger(m) || m < 1 || m > 60) {
+      return 'SMS Cooldown Must Be Between 1 And 60 Minutes';
+    }
+  }
+
+  if (updates.kiosk_exit_pin !== undefined && updates.kiosk_exit_pin !== '') {
+    if (typeof updates.kiosk_exit_pin !== 'string' || !/^\d{4,8}$/.test(updates.kiosk_exit_pin)) {
+      return 'Kiosk Exit PIN Must Be 4-8 Digits';
+    }
+  }
+
+  if (updates.venue_profile?.timezone) {
+    if (!isValidTimeZone(updates.venue_profile.timezone)) {
+      return 'Invalid IANA Timezone Identifier';
+    }
+  }
+
+  return null;
+}
+
+function hydrateExtendedSettings(row) {
+  const base = row && typeof row === 'object' ? { ...row } : {};
+  const custom =
+    base.desk_customization && typeof base.desk_customization === 'object'
+      ? base.desk_customization
+      : {};
+  const ext = custom.tc_config && typeof custom.tc_config === 'object' ? custom.tc_config : {};
+  return {
+    ...base,
+    business_day_rollover_hour: ext.business_day_rollover_hour ?? 4,
+    sms_cooldown_minutes: ext.sms_cooldown_minutes ?? 5,
+    sms_seat_call_template:
+      ext.sms_seat_call_template ||
+      'Your seat is ready at {{venue}}. Please check in at the brush desk within {{timeout}} minutes.',
+    sms_timeout_template:
+      ext.sms_timeout_template ||
+      'Your seat call at {{venue}} has timed out. Visit the front desk to rejoin the waitlist.',
+    kiosk_exit_pin: ext.kiosk_exit_pin || '',
+    floor_call_types: Array.isArray(ext.floor_call_types) && ext.floor_call_types.length > 0
+      ? ext.floor_call_types
+      : ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'],
+    game_rate_overrides: Array.isArray(ext.game_rate_overrides) ? ext.game_rate_overrides : [],
+    twilio_configured: isTwilioConfigured(),
+  };
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    // GET: any staff can read settings (hard stop timer, security gate, etc.)
-    // PUT: only managers/owners can modify settings
-    const staff = req.method === 'GET'
-      ? await guardStaff(req, res)
-      : await guardManager(req, res);
+    const staff =
+      req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
     if (!staff) return;
+
+    const supabase = getSupabase();
 
     try {
       if (req.method === 'GET') {
-        const { data: settings } = await getSupabase()
-          .from('commander_venue_settings')
-          .select('*')
-          .eq('venue_id', staff.venue_id)
-          .maybeSingle();
+        const [{ data: settings, error: settingsErr }, { data: venueRow }] = await Promise.all([
+          supabase
+            .from('commander_venue_settings')
+            .select('*')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle(),
+          supabase
+            .from('poker_venues')
+            .select('id, name, address, city, state, zip, phone, website, timezone, hours_of_operation')
+            .eq('id', staff.venue_id)
+            .maybeSingle(),
+        ]);
+
+        if (settingsErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Settings' });
+        }
+
+        const hydrated = hydrateExtendedSettings(
+          settings || { venue_id: staff.venue_id, room_open: false }
+        );
 
         return res.status(200).json({
           success: true,
-          data: settings || { venue_id: staff.venue_id, room_open: false }
+          data: {
+            ...hydrated,
+            venue_profile: venueRow || { id: staff.venue_id },
+          },
+        });
+      }
+
+      if (req.method === 'POST') {
+        const { action, phone } = req.body || {};
+        if (action !== 'test_sms') {
+          return res.status(400).json({ success: false, error: 'Unsupported Settings Action' });
+        }
+        const cleaned = String(phone || '').replace(/[^\d+]/g, '');
+        if (cleaned.length < 10) {
+          return res.status(400).json({ success: false, error: 'Enter A Valid Phone Number For Test SMS' });
+        }
+        if (!isTwilioConfigured()) {
+          return res.status(400).json({
+            success: false,
+            error: 'Twilio SMS Is Not Configured On This Server',
+          });
+        }
+
+        const to = cleaned.startsWith('+')
+          ? cleaned
+          : cleaned.length === 10
+            ? `+1${cleaned}`
+            : `+${cleaned}`;
+
+        const twilioMod = await import('twilio');
+        const twilioFactory = twilioMod.default || twilioMod;
+        const client = twilioFactory(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+        const msgParams = {
+          to,
+          body: 'Club Commander Test SMS: Your room SMS notifications are configured and working.',
+        };
+        if (process.env.TWILIO_MESSAGING_SERVICE_SID) {
+          msgParams.messagingServiceSid = process.env.TWILIO_MESSAGING_SERVICE_SID;
+        } else {
+          msgParams.from = process.env.TWILIO_PHONE_NUMBER;
+        }
+        const sent = await client.messages.create(msgParams);
+        return res.status(200).json({
+          success: true,
+          data: { sid: sent?.sid || null, to },
+          message: 'Test SMS Sent Successfully',
         });
       }
 
       if (req.method === 'PUT') {
-        const updates = req.body;
-        const allowedFields = ['room_open', 'default_game_type', 'default_stakes',
-          'max_tables', 'default_seats_per_table', 'time_billing_rate', 'auto_comp_rate',
-          'venue_type', 'bulk_time_packages', 'club_logo_url',
-          'late_reg_levels', 'default_starting_chips', 'house_rules',
-          'hard_stop_enabled', 'hard_stop_time', 'last_hard_stop_date',
-          'auto_refresh_interval', 'show_player_names_on_display',
-          'sms_notifications_enabled', 'push_notifications_enabled',
-          'max_waitlist_size', 'call_timeout_minutes', 'default_wait_time_per_player',
-          'desk_customization', 'security_gate_enabled'];
+        const updates = req.body && typeof req.body === 'object' ? req.body : {};
+
+        // SECURITY P0: ONLY venue owner may modify security_gate_enabled
+        if (updates.security_gate_enabled !== undefined && staff.role !== 'owner') {
+          return res.status(403).json({
+            success: false,
+            error: 'Only Venue Owners May Modify Security Gate Settings',
+          });
+        }
+
+        const validationError = validateSettingsPayload(updates);
+        if (validationError) {
+          return res.status(400).json({ success: false, error: validationError });
+        }
 
         const filtered = {};
-        for (const key of allowedFields) {
-          if (updates[key] !== undefined) filtered[key] = updates[key];
-        }
-        // #SMARTERDESIGN: a desk theme is stored in approved colours only.
-        if (filtered.desk_customization && typeof filtered.desk_customization === 'object') {
-          filtered.desk_customization = normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS);
+        for (const key of ALLOWED_FIELDS) {
+          if (updates[key] !== undefined) {
+            if (NUMERIC_BOUNDS[key]) {
+              const n = Number(updates[key]);
+              filtered[key] = NUMERIC_BOUNDS[key].integer ? Math.round(n) : n;
+            } else {
+              filtered[key] = updates[key];
+            }
+          }
         }
 
-        const { data, error } = await getSupabase()
+        // Sanitize bulk packages
+        if (Array.isArray(filtered.bulk_time_packages)) {
+          filtered.bulk_time_packages = filtered.bulk_time_packages.map((pkg, idx) => ({
+            id: pkg.id || `pkg-${idx + 1}`,
+            name: String(pkg.name || `Package ${idx + 1}`).trim().slice(0, 80),
+            hours: Math.max(1, Math.min(500, Math.round(Number(pkg.hours) || 1))),
+            price: Math.max(0, Math.min(50000, Number(pkg.price) || 0)),
+            active: pkg.active !== false,
+          }));
+        }
+
+        // Persist Table Captain extended settings safely inside desk_customization.tc_config
+        const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined);
+        if (hasExtended || filtered.desk_customization !== undefined) {
+          const { data: existingRow } = await supabase
+            .from('commander_venue_settings')
+            .select('desk_customization')
+            .eq('venue_id', staff.venue_id)
+            .maybeSingle();
+
+          const currentDesk =
+            existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+              ? { ...existingRow.desk_customization }
+              : {};
+
+          const incomingDesk =
+            filtered.desk_customization && typeof filtered.desk_customization === 'object'
+              ? normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS)
+              : {};
+
+          const nextTcConfig = {
+            ...(currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
+              ? currentDesk.tc_config
+              : {}),
+          };
+
+          for (const extKey of EXTENDED_CONFIG_KEYS) {
+            if (updates[extKey] !== undefined) {
+              nextTcConfig[extKey] = updates[extKey];
+            }
+          }
+
+          filtered.desk_customization = {
+            ...currentDesk,
+            ...incomingDesk,
+            tc_config: nextTcConfig,
+          };
+        }
+
+        const { data, error } = await supabase
           .from('commander_venue_settings')
-          .upsert({
-            venue_id: staff.venue_id,
-            ...filtered,
-            updated_at: new Date().toISOString(),
-            updated_by: staff.id
-          }, { onConflict: 'venue_id' })
+          .upsert(
+            {
+              ...filtered,
+              venue_id: staff.venue_id,
+              updated_at: new Date().toISOString(),
+              updated_by: staff.id,
+            },
+            { onConflict: 'venue_id' }
+          )
           .select()
           .maybeSingle();
 
-        if (error) {
+        if (error || !data) {
           return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
         }
 
-        if (!data) {
-          return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
+        // Optional venue profile update (scoped strictly to staff.venue_id)
+        let updatedVenue = null;
+        if (updates.venue_profile && typeof updates.venue_profile === 'object') {
+          const venuePatch = {};
+          for (const field of ALLOWED_VENUE_PROFILE_FIELDS) {
+            if (updates.venue_profile[field] !== undefined) {
+              venuePatch[field] = updates.venue_profile[field];
+            }
+          }
+          if (Object.keys(venuePatch).length > 0) {
+            const { data: vData, error: vErr } = await supabase
+              .from('poker_venues')
+              .update(venuePatch)
+              .eq('id', staff.venue_id)
+              .select('id, name, address, city, state, zip, phone, website, timezone, hours_of_operation')
+              .maybeSingle();
+            if (vErr) {
+              console.warn('[settings] venue profile update error:', vErr.message);
+            } else {
+              updatedVenue = vData;
+              if (venuePatch.timezone) {
+                clearVenueTimeZoneCache();
+              }
+            }
+          }
         }
 
-        return res.status(200).json({ success: true, data });
+        return res.status(200).json({
+          success: true,
+          data: {
+            ...hydrateExtendedSettings(data),
+            ...(updatedVenue ? { venue_profile: updatedVenue } : {}),
+          },
+        });
       }
 
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -94,10 +403,15 @@ export default async function handler(req, res) {
       console.warn('Settings error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+    }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

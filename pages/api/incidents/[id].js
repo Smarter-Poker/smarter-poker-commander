@@ -1,49 +1,54 @@
 /**
  * Single Incident API - GET/PATCH /api/commander/incidents/[id]
- * View or update/resolve an incident
- * Reference: ENHANCEMENTS.md - Incident Reporting System
+ * View, edit, resolve, or reopen an incident (PIN-terminal & owner-login compatible via guardStaff)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { requireStaff } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { enrichIncidents } from '../incidents';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const { id } = req.query;
+    // IN-P0-6: Use guardStaff so PIN-terminal staff & unlinked owners are NEVER locked out!
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
+    const { id } = req.query;
     if (!id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Incident ID Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Incident ID Required' },
       });
     }
 
     if (req.method === 'GET') {
-      return handleGet(req, res, id);
+      return handleGet(req, res, id, staff);
     } else if (req.method === 'PATCH') {
-      return handlePatch(req, res, id);
+      return handlePatch(req, res, id, staff);
     }
 
     return res.status(405).json({
       success: false,
-      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
     });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -51,9 +56,10 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res, id) {
+async function handleGet(req, res, id, staff) {
   try {
-    const { data: incident, error } = await getSupabase()
+    const supabase = getSupabase();
+    const { data: incident, error } = await supabase
       .from('commander_incidents')
       .select('*')
       .eq('id', id)
@@ -62,46 +68,43 @@ async function handleGet(req, res, id) {
     if (error || !incident) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Incident Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Incident Not Found' },
       });
     }
 
-    // Require staff auth at the incident's venue
-    const staff = await requireStaff(req, res, incident.venue_id);
-    if (!staff) return;
+    if (denyCrossVenue(res, staff, incident, 'Incident')) return;
 
+    const [enriched] = await enrichIncidents(supabase, incident.venue_id, [incident]);
     return res.status(200).json({
       success: true,
-      data: { incident }
+      data: { incident: enriched || incident },
     });
   } catch (error) {
     console.warn('Get incident error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Incident' }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Incident' },
     });
   }
 }
 
-async function handlePatch(req, res, id) {
+async function handlePatch(req, res, id, staff) {
   try {
-    // Fetch existing incident to get venue_id
-    const { data: existing, error: fetchError } = await getSupabase()
+    const supabase = getSupabase();
+    const { data: existing, error: fetchError } = await supabase
       .from('commander_incidents')
-      .select('id, venue_id, incident_status')
+      .select('id, venue_id, incident_status, description, table_id')
       .eq('id', id)
       .maybeSingle();
 
     if (fetchError || !existing) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Incident Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Incident Not Found' },
       });
     }
 
-    // Require staff auth at the incident's venue
-    const staff = await requireStaff(req, res, existing.venue_id);
-    if (!staff) return;
+    if (denyCrossVenue(res, staff, existing, 'Incident')) return;
 
     const {
       incident_type,
@@ -110,39 +113,109 @@ async function handlePatch(req, res, id) {
       action_taken,
       incident_status,
       resolution,
+      follow_up_required,
+      players_involved,
       player_id,
-      table_id
-    } = req.body;
+      table_id,
+      table_number,
+      witnesses,
+    } = req.body || {};
 
     const updates = {};
     if (incident_type !== undefined) updates.incident_type = incident_type;
     if (severity !== undefined) updates.severity = severity;
-    if (description !== undefined) updates.description = description;
-    if (action_taken !== undefined) updates.action_taken = action_taken;
-    if (player_id !== undefined) updates.player_id = player_id;
-    if (table_id !== undefined) updates.table_id = table_id;
+    if (action_taken !== undefined) updates.action_taken = action_taken ? String(action_taken).trim() : null;
+    if (follow_up_required !== undefined) updates.follow_up_required = Boolean(follow_up_required);
+    if (player_id !== undefined) updates.player_id = player_id || null;
+    if (Array.isArray(players_involved)) {
+      updates.players_involved = players_involved.map((p) => String(p || '').trim()).filter(Boolean);
+    }
 
-    // Handle resolution/status change
+    let resolvedTableId = table_id !== undefined ? (table_id || null) : existing.table_id;
+    let unmappedTableNum = null;
+    if (table_id !== undefined) {
+      updates.table_id = resolvedTableId;
+    } else if (table_number !== undefined) {
+      const trimmedNum = String(table_number || '').trim();
+      if (!trimmedNum) {
+        updates.table_id = null;
+        resolvedTableId = null;
+      } else {
+        const parsed = parseInt(trimmedNum, 10);
+        if (Number.isInteger(parsed)) {
+          const { data: matchedTable } = await supabase
+            .from('commander_tables')
+            .select('id')
+            .eq('venue_id', existing.venue_id)
+            .eq('table_number', parsed)
+            .maybeSingle();
+          if (matchedTable?.id) {
+            updates.table_id = matchedTable.id;
+            resolvedTableId = matchedTable.id;
+          } else {
+            updates.table_id = null;
+            resolvedTableId = null;
+            unmappedTableNum = trimmedNum;
+          }
+        } else {
+          unmappedTableNum = trimmedNum;
+        }
+      }
+    }
+
+    if (description !== undefined || witnesses !== undefined || unmappedTableNum !== null) {
+      const baseDesc = description !== undefined
+        ? String(description || '').trim()
+        : String(existing.description || '')
+            .replace(/^\[Table\s+[^\]]+\]\s*/i, '')
+            .replace(/\n?\[Witnesses:\s*[^\]]+\]\s*$/i, '')
+            .trim();
+
+      if (!baseDesc) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Description Cannot Be Empty' },
+        });
+      }
+
+      let composed = baseDesc;
+      if (unmappedTableNum) {
+        composed = `[Table ${unmappedTableNum.slice(0, 20)}] ${composed}`;
+      }
+      const witVal = witnesses !== undefined ? String(witnesses || '').trim() : null;
+      if (witVal) {
+        composed = `${composed}\n[Witnesses: ${witVal.slice(0, 300)}]`;
+      }
+      updates.description = composed;
+    }
+
     if (incident_status !== undefined) {
       updates.incident_status = incident_status;
       if (incident_status === 'resolved') {
         updates.resolved_by = staff.id;
         updates.resolved_at = new Date().toISOString();
+      } else if (incident_status === 'open') {
+        updates.resolved_by = null;
+        updates.resolved_at = null;
       }
     }
-    if (resolution !== undefined) updates.resolution_notes = resolution;
 
-    if (Object.keys(updates || {}).length === 0) {
+    if (resolution !== undefined) {
+      updates.resolution_notes = resolution ? String(resolution).trim() : null;
+    }
+
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'No Valid Fields To Update' }
+        error: { code: 'VALIDATION_ERROR', message: 'No Valid Fields To Update' },
       });
     }
 
-    const { data: incident, error: updateError } = await getSupabase()
+    const { data: incident, error: updateError } = await supabase
       .from('commander_incidents')
       .update(updates)
       .eq('id', id)
+      .eq('venue_id', existing.venue_id)
       .select('*')
       .maybeSingle();
 
@@ -150,20 +223,21 @@ async function handlePatch(req, res, id) {
       console.warn('Update incident error:', updateError);
       return res.status(500).json({
         success: false,
-        error: { code: 'DATABASE_ERROR', message: 'Failed To Update Incident' }
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Update Incident' },
       });
     }
 
+    const [enriched] = await enrichIncidents(supabase, existing.venue_id, incident ? [incident] : []);
     return res.status(200).json({
       success: true,
-      data: { incident }
+      data: { incident: enriched || incident },
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Patch incident error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Update Incident' }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Update Incident' },
     });
   }
 }

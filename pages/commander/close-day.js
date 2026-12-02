@@ -1,217 +1,651 @@
 /**
  * End of Day Close
  * /commander/close-day
- * 
+ *
  * Shift closing procedures for floor managers:
- * 1. Review open tables - confirm all are closed
- * 2. Review active sessions - ensure all players checked out
- * 3. Cash drop / reconciliation summary
- * 4. Staff sign-off with PIN
- * 5. Generate end-of-day report
+ * 1. Review room readiness checklist (tables, sessions, waitlist, tournaments, staff, floor calls, handoffs)
+ * 2. Z-Report & Cage cash variance reconciliation
+ * 3. Manager / Owner 4-digit PIN sign-off
+ * 4. Confirmed daily lock, printable Z-Report, and 14-day close history
  */
 import { useState, useEffect, useCallback } from 'react';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { CheckCircle2, XCircle, AlertTriangle, Loader2, Lock, FileText, ChevronRight } from 'lucide-react';
+import {
+  CheckCircle2, XCircle, AlertTriangle, Loader2, Lock, Unlock,
+  FileText, ChevronRight, ChevronLeft, Printer, History, ChevronDown,
+  ChevronUp, Users, Trophy, Bell, ArrowRightLeft, DollarSign, RefreshCw
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { formatDateKey } from '../../src/lib/commander/businessDate';
+
+const CLOSE_DAY_STEPS = [
+  {
+    title: 'Room Readiness Checklist',
+    body: 'Confirm All Tables, Sessions, And Waitlist Entries Are Cleared, Or Use Force Close All.',
+    target: '[data-tour="cd-checklist"]',
+  },
+  {
+    title: 'Z-Report And Cash Reconciliation',
+    body: 'Review Cage Buy-Ins, Cash-Outs, Net Drop, Revenue, And Enter Actual Cash Count To Track Variance.',
+  },
+  {
+    title: 'Manager PIN Sign-Off',
+    body: 'Enter An Owner Or Manager 4-Digit PIN To Lock The Business Day And Mark The Room Closed.',
+  },
+  {
+    title: 'History And Print',
+    body: 'Print Formatted Z-Reports And Review The Last 14 Days Of Completed Closes.',
+    target: '[data-tour="cd-history"]',
+  },
+];
+
+function extractErrorMessage(json, fallback) {
+  if (!json || typeof json !== 'object') return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMoney(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return '$0.00';
+  const sign = n < 0 ? '-' : '';
+  return `${sign}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export default function CloseDay() {
   // Today's date is read in the browser only (SSR and first render must match).
   const [now] = useClientNow();
   const router = useRouter();
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-close-day'); }, []);
-  const [step, setStep] = useState(1); // 1: review, 2: reconcile, 3: sign-off, 4: done
+
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const [step, setStep] = useState(1); // 1: checklist, 2: Z-report, 3: PIN sign-off, 4: done
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  // Room readiness state
   const [tables, setTables] = useState([]);
   const [activeSessions, setActiveSessions] = useState([]);
-  const [waitlistCount, setWaitlistCount] = useState(0);
-  const [dayStats, setDayStats] = useState({});
-  const [pin, setPin] = useState('');
-  const [verifying, setVerifying] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [closing, setClosing] = useState(false);
-  const [lastClose, setLastClose] = useState(null);
+  const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [activeTournaments, setActiveTournaments] = useState([]);
+  const [clockedInStaff, setClockedInStaff] = useState([]);
+  const [openFloorCalls, setOpenFloorCalls] = useState([]);
+  const [pendingHandoffs, setPendingHandoffs] = useState([]);
+  const [roomOpen, setRoomOpen] = useState(false);
 
-  // ── Toast notification state ──
+  // Z-Report & revenue state
+  const [dayStats, setDayStats] = useState({});
+  const [cageStats, setCageStats] = useState({});
+  const [actualCashCount, setActualCashCount] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // PIN sign-off & action state
+  const [pin, setPin] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [verifying, setVerifying] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [clockingOutStaff, setClockingOutStaff] = useState(false);
+
+  // Daily Lock & History
+  const [todayKey, setTodayKey] = useState('');
+  const [closeHistory, setCloseHistory] = useState([]);
+  const [lastClose, setLastClose] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showReopenModal, setShowReopenModal] = useState(false);
+  const [reopenPin, setReopenPin] = useState('');
+  const [reopenError, setReopenError] = useState('');
+  const [reopening, setReopening] = useState(false);
+
+  // Toast notification state
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Mount auth redirect guard (CD-P0-8)
   useEffect(() => {
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch((e) => console.warn('[CloseDay] Redirect failed:', e?.message || e));
+      return undefined;
+    }
+    try {
+      const parsed = JSON.parse(stored);
+      if (!parsed || !parsed.venue_id) {
+        router.push('/commander/login').catch((e) => console.warn('[CloseDay] Redirect failed:', e?.message || e));
+        return undefined;
+      }
+      setStaff(parsed);
+      setVenueId(parsed.venue_id);
+    } catch {
+      router.push('/commander/login').catch((e) => console.warn('[CloseDay] Redirect failed:', e?.message || e));
+    }
+    return undefined;
+  }, [router]);
+
+  const fetchStatus = useCallback(async (signal) => {
+    if (!venueId) return;
+    setLoading(true);
+    try {
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const [tablesRes, waitlistRes, sessionsRes, reportRes, closeSummaryRes] = await Promise.all([
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/time-billing/sessions?status=active,paused,meal_break&venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/close-day?venue_id=${venueId}&limit=14&include_summary=1`, fetchOpts),
+      ]);
+
+      const [tablesJson, waitlistJson, sessionsJson, reportJson, closeJson] = await Promise.all([
+        readJson(tablesRes),
+        readJson(waitlistRes),
+        readJson(sessionsRes),
+        reportRes ? readJson(reportRes) : Promise.resolve(null),
+        readJson(closeSummaryRes),
+      ]);
+
+      if (apiFailed(closeSummaryRes, closeJson) && apiFailed(tablesRes, tablesJson)) {
+        setLoadError(apiError(closeSummaryRes, closeJson, 'Close Day Status'));
+        return;
+      }
+      setLoadError('');
+
+      // Tables
+      const tablesPayload = apiData(tablesJson);
+      const tablesArr = Array.isArray(tablesJson?.data)
+        ? asArray(tablesJson.data)
+        : asArray(tablesPayload.tables);
+      setTables(tablesArr);
+
+      // Waitlist (both waiting AND called!)
+      const wlPayload = apiData(waitlistJson);
+      const wlArr = Array.isArray(waitlistJson?.data)
+        ? asArray(waitlistJson.data)
+        : asArray(wlPayload.entries || wlPayload.waitlist);
+      setWaitlistEntries(wlArr.filter((w) => ['waiting', 'called'].includes(w.status)));
+
+      // Active sessions
+      const sessArr = Array.isArray(sessionsJson?.data)
+        ? asArray(sessionsJson.data)
+        : asArray(apiData(sessionsJson).sessions);
+      setActiveSessions(sessArr.filter((s) => ['active', 'paused', 'meal_break'].includes(s.status)));
+
+      // Close history + PIN-safe Z-report + readiness summary
+      const closePayload = apiData(closeJson);
+      const closes = asArray(closePayload.closes);
+      setCloseHistory(closes);
+      if (closes[0]) setLastClose(closes[0]);
+      if (closePayload.today_key) setTodayKey(String(closePayload.today_key));
+
+      const liveSummary = asObject(closePayload.summary);
+      const cage = asObject(liveSummary.cage);
+      const revenue = asObject(liveSummary.revenue);
+      const readiness = asObject(liveSummary.readiness);
+
+      setRoomOpen(Boolean(liveSummary.room_open));
+      setCageStats({
+        total_buy_ins: asNumber(cage.total_buy_ins, 0),
+        buy_ins_only: asNumber(cage.buy_ins_only, 0),
+        total_cash_outs: asNumber(cage.total_cash_outs, 0),
+        buy_in_count: asNumber(cage.buy_in_count, 0),
+        cash_out_count: asNumber(cage.cash_out_count, 0),
+        total_time_sales: asNumber(cage.total_time_sales, 0),
+        total_memberships: asNumber(cage.total_memberships, 0),
+        net_drop: asNumber(cage.net_drop, 0),
+        void_count: asNumber(cage.void_count, 0),
+        void_total: asNumber(cage.void_total, 0),
+        expected_cash_drawer: asNumber(cage.expected_cash_drawer, 0),
+        cash_in: asNumber(cage.cash_in, 0),
+        card_in: asNumber(cage.card_in, 0),
+        cash_out_cash: asNumber(cage.cash_out_cash, 0),
+      });
+
+      setActiveTournaments(asArray(readiness.active_tournaments));
+      setClockedInStaff(asArray(readiness.clocked_in_staff));
+      setOpenFloorCalls(asArray(readiness.open_floor_calls));
+      setPendingHandoffs(asArray(readiness.pending_handoffs));
+
+      const dailyReport = asObject(asObject(apiData(reportJson).report).summary);
+      setDayStats({
+        total_sessions: asNumber(dailyReport.total_sessions, 0),
+        unique_players: asNumber(dailyReport.total_players, 0),
+        total_hours: asNumber(dailyReport.total_hours, 0),
+        peak_tables: asNumber(dailyReport.peak_tables, 0),
+        tournaments_run: asNumber(revenue.tournaments_run ?? dailyReport.tournaments_run, 0),
+        time_revenue: asNumber(revenue.time_revenue, 0),
+        tournament_revenue: asNumber(revenue.tournament_fees, 0),
+        comps_awarded: asNumber(revenue.comps_awarded, 0),
+        total_revenue: asNumber(revenue.total_revenue, 0),
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.warn('[CloseDay] Fetch error:', err);
+      setLoadError('Could Not Load Close Day Status');
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
     const ctrl = new AbortController();
     fetchStatus(ctrl.signal);
     return () => ctrl.abort();
-  }, []);
+  }, [venueId, fetchStatus]);
 
-  // Load the most recent close so managers can see when the day was last closed.
-  useEffect(() => {
-    const venueId = getVenueId();
-    if (!venueId) return;
-    commanderFetch(`/api/commander/close-day?venue_id=${venueId}&limit=1`)
-      .then(r => r.json())
-      .then(j => { const c = j?.data?.closes?.[0]; if (c) setLastClose(c); })
-      .catch(() => {});
-  }, []);
+  // Commander Data Bus - wrap callback so no SyntheticEvent/entity string passes as AbortSignal
+  useCommanderSync(venueId || '', () => fetchStatus(), {
+    entities: ['tables', 'games', 'waitlist', 'settings'],
+  });
 
-  // fetchStatus declared first - must precede useEffect/useCommanderSync that reference it
-  const fetchStatus = useCallback(async (signal) => {
-    setLoading(true);
-    try {
-const venueId = getVenueId();
-const headers = { };
-      const fetchOpts = signal ? { headers, signal } : { headers };
-      // 2026-07-25 audit fix: also fetch today's revenue report so the Day Summary
-      // shows real time/tournament/comp figures instead of always-zero placeholders.
-      const [tablesRes, waitlistRes, sessionsRes, reportRes, revenueRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/time-billing/sessions?status=active&venue_id=${venueId}`, fetchOpts).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/reports/daily?venue_id=${venueId}`, fetchOpts).then(r => r.json()).catch(() => ({ data: {} })),
-        commanderFetch(`/api/commander/reports/revenue?venue_id=${venueId}&range=today`, fetchOpts).then(r => r.json()).catch(() => null)
-      ]);
-
-      // Tables: data may be {tables: []} or array directly
-      const tablesArr = Array.isArray(tablesRes.data) ? tablesRes.data
-        : Array.isArray(tablesRes.data?.tables) ? apiData(tablesRes).tables : [];
-      setTables(tablesArr);
-      // Waitlist
-      const waitlistArr = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-      setWaitlistCount(waitlistArr.filter(w => w.status === 'waiting').length);
-      // Sessions
-      const sessionsArr = Array.isArray(sessionsRes.data) ? sessionsRes.data : [];
-      setActiveSessions(sessionsArr.filter(s => s.status === 'active'));
-      // 2026-07-25 audit fix: the daily report returns {data:{report:{summary:{...}}}},
-      // not a flat object - map its real fields into dayStats. Revenue/comp figures
-      // come from the revenue report (range=today); they stay null when unavailable
-      // so the UI can drop those tiles instead of presenting fake zeros.
-      const summary = reportRes?.data?.report?.summary || {};
-      const revTotals = revenueRes?.data?.totals || null;
-      setDayStats({
-        total_sessions: summary.total_sessions ?? 0,
-        unique_players: summary.total_players ?? 0,
-        total_hours: summary.total_hours ?? 0,
-        peak_tables: summary.peak_tables ?? 0,
-        tournaments_run: summary.tournaments_run ?? 0,
-        time_revenue: revTotals ? (revTotals.time_revenue ?? 0) : null,
-        tournament_revenue: revTotals ? (revTotals.tournament_fees ?? 0) : null,
-        comps_awarded: revTotals ? (revTotals.comps_issued ?? 0) : null,
-      });
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, []);
-
-  // Commander Data Bus - both BroadcastChannel (instant) + Supabase Realtime (cross-device)
-  useCommanderSync(getVenueId(), fetchStatus, { entities: ['tables', 'games'] });
-
-  // 2026-08-20 fix: this filtered `status === 'active' || status === 'open'`,
-  // and NEITHER value exists on commander_tables (the CHECK allows available /
-  // in_use / reserved / maintenance). openTables was therefore ALWAYS empty, so
-  // the end-of-day guard reported "all clear" with a room full of live tables
-  // and Force Close All had nothing to close. A table is open for business when
-  // it is in_use or reserved and not sitting inactive.
-  const openTables = tables.filter(t =>
-    ['in_use', 'reserved'].includes(t.status) && t.mode !== 'inactive'
+  const openTables = tables.filter(
+    (t) => ['in_use', 'reserved'].includes(t.status) && t.mode !== 'inactive'
   );
+  const waitlistCount = waitlistEntries.length;
   const allClear = openTables.length === 0 && activeSessions.length === 0 && waitlistCount === 0;
+  const todayClose = todayKey ? closeHistory.find((c) => c.close_date === todayKey) : null;
+  const isDayLocked = Boolean(todayClose && !roomOpen);
+
+  // Cash variance calculation
+  const parsedActualCash = actualCashCount.trim() === '' ? null : Number(actualCashCount);
+  const hasActualCash = parsedActualCash !== null && Number.isFinite(parsedActualCash);
+  const expectedDrawer = asNumber(cageStats.expected_cash_drawer, 0);
+  const cashVariance = hasActualCash ? Math.round((parsedActualCash - expectedDrawer) * 100) / 100 : null;
 
   const forceCloseAll = async () => {
+    const parts = [];
+    if (openTables.length > 0) parts.push(`${openTables.length} Open Table(s)`);
+    if (activeSessions.length > 0) parts.push(`${activeSessions.length} Active Session(s)`);
+    if (waitlistCount > 0) parts.push(`${waitlistCount} Waitlist Entry(s)`);
+
+    const confirmed = await requestConfirm({
+      title: 'Force Close Entire Room?',
+      message: `This Will Atomically Close ${parts.join(', ') || 'All Open Room Activity'}, Release Tables To Available, Clear Active Waitlist Entries, And Mark The Room Closed.`,
+      confirmLabel: 'Force Close All',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
     setClosing(true);
     try {
-const headers = { 'Content-Type': 'application/json' };
-
-      // Close all open tables
-      let successCount = 0;
-      for (const table of openTables) {
-        const res = await commanderFetch(`/api/commander/tables/${table.id}`, {
-          method: 'PUT', headers,
-          body: JSON.stringify({ status: 'closed' })
-        });
-        if (res.ok) successCount++;
+      const res = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'force_close',
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorMessage(json, 'Force Close Failed. Manager Access Required.') });
+        return;
       }
+      const result = apiData(json);
+      const summaryParts = [];
+      if (asNumber(result.tables_released) > 0) summaryParts.push(`${result.tables_released} Tables Released`);
+      if (asNumber(result.games_closed) > 0) summaryParts.push(`${result.games_closed} Games Closed`);
+      if (asNumber(result.sessions_ended) > 0) summaryParts.push(`${result.sessions_ended} Sessions Ended`);
+      if (asNumber(result.waitlist_cleared) > 0) summaryParts.push(`${result.waitlist_cleared} Waitlist Cleared`);
 
-      // End all active sessions
-      for (const session of activeSessions) {
-        const res = await commanderFetch(`/api/commander/dealer/sessions/${session.id}/end`, {
-          method: 'POST', headers,
-          body: JSON.stringify({ reason: 'end_of_day' })
-        });
-        if (res.ok) successCount++;
-      }
-
-      // Broadcast to all other tabs only if actual changes happened
-      if (successCount > 0) {
-        broadcastChange('tables');
-        broadcastChange('games');
-      }
+      setToast({
+        type: 'success',
+        text: summaryParts.length > 0 ? `Room Force Closed: ${summaryParts.join(', ')}` : 'Room Force Closed Successfully',
+      });
+      broadcastChange('tables');
+      broadcastChange('games');
+      broadcastChange('waitlist');
+      broadcastChange('settings');
       await fetchStatus();
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setClosing(false); }
+    } catch (err) {
+      console.warn('[CloseDay] Force close error:', err);
+      setToast({ type: 'error', text: 'Force Close Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setClosing(false);
+    }
   };
 
-  const submitClose = async () => {
-    setVerifying(true);
+  const handleClockOutRemainingStaff = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Clock Out Remaining Staff?',
+      message: `This Will Clock Out All ${clockedInStaff.length} Staff Member(s) Currently On Shift.`,
+      confirmLabel: 'Clock Out All',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
+    setClockingOutStaff(true);
     try {
-const venueId = getVenueId();
+      const res = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'clock_out_staff',
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorMessage(json, 'Failed To Clock Out Remaining Staff') });
+        return;
+      }
+      const count = asNumber(apiData(json).staff_clocked_out, 0);
+      setToast({ type: 'success', text: `Clocked Out ${count} Staff Member(s)` });
+      broadcastChange('staff');
+      await fetchStatus();
+    } catch (err) {
+      console.warn('[CloseDay] Clock out staff error:', err);
+      setToast({ type: 'error', text: 'Could Not Clock Out Staff. Please Try Again.' });
+    } finally {
+      setClockingOutStaff(false);
+    }
+  };
+
+  const handleReopenRoom = async () => {
+    if (reopenPin.length !== 4) {
+      setReopenError('Enter A 4-Digit Owner PIN');
+      return;
+    }
+    setReopening(true);
+    setReopenError('');
+    try {
+      const res = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'reopen_day',
+          owner_pin: reopenPin,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setReopenError(extractErrorMessage(json, 'Valid Owner PIN Required To Reopen Room'));
+        setReopenPin('');
+        return;
+      }
+      setShowReopenModal(false);
+      setReopenPin('');
+      setToast({ type: 'success', text: 'Business Day Unlocked And Room Reopened' });
+      broadcastChange('settings');
+      await fetchStatus();
+    } catch (err) {
+      console.warn('[CloseDay] Reopen error:', err);
+      setReopenError('Connection Error. Please Try Again.');
+    } finally {
+      setReopening(false);
+    }
+  };
+
+  const submitClose = useCallback(async () => {
+    if (pin.length !== 4 || verifying) return;
+    setVerifying(true);
+    setPinError('');
+    try {
       const res = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin_code: pin, venue_id: venueId })
+        body: JSON.stringify({ pin_code: pin, venue_id: venueId }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success && json.data?.valid && json.data?.staff) {
-        const staff = apiData(json).staff;
-        // Persist the close BEFORE celebrating - confetti fires only on a real save.
-        const saveRes = await commanderFetch('/api/commander/close-day', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            venue_id: venueId,
-            closed_by_name: staff.display_name || staff.name || null,
-            shift_notes: notes || null,
-            report_snapshot: {
-              day_stats: dayStats,
-              open_tables: openTables.length,
-              active_sessions: activeSessions.length,
-              waitlist: waitlistCount,
-            },
-            totals: dayStats,
-          })
-        });
-        const saveJson = await saveRes.json().catch(() => ({}));
-        if (!saveRes.ok || !saveJson.success) {
-          throw new Error(saveJson?.error?.message || `Save Failed (${saveRes.status})`);
-        }
-        if (saveJson.data?.close) setLastClose(apiData(saveJson).close);
-        // Saved - advance to the confirmation step and celebrate.
-        setStep(4);
-        busEmit.sessionEnd('commander-close-day');
-        busEmit.celebration('confetti');
-      } else {
+      // Parse JSON BEFORE checking !res.ok so 429 rate-limit / 401 errors show verbatim
+      const json = await readJson(res);
+      if (!res.ok) {
+        const msg = extractErrorMessage(json, res.status === 429 ? 'Too Many Attempts. Please Wait And Try Again.' : `PIN Verification Failed (${res.status})`);
+        setPinError(msg);
+        setToast({ type: 'error', text: msg });
         setPin('');
+        return;
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Could Not Save The Day Close. Please Check Your Connection And Try Again.' }); }
-    finally { setVerifying(false); }
+
+      const verifyPayload = apiData(json);
+      const pinStaff = asObject(verifyPayload.staff);
+      if (!json?.success || !verifyPayload.valid || !pinStaff.id) {
+        const msg = extractErrorMessage(json, 'Invalid PIN. Please Try Again.');
+        setPinError(msg);
+        setToast({ type: 'error', text: msg });
+        setPin('');
+        return;
+      }
+
+      // CD-P0-5: Reject Dealer, Brush, Cashier, Floor, Security, Dualrate PINs!
+      const pinRole = String(pinStaff.role || '').toLowerCase();
+      if (!['owner', 'manager'].includes(pinRole)) {
+        const msg = 'Owner Or Manager PIN Required To Close The Day';
+        setPinError(msg);
+        setToast({ type: 'error', text: msg });
+        setPin('');
+        return;
+      }
+
+      // Daily Lock: Amending an already-closed day requires an Owner PIN
+      if (todayClose && pinRole !== 'owner') {
+        const msg = 'Business Day Already Closed. Owner PIN Required To Amend.';
+        setPinError(msg);
+        setToast({ type: 'error', text: msg });
+        setPin('');
+        return;
+      }
+
+      const mergedTotals = {
+        ...dayStats,
+        total_buy_ins: cageStats.total_buy_ins || 0,
+        total_cash_outs: cageStats.total_cash_outs || 0,
+        net_drop: cageStats.net_drop || 0,
+        void_count: cageStats.void_count || 0,
+        void_total: cageStats.void_total || 0,
+        expected_cash_drawer: expectedDrawer,
+        ...(hasActualCash ? { actual_cash_count: parsedActualCash, cash_variance: cashVariance } : {}),
+      };
+
+      const saveRes = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          closed_by_name: pinStaff.display_name || pinStaff.name || null,
+          closed_by_role: pinRole,
+          override_owner_pin: todayClose ? pin : undefined,
+          shift_notes: notes.trim() || null,
+          actual_cash_count: hasActualCash ? parsedActualCash : null,
+          cash_variance: cashVariance,
+          report_snapshot: {
+            day_stats: dayStats,
+            cage: cageStats,
+            open_tables: openTables.length,
+            active_sessions: activeSessions.length,
+            waitlist: waitlistCount,
+            active_tournaments: activeTournaments.length,
+            clocked_in_staff: clockedInStaff.length,
+            open_floor_calls: openFloorCalls.length,
+            pending_handoffs: pendingHandoffs.length,
+          },
+          totals: mergedTotals,
+        }),
+      });
+      const saveJson = await readJson(saveRes);
+      if (apiFailed(saveRes, saveJson)) {
+        const msg = extractErrorMessage(saveJson, `Could Not Save Day Close (${saveRes.status})`);
+        setPinError(msg);
+        setToast({ type: 'error', text: msg });
+        setPin('');
+        return;
+      }
+
+      const savedClose = asObject(apiData(saveJson).close);
+      if (savedClose.id || savedClose.close_date) {
+        setLastClose(savedClose);
+      }
+      setRoomOpen(false);
+      setPin('');
+      setStep(4);
+      broadcastChange('settings');
+      broadcastChange('tables');
+      broadcastChange('games');
+      broadcastChange('waitlist');
+      busEmit.sessionEnd('commander-close-day');
+      busEmit.celebration('confetti');
+      fetchStatus();
+    } catch (err) {
+      console.warn('[CloseDay] Submit close error:', err);
+      setToast({ type: 'error', text: 'Could Not Save The Day Close. Please Check Your Connection And Try Again.' });
+    } finally {
+      setVerifying(false);
+    }
+  }, [
+    pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
+    hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
+    activeSessions.length, waitlistCount, activeTournaments.length,
+    clockedInStaff.length, openFloorCalls.length, pendingHandoffs.length, fetchStatus
+  ]);
+
+  // Physical keyboard support for Step 3 PIN Entry
+  useEffect(() => {
+    if (step !== 3) return undefined;
+    const onKeyDown = (e) => {
+      if (showReopenModal) return;
+      if (e.key >= '0' && e.key <= '9') {
+        e.preventDefault();
+        setPinError('');
+        setPin((prev) => (prev.length < 4 ? prev + e.key : prev));
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setPinError('');
+        setPin((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Enter' && pin.length === 4 && !verifying) {
+        e.preventDefault();
+        submitClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step, pin, verifying, showReopenModal, submitClose]);
+
+  const printZReport = (record = null) => {
+    const srcTotals = record ? asObject(record.totals) : {
+      ...dayStats,
+      ...cageStats,
+      actual_cash_count: hasActualCash ? parsedActualCash : null,
+      cash_variance: cashVariance,
+    };
+    const reportDate = record?.close_date
+      ? formatDateKey(record.close_date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+      : (todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
+    const closedBy = record?.closed_by_name || lastClose?.closed_by_name || staff?.display_name || staff?.name || 'Manager';
+    const shiftNotes = record ? (record.shift_notes || '') : notes;
+    const venueTitle = staff?.venue_name || 'Club Commander Poker Room';
+    const varianceVal = srcTotals.cash_variance !== undefined && srcTotals.cash_variance !== null
+      ? Number(srcTotals.cash_variance)
+      : null;
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <title>End Of Day Z-Report - ${escapeHtml(reportDate)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    .meta { color: #444; font-size: 13px; margin-bottom: 18px; border-bottom: 2px solid #111; padding-bottom: 10px; }
+    h2 { font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin: 18px 0 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td { padding: 6px 4px; border-bottom: 1px solid #eee; }
+    td.val { text-align: right; font-weight: 600; }
+    .total td { border-top: 2px solid #111; border-bottom: 2px solid #111; font-weight: 700; font-size: 14px; }
+    .notes { background: #f5f5f5; padding: 10px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; }
+    .sig { margin-top: 32px; display: flex; justify-content: space-between; font-size: 13px; }
+    .sig-line { border-top: 1px solid #111; width: 44%; padding-top: 6px; }
+    @media print { body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <h1>End Of Day Z-Report</h1>
+  <div class="meta">
+    <div><strong>Venue:</strong> ${escapeHtml(venueTitle)}</div>
+    <div><strong>Business Date:</strong> ${escapeHtml(reportDate)}</div>
+    <div><strong>Signed By:</strong> ${escapeHtml(closedBy)}</div>
+    <div><strong>Printed:</strong> ${escapeHtml(new Date().toLocaleString())}</div>
+  </div>
+  <h2>Cage &amp; Cash Reconciliation</h2>
+  <table>
+    <tr><td>Total Buy-Ins &amp; Sales (${escapeHtml(srcTotals.buy_in_count ?? 0)})</td><td class="val">${escapeHtml(formatMoney(srcTotals.total_buy_ins ?? 0))}</td></tr>
+    <tr><td>Total Cash-Outs (${escapeHtml(srcTotals.cash_out_count ?? 0)})</td><td class="val">${escapeHtml(formatMoney(srcTotals.total_cash_outs ?? 0))}</td></tr>
+    <tr><td>Net Cage Drop</td><td class="val">${escapeHtml(formatMoney(srcTotals.net_drop ?? 0))}</td></tr>
+    <tr><td>Voided Transactions (${escapeHtml(srcTotals.void_count ?? 0)})</td><td class="val">${escapeHtml(formatMoney(srcTotals.void_total ?? 0))}</td></tr>
+    <tr><td>Expected Cash Drawer</td><td class="val">${escapeHtml(formatMoney(srcTotals.expected_cash_drawer ?? 0))}</td></tr>
+    <tr><td>Actual Cash Count</td><td class="val">${srcTotals.actual_cash_count != null ? escapeHtml(formatMoney(srcTotals.actual_cash_count)) : 'Not Entered'}</td></tr>
+    <tr class="total"><td>Cash Over / Short Variance</td><td class="val">${varianceVal !== null ? escapeHtml(`${varianceVal > 0 ? '+' : ''}${formatMoney(varianceVal)}`) : 'Not Entered'}</td></tr>
+  </table>
+  <h2>Revenue &amp; Room Activity</h2>
+  <table>
+    <tr><td>Time Billing Revenue</td><td class="val">${escapeHtml(formatMoney(srcTotals.time_revenue ?? 0))}</td></tr>
+    <tr><td>Tournament Fees</td><td class="val">${escapeHtml(formatMoney(srcTotals.tournament_revenue ?? 0))}</td></tr>
+    <tr><td>Comps Awarded</td><td class="val">${escapeHtml(formatMoney(srcTotals.comps_awarded ?? 0))}</td></tr>
+    <tr><td>Total Sessions</td><td class="val">${escapeHtml(srcTotals.total_sessions ?? 0)}</td></tr>
+    <tr><td>Unique Players</td><td class="val">${escapeHtml(srcTotals.unique_players ?? 0)}</td></tr>
+    <tr><td>Player Hours</td><td class="val">${escapeHtml(srcTotals.total_hours ?? 0)}h</td></tr>
+    <tr><td>Peak Tables</td><td class="val">${escapeHtml(srcTotals.peak_tables ?? 0)}</td></tr>
+  </table>
+  ${shiftNotes ? `<h2>Shift Notes</h2><div class="notes">${escapeHtml(shiftNotes)}</div>` : ''}
+  <div class="sig">
+    <div class="sig-line">Manager Signature: ${escapeHtml(closedBy)}</div>
+    <div class="sig-line">Date / Time</div>
+  </div>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=820,height=900');
+    if (!win) {
+      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Z-Report.' });
+      return;
+    }
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
   };
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-    </div>
-  );
+  if (!staff || loading) {
+    return (
+      <CommanderLayout title="Close Day" backHref="/commander/dashboard">
+        <SEOHead
+          title="Commander - Close Day"
+          description="Club Commander Poker Room Management Tool."
+          noindex={true}
+        />
+        <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
 
   return (
     <CommanderLayout title="Close Day" backHref="/commander/dashboard">
@@ -221,39 +655,93 @@ const venueId = getVenueId();
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-
-        {/* Progress dots */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-3 flex items-center justify-between">
-          <p className="text-xs text-[#BDD0E2]">{formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</p>
-          <div className="flex gap-1.5">
-            {[1, 2, 3, 4].map(s => (
-              <div key={s} className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`} />
-            ))}
+        <PageBar
+          title="Close Day"
+          summary="Complete End-Of-Day Readiness Checks, Reconcile Cage Z-Report Cash Variance, And Lock The Business Day With A Manager PIN."
+          steps={CLOSE_DAY_STEPS}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2"
+        >
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-[#BDD0E2] font-medium hidden sm:inline">
+              {todayKey ? formatDateKey(todayKey, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+            </span>
+            <button
+              onClick={() => fetchStatus()}
+              aria-label="Refresh Room Status"
+              className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-white"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+            <div className="flex gap-1.5" aria-label={`Step ${step} Of 4`}>
+              {[1, 2, 3, 4].map((s) => (
+                <div key={s} className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`} />
+              ))}
+            </div>
           </div>
-        </div>
+        </PageBar>
 
-        <div className="p-4 max-w-lg mx-auto space-y-4">
+        <div className="p-4 max-w-2xl mx-auto space-y-4">
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchStatus()} />
+          )}
 
-          {/* STEP 1: Review Status */}
+          {/* Daily Lock Banner (CD-P1-4) */}
+          {isDayLocked && step !== 4 && (
+            <div className="bg-[#0A1829] border-2 border-[#31A24C]/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#31A24C]/15 flex items-center justify-center flex-shrink-0">
+                  <Lock className="w-5 h-5 text-[#31A24C]" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-[#31A24C]">Business Day Locked</p>
+                  <p className="text-xs text-[#BDD0E2] mt-0.5">
+                    Closed By {todayClose.closed_by_name || 'Manager'} • Amending Or Reopening Requires Owner PIN
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => printZReport(todayClose)}
+                  className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Z-Report
+                </button>
+                <button
+                  onClick={() => { setReopenPin(''); setReopenError(''); setShowReopenModal(true); }}
+                  className="px-3 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#0A4AA8]"
+                >
+                  <Unlock className="w-3.5 h-3.5" /> Reopen Room
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 1: Expanded Room Readiness Checklist */}
           {step === 1 && (
-            <>
-              <h2 className="text-xl font-bold text-white">Room Status Check</h2>
+            <div className="space-y-4" data-tour="cd-checklist">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-white">Room Readiness Check</h2>
+                <span className={`text-xs font-bold px-2.5 py-1 rounded-full border ${roomOpen ? 'bg-[#31A24C]/15 text-[#31A24C] border-[#31A24C]/40' : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'}`}>
+                  {roomOpen ? 'Room Open' : 'Room Closed'}
+                </span>
+              </div>
 
-              {/* Checklist */}
+              {/* Hard Blockers */}
               <div className="space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Required Before Close</p>
                 <CheckItem
                   label="All Tables Closed"
-                  detail={openTables.length === 0 ? 'All Tables Are Closed' : `${openTables.length} Table(s) Still Open`}
+                  detail={openTables.length === 0 ? 'All Tables Are Available Or Inactive' : `${openTables.length} Table(s) Still Open (${openTables.slice(0, 5).map((t) => `T${t.table_number}`).join(', ')})`}
                   ok={openTables.length === 0}
                 />
                 <CheckItem
                   label="All Players Checked Out"
-                  detail={activeSessions.length === 0 ? 'No Active Sessions' : `${activeSessions.length} Session(s) Still Active`}
+                  detail={activeSessions.length === 0 ? 'No Active Or Paused Sessions' : `${activeSessions.length} Active Time Session(s) Remaining`}
                   ok={activeSessions.length === 0}
                 />
                 <CheckItem
                   label="Waitlist Cleared"
-                  detail={waitlistCount === 0 ? 'Waitlist Is Empty' : `${waitlistCount} Player(s) Still Waiting`}
+                  detail={waitlistCount === 0 ? 'No Waiting Or Called Players' : `${waitlistCount} Player(s) Waiting Or Called`}
                   ok={waitlistCount === 0}
                 />
               </div>
@@ -264,160 +752,460 @@ const venueId = getVenueId();
                     <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
                     <p className="text-sm font-semibold text-[#22D3EE]">Items Need Attention</p>
                   </div>
-                  <p className="text-xs text-[#BDD0E2] mb-3">Close All Open Tables And End Active Sessions Before Closing The Day.</p>
-                  <button onClick={forceCloseAll} disabled={closing}
-                    className="w-full py-3 rounded-xl bg-[#22D3EE] text-white text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50">
+                  <p className="text-xs text-[#BDD0E2] mb-3">
+                    Force Close All Atomically Ends Active Games, Releases Tables To Available, Stops Time Sessions, Clears Waiting &amp; Called Waitlist Entries, And Marks The Room Closed.
+                  </p>
+                  <button
+                    onClick={forceCloseAll}
+                    disabled={closing}
+                    className="w-full py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-50"
+                  >
                     {closing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
                     Force Close All
                   </button>
                 </div>
               )}
 
-              <button onClick={() => setStep(2)}
+              {/* Operational Readiness Checks (CD-P1-2) */}
+              <div className="space-y-2 pt-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Operational Readiness</p>
+
+                <AdvisoryItem
+                  icon={Trophy}
+                  label="Active Tournaments"
+                  detail={activeTournaments.length === 0
+                    ? 'No Running Tournaments'
+                    : `${activeTournaments.length} Running: ${activeTournaments.slice(0, 3).map((t) => t.name).join(', ')}`}
+                  ok={activeTournaments.length === 0}
+                  actionLabel={activeTournaments.length > 0 ? 'Manage' : null}
+                  onAction={() => router.push('/commander/tournament-controls')}
+                />
+
+                <AdvisoryItem
+                  icon={Users}
+                  label="Staff Clocked In"
+                  detail={clockedInStaff.length === 0
+                    ? 'All Staff Clocked Out'
+                    : `${clockedInStaff.length} On Shift: ${clockedInStaff.slice(0, 3).map((s) => s.staff_name).join(', ')}`}
+                  ok={clockedInStaff.length === 0}
+                  actionLabel={clockedInStaff.length > 0 ? (clockingOutStaff ? 'Clocking Out...' : 'Clock Out All') : null}
+                  actionDisabled={clockingOutStaff}
+                  onAction={handleClockOutRemainingStaff}
+                />
+
+                <AdvisoryItem
+                  icon={Bell}
+                  label="Open Floor Calls"
+                  detail={openFloorCalls.length === 0
+                    ? 'No Pending Floor Calls'
+                    : `${openFloorCalls.length} Active Floor Call(s)`}
+                  ok={openFloorCalls.length === 0}
+                  actionLabel={openFloorCalls.length > 0 ? 'View Calls' : null}
+                  onAction={() => router.push('/commander/floor-calls')}
+                />
+
+                <AdvisoryItem
+                  icon={ArrowRightLeft}
+                  label="Pending Shift Handoffs"
+                  detail={pendingHandoffs.length === 0
+                    ? 'All Shift Handoffs Acknowledged'
+                    : `${pendingHandoffs.length} Unacknowledged Handoff(s)`}
+                  ok={pendingHandoffs.length === 0}
+                  actionLabel={pendingHandoffs.length > 0 ? 'Review' : null}
+                  onAction={() => router.push('/commander/shift-handoff')}
+                />
+              </div>
+
+              <button
+                onClick={() => setStep(2)}
                 disabled={!allClear}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-30">
-                Next: Day Summary <ChevronRight className="w-5 h-5" />
+                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-35"
+              >
+                Next: Z-Report &amp; Reconciliation <ChevronRight className="w-5 h-5" />
               </button>
-            </>
+            </div>
           )}
 
-          {/* STEP 2: Day Summary */}
+          {/* STEP 2: Full Z-Report & Cage Variance Reconciliation (CD-P1-1) */}
           {step === 2 && (
-            <>
-              <h2 className="text-xl font-bold text-white">Day Summary</h2>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => setStep(1)}
+                  className="flex items-center gap-1.5 text-sm text-[#BDD0E2] hover:text-white font-medium"
+                >
+                  <ChevronLeft className="w-4 h-4" /> Back To Checklist
+                </button>
+                <button
+                  onClick={() => printZReport()}
+                  className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753]"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Draft Z-Report
+                </button>
+              </div>
+
+              <h2 className="text-xl font-bold text-white">End-Of-Day Z-Report</h2>
 
               {lastClose && (
                 <p className="text-xs text-[#BDD0E2]">
-                  Last Closed {new Date(lastClose.created_at).toLocaleString()}{lastClose.closed_by_name ? ` By ${lastClose.closed_by_name}` : ''}, Re-Closing Will Update That Record.
+                  Last Closed {lastClose.close_date ? formatDateKey(lastClose.close_date) : ''}
+                  {lastClose.closed_by_name ? ` By ${lastClose.closed_by_name}` : ''}.
+                  {todayClose ? ' Owner PIN Required To Amend Today.' : ''}
                 </p>
               )}
 
-              {/* 2026-07-25 audit fix: tiles now read the daily report's real summary
-                  fields; revenue/comp tiles render only when backed by real data
-                  (dropped the Incidents tile - no endpoint feeds it). */}
-              <div className="grid grid-cols-2 gap-3">
-                <StatCard label="Sessions Today" value={dayStats.total_sessions || 0} color="#1981EC" />
-                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#31A24C" />
-                <StatCard label="Player Hours" value={`${dayStats.total_hours || 0}h`} color="#22D3EE" />
-                <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#5AA9FF" />
-              </div>
+              {/* Cage Reconciliation Card */}
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-4">
+                <div className="flex items-center gap-2">
+                  <DollarSign className="w-5 h-5 text-[#31A24C]" />
+                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">Cage Summary &amp; Cash Drop</h3>
+                </div>
 
-              {(dayStats.time_revenue != null || dayStats.tournament_revenue != null || dayStats.comps_awarded != null) && (
-                <div className="grid grid-cols-2 gap-3">
-                  {dayStats.time_revenue != null && (
-                    <StatCard label="Time Revenue" value={`$${dayStats.time_revenue.toLocaleString()}`} color="#31A24C" />
-                  )}
-                  {dayStats.tournament_revenue != null && (
-                    <StatCard label="Tournament Fees" value={`$${dayStats.tournament_revenue.toLocaleString()}`} color="#22D3EE" />
-                  )}
-                  {dayStats.comps_awarded != null && (
-                    <StatCard label="Comps Awarded" value={`$${dayStats.comps_awarded.toFixed(0)}`} color="#EF4444" />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <StatCard label={`Buy-Ins (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
+                  <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
+                  <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
+                  <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
+                </div>
+
+                <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Cash In Minus Cash Out)</span>
+                    <span className="text-white font-bold">{formatMoney(expectedDrawer)}</span>
+                  </div>
+
+                  <div>
+                    <label htmlFor="actual-cash-count" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
+                      Actual Cash Drawer Count ($)
+                    </label>
+                    <input
+                      id="actual-cash-count"
+                      type="number"
+                      step="0.01"
+                      value={actualCashCount}
+                      onChange={(e) => setActualCashCount(e.target.value)}
+                      placeholder="Enter Physical Cash Count..."
+                      className="w-full px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                    />
+                  </div>
+
+                  {hasActualCash && (
+                    <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
+                      cashVariance === 0
+                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                        : cashVariance > 0
+                          ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                          : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                    }`}>
+                      <span>
+                        {cashVariance === 0 ? 'Drawer Balanced' : cashVariance > 0 ? 'Cash Over' : 'Cash Short'}
+                      </span>
+                      <span>
+                        {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
+                      </span>
+                    </div>
                   )}
                 </div>
-              )}
+              </div>
+
+              {/* Revenue Breakdown (PIN-safe) */}
+              <div className="grid grid-cols-3 gap-2.5">
+                <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#31A24C" />
+                <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#22D3EE" />
+                <StatCard label="Comps Awarded" value={formatMoney(dayStats.comps_awarded)} color="#EF4444" />
+              </div>
+
+              {/* Room Activity */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <StatCard label="Sessions Today" value={dayStats.total_sessions || 0} color="#5AA9FF" />
+                <StatCard label="Unique Players" value={dayStats.unique_players || 0} color="#31A24C" />
+                <StatCard label="Player Hours" value={`${dayStats.total_hours || 0}h`} color="#22D3EE" />
+                <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#86DAFF" />
+              </div>
 
               {/* Notes */}
               <div>
-                <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Shift Notes (Optional)</label>
-                <textarea value={notes} onChange={e => setNotes(e.target.value)}
-                  rows={3} placeholder="Any Notes About The Shift..."
-                  className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] resize-none" />
+                <label htmlFor="close-shift-notes" className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1.5 font-semibold">
+                  Shift Notes &amp; Variance Explanation (Optional)
+                </label>
+                <textarea
+                  id="close-shift-notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  placeholder="Any Notes About The Shift Or Cash Variance..."
+                  className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] resize-none"
+                />
               </div>
 
-              <button onClick={() => setStep(3)}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
+              <button
+                onClick={() => { setPin(''); setPinError(''); setStep(3); }}
+                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8]"
+              >
                 Next: Manager Sign-Off <ChevronRight className="w-5 h-5" />
               </button>
-            </>
+            </div>
           )}
 
-          {/* STEP 3: PIN Sign-off */}
+          {/* STEP 3: Manager / Owner PIN Sign-off (CD-P0-5, CD-P0-6) */}
           {step === 3 && (
-            <>
-              <h2 className="text-xl font-bold text-white text-center">Manager Sign-Off</h2>
-              <p className="text-sm text-[#BDD0E2] text-center">Enter Your 4-Digit PIN To Confirm Close</p>
-
-              <div className="flex justify-center gap-3 my-6">
-                {[0, 1, 2, 3].map(i => (
-                  <div key={i}
-                    className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center text-2xl font-bold ${pin.length > i ? 'border-[#1981EC] bg-[#0C55C0]/10 text-white' : 'border-[#445E77] bg-[#0A1829] text-[#7F97B0]'
-                      }`}>
-                    {pin[i] ? '*' : ''}
-                  </div>
-                ))}
-              </div>
-
-              {/* PIN pad */}
-              <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto">
-                {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, i) => {
-                  if (key === null) return <div key={i} />;
-                  return (
-                    <button key={i}
-                      onClick={() => {
-                        if (key === 'del') setPin(pin.slice(0, -1));
-                        else if (pin.length < 4) setPin(pin + key);
-                      }}
-                      className="py-4 rounded-xl bg-[#132A42] text-white text-xl font-semibold active:bg-[#1B3753]">
-                      {key === 'del' ? 'Del' : key}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button onClick={submitClose}
-                disabled={pin.length !== 4 || verifying}
-                className="w-full mt-4 py-4 rounded-xl bg-[#31A24C] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-30">
-                {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}
-                Confirm Close
+            <div className="space-y-4">
+              <button
+                onClick={() => setStep(2)}
+                className="flex items-center gap-1.5 text-sm text-[#BDD0E2] hover:text-white font-medium"
+              >
+                <ChevronLeft className="w-4 h-4" /> Back To Z-Report
               </button>
-            </>
-          )}
 
-          {/* STEP 4: Done */}
-          {step === 4 && (
-            <div className="py-12 text-center">
-              <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-6">
-                <CheckCircle2 className="w-12 h-12 text-[#31A24C]" />
-              </div>
-              <h2 className="text-2xl font-bold text-white mb-2">Day Closed</h2>
-              <p className="text-[#BDD0E2] mb-8">
-                {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })} Has Been Closed Successfully.
-              </p>
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 text-center space-y-4">
+                <h2 className="text-xl font-bold text-white">
+                  {todayClose ? 'Owner Override Sign-Off' : 'Manager Sign-Off'}
+                </h2>
+                <p className="text-sm text-[#BDD0E2]">
+                  {todayClose
+                    ? 'Enter An Owner 4-Digit PIN To Amend Today And Lock The Room'
+                    : 'Enter An Owner Or Manager 4-Digit PIN To Confirm Close (Keyboard Supported)'}
+                </p>
 
-              <div className="space-y-3">
-                <button onClick={() => router.push('/commander/reports/daily-summary')}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
-                  <FileText className="w-5 h-5" /> View Daily Report
-                </button>
-                <button onClick={() => router.back()}
-                  className="w-full py-4 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]">
-                  Go Back
+                {pinError && (
+                  <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-semibold">
+                    {pinError}
+                  </div>
+                )}
+
+                <div className="flex justify-center gap-3 my-4">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className={`w-14 h-14 rounded-xl border-2 flex items-center justify-center text-2xl font-bold ${
+                        pin.length > i
+                          ? 'border-[#1981EC] bg-[#0C55C0]/15 text-white'
+                          : 'border-[#445E77] bg-[#040D18] text-[#7F97B0]'
+                      }`}
+                    >
+                      {pin[i] ? '*' : ''}
+                    </div>
+                  ))}
+                </div>
+
+                {/* PIN pad */}
+                <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto">
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, i) => {
+                    if (key === null) return <div key={i} />;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          setPinError('');
+                          if (key === 'del') setPin((prev) => prev.slice(0, -1));
+                          else if (pin.length < 4) setPin((prev) => prev + key);
+                        }}
+                        className="py-4 rounded-xl bg-[#132A42] text-white text-xl font-semibold hover:bg-[#1B3753] active:bg-[#1B3753]"
+                      >
+                        {key === 'del' ? 'Del' : key}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  onClick={submitClose}
+                  disabled={pin.length !== 4 || verifying}
+                  className="w-full mt-4 py-4 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#28883F] disabled:opacity-35"
+                >
+                  {verifying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Lock className="w-5 h-5" />}
+                  Confirm Close &amp; Lock Room
                 </button>
               </div>
             </div>
           )}
+
+          {/* STEP 4: Confirmed Close + Print Z-Report */}
+          {step === 4 && (
+            <div className="py-8 text-center space-y-6">
+              <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-10 h-10 text-[#31A24C]" />
+              </div>
+              <div>
+                <h2 className="text-2xl font-bold text-white mb-1">Business Day Closed</h2>
+                <p className="text-sm text-[#BDD0E2]">
+                  {todayKey ? formatDateKey(todayKey, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })} Has Been Locked And The Room Is Set To Closed.
+                </p>
+              </div>
+
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-center">
+                <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
+                <StatCard label="Time + Tourney Rev" value={formatMoney(dayStats.total_revenue)} color="#31A24C" />
+                <StatCard
+                  label="Cash Variance"
+                  value={hasActualCash ? `${cashVariance > 0 ? '+' : ''}${formatMoney(cashVariance)}` : 'Not Entered'}
+                  color={cashVariance === 0 ? '#31A24C' : cashVariance != null && cashVariance < 0 ? '#EF4444' : '#22D3EE'}
+                />
+              </div>
+
+              <div className="space-y-3 max-w-md mx-auto">
+                <button
+                  onClick={() => printZReport(lastClose)}
+                  className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#28883F]"
+                >
+                  <Printer className="w-5 h-5" /> Print Z-Report
+                </button>
+                <button
+                  onClick={() => router.push('/commander/reports/daily-summary')}
+                  className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8]"
+                >
+                  <FileText className="w-5 h-5" /> View Daily Report
+                </button>
+                <button
+                  onClick={() => router.push('/commander/dashboard')}
+                  className="w-full py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-semibold hover:bg-[#1B3753]"
+                >
+                  Return To Dashboard
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 14-Day Close Day History Drawer (CD-P1-3) */}
+          <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden" data-tour="cd-history">
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#132A42]/50"
+            >
+              <div className="flex items-center gap-2.5">
+                <History className="w-4 h-4 text-[#86DAFF]" />
+                <span className="text-sm font-bold text-white">Recent Closes (14 Days)</span>
+                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] font-semibold">
+                  {closeHistory.length}
+                </span>
+              </div>
+              {showHistory ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+            </button>
+
+            {showHistory && (
+              <div className="border-t border-[#445E77] divide-y divide-[#2A4560]">
+                {closeHistory.length === 0 ? (
+                  <p className="p-4 text-sm text-[#9FB3C8] text-center">No Past Day Closes Recorded Yet</p>
+                ) : closeHistory.map((item) => {
+                  const t = asObject(item.totals);
+                  const hasVar = t.cash_variance !== undefined && t.cash_variance !== null;
+                  const varNum = hasVar ? Number(t.cash_variance) : null;
+                  return (
+                    <div key={item.id || item.close_date} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-white">
+                            {formatDateKey(item.close_date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
+                          </span>
+                          <span className="text-xs text-[#BDD0E2]">
+                            By {item.closed_by_name || 'Manager'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 mt-1 text-xs text-[#9FB3C8] flex-wrap">
+                          <span>Net Drop: <strong className="text-[#86DAFF]">{formatMoney(t.net_drop ?? 0)}</strong></span>
+                          <span>Time Rev: <strong className="text-[#31A24C]">{formatMoney(t.time_revenue ?? 0)}</strong></span>
+                          {hasVar && (
+                            <span className={varNum === 0 ? 'text-[#31A24C]' : varNum < 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]'}>
+                              Variance: <strong>{varNum > 0 ? '+' : ''}{formatMoney(varNum)}</strong>
+                            </span>
+                          )}
+                        </div>
+                        {item.shift_notes && (
+                          <p className="text-xs text-[#BDD0E2] mt-1 line-clamp-2">{item.shift_notes}</p>
+                        )}
+                      </div>
+                      <button
+                        onClick={() => printZReport(item)}
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 hover:bg-[#1B3753] self-start sm:self-center"
+                      >
+                        <Printer className="w-3.5 h-3.5" /> Print
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
-      <InlineStyle css={`
-`} />
-    
+
+      {/* Owner PIN Unlock / Reopen Modal */}
+      {showReopenModal && (
+        <div
+          className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
+          onClick={() => setShowReopenModal(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold text-white">Reopen Locked Business Day</h3>
+            <p className="text-sm text-[#BDD0E2]">
+              Enter A 4-Digit Owner PIN To Reopen The Room For Live Play.
+            </p>
+            {reopenError && (
+              <div className="p-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+                {reopenError}
+              </div>
+            )}
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={reopenPin}
+              onChange={(e) => setReopenPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="4-Digit Owner PIN"
+              className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg tracking-widest focus:outline-none focus:border-[#1981EC]"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowReopenModal(false)}
+                className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-sm font-semibold text-[#BDD0E2]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={reopening || reopenPin.length !== 4}
+                onClick={handleReopenRoom}
+                className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-sm font-semibold text-white disabled:opacity-40"
+              >
+                {reopening ? 'Unlocking...' : 'Unlock Room'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog />
+
       {/* TOAST */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
+        <div
+          style={{
+            position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+            padding: '12px 20px', borderRadius: 12,
+            background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+            color: '#fff', fontSize: 13, fontWeight: 600,
+            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+            display: 'flex', alignItems: 'center', gap: 8,
+            maxWidth: 380,
+          }}
+        >
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            x
+          </button>
         </div>
       )}
     </CommanderLayout>
@@ -426,15 +1214,46 @@ const venueId = getVenueId();
 
 function CheckItem({ label, detail, ok }) {
   return (
-    <div className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${ok ? 'bg-[#31A24C]/10 border-[#31A24C]/30' : 'bg-[#EF4444]/10 border-[#EF4444]/30'
-      }`}>
+    <div
+      className={`flex items-center gap-3 px-4 py-3 rounded-xl border ${
+        ok ? 'bg-[#31A24C]/10 border-[#31A24C]/30' : 'bg-[#EF4444]/10 border-[#EF4444]/30'
+      }`}
+    >
       {ok
-        ? <CheckCircle2 className="w-6 h-6 text-[#31A24C] flex-shrink-0" />
-        : <XCircle className="w-6 h-6 text-[#EF4444] flex-shrink-0" />}
+        ? <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+        : <XCircle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />}
       <div>
-        <p className={`text-sm font-medium ${ok ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>{label}</p>
+        <p className={`text-sm font-semibold ${ok ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>{label}</p>
         <p className="text-xs text-[#BDD0E2]">{detail}</p>
       </div>
+    </div>
+  );
+}
+
+function AdvisoryItem({ icon: Icon, label, detail, ok, actionLabel, actionDisabled, onAction }) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border ${
+        ok ? 'bg-[#0A1829] border-[#445E77]' : 'bg-[#22D3EE]/10 border-[#22D3EE]/35'
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <Icon className={`w-5 h-5 flex-shrink-0 ${ok ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`} />
+        <div className="min-w-0">
+          <p className={`text-sm font-semibold ${ok ? 'text-white' : 'text-[#22D3EE]'}`}>{label}</p>
+          <p className="text-xs text-[#BDD0E2] truncate">{detail}</p>
+        </div>
+      </div>
+      {actionLabel && onAction && (
+        <button
+          type="button"
+          disabled={actionDisabled}
+          onClick={onAction}
+          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex-shrink-0 hover:bg-[#0A4AA8] disabled:opacity-50"
+        >
+          {actionLabel}
+        </button>
+      )}
     </div>
   );
 }
@@ -442,8 +1261,8 @@ function CheckItem({ label, detail, ok }) {
 function StatCard({ label, value, color }) {
   return (
     <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
-      <p className="text-xl font-bold" style={{ color }}>{value}</p>
-      <p className="text-[10px] text-[#BDD0E2]">{label}</p>
+      <p className="text-lg font-bold" style={{ color }}>{value}</p>
+      <p className="text-xs text-[#BDD0E2] mt-0.5">{label}</p>
     </div>
   );
 }
