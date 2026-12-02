@@ -4,6 +4,7 @@
  * AI-powered view of players at risk of not returning, with actionable Win-Back Outreach.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -20,6 +21,11 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
+
+const RoomEconomicsWinBackPanel = dynamic(
+  () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
+  { ssr: false }
+);
 
 function extractErrorMsg(json, fallback) {
   if (!json) return fallback;
@@ -80,6 +86,7 @@ export default function ChurnPrediction() {
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState(null);
   const [toast, setToast] = useState(null);
+  const [showRoomEconomics, setShowRoomEconomics] = useState(false);
 
   // Win-Back Outreach Modal state
   const [outreachPlayer, setOutreachPlayer] = useState(null);
@@ -510,6 +517,18 @@ export default function ChurnPrediction() {
         >
           <button
             type="button"
+            onClick={() => setShowRoomEconomics((prev) => !prev)}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              showRoomEconomics
+                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1981EC]'
+            }`}
+          >
+            <Gift className="w-4 h-4 text-[#86DAFF]" />
+            Room Economics &amp; VIP Win-Back
+          </button>
+          <button
+            type="button"
             onClick={handleExportCSV}
             disabled={filtered.length === 0}
             className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
@@ -541,6 +560,21 @@ export default function ChurnPrediction() {
         )}
 
         <div className="max-w-4xl mx-auto px-4 py-4 space-y-4">
+          {showRoomEconomics && staff?.venue_id && (
+            <RoomEconomicsWinBackPanel
+              venueId={staff.venue_id}
+              defaultTab="winback"
+              compact
+              onClose={() => setShowRoomEconomics(false)}
+              onCampaignQueued={(campaign) => {
+                const count = Number(campaign?.total_targeted) || 0;
+                setToast({
+                  type: 'success',
+                  text: `Queued VIP Win-Back Campaign For ${count} Players`,
+                });
+              }}
+            />
+          )}
           {/* Summary KPI Strip */}
           {summary && (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

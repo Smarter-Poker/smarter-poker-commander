@@ -34,6 +34,10 @@ const PromotionEditorModal = dynamic(
   () => import('../../src/components/commander/promotions/PromotionEditorModal'),
   { ssr: false }
 );
+const RoomEconomicsWinBackPanel = dynamic(
+  () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
+  { ssr: false }
+);
 
 const HAND_RANKS = [
   { value: 10, label: 'Royal Flush' },
@@ -434,6 +438,7 @@ export default function PromotionsPage() {
   const [dragOverId, setDragOverId] = useState(null);
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [toast, setToast] = useState(null);
+  const [showRoomEconomics, setShowRoomEconomics] = useState(false);
 
   useEffect(() => {
     const storedStaff = getStaffSession();
@@ -1381,6 +1386,22 @@ export default function PromotionsPage() {
                 TV Display
               </a>
 
+              <button
+                type="button"
+                onClick={() => setShowRoomEconomics((prev) => !prev)}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  padding: '8px 12px', borderRadius: 8, minHeight: 38,
+                  background: showRoomEconomics ? '#0C55C0' : '#132A42',
+                  color: showRoomEconomics ? '#FFFFFF' : '#F2F7FF',
+                  border: `1px solid ${showRoomEconomics ? '#1981EC' : '#445E77'}`,
+                  fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                }}
+              >
+                <BarChart3 size={14} color="#86DAFF" />
+                Room Economics &amp; VIP Win-Back
+              </button>
+
               {activeTab === 'promotions' ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
@@ -1501,6 +1522,23 @@ export default function PromotionsPage() {
 
         {/* Main Content */}
         <main style={{ maxWidth: 960, margin: '0 auto', padding: '20px 20px 40px' }}>
+          {showRoomEconomics && venueId && (
+            <div style={{ marginBottom: 20 }}>
+              <RoomEconomicsWinBackPanel
+                venueId={venueId}
+                defaultTab="winback"
+                compact
+                onClose={() => setShowRoomEconomics(false)}
+                onCampaignQueued={(campaign) => {
+                  const count = Number(campaign?.total_targeted) || 0;
+                  setToast({
+                    type: 'success',
+                    text: `Queued VIP Win-Back Campaign For ${count} Players`,
+                  });
+                }}
+              />
+            </div>
+          )}
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchPromotions()} />
           )}

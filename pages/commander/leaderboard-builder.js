@@ -6,6 +6,7 @@
  * Searchable Member Picker, Inline +/- Adjustments, Finalize & CSV Export.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import {
   Trophy, Clock, Award, Users, Star, ListOrdered, Plus, Minus, Edit3, Trash2,
@@ -25,6 +26,11 @@ import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/c
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+
+const SeriesPoyPanel = dynamic(
+  () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
+  { ssr: false }
+);
 
 const BOARD_TYPES = [
   { value: 'custom', label: 'Custom Points', Icon: Star, desc: 'Manually Assign Points To Players' },
@@ -151,6 +157,7 @@ export default function LeaderboardBuilder() {
 
   // Create / Edit Board state
   const [showBoardForm, setShowBoardForm] = useState(false);
+  const [showPoyEngine, setShowPoyEngine] = useState(false);
   const [editingBoardId, setEditingBoardId] = useState(null);
   const [boardForm, setBoardForm] = useState(emptyBoardForm);
   const [savingBoard, setSavingBoard] = useState(false);
@@ -665,6 +672,18 @@ export default function LeaderboardBuilder() {
               </a>
               <button
                 type="button"
+                onClick={() => setShowPoyEngine(prev => !prev)}
+                className={`min-h-[44px] px-3.5 rounded-xl border text-sm font-bold flex items-center gap-1.5 ${
+                  showPoyEngine
+                    ? 'bg-[#0C55C0] border-[#38BDF8] text-[#FFFFFF]'
+                    : 'bg-[#132A42] border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF]'
+                }`}
+              >
+                <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                Series POY Engine
+              </button>
+              <button
+                type="button"
                 onClick={openCreateForm}
                 className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
               >
@@ -673,6 +692,13 @@ export default function LeaderboardBuilder() {
               </button>
             </div>
           </PageBar>
+
+          {showPoyEngine && (
+            <SeriesPoyPanel
+              venueId={venueId}
+              onClose={() => setShowPoyEngine(false)}
+            />
+          )}
 
           {loadError && (
             <LoadError message={loadError} onRetry={() => fetchBoards()} />

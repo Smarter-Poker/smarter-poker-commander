@@ -1,0 +1,367 @@
+/**
+ * Live Room Profitability, Rake/Seat-Hour Economics & VIP Win-Back Campaign API
+ * GET  /api/commander/analytics/room-economics - Live room economics + VIP win-back preview
+ * POST /api/commander/analytics/room-economics - Queue audited VIP win-back campaign
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  businessDateKey,
+  businessDayStartISO,
+} from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import {
+  DEFAULT_ECONOMICS_ASSUMPTIONS,
+  computeRoomEconomics,
+  buildWinBackCampaign,
+} from '../../../src/lib/commander/roomEconomics';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function parseOptionalBoundedNumber(raw, fallback, min, max) {
+  if (raw === undefined || raw === null || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  if (n < min || n > max) return null;
+  return n;
+}
+
+function parseAssumptionsFromInput(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const avgRake = parseOptionalBoundedNumber(
+    src.avg_rake_per_table_hour_usd ?? src.avgRakePerTableHourUsd,
+    DEFAULT_ECONOMICS_ASSUMPTIONS.avgRakePerTableHourUsd,
+    0,
+    5000
+  );
+  const avgDealer = parseOptionalBoundedNumber(
+    src.avg_dealer_hourly_cost_usd ?? src.avgDealerHourlyCostUsd,
+    DEFAULT_ECONOMICS_ASSUMPTIONS.avgDealerHourlyCostUsd,
+    0,
+    1000
+  );
+  const floorOverhead = parseOptionalBoundedNumber(
+    src.floor_overhead_hourly_usd ?? src.floorOverheadHourlyUsd,
+    DEFAULT_ECONOMICS_ASSUMPTIONS.floorOverheadHourlyUsd,
+    0,
+    10000
+  );
+  const remainingHours = parseOptionalBoundedNumber(
+    src.planned_remaining_hours ?? src.plannedRemainingHours,
+    DEFAULT_ECONOMICS_ASSUMPTIONS.plannedRemainingHours,
+    0,
+    24
+  );
+
+  if (avgRake === null || avgDealer === null || floorOverhead === null || remainingHours === null) {
+    return null;
+  }
+
+  return {
+    avgRakePerTableHourUsd: avgRake,
+    avgDealerHourlyCostUsd: avgDealer,
+    floorOverheadHourlyUsd: floorOverhead,
+    plannedRemainingHours: remainingHours,
+  };
+}
+
+function computeElapsedBusinessHours(todayStartIso) {
+  const startMs = todayStartIso ? new Date(todayStartIso).getTime() : NaN;
+  if (!Number.isFinite(startMs)) return 4;
+  const diffHours = (Date.now() - startMs) / 3600000;
+  if (!Number.isFinite(diffHours) || diffHours <= 0) return 1;
+  return Math.max(1, Math.min(24, Math.round(diffHours * 100) / 100));
+}
+
+async function resolveAuditActor(sb, staff) {
+  let staffId = null;
+  let userId = staff?.user_id || staff?.linked_user_id || null;
+  if (staff?.id) {
+    const { data: staffRow, error: staffErr } = await sb
+      .from('commander_staff')
+      .select('id')
+      .eq('id', staff.id)
+      .maybeSingle();
+    if (staffErr) {
+      console.error('[analytics/room-economics] Staff lookup error:', staffErr.message || staffErr);
+    }
+    if (staffRow?.id) {
+      staffId = staffRow.id;
+    } else if (!userId) {
+      userId = staff.id;
+    }
+  }
+  return { staffId, userId };
+}
+
+// Auth: STAFF (GET via guardStaff, POST via guardWriteStaff + denyCrossVenue)
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = req.method === 'GET'
+      ? await guardStaff(req, res)
+      : await guardWriteStaff(req, res);
+    if (!staff) return;
+
+    const rawVenueId = req.method === 'GET'
+      ? req.query?.venue_id
+      : (req.body?.venue_id ?? req.query?.venue_id);
+    const venueId = rawVenueId || staff.venue_id;
+
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Required' });
+    }
+
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+    const sb = getSupabase();
+    const timeZone = await fetchVenueTimeZone(sb, venueId);
+    const now = new Date();
+    const todayKey = businessDateKey(now, timeZone);
+    const todayStartIso = businessDayStartISO(now, timeZone);
+
+    if (req.method === 'GET') {
+      return handleGetRoomEconomics(req, res, sb, {
+        venueId,
+        timeZone,
+        todayKey,
+        todayStartIso,
+      });
+    }
+
+    return handleQueueWinBackCampaign(req, res, sb, {
+      venueId,
+      staff,
+      timeZone,
+      todayKey,
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.error('[analytics/room-economics] Error reporting failed:', _loggingErr?.message || _loggingErr);
+    }
+    console.error('[analytics/room-economics] Unhandled error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}
+
+async function handleGetRoomEconomics(req, res, sb, { venueId, timeZone, todayKey, todayStartIso }) {
+  const assumptions = parseAssumptionsFromInput(req.query);
+  if (!assumptions) {
+    return res.status(400).json({ success: false, error: 'Invalid Economics Assumptions' });
+  }
+
+  const inactiveDaysMin = parseOptionalBoundedNumber(req.query?.inactive_days_min, 14, 1, 365);
+  const lapsedDaysMin = parseOptionalBoundedNumber(req.query?.lapsed_days_min, 30, 1, 730);
+  const vipMinHours = parseOptionalBoundedNumber(req.query?.vip_min_hours, 20, 0, 10000);
+  const compOfferUsd = parseOptionalBoundedNumber(req.query?.comp_offer_usd, 25, 1, 5000);
+  const maxBudgetUsd = parseOptionalBoundedNumber(req.query?.max_budget_usd, 2500, 0, 100000);
+
+  if (
+    inactiveDaysMin === null ||
+    lapsedDaysMin === null ||
+    vipMinHours === null ||
+    compOfferUsd === null ||
+    maxBudgetUsd === null
+  ) {
+    return res.status(400).json({ success: false, error: 'Invalid Win-Back Parameters' });
+  }
+
+  const [gamesRes, cashRes, dealersRes, membersRes] = await Promise.all([
+    sb
+      .from('commander_games')
+      .select('id, venue_id, table_id, game_type, stakes, status, current_players, max_players, started_at, settings')
+      .eq('venue_id', venueId)
+      .in('status', ['running', 'waiting', 'active']),
+    sb
+      .from('commander_cash_transactions')
+      .select('id, venue_id, type, amount, voided_at, created_at')
+      .eq('venue_id', venueId)
+      .gte('created_at', todayStartIso)
+      .limit(5000),
+    sb
+      .from('commander_dealers')
+      .select('id, venue_id, name, current_status, is_active')
+      .eq('venue_id', venueId)
+      .neq('is_active', false),
+    sb
+      .from('commander_members')
+      .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
+      .eq('venue_id', venueId)
+      .limit(5000),
+  ]);
+
+  if (gamesRes.error) {
+    console.error('[analytics/room-economics] Games query error:', gamesRes.error.message || gamesRes.error);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+  if (cashRes.error) {
+    console.error('[analytics/room-economics] Cash transactions query error:', cashRes.error.message || cashRes.error);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+  if (dealersRes.error) {
+    console.error('[analytics/room-economics] Dealers query error:', dealersRes.error.message || dealersRes.error);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+  if (membersRes.error) {
+    console.error('[analytics/room-economics] Members query error:', membersRes.error.message || membersRes.error);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+
+  const games = Array.isArray(gamesRes.data) ? gamesRes.data : [];
+  const cashTransactions = Array.isArray(cashRes.data) ? cashRes.data : [];
+  const dealers = Array.isArray(dealersRes.data) ? dealersRes.data : [];
+  const members = Array.isArray(membersRes.data) ? membersRes.data : [];
+
+  const activeDealersCount = dealers.filter((d) => {
+    const status = String(d?.current_status || '').trim().toLowerCase();
+    return status === 'dealing' || status === 'active' || status === 'on_duty' || status === 'available';
+  }).length || dealers.length;
+
+  const hoursElapsed = computeElapsedBusinessHours(todayStartIso);
+
+  const economics = computeRoomEconomics({
+    games,
+    cashTransactions,
+    activeDealersCount,
+    hoursElapsed,
+    assumptions,
+  });
+
+  const winBackPreview = buildWinBackCampaign({
+    members,
+    inactiveDaysMin,
+    lapsedDaysMin,
+    vipMinHours,
+    compOfferUsd,
+    maxBudgetUsd,
+  });
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      economics,
+      win_back_preview: winBackPreview,
+      assumptions: economics.assumptions,
+      business_date: todayKey,
+      timezone: timeZone,
+    },
+  });
+}
+
+async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZone, todayKey }) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const action = String(body.action || '').trim();
+
+  if (action !== 'queue_win_back_campaign') {
+    return res.status(400).json({ success: false, error: 'Unsupported Campaign Action' });
+  }
+
+  const compOfferUsd = parseOptionalBoundedNumber(body.comp_offer_usd, 25, 1, 5000);
+  const inactiveDaysMin = parseOptionalBoundedNumber(body.inactive_days_min, 14, 1, 365);
+  const lapsedDaysMin = parseOptionalBoundedNumber(body.lapsed_days_min, 30, 1, 730);
+  const vipMinHours = parseOptionalBoundedNumber(body.vip_min_hours, 20, 0, 10000);
+  const maxBudgetUsd = parseOptionalBoundedNumber(body.max_budget_usd, 2500, 0, 100000);
+
+  if (
+    compOfferUsd === null ||
+    inactiveDaysMin === null ||
+    lapsedDaysMin === null ||
+    vipMinHours === null ||
+    maxBudgetUsd === null
+  ) {
+    return res.status(400).json({ success: false, error: 'Invalid Win-Back Campaign Parameters' });
+  }
+
+  const { data: membersData, error: membersErr } = await sb
+    .from('commander_members')
+    .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
+    .eq('venue_id', venueId)
+    .limit(5000);
+
+  if (membersErr) {
+    console.error('[analytics/room-economics] Members fetch for campaign failed:', membersErr.message || membersErr);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+
+  const members = Array.isArray(membersData) ? membersData : [];
+  const campaign = buildWinBackCampaign({
+    members,
+    inactiveDaysMin,
+    lapsedDaysMin,
+    vipMinHours,
+    compOfferUsd,
+    maxBudgetUsd,
+  });
+
+  const { staffId, userId } = await resolveAuditActor(sb, staff);
+
+  const { error: auditErr } = await sb.from('commander_audit_logs').insert({
+    venue_id: venueId,
+    staff_id: staffId,
+    user_id: userId,
+    actor_type: 'staff',
+    actor_name: staff?.display_name || staff?.name || 'Floor Staff',
+    action: 'vip_win_back_campaign_queued',
+    action_category: 'marketing',
+    target_type: 'win_back_campaign',
+    target_id: `${venueId}:${todayKey}`,
+    target_name: `VIP Win-Back Campaign (${todayKey})`,
+    status: 'queued',
+    metadata: {
+      business_date: todayKey,
+      timezone: timeZone,
+      comp_offer_usd: campaign.comp_offer_usd,
+      inactive_days_min: campaign.inactive_days_min,
+      lapsed_days_min: campaign.lapsed_days_min,
+      vip_min_hours: campaign.vip_min_hours,
+      max_budget_usd: campaign.max_budget_usd,
+      total_targeted: campaign.total_targeted,
+      at_risk_vip_count: campaign.at_risk_vip_count,
+      lapsed_regular_count: campaign.lapsed_regular_count,
+      estimated_budget_usd: campaign.estimated_budget_usd,
+      recipient_ids: campaign.recipients.map((r) => r.member_id),
+      message_template: campaign.message_template,
+      staff_role: staff?.role || 'staff',
+    },
+  });
+
+  if (auditErr) {
+    console.error('[analytics/room-economics] Campaign audit log insert failed:', auditErr.message || auditErr);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      queued: true,
+      campaign,
+      business_date: todayKey,
+      timezone: timeZone,
+    },
+  });
+}

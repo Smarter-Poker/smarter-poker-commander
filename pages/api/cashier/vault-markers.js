@@ -1,0 +1,884 @@
+/**
+ * Cage Vault Chip Inventory, Drop-Box Reconciliation & VIP Player Marker API
+ * GET  /api/commander/cashier/vault-markers?venue_id=...
+ * POST /api/commander/cashier/vault-markers
+ *   { action: 'update_vault' | 'reconcile_drop' | 'issue_marker' | 'repay_marker', ... }
+ *
+ * Persists vault snapshots, table drop-box reconciliations, and player marker
+ * receivables inside `commander_venue_settings.desk_customization.tc_config`
+ * (`vault_state`, `drop_reconciliations`, `player_markers`) and logs every write
+ * to `commander_audit_logs` with a tamper-evident SHA-256 `computeAuditEntryHash`.
+ */
+import crypto from 'node:crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
+import { businessDateKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import {
+  DEFAULT_VAULT_DENOMINATIONS,
+  DEFAULT_DROP_TOLERANCE_USD,
+  DEFAULT_MARKER_DUAL_SIGNOFF_USD,
+  calculateVaultBalance,
+  reconcileDropBox,
+  evaluateMarkerRequest,
+  computeMarkerAgeing,
+} from '../../../src/lib/commander/cageVault';
+
+const MAX_DROP_RECONCILIATIONS = 200;
+const MAX_PLAYER_MARKERS = 500;
+const MAX_MONEY_USD = 50000000;
+const VALID_PAYMENT_METHODS = new Set(['cash', 'chips', 'wire', 'check']);
+const MANAGER_SIGNOFF_ROLES = new Set(['owner', 'manager', 'admin']);
+const VALID_DENOM_KEYS = new Set(DEFAULT_VAULT_DENOMINATIONS.map((d) => String(d.denom)));
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function roundMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  const rounded = Math.round((n + Number.EPSILON) * 100) / 100;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+function sanitizeChipCounts(raw) {
+  const clean = {};
+  for (const { denom } of DEFAULT_VAULT_DENOMINATIONS) {
+    clean[String(denom)] = 0;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return clean;
+  }
+  for (const [k, v] of Object.entries(raw)) {
+    const normalizedKey = String(k).replace(/^chip_/i, '').replace(/[$,\s]/g, '');
+    if (!VALID_DENOM_KEYS.has(normalizedKey)) continue;
+    const qty = Number(v);
+    if (Number.isFinite(qty) && qty >= 0) {
+      clean[normalizedKey] = Math.min(10000000, Math.round(qty));
+    }
+  }
+  return clean;
+}
+
+function buildMarkerNumber() {
+  const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+  return `MRK-${suffix}`;
+}
+
+async function verifyManagerPin(supabase, venueId, pinCode) {
+  const cleanPin = String(pinCode || '').trim();
+  if (!cleanPin) {
+    return { verified: false, actorName: '', error: 'Manager PIN Required' };
+  }
+
+  const { data: staffId, error: rpcErr } = await supabase.rpc('fn_verify_staff_pin', {
+    p_venue_id: String(venueId),
+    p_pin: cleanPin,
+  });
+
+  if (rpcErr) {
+    console.error('[Vault Markers] Manager PIN RPC error:', rpcErr.message || rpcErr);
+    return { verified: false, actorName: '', error: 'Unable To Verify Manager PIN' };
+  }
+
+  if (!staffId) {
+    return { verified: false, actorName: '', error: 'Invalid Manager PIN' };
+  }
+
+  const { data: managerRow, error: staffErr } = await supabase
+    .from('commander_staff')
+    .select('id, venue_id, role, is_active, display_name')
+    .eq('id', staffId)
+    .eq('is_active', true)
+    .maybeSingle();
+
+  if (staffErr) {
+    console.error('[Vault Markers] Manager staff lookup error:', staffErr.message || staffErr);
+    return { verified: false, actorName: '', error: 'Unable To Verify Manager Role' };
+  }
+
+  if (!managerRow || String(managerRow.venue_id) !== String(venueId)) {
+    return { verified: false, actorName: '', error: 'Invalid Manager PIN For This Venue' };
+  }
+
+  const role = String(managerRow.role || '').toLowerCase();
+  if (!MANAGER_SIGNOFF_ROLES.has(role)) {
+    return {
+      verified: false,
+      actorName: '',
+      error: 'Manager Or Owner PIN Required',
+    };
+  }
+
+  const actorName = managerRow.display_name || role.charAt(0).toUpperCase() + role.slice(1);
+  return { verified: true, actorName, error: null };
+}
+
+async function logVaultAudit(
+  supabase,
+  {
+    venueId,
+    staff,
+    actorName,
+    action,
+    targetType,
+    targetId,
+    targetName,
+    previousHash,
+    entryHash,
+    metadata = {},
+  }
+) {
+  try {
+    let staffId = null;
+    let userId = staff?.user_id || null;
+
+    if (staff?.id) {
+      const { data: staffRow, error: staffLookupErr } = await supabase
+        .from('commander_staff')
+        .select('id')
+        .eq('id', staff.id)
+        .maybeSingle();
+
+      if (staffLookupErr) {
+        console.error('[Vault Markers] Staff audit lookup error:', staffLookupErr.message || staffLookupErr);
+      }
+
+      if (staffRow?.id) {
+        staffId = staffRow.id;
+      } else if (!userId) {
+        userId = staff.id;
+      }
+    }
+
+    const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
+      venue_id: venueId,
+      staff_id: staffId,
+      user_id: userId,
+      actor_type: 'staff',
+      actor_name: actorName,
+      action,
+      action_category: 'cashier',
+      target_type: targetType,
+      target_id: String(targetId),
+      target_name: targetName || null,
+      metadata: {
+        ...metadata,
+        staff_role: staff?.role || 'staff',
+        previous_hash: previousHash,
+        entry_hash: entryHash,
+      },
+    });
+
+    if (auditErr) {
+      console.error('[Vault Markers] Audit log insert error:', auditErr.message || auditErr);
+    }
+  } catch (err) {
+    console.error('[Vault Markers] Audit log exception:', err?.message || err);
+  }
+}
+
+function findPlayerOutstandingUsd(markers, memberId, playerName) {
+  const cleanMemberId = memberId ? String(memberId).trim() : '';
+  const cleanName = String(playerName || '').trim().toLowerCase();
+  let sum = 0;
+
+  for (const m of markers) {
+    if (!m || typeof m !== 'object') continue;
+    const status = String(m.status || 'active').trim().toLowerCase();
+    if (status === 'paid' || status === 'settled' || status === 'void' || status === 'cancelled') {
+      continue;
+    }
+    const remaining = roundMoney(Number(m.remaining_usd ?? 0));
+    if (remaining <= 0) continue;
+
+    const matchesMember = cleanMemberId && m.member_id && String(m.member_id).trim() === cleanMemberId;
+    const matchesName = cleanName && String(m.player_name || '').trim().toLowerCase() === cleanName;
+
+    if (matchesMember || (!cleanMemberId && matchesName)) {
+      sum = roundMoney(sum + remaining);
+    }
+  }
+
+  return sum;
+}
+
+// Auth: STAFF (GET via guardStaff, POST via guardWriteStaff + denyCrossVenue)
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff =
+      req.method === 'GET'
+        ? await guardStaff(req, res)
+        : await guardWriteStaff(req, res);
+    if (!staff) return;
+
+    const venue_id =
+      (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;
+    if (!venue_id) {
+      return res.status(400).json({ success: false, error: 'Venue ID Required' });
+    }
+
+    if (denyCrossVenue(res, staff, { venue_id }, 'Vault And Markers')) return;
+
+    const supabase = getSupabase();
+    const venueTimeZone = await fetchVenueTimeZone(supabase, venue_id);
+    const businessDate = businessDateKey(new Date(), venueTimeZone);
+
+    const { data: settingsRow, error: fetchErr } = await supabase
+      .from('commander_venue_settings')
+      .select('desk_customization')
+      .eq('venue_id', venue_id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      console.error('[Vault Markers] Fetch settings error:', fetchErr.message || fetchErr);
+      reportApiError(fetchErr, req);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+
+    const currentDesk =
+      settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
+        ? { ...settingsRow.desk_customization }
+        : {};
+    const currentTcConfig =
+      currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
+        ? { ...currentDesk.tc_config }
+        : {};
+
+    const currentVaultState =
+      currentTcConfig.vault_state && typeof currentTcConfig.vault_state === 'object'
+        ? {
+            chip_counts: sanitizeChipCounts(currentTcConfig.vault_state.chip_counts),
+            cash_bills_usd: roundMoney(Math.max(0, Number(currentTcConfig.vault_state.cash_bills_usd) || 0)),
+            updated_at: currentTcConfig.vault_state.updated_at || null,
+            updated_by: currentTcConfig.vault_state.updated_by || null,
+            note: currentTcConfig.vault_state.note || '',
+          }
+        : {
+            chip_counts: sanitizeChipCounts({}),
+            cash_bills_usd: 0,
+            updated_at: null,
+            updated_by: null,
+            note: '',
+          };
+
+    const currentDrops = Array.isArray(currentTcConfig.drop_reconciliations)
+      ? currentTcConfig.drop_reconciliations.filter((item) => item && typeof item === 'object')
+      : [];
+
+    const currentMarkers = Array.isArray(currentTcConfig.player_markers)
+      ? currentTcConfig.player_markers
+          .filter((item) => item && typeof item === 'object')
+          .map((m) => ({
+            ...m,
+            repayments: Array.isArray(m.repayments) ? [...m.repayments] : [],
+          }))
+      : [];
+
+    const previousAuditHash =
+      typeof currentTcConfig.vault_audit_head_hash === 'string' && currentTcConfig.vault_audit_head_hash
+        ? currentTcConfig.vault_audit_head_hash
+        : 'GENESIS';
+
+    if (req.method === 'GET') {
+      const markerAgeing = computeMarkerAgeing(currentMarkers);
+      const vaultBalance = calculateVaultBalance({
+        chipCounts: currentVaultState.chip_counts,
+        cashBillsUsd: currentVaultState.cash_bills_usd,
+        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      });
+
+      const sortedDrops = [...currentDrops].sort(
+        (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+      );
+      const sortedMarkers = [...currentMarkers].sort(
+        (a, b) => new Date(b.issued_at || b.created_at || 0).getTime() - new Date(a.issued_at || a.created_at || 0).getTime()
+      );
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          venue_id,
+          business_date: businessDate,
+          vault_state: currentVaultState,
+          vault_balance: vaultBalance,
+          drop_reconciliations: sortedDrops,
+          player_markers: sortedMarkers,
+          marker_ageing: markerAgeing,
+          default_denominations: DEFAULT_VAULT_DENOMINATIONS,
+          dual_signoff_threshold_usd: DEFAULT_MARKER_DUAL_SIGNOFF_USD,
+          drop_tolerance_usd: DEFAULT_DROP_TOLERANCE_USD,
+        },
+      });
+    }
+
+    // POST mutations
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = String(body.action || '').trim().toLowerCase();
+    const actor = staff.display_name || staff.name || staff.email || 'Staff';
+    const nowIso = new Date().toISOString();
+    const cleanNote = typeof body.note === 'string' ? body.note.trim().slice(0, 300) : '';
+    const managerPinInput = body.manager_pin ?? body.co_sign_pin ?? '';
+
+    let nextVaultState = { ...currentVaultState };
+    let nextDrops = [...currentDrops];
+    let nextMarkers = [...currentMarkers];
+
+    let auditAction = '';
+    let auditTargetType = '';
+    let auditTargetId = '';
+    let auditTargetName = '';
+    let auditMetadata = {};
+    let responseExtras = {};
+
+    if (action === 'update_vault') {
+      const rawCash = body.cash_bills_usd ?? body.cashBillsUsd ?? currentVaultState.cash_bills_usd;
+      const parsedCash = Number(rawCash);
+      if (!Number.isFinite(parsedCash) || parsedCash < 0 || parsedCash > MAX_MONEY_USD) {
+        return res.status(400).json({
+          success: false,
+          error: 'Cash Bills Amount Must Be Zero Or Greater',
+        });
+      }
+
+      const rawCounts = body.chip_counts ?? body.chipCounts ?? currentVaultState.chip_counts;
+      const cleanCounts = sanitizeChipCounts(rawCounts);
+      const cleanCash = roundMoney(parsedCash);
+
+      nextVaultState = {
+        chip_counts: cleanCounts,
+        cash_bills_usd: cleanCash,
+        updated_at: nowIso,
+        updated_by: actor,
+        note: cleanNote,
+      };
+
+      const markerAgeing = computeMarkerAgeing(nextMarkers);
+      const vaultBalance = calculateVaultBalance({
+        chipCounts: nextVaultState.chip_counts,
+        cashBillsUsd: nextVaultState.cash_bills_usd,
+        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      });
+
+      auditAction = 'cage_vault_updated';
+      auditTargetType = 'cage_vault';
+      auditTargetId = String(venue_id);
+      auditTargetName = 'Main Cage Vault';
+      auditMetadata = {
+        business_date: businessDate,
+        total_chips_usd: vaultBalance.totalChipsUsd,
+        cash_bills_usd: vaultBalance.cashBillsUsd,
+        marker_receivables_usd: vaultBalance.markerReceivablesUsd,
+        total_cage_bankroll_usd: vaultBalance.totalCageBankrollUsd,
+        chip_counts: cleanCounts,
+        note: cleanNote || null,
+      };
+
+      responseExtras = {
+        vault_state: nextVaultState,
+        vault_balance: vaultBalance,
+        marker_ageing: markerAgeing,
+      };
+    } else if (action === 'reconcile_drop') {
+      const expectedTableDropUsd = Number(
+        body.expected_table_drop_usd ?? body.expectedTableDropUsd ?? 0
+      );
+      const countedDropUsd = Number(body.counted_drop_usd ?? body.countedDropUsd ?? 0);
+      const tableOpenersUsd = Number(body.table_openers_usd ?? body.tableOpenersUsd ?? 0);
+      const tableClosersUsd = Number(body.table_closers_usd ?? body.tableClosersUsd ?? 0);
+      const fillsUsd = Number(body.fills_usd ?? body.fillsUsd ?? 0);
+      const creditsUsd = Number(body.credits_usd ?? body.creditsUsd ?? 0);
+      const toleranceUsd =
+        body.tolerance_usd !== undefined || body.toleranceUsd !== undefined
+          ? Number(body.tolerance_usd ?? body.toleranceUsd)
+          : DEFAULT_DROP_TOLERANCE_USD;
+
+      if (
+        !Number.isFinite(expectedTableDropUsd) ||
+        !Number.isFinite(countedDropUsd) ||
+        expectedTableDropUsd < 0 ||
+        countedDropUsd < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: 'Expected Drop And Counted Drop Must Be Valid Non-Negative Amounts',
+        });
+      }
+
+      const calc = reconcileDropBox({
+        expectedTableDropUsd,
+        countedDropUsd,
+        tableOpenersUsd,
+        tableClosersUsd,
+        fillsUsd,
+        creditsUsd,
+        toleranceUsd,
+      });
+
+      let managerSignoffVerified = false;
+      let managerSignoffActor = null;
+
+      if (calc.requiresManagerSignoff) {
+        if (!String(managerPinInput || '').trim()) {
+          return res.status(403).json({
+            success: false,
+            error: 'Manager PIN Required For Drop Variance Above Tolerance',
+            code: 'MANAGER_PIN_REQUIRED',
+            data: { reconciliation: calc },
+          });
+        }
+
+        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput);
+        if (!pinCheck.verified) {
+          return res.status(403).json({
+            success: false,
+            error: pinCheck.error || 'Invalid Manager PIN',
+            code: 'INVALID_MANAGER_PIN',
+          });
+        }
+
+        managerSignoffVerified = true;
+        managerSignoffActor = pinCheck.actorName;
+      }
+
+      const rawTable = body.table_number ?? body.tableNumber;
+      const parsedTable =
+        rawTable !== undefined && rawTable !== null && String(rawTable).trim() !== ''
+          ? parseInt(rawTable, 10)
+          : null;
+      const cleanShift = typeof body.shift_label === 'string'
+        ? body.shift_label.trim().slice(0, 60)
+        : typeof body.shiftLabel === 'string'
+          ? body.shiftLabel.trim().slice(0, 60)
+          : 'Main Shift';
+
+      const recordId = crypto.randomUUID();
+      const savedDrop = {
+        id: recordId,
+        venue_id,
+        business_date: businessDate,
+        table_number: Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : null,
+        shift_label: cleanShift || 'Main Shift',
+        expected_table_drop_usd: calc.expectedTableDropUsd,
+        counted_drop_usd: calc.countedDropUsd,
+        table_openers_usd: calc.tableOpenersUsd,
+        table_closers_usd: calc.tableClosersUsd,
+        fills_usd: calc.fillsUsd,
+        credits_usd: calc.creditsUsd,
+        tolerance_usd: calc.toleranceUsd,
+        net_table_chip_delta: calc.netTableChipDelta,
+        variance_usd: calc.varianceUsd,
+        abs_variance_usd: calc.absVarianceUsd,
+        status: calc.status,
+        within_tolerance: calc.withinTolerance,
+        requires_manager_signoff: calc.requiresManagerSignoff,
+        manager_signoff_verified: managerSignoffVerified,
+        manager_signoff_actor: managerSignoffActor,
+        note: cleanNote,
+        recorded_by: actor,
+        created_at: nowIso,
+      };
+
+      nextDrops = [savedDrop, ...nextDrops].slice(0, MAX_DROP_RECONCILIATIONS);
+
+      auditAction = 'drop_box_reconciled';
+      auditTargetType = 'drop_box_reconciliation';
+      auditTargetId = recordId;
+      auditTargetName = savedDrop.table_number
+        ? `Table ${savedDrop.table_number} Drop Box`
+        : 'Room Drop Box';
+      auditMetadata = {
+        business_date: businessDate,
+        table_number: savedDrop.table_number,
+        expected_table_drop_usd: calc.expectedTableDropUsd,
+        counted_drop_usd: calc.countedDropUsd,
+        variance_usd: calc.varianceUsd,
+        status: calc.status,
+        within_tolerance: calc.withinTolerance,
+        requires_manager_signoff: calc.requiresManagerSignoff,
+        manager_signoff_verified: managerSignoffVerified,
+        manager_signoff_actor: managerSignoffActor,
+        note: cleanNote || null,
+      };
+
+      const markerAgeing = computeMarkerAgeing(nextMarkers);
+      const vaultBalance = calculateVaultBalance({
+        chipCounts: nextVaultState.chip_counts,
+        cashBillsUsd: nextVaultState.cash_bills_usd,
+        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      });
+
+      responseExtras = {
+        reconciliation: savedDrop,
+        calculation: calc,
+        drop_reconciliations: nextDrops,
+        vault_balance: vaultBalance,
+        marker_ageing: markerAgeing,
+      };
+    } else if (action === 'issue_marker') {
+      const playerName = String(body.player_name ?? body.playerName ?? '').trim().slice(0, 120);
+      if (!playerName) {
+        return res.status(400).json({
+          success: false,
+          error: 'Player Name Required',
+        });
+      }
+
+      const memberId = body.member_id ?? body.memberId ?? null;
+      const memberLimitUsd = Number(body.member_limit_usd ?? body.memberLimitUsd ?? 0);
+      const requestedAmountUsd = Number(
+        body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0
+      );
+      const dualSignoffThresholdUsd =
+        body.dual_signoff_threshold_usd !== undefined || body.dualSignoffThresholdUsd !== undefined
+          ? Number(body.dual_signoff_threshold_usd ?? body.dualSignoffThresholdUsd)
+          : DEFAULT_MARKER_DUAL_SIGNOFF_USD;
+
+      const ledgerOutstandingUsd = findPlayerOutstandingUsd(nextMarkers, memberId, playerName);
+      const explicitOutstanding = Number(
+        body.current_outstanding_usd ?? body.currentOutstandingUsd
+      );
+      const currentOutstandingUsd =
+        ledgerOutstandingUsd > 0
+          ? ledgerOutstandingUsd
+          : Number.isFinite(explicitOutstanding) && explicitOutstanding >= 0
+            ? roundMoney(explicitOutstanding)
+            : 0;
+
+      const evaluation = evaluateMarkerRequest({
+        memberLimitUsd,
+        currentOutstandingUsd,
+        requestedAmountUsd,
+        dualSignoffThresholdUsd,
+      });
+
+      if (!evaluation.allowed) {
+        return res.status(400).json({
+          success: false,
+          error:
+            evaluation.code === 'CREDIT_LIMIT_EXCEEDED'
+              ? 'Marker Request Exceeds Player Credit Limit'
+              : 'Valid Marker Amount Required',
+          code: evaluation.code,
+          data: { evaluation },
+        });
+      }
+
+      let managerPinVerified = false;
+      let managerPinActor = null;
+
+      if (evaluation.requiresManagerPin) {
+        if (!String(managerPinInput || '').trim()) {
+          return res.status(403).json({
+            success: false,
+            error: 'Manager PIN Required For Marker At Or Above Threshold',
+            code: 'MANAGER_PIN_REQUIRED',
+            data: { evaluation },
+          });
+        }
+
+        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput);
+        if (!pinCheck.verified) {
+          return res.status(403).json({
+            success: false,
+            error: pinCheck.error || 'Invalid Manager PIN',
+            code: 'INVALID_MANAGER_PIN',
+          });
+        }
+
+        managerPinVerified = true;
+        managerPinActor = pinCheck.actorName;
+      }
+
+      const markerId = crypto.randomUUID();
+      const savedMarker = {
+        id: markerId,
+        marker_number: buildMarkerNumber(),
+        venue_id,
+        member_id: memberId ? String(memberId) : null,
+        player_name: playerName,
+        member_limit_usd: evaluation.memberLimitUsd,
+        amount_usd: evaluation.requestedAmountUsd,
+        repaid_usd: 0,
+        remaining_usd: evaluation.requestedAmountUsd,
+        status: 'active',
+        business_date: businessDate,
+        issued_at: nowIso,
+        issued_by: actor,
+        paid_at: null,
+        updated_at: nowIso,
+        requires_manager_pin: evaluation.requiresManagerPin,
+        manager_pin_verified: managerPinVerified,
+        manager_pin_actor: managerPinActor,
+        note: cleanNote,
+        repayments: [],
+      };
+
+      nextMarkers = [savedMarker, ...nextMarkers].slice(0, MAX_PLAYER_MARKERS);
+
+      const markerAgeing = computeMarkerAgeing(nextMarkers);
+      const vaultBalance = calculateVaultBalance({
+        chipCounts: nextVaultState.chip_counts,
+        cashBillsUsd: nextVaultState.cash_bills_usd,
+        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      });
+
+      auditAction = 'player_marker_issued';
+      auditTargetType = 'player_marker';
+      auditTargetId = markerId;
+      auditTargetName = `${savedMarker.marker_number} - ${playerName}`;
+      auditMetadata = {
+        business_date: businessDate,
+        marker_number: savedMarker.marker_number,
+        member_id: savedMarker.member_id,
+        player_name: playerName,
+        member_limit_usd: savedMarker.member_limit_usd,
+        amount_usd: savedMarker.amount_usd,
+        new_outstanding_usd: evaluation.newOutstandingUsd,
+        requires_manager_pin: evaluation.requiresManagerPin,
+        manager_pin_verified: managerPinVerified,
+        manager_pin_actor: managerPinActor,
+        note: cleanNote || null,
+      };
+
+      responseExtras = {
+        marker: savedMarker,
+        evaluation,
+        player_markers: nextMarkers,
+        marker_ageing: markerAgeing,
+        vault_balance: vaultBalance,
+      };
+    } else if (action === 'repay_marker') {
+      const markerId = String(body.marker_id ?? body.markerId ?? '').trim();
+      if (!markerId) {
+        return res.status(400).json({
+          success: false,
+          error: 'Marker ID Required',
+        });
+      }
+
+      const idx = nextMarkers.findIndex((m) => String(m.id) === markerId);
+      if (idx < 0) {
+        return res.status(404).json({
+          success: false,
+          error: 'Player Marker Not Found',
+        });
+      }
+
+      const existing = nextMarkers[idx];
+      const existingStatus = String(existing.status || 'active').toLowerCase();
+      const existingRemaining = roundMoney(Number(existing.remaining_usd ?? 0));
+
+      if (existingStatus === 'paid' || existingRemaining <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Player Marker Already Paid',
+        });
+      }
+
+      const rawRepay = Number(
+        body.amount_usd ?? body.repayment_amount_usd ?? body.repaymentAmountUsd ?? body.amount ?? 0
+      );
+      const repayAmount = roundMoney(rawRepay);
+
+      if (!Number.isFinite(rawRepay) || repayAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Valid Repayment Amount Required',
+        });
+      }
+
+      if (repayAmount > existingRemaining) {
+        return res.status(400).json({
+          success: false,
+          error: 'Repayment Amount Exceeds Remaining Marker Balance',
+        });
+      }
+
+      const rawMethod = String(body.payment_method ?? body.paymentMethod ?? 'cash').trim().toLowerCase();
+      const paymentMethod = VALID_PAYMENT_METHODS.has(rawMethod) ? rawMethod : 'cash';
+
+      const newRepaidUsd = roundMoney(Number(existing.repaid_usd || 0) + repayAmount);
+      const newRemainingUsd = roundMoney(Math.max(0, existingRemaining - repayAmount));
+      const newStatus = newRemainingUsd === 0 ? 'paid' : 'active';
+
+      const repaymentEntry = {
+        id: crypto.randomUUID(),
+        amount_usd: repayAmount,
+        payment_method: paymentMethod,
+        business_date: businessDate,
+        recorded_by: actor,
+        recorded_at: nowIso,
+        note: cleanNote,
+      };
+
+      const updatedMarker = {
+        ...existing,
+        repaid_usd: newRepaidUsd,
+        remaining_usd: newRemainingUsd,
+        status: newStatus,
+        paid_at: newStatus === 'paid' ? nowIso : null,
+        updated_at: nowIso,
+        repayments: [...(Array.isArray(existing.repayments) ? existing.repayments : []), repaymentEntry],
+      };
+
+      nextMarkers[idx] = updatedMarker;
+
+      const markerAgeing = computeMarkerAgeing(nextMarkers);
+      const vaultBalance = calculateVaultBalance({
+        chipCounts: nextVaultState.chip_counts,
+        cashBillsUsd: nextVaultState.cash_bills_usd,
+        markerReceivablesUsd: markerAgeing.totalOutstandingUsd,
+      });
+
+      auditAction = newStatus === 'paid' ? 'player_marker_paid' : 'player_marker_repayment';
+      auditTargetType = 'player_marker';
+      auditTargetId = String(updatedMarker.id);
+      auditTargetName = `${updatedMarker.marker_number || 'Marker'} - ${updatedMarker.player_name}`;
+      auditMetadata = {
+        business_date: businessDate,
+        marker_number: updatedMarker.marker_number,
+        player_name: updatedMarker.player_name,
+        repayment_usd: repayAmount,
+        payment_method: paymentMethod,
+        repaid_usd: newRepaidUsd,
+        remaining_usd: newRemainingUsd,
+        status: newStatus,
+        note: cleanNote || null,
+      };
+
+      responseExtras = {
+        marker: updatedMarker,
+        repayment: repaymentEntry,
+        player_markers: nextMarkers,
+        marker_ageing: markerAgeing,
+        vault_balance: vaultBalance,
+      };
+    } else {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid Vault Or Marker Action',
+      });
+    }
+
+    const entryHash = computeAuditEntryHash(
+      {
+        venue_id,
+        action: auditAction,
+        target_type: auditTargetType,
+        target_id: auditTargetId,
+        actor,
+        recorded_at: nowIso,
+        metadata: auditMetadata,
+      },
+      previousAuditHash
+    );
+
+    if (action === 'update_vault') {
+      nextVaultState = { ...nextVaultState, last_audit_hash: entryHash };
+      responseExtras.vault_state = nextVaultState;
+    } else if (action === 'reconcile_drop' && nextDrops[0]) {
+      nextDrops[0] = { ...nextDrops[0], audit_hash: entryHash };
+      responseExtras.reconciliation = nextDrops[0];
+      responseExtras.drop_reconciliations = nextDrops;
+    } else if (action === 'issue_marker' && nextMarkers[0]) {
+      nextMarkers[0] = { ...nextMarkers[0], audit_hash: entryHash };
+      responseExtras.marker = nextMarkers[0];
+      responseExtras.player_markers = nextMarkers;
+    } else if (action === 'repay_marker' && responseExtras.marker) {
+      const mIdx = nextMarkers.findIndex((m) => String(m.id) === String(responseExtras.marker.id));
+      if (mIdx >= 0) {
+        nextMarkers[mIdx] = { ...nextMarkers[mIdx], audit_hash: entryHash };
+        responseExtras.marker = nextMarkers[mIdx];
+        responseExtras.player_markers = nextMarkers;
+      }
+    }
+
+    const nextDesk = {
+      ...currentDesk,
+      tc_config: {
+        ...currentTcConfig,
+        vault_state: nextVaultState,
+        drop_reconciliations: nextDrops,
+        player_markers: nextMarkers,
+        vault_audit_head_hash: entryHash,
+      },
+    };
+
+    const { error: upsertErr } = await supabase
+      .from('commander_venue_settings')
+      .upsert(
+        {
+          venue_id,
+          desk_customization: nextDesk,
+          updated_at: nowIso,
+          updated_by: staff.id || null,
+        },
+        { onConflict: 'venue_id' }
+      );
+
+    if (upsertErr) {
+      console.error('[Vault Markers] Upsert settings error:', upsertErr.message || upsertErr);
+      reportApiError(upsertErr, req);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+
+    await logVaultAudit(supabase, {
+      venueId: venue_id,
+      staff,
+      actorName: actor,
+      action: auditAction,
+      targetType: auditTargetType,
+      targetId: auditTargetId,
+      targetName: auditTargetName,
+      previousHash: previousAuditHash,
+      entryHash,
+      metadata: auditMetadata,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue_id,
+        business_date: businessDate,
+        audit_hash: entryHash,
+        vault_state: nextVaultState,
+        drop_reconciliations: nextDrops,
+        player_markers: nextMarkers,
+        ...responseExtras,
+      },
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch (loggingErr) {
+      console.error('[Vault Markers] Report error failed:', loggingErr?.message || loggingErr);
+    }
+    console.error('[API Error] Vault Markers:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}

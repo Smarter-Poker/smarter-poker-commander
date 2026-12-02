@@ -21,7 +21,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import {
   Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX,
   Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight,
-  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen, Coins
+  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen, Coins, QrCode
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -40,6 +40,10 @@ const RulebookLookupModal = dynamic(
 );
 const ChipFillRunnerDrawer = dynamic(
   () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
+  { ssr: false }
+);
+const TableConciergeQueuePanel = dynamic(
+  () => import('../../src/components/commander/floor/TableConciergeQueuePanel'),
   { ssr: false }
 );
 
@@ -156,6 +160,8 @@ export default function FloorCalls() {
   const [resolveNote, setResolveNote] = useState('');
   const [rulebookMode, setRulebookMode] = useState(null);
   const [showChipFills, setShowChipFills] = useState(false);
+  const [showConciergeQueue, setShowConciergeQueue] = useState(true);
+  const [conciergeCount, setConciergeCount] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [urgentFlashBanner, setUrgentFlashBanner] = useState(null);
@@ -509,6 +515,30 @@ export default function FloorCalls() {
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
+              onClick={() => setShowConciergeQueue((prev) => !prev)}
+              aria-pressed={showConciergeQueue}
+              style={{
+                height: 44, padding: '0 14px', borderRadius: 10,
+                background: showConciergeQueue ? '#0D192E' : '#132240',
+                color: '#86DAFF',
+                border: `1px solid ${showConciergeQueue ? '#22D3EE' : '#445E77'}`,
+                fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}
+            >
+              <QrCode size={16} color="#22D3EE" />
+              QR Table Concierge
+              {conciergeCount > 0 && (
+                <span style={{
+                  fontSize: 12, fontWeight: 800, padding: '1px 7px', borderRadius: 999,
+                  background: '#0C55C0', color: '#FFFFFF', border: '1px solid #86DAFF',
+                }}>
+                  {conciergeCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowChipFills(true)}
               style={{
                 height: 44, padding: '0 14px', borderRadius: 10,
@@ -661,6 +691,18 @@ export default function FloorCalls() {
           </div>
         ) : (
           <div style={{ padding: '10px 16px 100px' }}>
+
+            {/* ━━━ INCOMING QR TABLE CONCIERGE SECTION ━━━ */}
+            {showConciergeQueue && (tab === 'active' || tab === 'runner') && venueId && (
+              <div style={{ marginBottom: 14 }}>
+                <TableConciergeQueuePanel
+                  venueId={venueId}
+                  title="QR Table Concierge"
+                  onNotify={setToast}
+                  onCountChange={setConciergeCount}
+                />
+              </div>
+            )}
 
             {/* ━━━ ACTIVE TAB ━━━ */}
             {tab === 'active' && (
@@ -996,8 +1038,8 @@ export default function FloorCalls() {
                             style={{
                               ...actionBtnStyle,
                               flex: 2,
-                              background: 'rgba(16,185,129,0.14)',
-                              color: '#10B981',
+                              background: 'rgba(49,162,76,0.14)',
+                              color: '#31A24C',
                               fontWeight: 700,
                               borderRight: '1px solid #2A4560',
                             }}
@@ -1366,7 +1408,7 @@ export default function FloorCalls() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

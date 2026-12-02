@@ -93,6 +93,8 @@ export default function LeaderboardDisplay() {
   const [activeIdx, setActiveIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState('all');
+  const [displayMode, setDisplayMode] = useState('standard');
+  const [poyFormula, setPoyFormula] = useState('wsop_weighted');
   const [now, setNow] = useClientNow();
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
@@ -110,7 +112,18 @@ export default function LeaderboardDisplay() {
     if (router.query.period && ['all', 'month', 'week'].includes(String(router.query.period))) {
       setPeriod(String(router.query.period));
     }
-  }, [router.query.venue_id, router.query.venue, router.query.period]);
+    if (router.query.mode === 'poy') {
+      setDisplayMode('poy');
+    } else if (router.query.mode === 'standard') {
+      setDisplayMode('standard');
+    }
+    if (
+      router.query.formula &&
+      ['wsop_weighted', 'hendon_log', 'linear_top10'].includes(String(router.query.formula))
+    ) {
+      setPoyFormula(String(router.query.formula));
+    }
+  }, [router.query.venue_id, router.query.venue, router.query.period, router.query.mode, router.query.formula]);
 
   const tAgo = useCallback((d) => {
     if (!d || !now) return '-';
@@ -149,6 +162,50 @@ export default function LeaderboardDisplay() {
     }
     const fetchOpts = signal ? { signal } : {};
     try {
+      if (displayMode === 'poy') {
+        const poyRes = await commanderFetch(
+          `/api/commander/tournaments/series-poy?venue_id=${encodeURIComponent(venueId)}&formula=${encodeURIComponent(poyFormula)}&limit=12`,
+          fetchOpts
+        );
+        const poyJson = poyRes.ok ? await poyRes.json().catch(() => null) : null;
+        const poyData = apiData(poyJson);
+        const standings = asArray(poyData.standings);
+        const maxPts = Math.max(...standings.map(s => Number(s.total_points || 0)), 1);
+        const poyBoard = {
+          id: 'series-poy',
+          title: `${poyData.year ? `${poyData.year} ` : ''}Player Of The Year Standings`,
+          subtitle: `${poyData.formula_label || 'WSOP Field-Weighted'} · ${Number(poyData.total_events || 0).toLocaleString()} Events · ${Number(poyData.total_players || standings.length).toLocaleString()} Ranked Players`,
+          scoreHeader: 'POY POINTS',
+          source: 'poy',
+          entries: standings.slice(0, 12).map((s, i) => {
+            const pts = Number(s.total_points || 0);
+            const wins = Number(s.wins || 0);
+            const finalTables = Number(s.final_tables || 0);
+            const cashes = Number(s.cashes || 0);
+            const totalPrizes = Number(s.total_prizes || 0);
+            return {
+              rank: s.rank || i + 1,
+              name: s.player_name || 'Player',
+              score: pts,
+              scoreDisplay: `${pts.toLocaleString()} Pts`,
+              wins,
+              finalTables,
+              cashes,
+              totalPrizes,
+              detail: [
+                `${Number(s.events_played || 0)} Events`,
+                cashes > 0 ? `${cashes} ${cashes === 1 ? 'Cash' : 'Cashes'}` : null,
+                totalPrizes > 0 ? `$${totalPrizes.toLocaleString()} Prizes` : null,
+              ].filter(Boolean).join(' · '),
+              barPct: Math.round((pts / maxPts) * 100),
+            };
+          }),
+        };
+        setBoards([poyBoard]);
+        setActiveIdx(0);
+        return;
+      }
+
       const { members, total } = await fetchFullRoster(venueId, fetchOpts);
       setTotalMembers(total || members.length);
 
@@ -383,7 +440,7 @@ export default function LeaderboardDisplay() {
     } finally {
       setLoading(false);
     }
-  }, [venueId, period, tAgo]);
+  }, [venueId, period, displayMode, poyFormula, tAgo]);
 
   useEffect(() => {
     if (!venueId) return;
@@ -404,6 +461,7 @@ export default function LeaderboardDisplay() {
   }, [boards.length]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['members', 'leaderboards', 'leagues'] });
+  useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments'] });
 
   const goFS = () => {
     try {
@@ -442,6 +500,7 @@ export default function LeaderboardDisplay() {
               <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
               {board?.source === 'custom' && <span className="text-xs bg-white/20 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
               {board?.source === 'league' && <span className="text-xs bg-cyan-500/30 text-cyan-200 px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
+              {board?.source === 'poy' && <span className="text-xs bg-[#040D18]/45 text-[#86DAFF] border border-[#22D3EE]/50 px-2.5 py-0.5 rounded-full font-bold">POY STANDINGS</span>}
             </div>
             <p className="text-base text-white/80 mt-0.5 truncate">
               {venueName ? `${venueName} · ` : ''}{board?.subtitle}
@@ -449,7 +508,23 @@ export default function LeaderboardDisplay() {
           </div>
 
           <div className="flex items-center gap-4 flex-shrink-0">
-            {isPreview && (
+            <div className="flex items-center gap-1 bg-[#040D18]/35 p-1 rounded-lg border border-white/15" onClick={e => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('standard')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'standard' ? 'bg-[#FFFFFF] text-[#0C55C0]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
+              >
+                Room Boards
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('poy')}
+                className={`px-3 py-1 rounded-md text-xs font-bold transition-colors ${displayMode === 'poy' ? 'bg-[#22D3EE] text-[#040D18]' : 'text-white/80 hover:text-[#FFFFFF]'}`}
+              >
+                POY Standings
+              </button>
+            </div>
+            {isPreview && displayMode === 'standard' && (
               <div className="flex items-center gap-1 bg-black/25 p-1 rounded-lg" onClick={e => e.stopPropagation()}>
                 {PERIOD_OPTIONS.map(opt => (
                   <button
@@ -552,13 +627,25 @@ export default function LeaderboardDisplay() {
                             : <span className="text-lg font-extrabold" style={{ color: mc || 'rgba(255,255,255,0.5)' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 flex-wrap">
                             <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-white/90 text-2xl'}`}>
                               {entry.name}
                             </span>
                             {entry.tierBadge && (
                               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}22`, color: t.c, border: `1px solid ${t.c}44` }}>
                                 {t.l}
+                              </span>
+                            )}
+                            {board?.source === 'poy' && entry.wins > 0 && (
+                              <span className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#31A24C]/20 text-[#31A24C] border border-[#31A24C]/45">
+                                <Trophy className="w-3.5 h-3.5" />
+                                {entry.wins} {entry.wins === 1 ? 'Win' : 'Wins'}
+                              </span>
+                            )}
+                            {board?.source === 'poy' && entry.finalTables > 0 && (
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 bg-[#0C55C0]/25 text-[#86DAFF] border border-[#38BDF8]/40">
+                                <Award className="w-3.5 h-3.5" />
+                                {entry.finalTables} Final {entry.finalTables === 1 ? 'Table' : 'Tables'}
                               </span>
                             )}
                           </div>

@@ -17,7 +17,7 @@ import {
   CheckCircle2, XCircle, AlertTriangle, Loader2, Lock, Unlock,
   FileText, ChevronRight, ChevronLeft, Printer, History, ChevronDown,
   ChevronUp, Users, Trophy, Bell, ArrowRightLeft, DollarSign, RefreshCw,
-  FileSpreadsheet, Send, Eye, EyeOff, ShieldCheck, Plus, Minus, RotateCcw
+  FileSpreadsheet, Send, Eye, EyeOff, ShieldCheck, Plus, Minus, RotateCcw, Vault
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -45,6 +45,10 @@ export { evaluateBlindCageCount };
 
 const AnomalyRadarPanel = dynamic(
   () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
+  { ssr: false }
+);
+const CageVaultMarkersDrawer = dynamic(
+  () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
 
@@ -148,6 +152,7 @@ export default function CloseDay() {
   const [lastClose, setLastClose] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   const [showPreCloseRadar, setShowPreCloseRadar] = useState(false);
+  const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [showReopenModal, setShowReopenModal] = useState(false);
   const [reopenPin, setReopenPin] = useState('');
   const [reopenError, setReopenError] = useState('');
@@ -928,6 +933,13 @@ export default function CloseDay() {
             <span className="text-xs text-[#BDD0E2] font-medium hidden sm:inline">
               {todayKey ? formatDateKey(todayKey, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : formatClientDate(now, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowVaultMarkersDrawer(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#22D3EE] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
+            >
+              <Vault className="w-3.5 h-3.5" aria-hidden="true" /> Vault &amp; Markers
+            </button>
             <button
               onClick={() => fetchStatus()}
               aria-label="Refresh Room Status"
@@ -1717,6 +1729,16 @@ export default function CloseDay() {
             </div>
           </div>
         </div>
+      )}
+
+      {showVaultMarkersDrawer && (
+        <CageVaultMarkersDrawer
+          venueId={venueId}
+          venueName={staff?.venue_name || ''}
+          initialTab="drop"
+          onClose={() => setShowVaultMarkersDrawer(false)}
+          onNotify={setToast}
+        />
       )}
 
       <ConfirmDialog />

@@ -14,10 +14,11 @@
  * - Promotion & room announcement marquee ticker (heartbeat handled automatically by tablet-data.js)
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
-import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle, Hand } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle, Hand, QrCode } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -28,6 +29,11 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
+
+const TableConciergeQueuePanel = dynamic(
+    () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
+    { ssr: false }
+);
 
 const sp = seatScale(1100);
 
@@ -140,6 +146,10 @@ export default function TabletDisplay() {
     const [serviceBusy, setServiceBusy] = useState(false);
     const [toastMsg, setToastMsg] = useState(null);
 
+    // Incoming QR Table Concierge Drawer
+    const [conciergeOpen, setConciergeOpen] = useState(false);
+    const [conciergeCount, setConciergeCount] = useState(0);
+
     // PIN-Protected Dealer Mode Switch
     const [pinOpen, setPinOpen] = useState(false);
     const [pinValue, setPinValue] = useState('');
@@ -211,6 +221,40 @@ export default function TabletDisplay() {
         const t = setTimeout(() => setToastMsg(null), 4000);
         return () => clearTimeout(t);
     }, [toastMsg]);
+
+    // Lightweight table-scoped poll for incoming QR Table Concierge count badge
+    const fetchConciergeCount = useCallback(async (signal) => {
+        if (!router.isReady || !venueId || !tableNumber) return;
+        try {
+            const opts = signal instanceof AbortSignal ? { signal } : {};
+            const res = await fetch(
+                `/api/commander/player/table-concierge?venue_id=${encodeURIComponent(venueId)}&table_number=${encodeURIComponent(tableNumber)}`,
+                opts
+            );
+            if (!res.ok) return;
+            const json = await res.json().catch(() => ({}));
+            if (json?.success) {
+                const d = apiData(json);
+                setConciergeCount(asArray(d.requests).length);
+            }
+        } catch (err) {
+            if (err?.name !== 'AbortError') console.warn('[tablet/[tableNumber]] concierge count error:', err);
+        }
+    }, [router.isReady, venueId, tableNumber]);
+
+    useEffect(() => {
+        if (!router.isReady || !venueId || !tableNumber) return;
+        const ctrl = new AbortController();
+        fetchConciergeCount(ctrl.signal);
+        const poll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchConciergeCount(ctrl.signal);
+        }, 15000);
+        return () => {
+            ctrl.abort();
+            clearInterval(poll);
+        };
+    }, [router.isReady, venueId, tableNumber, fetchConciergeCount]);
 
     /* ─── Data Fetching (plain fetch w/ AbortController — never commanderFetch!) ─── */
     const fetchData = useCallback(async (signal) => {
@@ -816,8 +860,31 @@ export default function TabletDisplay() {
                     })}
                 </div>
 
-                {/* Corner Floating Controls: Print Seat Slip + Player Service + PIN Dealer Switch */}
+                {/* Corner Floating Controls: Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
                 <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                        type="button"
+                        onClick={() => setConciergeOpen(true)}
+                        aria-label="QR Table Concierge"
+                        style={{
+                            padding: '8px 12px', borderRadius: 10,
+                            background: conciergeCount > 0 ? 'rgba(12,85,192,0.88)' : 'rgba(10,24,41,0.88)',
+                            border: `1px solid ${conciergeCount > 0 ? '#22D3EE' : '#445E77'}`,
+                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', gap: 6
+                        }}
+                    >
+                        <QrCode size={14} color="#22D3EE" /> QR Table Concierge
+                        {conciergeCount > 0 && (
+                            <span style={{
+                                padding: '1px 6px', borderRadius: 999,
+                                background: '#22D3EE', color: '#040D18',
+                                fontSize: 11, fontWeight: 900
+                            }}>
+                                {conciergeCount}
+                            </span>
+                        )}
+                    </button>
                     <button
                         type="button"
                         disabled={printingSlip}
@@ -1395,6 +1462,37 @@ export default function TabletDisplay() {
                         </div>
                     );
                 })()}
+
+                {/* ── Incoming QR Table Concierge Drawer ──────────────────── */}
+                {conciergeOpen && (
+                    <div
+                        onClick={() => setConciergeOpen(false)}
+                        style={{
+                            position: 'fixed', inset: 0, zIndex: 43,
+                            background: 'rgba(0,0,0,0.82)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            padding: 20
+                        }}
+                    >
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label="QR Table Concierge"
+                            style={{ width: '100%', maxWidth: 580, maxHeight: '88vh', overflowY: 'auto' }}
+                        >
+                            <TableConciergeQueuePanel
+                                venueId={venueId}
+                                tableNumber={tableNum}
+                                compact={true}
+                                title="QR Table Concierge"
+                                onClose={() => setConciergeOpen(false)}
+                                onNotify={setToastMsg}
+                                onCountChange={setConciergeCount}
+                            />
+                        </div>
+                    </div>
+                )}
 
                 {/* ── Player Service Request Modal ──────────────────── */}
                 {serviceOpen && (
