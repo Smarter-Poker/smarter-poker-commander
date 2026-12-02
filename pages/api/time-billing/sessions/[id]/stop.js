@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
@@ -56,9 +57,8 @@ export default async function handler(req, res) {
       if (!session) return res.status(404).json({ success: false, error: 'Session Not Found' });
 
       // Enforce venue ownership
-      if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-          && String(staff.venue_id) !== String(session.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      if (staff && staff !== true && denyCrossVenue(res, staff, session, 'Session')) {
+        return;
       }
 
       // Allow stopping active, paused, or meal_break sessions
@@ -122,7 +122,98 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
       if (!updated) return res.status(409).json({ success: false, error: 'Session Already Stopped' });
-      return res.status(200).json({ success: true, data: updated });
+
+      // Auto-Comp Accrual On Seat-Time Stop (100% idempotent, non-blocking)
+      let autoCompAwarded = 0;
+      const compPlayerId = session.member_id || session.player_id || null;
+      const billableMinutes = durationMinutes;
+
+      if (compPlayerId && billableMinutes > 0) {
+        try {
+          const { data: compSettings } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('auto_comp_rate')
+            .eq('venue_id', session.venue_id)
+            .maybeSingle();
+
+          const autoCompRate = Number(compSettings?.auto_comp_rate);
+          if (Number.isFinite(autoCompRate) && autoCompRate > 0) {
+            const compAward = Math.round((billableMinutes / 60) * autoCompRate * 100) / 100;
+            if (compAward > 0) {
+              const autoCompTag = `[AUTO-COMP:${session.id}]`;
+              const { data: existingComp } = await getSupabase()
+                .from('commander_comp_transactions')
+                .select('id')
+                .eq('venue_id', session.venue_id)
+                .eq('player_id', compPlayerId)
+                .ilike('description', `%${autoCompTag}%`)
+                .limit(1)
+                .maybeSingle();
+
+              if (!existingComp) {
+                const { data: existingBalance } = await getSupabase()
+                  .from('commander_comp_balances')
+                  .select('current_balance, lifetime_earned, lifetime_redeemed')
+                  .eq('venue_id', session.venue_id)
+                  .eq('player_id', compPlayerId)
+                  .maybeSingle();
+
+                const nextBalance = Math.round(((Number(existingBalance?.current_balance) || 0) + compAward) * 100) / 100;
+                const nextLifetime = Math.round(((Number(existingBalance?.lifetime_earned) || 0) + compAward) * 100) / 100;
+                const nowIso = endedAt.toISOString();
+
+                const { error: balErr } = await getSupabase()
+                  .from('commander_comp_balances')
+                  .upsert(
+                    {
+                      venue_id: session.venue_id,
+                      player_id: compPlayerId,
+                      current_balance: nextBalance,
+                      lifetime_earned: nextLifetime,
+                      lifetime_redeemed: Number(existingBalance?.lifetime_redeemed) || 0,
+                      last_earned_at: nowIso,
+                      updated_at: nowIso,
+                    },
+                    { onConflict: 'venue_id,player_id' }
+                  );
+
+                if (balErr) {
+                  console.warn('Auto-comp balance upsert warning:', balErr?.message || balErr);
+                } else {
+                  const { error: txErr } = await getSupabase()
+                    .from('commander_comp_transactions')
+                    .insert({
+                      venue_id: session.venue_id,
+                      player_id: compPlayerId,
+                      transaction_type: 'earn',
+                      amount: compAward,
+                      balance_after: nextBalance,
+                      description: `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr) ${autoCompTag}`,
+                      approved_by: (staff && staff !== true && staff.id) ? staff.id : null,
+                    });
+
+                  if (txErr) {
+                    console.warn('Auto-comp transaction insert warning:', txErr?.message || txErr);
+                  } else {
+                    autoCompAwarded = compAward;
+                  }
+                }
+              }
+            }
+          }
+        } catch (compErr) {
+          console.warn('Auto-comp accrual warning:', compErr?.message || compErr);
+          autoCompAwarded = 0;
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          ...updated,
+          auto_comp_awarded: autoCompAwarded,
+        },
+      });
     } catch (err) {
       console.warn('Stop session error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
