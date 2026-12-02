@@ -20,7 +20,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
-  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff,
+  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
 } from 'lucide-react';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
@@ -38,6 +38,11 @@ import {
   playUrgentFloorCall,
   playSuccess,
 } from '../../../lib/commander/soundEngine';
+import {
+  isSandboxMode,
+  toggleSandboxMode,
+  SANDBOX_MODE_EVENT,
+} from '../../../lib/commander/sandboxMode';
 
 export const COMMANDER_ROUTE_CATALOG = [
   // Floor & Waitlist Operations
@@ -184,6 +189,7 @@ export default function CommanderPowerHost() {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [sandboxActive, setSandboxActive] = useState(false);
 
   // Live palette data (fetched only when palette opens)
   const [memberResults, setMemberResults] = useState([]);
@@ -230,11 +236,15 @@ export default function CommanderPowerHost() {
   useEffect(() => {
     syncStaffFromStorage();
     setMuted(isAudioMuted());
+    setSandboxActive(isSandboxMode());
     const onMute = (e) => setMuted(Boolean(e?.detail?.muted));
+    const onSandboxChange = (e) => setSandboxActive(Boolean(e?.detail?.enabled));
     window.addEventListener('commander-audio-mute-change', onMute);
+    window.addEventListener(SANDBOX_MODE_EVENT, onSandboxChange);
     window.addEventListener('storage', syncStaffFromStorage);
     return () => {
       window.removeEventListener('commander-audio-mute-change', onMute);
+      window.removeEventListener(SANDBOX_MODE_EVENT, onSandboxChange);
       window.removeEventListener('storage', syncStaffFromStorage);
     };
   }, [syncStaffFromStorage, router.pathname]);
@@ -594,10 +604,40 @@ export default function CommanderPowerHost() {
     if (!next) playSuccess({ force: true });
   };
 
+  const handleToggleSandbox = () => {
+    const next = toggleSandboxMode();
+    setSandboxActive(next);
+    setBannerToast({
+      type: 'success',
+      text: next
+        ? 'Training Sandbox Mode Active — Simulated Practice Session'
+        : 'Exited Training Sandbox Mode',
+    });
+  };
+
   if (!venueId) return null;
 
   return (
     <>
+      {/* Training Sandbox Mode Banner (top-left, unmistakable cyan/blue indicator) */}
+      {sandboxActive && (
+        <div
+          role="status"
+          data-testid="commander-sandbox-banner"
+          className="fixed top-3 left-3 z-[74] max-w-[92vw] px-4 py-2 rounded-xl bg-[#0C55C0] border-2 border-[#22D3EE] text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-3 print:hidden"
+        >
+          <FlaskConical className="w-4 h-4 text-[#22D3EE] shrink-0" aria-hidden="true" />
+          <span>Training Sandbox Mode Active — Simulated Practice Session</span>
+          <button
+            type="button"
+            onClick={handleToggleSandbox}
+            className="px-2.5 py-1 rounded-lg bg-[#040D18] border border-[#22D3EE] text-[#22D3EE] hover:bg-[#132A42] text-xs font-bold shrink-0 transition-colors"
+          >
+            Exit Sandbox
+          </button>
+        </div>
+      )}
+
       {/* Live Offline Status Pill (top-center) */}
       {!isOnline && (
         <div
@@ -840,6 +880,19 @@ export default function CommanderPowerHost() {
                     aria-label="Floor Call Table Number"
                     className="w-24 h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] outline-none focus:border-[#86DAFF]"
                   />
+                  <button
+                    type="button"
+                    onClick={handleToggleSandbox}
+                    aria-pressed={sandboxActive}
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      sandboxActive
+                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                        : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#22D3EE]'
+                    }`}
+                  >
+                    <FlaskConical className={`w-3.5 h-3.5 ${sandboxActive ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} aria-hidden="true" />
+                    <span>{sandboxActive ? 'Training Sandbox On' : 'Training Sandbox'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={handleToggleMute}

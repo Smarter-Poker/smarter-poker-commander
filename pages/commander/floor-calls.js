@@ -65,6 +65,7 @@ const REASON_CONFIG = {
 };
 
 const PRIORITY_ORDER = { urgent: 0, high: 1, normal: 2, low: 3 };
+const RUNNER_REASONS = new Set(['food_beverage', 'chip_fill', 'buyin']);
 const SLA_WARN_SEC = 180; // 3 minutes
 const SLA_CRIT_SEC = 300; // 5 minutes
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -400,6 +401,10 @@ export default function FloorCalls() {
     );
   };
 
+  const handleMarkDelivered = async (call) => {
+    await updateCall(call.id, 'resolved', 'Delivered By Runner');
+  };
+
   const exportHistoryCsv = () => {
     if (resolved.length === 0) return;
     downloadCsv({
@@ -425,6 +430,8 @@ export default function FloorCalls() {
     if (priorityFilter !== 'all' && c.priority !== priorityFilter) return false;
     return true;
   });
+
+  const runnerCalls = calls.filter(c => RUNNER_REASONS.has(c.reason));
 
   const pendingCount = calls.filter(c => c.status === 'pending').length;
   const urgentCount = calls.filter(c => c.priority === 'urgent' && c.status === 'pending').length;
@@ -521,6 +528,7 @@ export default function FloorCalls() {
         <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A4560' }}>
           {[
             { key: 'active', label: `Live Queue (${calls.length})`, color: '#EF4444' },
+            { key: 'runner', label: `Runner Queue (${runnerCalls.length})`, color: '#22D3EE' },
             { key: 'history', label: `History (${resolved.length})`, color: '#31A24C' },
           ].map(t => (
             <button
@@ -823,6 +831,149 @@ export default function FloorCalls() {
               )
             )}
 
+            {/* ━━━ RUNNER QUEUE TAB ━━━ */}
+            {tab === 'runner' && (
+              runnerCalls.length === 0 ? (
+                <div style={{ padding: '60px 0', textAlign: 'center' }}>
+                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(34,211,238,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                    <CheckCircle2 size={28} color="#22D3EE" />
+                  </div>
+                  <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>Runner Queue Clear</p>
+                  <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Pending Food, Chip Fill, Or Buy-In Orders</p>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  {runnerCalls.map(call => {
+                    const pCfg = PRIORITY_CONFIG[call.priority] || PRIORITY_CONFIG.normal;
+                    const sCfg = STATUS_CONFIG[call.status] || STATUS_CONFIG.pending;
+                    const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
+                    const StatusIcon = sCfg.icon;
+                    const ReasonIcon = rCfg.icon;
+                    const waitSec = elapsedSeconds(call.created_at, now);
+                    const isSlaCrit = waitSec >= SLA_CRIT_SEC;
+                    const isSlaWarn = !isSlaCrit && waitSec >= SLA_WARN_SEC;
+                    const isBusy = actionLoadingId === call.id;
+                    const responderName = getResponderDisplay(call);
+
+                    return (
+                      <div
+                        key={call.id}
+                        style={{
+                          background: '#0A1829', borderRadius: 14, overflow: 'hidden',
+                          border: `1px solid ${isSlaCrit ? 'rgba(239,68,68,0.65)' : 'rgba(34,211,238,0.45)'}`,
+                        }}
+                      >
+                        <div style={{ padding: '14px 16px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Table {call.table_number}</span>
+                              <span style={{
+                                fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                                background: pCfg.bg, color: pCfg.color, border: `1px solid ${pCfg.border}`,
+                              }}>
+                                {pCfg.label}
+                              </span>
+                              {isSlaCrit && (
+                                <span style={{
+                                  fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                                  background: 'rgba(239,68,68,0.2)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.5)',
+                                }}>
+                                  SLA Over 5m
+                                </span>
+                              )}
+                              {isSlaWarn && (
+                                <span style={{
+                                  fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                                  background: 'rgba(34,211,238,0.16)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.45)',
+                                }}>
+                                  SLA Over 3m
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#9FB3C8'} />
+                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#BDD0E2', fontWeight: 700 }}>
+                                {formatElapsed(call.created_at, now)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                            <div style={{
+                              width: 28, height: 28, borderRadius: 8,
+                              background: `${rCfg.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
+                              <ReasonIcon size={14} color={rCfg.color} />
+                            </div>
+                            <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>
+                              {rCfg.label}
+                            </span>
+                          </div>
+                          {call.description && (
+                            <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 6px', lineHeight: 1.4 }}>{call.description}</p>
+                          )}
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              <StatusIcon size={13} color={sCfg.color} />
+                              <span style={{ fontSize: 12, color: sCfg.color, fontWeight: 700 }}>{sCfg.label}</span>
+                            </div>
+                            {call.called_by && (
+                              <span style={{ fontSize: 12, color: '#9FB3C8' }}>By {call.called_by}</span>
+                            )}
+                            {responderName && (
+                              <span style={{ fontSize: 12, color: '#86DAFF', fontWeight: 600 }}>
+                                Claimed By {responderName}{call.responded_at ? ` (${formatElapsed(call.responded_at, now)})` : ''}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Runner 1-Tap Action Row */}
+                        <div style={{ display: 'flex', borderTop: '1px solid #2A4560', flexWrap: 'wrap' }}>
+                          {call.status === 'pending' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => updateCall(call.id, 'en_route')}
+                              style={{ ...actionBtnStyle, color: '#86DAFF', borderRight: '1px solid #2A4560' }}
+                            >
+                              <ArrowRight size={14} /> On My Way
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleMarkDelivered(call)}
+                            style={{
+                              ...actionBtnStyle,
+                              flex: 2,
+                              background: 'rgba(16,185,129,0.14)',
+                              color: '#10B981',
+                              fontWeight: 700,
+                              borderRight: '1px solid #2A4560',
+                            }}
+                          >
+                            {isBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={15} />}
+                            Mark Delivered
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleCancelCall(call)}
+                            style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
+                            aria-label="Cancel Call"
+                          >
+                            <X size={14} /> Cancel
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+
             {/* ━━━ HISTORY TAB ━━━ */}
             {tab === 'history' && (
               <>
@@ -904,7 +1055,7 @@ export default function FloorCalls() {
         )}
 
         {/* ── FAB: New Call ────────────────────────────── */}
-        {tab === 'active' && (
+        {(tab === 'active' || tab === 'runner') && (
           <button
             type="button"
             onClick={() => setShowNewCall(true)}

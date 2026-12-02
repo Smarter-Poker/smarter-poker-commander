@@ -19,6 +19,7 @@ import { supabase } from '../../../../src/lib/supabase';
 import { Clock, CheckCircle2, AlertTriangle, Loader2, Bell, XCircle, RefreshCw, LogOut, UserCheck } from 'lucide-react';
 import { getToken } from '../../../../src/lib/commander/clientAuth';
 import { apiData } from '../../../../src/lib/commander/apiShape';
+import { getCommanderLang, setCommanderLang, t } from '../../../../src/lib/commander/i18n';
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -56,7 +57,16 @@ export default function WaitlistStatus() {
   const [confirmLeave, setConfirmLeave] = useState(false);
   const [callRemainingSec, setCallRemainingSec] = useState(null);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [lang, setLang] = useState('en');
   const prevStatusRef = useRef(null);
+
+  useEffect(() => {
+    setLang(getCommanderLang());
+  }, []);
+
+  const handleLangChange = (nextLang) => {
+    setLang(setCommanderLang(nextLang));
+  };
 
   const fetchStatus = useCallback(async (signal) => {
     if (!router.isReady || !id) return;
@@ -309,6 +319,31 @@ export default function WaitlistStatus() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-5">
 
+          {/* Header EN / ES Language Toggle */}
+          <div className="flex justify-end">
+            <div
+              role="group"
+              aria-label="Language Selector"
+              className="inline-flex items-center rounded-xl bg-[#0A1829] border border-[#445E77] p-0.5"
+            >
+              {['en', 'es'].map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleLangChange(c)}
+                  aria-pressed={lang === c}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                    lang === c
+                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]'
+                      : 'text-[#9FB3C8] border border-transparent'
+                  }`}
+                >
+                  {c.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Player name & Game + Stakes */}
           <div className="text-center">
             <h1 className="text-2xl font-bold text-white">
@@ -317,7 +352,7 @@ export default function WaitlistStatus() {
             <p className="text-base font-semibold text-[#86DAFF] mt-1">{gameHeader}</p>
             {entry?.checked_in_at && (isWaiting || isCalled) && (
               <span className="inline-flex items-center gap-1.5 mt-2 px-3 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 text-xs font-semibold text-[#31A24C]">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Checked In At Room
+                <CheckCircle2 className="w-3.5 h-3.5" /> {t(lang, 'checkedInAtRoom', 'Checked In At Room')}
               </span>
             )}
           </div>
@@ -338,16 +373,16 @@ export default function WaitlistStatus() {
           {isCalled && (
             <div className="bg-[#31A24C] rounded-2xl p-6 text-center shadow-lg">
               <Bell className="w-12 h-12 text-white mx-auto mb-3 animate-bounce" />
-              <h2 className="text-2xl font-bold text-white mb-2">Your Seat Is Ready!</h2>
-              <p className="text-white/90 text-sm">Please Report To The Front Desk Immediately</p>
+              <h2 className="text-2xl font-bold text-white mb-2">{t(lang, 'seatReady', 'Your Seat Is Ready!')}</h2>
+              <p className="text-white/90 text-sm">{t(lang, 'reportToFrontDesk', 'Please Report To The Front Desk Immediately')}</p>
               <div className="mt-4 py-3 px-4 rounded-xl bg-black/25 inline-block">
-                <p className="text-xs text-white/80 uppercase tracking-wider">Time To Respond</p>
+                <p className="text-xs text-white/80 uppercase tracking-wider">{t(lang, 'timeToRespond', 'Time To Respond')}</p>
                 <p className="text-4xl font-mono font-bold text-white tabular-nums mt-0.5">
                   {callRemainingSec !== null ? formatCallCountdown(callRemainingSec) : `${callTimeoutMin}:00`}
                 </p>
               </div>
               <p className="text-white/75 text-xs mt-3">
-                {callTimeoutMin}-Minute Hold Window
+                {callTimeoutMin}-{t(lang, 'holdWindow', 'Minute Hold Window')}
               </p>
             </div>
           )}
@@ -356,8 +391,8 @@ export default function WaitlistStatus() {
           {isSeated && (
             <div className="bg-[#0C55C0]/10 border-2 border-[#1981EC]/40 rounded-2xl p-6 text-center">
               <CheckCircle2 className="w-12 h-12 text-[#86DAFF] mx-auto mb-3" />
-              <h2 className="text-2xl font-bold text-white">Seated</h2>
-              <p className="text-[#BDD0E2] mt-1">You Have Been Seated. Enjoy Your Game!</p>
+              <h2 className="text-2xl font-bold text-white">{t(lang, 'seatedTitle', 'Seated')}</h2>
+              <p className="text-[#BDD0E2] mt-1">{t(lang, 'enjoyYourGame', 'You Have Been Seated. Enjoy Your Game!')}</p>
               {entry?.table_number && (
                 <p className="text-lg font-bold text-[#86DAFF] mt-3">Table {entry.table_number}</p>
               )}
@@ -368,10 +403,14 @@ export default function WaitlistStatus() {
           {isWaiting && (
             <>
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-8 text-center">
-                <p className="text-sm text-[#BDD0E2] mb-2">Your Position</p>
+                <p className="text-sm text-[#BDD0E2] mb-2">{t(lang, 'yourPosition', 'Your Position')}</p>
                 <p className="text-7xl font-bold text-[#86DAFF] tabular-nums">{position || '-'}</p>
                 <p className="text-sm text-[#BDD0E2] mt-2">
-                  {position === 1 ? 'You Are Next!' : position ? `${position - 1} Ahead Of You` : 'Calculating...'}
+                  {position === 1
+                    ? t(lang, 'youAreNext', 'You Are Next!')
+                    : position
+                      ? `${position - 1} ${t(lang, 'aheadOfYou', 'Ahead Of You')}`
+                      : t(lang, 'calculating', 'Calculating...')}
                 </p>
               </div>
 
@@ -379,16 +418,16 @@ export default function WaitlistStatus() {
                 <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 flex items-center gap-3">
                   <Clock className="w-6 h-6 text-[#22D3EE] flex-shrink-0" />
                   <div>
-                    <p className="text-base font-semibold text-white">~{estWait} Min Estimated</p>
-                    <p className="text-xs text-[#BDD0E2]">We Will Notify You When Called</p>
+                    <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>
+                    <p className="text-xs text-[#BDD0E2]">{t(lang, 'weWillNotifyYou', 'We Will Notify You When Called')}</p>
                   </div>
                 </div>
               )}
 
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center justify-between">
                 <div>
-                  <p className="text-xs font-semibold text-white">Live Updates Active</p>
-                  <p className="text-xs text-[#BDD0E2] mt-0.5">Position Updates Instantly</p>
+                  <p className="text-xs font-semibold text-white">{t(lang, 'liveUpdatesActive', 'Live Updates Active')}</p>
+                  <p className="text-xs text-[#BDD0E2] mt-0.5">{t(lang, 'positionUpdatesInstantly', 'Position Updates Instantly')}</p>
                 </div>
                 {!alertsEnabled && (
                   <button
@@ -396,7 +435,7 @@ export default function WaitlistStatus() {
                     onClick={handleEnableAlerts}
                     className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] active:bg-[#1B3753] flex items-center gap-1.5"
                   >
-                    <Bell className="w-3.5 h-3.5" /> Alert Me
+                    <Bell className="w-3.5 h-3.5" /> {t(lang, 'alertMe', 'Alert Me')}
                   </button>
                 )}
               </div>
@@ -414,7 +453,7 @@ export default function WaitlistStatus() {
                   className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {actionBusy === 'arrive' ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-5 h-5" />}
-                  I&apos;m Here · Check In
+                  {t(lang, 'imHereCheckIn', "I'm Here · Check In")}
                 </button>
               )}
 
@@ -425,7 +464,7 @@ export default function WaitlistStatus() {
                   disabled={actionBusy !== ''}
                   className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold active:bg-[#EF4444]/10 disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  <LogOut className="w-4 h-4" /> Leave Waitlist
+                  <LogOut className="w-4 h-4" /> {t(lang, 'leaveWaitlist', 'Leave Waitlist')}
                 </button>
               ) : (
                 <div className="bg-[#0A1829] border border-[#EF4444]/50 rounded-xl p-4 space-y-3">
@@ -436,7 +475,7 @@ export default function WaitlistStatus() {
                       onClick={() => setConfirmLeave(false)}
                       className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold active:bg-[#1B3753]"
                     >
-                      Keep My Spot
+                      {t(lang, 'keepMySpot', 'Keep My Spot')}
                     </button>
                     <button
                       type="button"
@@ -445,7 +484,7 @@ export default function WaitlistStatus() {
                       className="flex-1 py-2.5 rounded-lg bg-[#EF4444] text-white text-sm font-semibold active:bg-[#DC2626] disabled:opacity-50 flex items-center justify-center gap-1.5"
                     >
                       {actionBusy === 'leave' ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                      Confirm Leave
+                      {t(lang, 'confirmLeave', 'Confirm Leave')}
                     </button>
                   </div>
                 </div>
@@ -458,7 +497,11 @@ export default function WaitlistStatus() {
             <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-2xl p-6 text-center">
               <AlertTriangle className="w-12 h-12 text-[#EF4444] mx-auto mb-3" />
               <h2 className="text-xl font-bold text-white">
-                {status === 'passed' ? 'Seat Passed' : status === 'expired' ? 'Entry Expired' : 'Removed'}
+                {status === 'passed'
+                  ? t(lang, 'seatPassed', 'Seat Passed')
+                  : status === 'expired'
+                    ? t(lang, 'entryExpired', 'Entry Expired')
+                    : t(lang, 'removed', 'Removed')}
               </h2>
               <p className="text-[#BDD0E2] mt-2 text-sm">
                 {status === 'passed'

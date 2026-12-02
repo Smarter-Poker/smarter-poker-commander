@@ -8,15 +8,15 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
-  Server, Database, Wifi, Shield, Clock, RefreshCw,
+  Server, Database, Wifi, Shield, Clock, RefreshCw, RotateCw,
   CheckCircle, XCircle, AlertTriangle, Loader2, HelpCircle, Activity,
   Users, Layout, Gamepad2, ExternalLink, Copy, Check, Monitor, Printer, Download,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { supabase } from '../../src/lib/supabase';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -61,6 +61,20 @@ function safeFormatDate(raw) {
   return d.toLocaleDateString('en-US');
 }
 
+function formatOfflineDuration(lastHeartbeat, serverTime) {
+  if (!lastHeartbeat) return 'No Heartbeat Recorded';
+  const hbMs = new Date(lastHeartbeat).getTime();
+  const refMs = serverTime ? new Date(serverTime).getTime() : NaN;
+  if (!Number.isFinite(hbMs) || !Number.isFinite(refMs)) return 'Offline Over 2 Min';
+  const diffMin = Math.max(2, Math.floor((refMs - hbMs) / 60000));
+  if (diffMin >= 60) {
+    const hrs = Math.floor(diffMin / 60);
+    const remMin = diffMin % 60;
+    return `Offline ${hrs}h ${remMin}m`;
+  }
+  return `Offline ${diffMin} Min`;
+}
+
 export default function SystemInfoPage() {
   useEffect(() => { busEmit.sessionStart('commander-system-info'); }, []);
   const router = useRouter();
@@ -72,6 +86,8 @@ export default function SystemInfoPage() {
   const [loadError, setLoadError] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [copiedDiag, setCopiedDiag] = useState(false);
+  const [reloadingFleet, setReloadingFleet] = useState(false);
+  const [fleetNotice, setFleetNotice] = useState(null);
 
   // Live Supabase Realtime WebSocket Probe
   const [realtimeProbe, setRealtimeProbe] = useState({
@@ -262,6 +278,32 @@ export default function SystemInfoPage() {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  }
+
+  async function handleRemoteReloadAll() {
+    const vid = info?.venue?.id || staff?.venue_id;
+    if (!vid) return;
+    setReloadingFleet(true);
+    setFleetNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: vid, action: 'reload_all' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setFleetNotice({ type: 'error', text: apiError(res, json, 'Remote Fleet Reload') });
+      } else {
+        broadcastChange('displays');
+        setFleetNotice({ type: 'success', text: 'Remote Reload Signal Sent To All Displays' });
+        fetchInfo({ showRefresh: true });
+      }
+    } catch {
+      setFleetNotice({ type: 'error', text: 'Network Error Sending Remote Reload Signal' });
+    } finally {
+      setReloadingFleet(false);
+    }
   }
 
   function StatusBadge({ status }) {
@@ -488,7 +530,16 @@ export default function SystemInfoPage() {
                         <p className="text-xs text-[#BDD0E2]">Live 2-Minute Heartbeat Status And Print Queue Health</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRemoteReloadAll}
+                        disabled={reloadingFleet}
+                        className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-xs font-semibold text-white flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                      >
+                        <RotateCw className={`w-3.5 h-3.5 ${reloadingFleet ? 'animate-spin' : ''}`} />
+                        {reloadingFleet ? 'Reloading...' : 'Remote Reload All Displays'}
+                      </button>
                       <Link
                         href="/commander/displays"
                         className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-xs font-medium text-[#86DAFF]"
@@ -503,6 +554,62 @@ export default function SystemInfoPage() {
                       </Link>
                     </div>
                   </div>
+                  {fleetNotice && (
+                    <div className={`px-4 py-2.5 text-xs font-semibold border-b ${
+                      fleetNotice.type === 'success'
+                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                        : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                    }`}>
+                      {fleetNotice.text}
+                    </div>
+                  )}
+                  {(info.displays.offline > 0 || info.displays.devices.some((dev) => !dev.online)) && (
+                    <div
+                      role="alert"
+                      className="p-4 bg-[#EF4444]/10 border-b border-[#EF4444]/40 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0" />
+                          <div>
+                            <p className="text-sm font-bold text-[#F2F7FF]">
+                              Offline Fleet Watchdog Alert
+                            </p>
+                            <p className="text-xs text-[#BDD0E2]">
+                              {info.displays.offline || info.displays.devices.filter((dev) => !dev.online).length}{' '}
+                              Display Or Kiosk Offline For More Than 2 Minutes
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleRemoteReloadAll}
+                          disabled={reloadingFleet}
+                          className="px-3 py-1.5 rounded-lg bg-[#EF4444] hover:bg-[#EF4444]/90 text-xs font-bold text-white flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <RotateCw className={`w-3.5 h-3.5 ${reloadingFleet ? 'animate-spin' : ''}`} />
+                          {reloadingFleet ? 'Sending Reload...' : 'Remote Reload All Displays'}
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {info.displays.devices
+                          .filter((dev) => !dev.online)
+                          .map((dev) => (
+                            <div
+                              key={`offline-${dev.id}`}
+                              className="px-3 py-2 rounded-lg bg-[#040D18]/80 border border-[#EF4444]/35 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-[#F2F7FF]">
+                                {dev.device_name}{dev.table_number ? ` (Table ${dev.table_number})` : ''}
+                              </span>
+                              <span className="font-semibold text-[#EF4444]">
+                                {formatOfflineDuration(dev.last_heartbeat, info.server_time)}
+                              </span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#445E77]">
                     <div className="bg-[#0A1829] p-4 text-center">
                       <p className="text-2xl font-bold text-[#31A24C]">{info.displays.online}</p>

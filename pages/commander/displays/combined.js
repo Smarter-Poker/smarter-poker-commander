@@ -6,6 +6,7 @@
  * Flagship Table Captain layout: ?layout=waitlist+high_hand+clock
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
@@ -21,6 +22,11 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
 
 function formatClockTime(seconds) {
   if (seconds == null || seconds <= 0) return '0:00';
@@ -385,6 +391,7 @@ export default function CombinedDisplay() {
           />
         </div>
       </div>
+      <TvTakeoverOverlay venueId={venueId} />
     </>
   );
 

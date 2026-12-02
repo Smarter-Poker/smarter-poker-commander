@@ -12,8 +12,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  UtensilsCrossed, Coins, Coffee, Lock, Loader2, Trophy, Users,
-  Pause, AlertTriangle, X, CheckCircle2, Delete
+  UtensilsCrossed, Coins, Lock, Loader2, Trophy, Users,
+  Pause, AlertTriangle, X, CheckCircle2, Delete, ArrowLeftRight, Gavel, Sparkles
 } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -106,10 +106,11 @@ export default function PlayerTableDisplay() {
   // Read-only Player Info modal (shows timer + quick service request for that seat)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
-  // Player Service Request Drawer (Food / Drink / Chip Runner)
+  // Table-Side Service & Runner Order Quick Drawer
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [serviceSeat, setServiceSeat] = useState('');
   const [serviceType, setServiceType] = useState('food');
+  const [payWithComps, setPayWithComps] = useState(false);
   const [serviceNotes, setServiceNotes] = useState('');
   const [serviceSending, setServiceSending] = useState(false);
   const [statusToast, setStatusToast] = useState(null);
@@ -288,14 +289,26 @@ export default function PlayerTableDisplay() {
     return Math.max(0, player.time_remaining - elapsed);
   };
 
-  // Submit Player Service Request (Food / Drink / Chip Runner)
+  // Submit Table-Side Service & Runner Order Request
   const submitServiceRequest = async () => {
     if (!effectiveVenueId || !tableNumber) {
       setStatusToast({ type: 'error', text: 'Table Venue Not Loaded Yet.' });
       return;
     }
+    const typeLabels = {
+      food: 'Food & Drink',
+      chips: 'Chip Runner',
+      table_change: 'Brush / Table Change',
+      floor: 'Floor Ruling',
+    };
+    const typeLabel = typeLabels[serviceType] || 'Service';
     setServiceSending(true);
     try {
+      const detailsPayload = {
+        ...(serviceNotes.trim() ? { notes: serviceNotes.trim() } : {}),
+        pay_with_comps: payWithComps,
+        payment_preference: payWithComps ? 'comps' : 'cash',
+      };
       const res = await fetch('/api/commander/services/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -305,7 +318,7 @@ export default function PlayerTableDisplay() {
           seat_number: serviceSeat ? parseInt(serviceSeat, 10) : null,
           request_type: serviceType,
           source: 'table_tablet',
-          details: serviceNotes.trim() ? { notes: serviceNotes.trim() } : {}
+          details: detailsPayload
         })
       });
       const json = await res.json().catch(() => ({}));
@@ -313,10 +326,14 @@ export default function PlayerTableDisplay() {
         setStatusToast({ type: 'error', text: extractErr(json, 'Service Request Failed') });
         return;
       }
-      const typeLabel = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
-      setStatusToast({ type: 'success', text: `${typeLabel} Requested For Table ${tableNumber}${serviceSeat ? ` Seat ${serviceSeat}` : ''}!` });
+      const compsTag = payWithComps ? ' (Pay With Comps)' : '';
+      setStatusToast({
+        type: 'success',
+        text: `${typeLabel} Requested For Table ${tableNumber}${serviceSeat ? ` Seat ${serviceSeat}` : ''}${compsTag}!`
+      });
       setServiceModalOpen(false);
       setServiceNotes('');
+      setPayWithComps(false);
     } catch {
       setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
     } finally {
@@ -463,17 +480,24 @@ export default function PlayerTableDisplay() {
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
             >
-              <UtensilsCrossed className="w-4 h-4 text-[#86DAFF]" /> Food / Drink
+              <UtensilsCrossed className="w-4 h-4 text-[#86DAFF]" /> Food &amp; Drink
             </button>
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setServiceModalOpen(true); }}
+              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
               className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
             >
               <Coins className="w-4 h-4" /> Chip Runner
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setServiceType('floor'); setServiceSeat(''); setPayWithComps(false); setServiceModalOpen(true); }}
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#22D3EE]/50 text-xs font-semibold text-[#22D3EE] flex items-center gap-1.5 active:bg-[#1B3753]"
+            >
+              <Gavel className="w-4 h-4" /> Table Service
             </button>
           </div>
         </div>
@@ -669,36 +693,43 @@ export default function PlayerTableDisplay() {
         );
       })()}
 
-      {/* Player Service Request Modal */}
+      {/* Table-Side Service & Runner Order Quick Drawer */}
       {serviceModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-end sm:items-center justify-center p-0 sm:p-5"
           onClick={() => setServiceModalOpen(false)}>
-          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-md w-full space-y-4"
-            onClick={e => e.stopPropagation()}>
+          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-t-2xl sm:rounded-2xl p-6 max-w-md w-full space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={e => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Table-Side Service And Runner Order">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">Table {tableNumber} Service Request</h3>
-              <button type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+              <div>
+                <h3 className="text-lg font-bold text-white">Table-Side Service &amp; Runner Order</h3>
+                <p className="text-xs text-[#9FB3C8]">Table {tableNumber} Quick Request</p>
+              </div>
+              <button type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               {[
-                { key: 'food', label: 'Food', Icon: UtensilsCrossed },
-                { key: 'drink', label: 'Drink', Icon: Coffee },
-                { key: 'chips', label: 'Chip Runner', Icon: Coins }
+                { key: 'food', label: 'Food & Drink', Icon: UtensilsCrossed },
+                { key: 'chips', label: 'Chip Runner', Icon: Coins },
+                { key: 'table_change', label: 'Brush / Table Change', Icon: ArrowLeftRight },
+                { key: 'floor', label: 'Floor Ruling', Icon: Gavel },
               ].map(({ key, label, Icon }) => (
                 <button
                   key={key}
                   type="button"
                   onClick={() => setServiceType(key)}
-                  className={`py-3.5 rounded-xl border-2 flex flex-col items-center gap-1.5 text-sm font-semibold ${serviceType === key
+                  className={`py-3.5 px-3 rounded-xl border-2 flex flex-col items-center gap-1.5 text-xs font-bold text-center ${serviceType === key
                     ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
                     : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
                   <Icon className="w-5 h-5 text-[#86DAFF]" />
-                  {label}
+                  <span>{label}</span>
                 </button>
               ))}
             </div>
@@ -722,13 +753,39 @@ export default function PlayerTableDisplay() {
               </div>
             </div>
 
+            {/* Optional Pay With Comps Toggle */}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={payWithComps}
+              onClick={() => setPayWithComps(prev => !prev)}
+              className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
+                payWithComps
+                  ? 'bg-[#10B981]/15 border-[#10B981] text-white'
+                  : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+              }`}
+            >
+              <div className="flex items-center gap-2.5">
+                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#10B981]' : 'text-[#86DAFF]'}`} />
+                <div>
+                  <p className="text-sm font-bold text-white">Pay With Comps</p>
+                  <p className="text-xs text-[#9FB3C8]">Deduct Eligible Order From Comp Balance</p>
+                </div>
+              </div>
+              <div className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                payWithComps ? 'bg-[#10B981] justify-end' : 'bg-[#2A4560] justify-start'
+              }`}>
+                <div className="w-5 h-5 rounded-full bg-white" />
+              </div>
+            </button>
+
             <div>
-              <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Details (Optional)</label>
+              <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Quick Note (Optional)</label>
               <input
                 type="text"
                 value={serviceNotes}
                 onChange={e => setServiceNotes(e.target.value)}
-                placeholder="Water, Coffee, Or Chip Amount..."
+                placeholder="Water, Coffee, Chip Amount, Or Seat Preference..."
                 className="w-full px-4 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#86DAFF]"
               />
             </div>

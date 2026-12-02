@@ -17,8 +17,12 @@ import { AsYouType } from 'libphonenumber-js';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Building2, MapPin, Phone, Mail, User, Check, Loader2, ArrowRight,
-  ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket,
+  ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket, Layers,
 } from 'lucide-react';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { ROOM_STARTER_BLUEPRINTS } from '../../src/lib/commander/sandboxMode';
+
+const BLUEPRINT_LIST = Object.values(ROOM_STARTER_BLUEPRINTS);
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Let Players Join From Anywhere With Real-Time Position Updates' },
@@ -62,6 +66,7 @@ export default function VenueOnboardingPage() {
   const [promoStatus, setPromoStatus] = useState(null);
   const [promoMessage, setPromoMessage] = useState('');
   const [selectedPlan, setSelectedPlan] = useState('');
+  const [selectedBlueprintId, setSelectedBlueprintId] = useState('');
   const [formData, setFormData] = useState({
     venueName: '',
     contactName: '',
@@ -91,6 +96,25 @@ export default function VenueOnboardingPage() {
     }
   }, [router.isReady, router.query.email, router.query.plan]);
 
+  function handleApplyBlueprint(bp, openForm = false) {
+    if (!bp) return;
+    setSelectedBlueprintId(bp.id);
+    const summary = `Starter Blueprint: ${bp.title} | Default Games: ${bp.defaultGames.join(', ')} | Billing: ${bp.billingLabel} | Call Timer: ${bp.callTimeoutMinutes} Min`;
+    setFormData((prev) => ({
+      ...prev,
+      tableCount: bp.tableCountRange || prev.tableCount,
+      notes: summary,
+    }));
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem('commander_starter_blueprint', JSON.stringify(bp));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (openForm) setStep('form');
+  }
+
   function handleChange(e) {
     const { name, value } = e.target;
     if (name === 'phone') {
@@ -110,7 +134,7 @@ export default function VenueOnboardingPage() {
     setPromoStatus('checking');
     setPromoMessage('');
     try {
-      const res = await fetch('/api/promo/validate-promo-code', {
+      const res = await commanderFetch('/api/promo/validate-promo-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code }),
@@ -135,7 +159,7 @@ export default function VenueOnboardingPage() {
     setError('');
 
     try {
-      const res = await fetch('/api/commander/onboarding/request', {
+      const res = await commanderFetch('/api/commander/onboarding/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData),
@@ -258,10 +282,97 @@ export default function VenueOnboardingPage() {
                 })}
               </div>
 
+              {/* 1-Click Room Starter Blueprints */}
+              <div className="cmd-panel p-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#22D3EE] mb-1">
+                      <Layers className="w-4 h-4" />
+                      <span>Instant Room Configuration</span>
+                    </div>
+                    <h2 className="text-xl font-bold text-[#F2F7FF]">Room Starter Blueprints</h2>
+                    <p className="text-sm text-[#BDD0E2]">
+                      Choose A Pre-Built Club Template To Preconfigure Tables, Games, Billing Rates, And Call Timers In Seconds.
+                    </p>
+                  </div>
+                  {selectedBlueprintId && (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold self-start sm:self-center">
+                      <Check className="w-3.5 h-3.5" /> Blueprint Ready
+                    </span>
+                  )}
+                </div>
+
+                <div className="grid md:grid-cols-3 gap-4">
+                  {BLUEPRINT_LIST.map((bp) => {
+                    const isSelected = selectedBlueprintId === bp.id;
+                    return (
+                      <div
+                        key={bp.id}
+                        className={`rounded-xl p-4 border flex flex-col justify-between gap-4 transition-colors ${
+                          isSelected
+                            ? 'bg-[#0C55C0]/20 border-[#22D3EE]'
+                            : 'bg-[#040D18] border-[#445E77] hover:border-[#86DAFF]'
+                        }`}
+                      >
+                        <div className="space-y-3">
+                          <div>
+                            <h3 className="text-base font-bold text-[#F2F7FF]">{bp.title}</h3>
+                            <p className="text-xs text-[#9FB3C8] mt-1">{bp.subtitle}</p>
+                          </div>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#86DAFF]">
+                              {bp.tableCount} Tables
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#22D3EE]">
+                              {bp.billingLabel}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#BDD0E2]">
+                              {bp.callTimeoutMinutes} Min Call Timer
+                            </span>
+                          </div>
+
+                          <ul className="space-y-1.5">
+                            {bp.highlights.map((item) => (
+                              <li key={item} className="text-xs text-[#BDD0E2] flex items-start gap-1.5">
+                                <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleApplyBlueprint(bp, true)}
+                          aria-pressed={isSelected}
+                          className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                            isSelected
+                              ? 'bg-[#10B981] text-[#040D18]'
+                              : 'bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF]'
+                          }`}
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="w-4 h-4" /> Blueprint Applied
+                            </>
+                          ) : (
+                            <>
+                              <span>Use This Blueprint</span>
+                              <ArrowRight className="w-3.5 h-3.5" />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Dual-Track Self-Serve + Demo CTAs */}
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
                 <Link
-                  href="/commander/register"
+                  href={selectedBlueprintId ? `/commander/register?blueprint=${encodeURIComponent(selectedBlueprintId)}` : '/commander/register'}
                   className="cmd-btn cmd-btn-primary inline-flex items-center justify-center gap-2 px-8 py-4 text-base w-full sm:w-auto"
                 >
                   <Rocket className="w-5 h-5" />
@@ -315,13 +426,43 @@ export default function VenueOnboardingPage() {
               </div>
 
               <div className="cmd-panel p-6">
-                <div className="flex items-center justify-between gap-2 mb-6">
+                <div className="flex items-center justify-between gap-2 mb-4">
                   <h2 className="text-xl font-bold text-white">Request A Demo</h2>
                   {selectedPlan && (
                     <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#0C55C0]/20 text-[#86DAFF] capitalize">
                       Plan: {selectedPlan}
                     </span>
                   )}
+                </div>
+
+                {/* Quick Room Starter Blueprint Selector Inside Form */}
+                <div className="mb-5 p-3 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                      Room Starter Blueprints
+                    </span>
+                    <span className="text-xs text-[#9FB3C8]">1-Click Pre-Fill</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {BLUEPRINT_LIST.map((bp) => {
+                      const active = selectedBlueprintId === bp.id;
+                      return (
+                        <button
+                          key={bp.id}
+                          type="button"
+                          onClick={() => handleApplyBlueprint(bp, false)}
+                          aria-pressed={active}
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                              : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                          }`}
+                        >
+                          {bp.title}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <form onSubmit={handleSubmit} className="space-y-4">

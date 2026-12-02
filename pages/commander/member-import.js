@@ -13,7 +13,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Upload, Check, AlertTriangle, Loader2, ChevronRight,
-  ChevronLeft, Download, RotateCcw, FileSpreadsheet,
+  ChevronLeft, Download, RotateCcw, FileSpreadsheet, Sparkles,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
@@ -25,6 +25,12 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import {
+  MIGRATION_VENDOR_PRESETS,
+  applyVendorPresetMapping,
+} from '../../src/lib/commander/sandboxMode';
+
+const VENDOR_PRESET_LIST = Object.values(MIGRATION_VENDOR_PRESETS);
 
 const REQUIRED_FIELDS = ['first_name', 'last_name'];
 const FIELD_OPTIONS = [
@@ -143,6 +149,7 @@ export default function MemberImport() {
   const [step, setStep] = useState(1); // 1: upload, 2: map, 3: preview, 4: importing, 5: done
   const [csvData, setCsvData] = useState({ headers: [], rows: [] });
   const [mapping, setMapping] = useState({});
+  const [vendorPreset, setVendorPreset] = useState('generic_csv');
   const [dedupMode, setDedupMode] = useState('skip'); // 'skip' | 'update'
   const [dragging, setDragging] = useState(false);
   const [fileName, setFileName] = useState('');
@@ -190,10 +197,13 @@ export default function MemberImport() {
         return;
       }
       setCsvData(data);
-      const autoMap = {};
+      const presetMap = applyVendorPresetMapping(data.headers, vendorPreset);
+      const autoMap = { ...presetMap };
       data.headers.forEach((h, i) => {
-        const guess = guessMapping(h);
-        if (guess) autoMap[i] = guess;
+        if (!autoMap[i]) {
+          const guess = guessMapping(h);
+          if (guess && !Object.values(autoMap).includes(guess)) autoMap[i] = guess;
+        }
       });
       setMapping(autoMap);
       setDryRunData(null);
@@ -414,6 +424,13 @@ export default function MemberImport() {
     URL.revokeObjectURL(url);
   };
 
+  const handleSelectVendorPreset = (presetId) => {
+    setVendorPreset(presetId);
+    if (csvData.headers.length > 0) {
+      setMapping(applyVendorPresetMapping(csvData.headers, presetId));
+    }
+  };
+
   const resetWizard = () => {
     setStep(1);
     setCsvData({ headers: [], rows: [] });
@@ -463,6 +480,41 @@ export default function MemberImport() {
               {/* STEP 1: Upload */}
               {step === 1 && (
                 <>
+                  {/* 10-Minute Migration Wizard — 1-Click Vendor CSV Preset Selector */}
+                  <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                        <h2 className="text-sm font-bold text-[#F2F7FF]">10-Minute Migration Wizard</h2>
+                      </div>
+                      <span className="text-xs font-semibold text-[#86DAFF]">1-Click Column Auto-Map</span>
+                    </div>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Switching From Another System? Pick Your Export Format To Auto-Map Member Columns Instantly.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {VENDOR_PRESET_LIST.map((preset) => {
+                        const active = vendorPreset === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleSelectVendorPreset(preset.id)}
+                            aria-pressed={active}
+                            className={`p-3 rounded-xl border text-left transition-colors ${
+                              active
+                                ? 'bg-[#0C55C0]/25 border-[#22D3EE] text-[#F2F7FF]'
+                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                            }`}
+                          >
+                            <p className="text-xs font-bold text-[#F2F7FF]">{preset.label}</p>
+                            <p className="text-xs text-[#9FB3C8] mt-1">{preset.description}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div
                     role="button"
                     tabIndex={0}
@@ -535,6 +587,36 @@ export default function MemberImport() {
                       {fileName && <p className="text-xs text-[#9FB3C8] truncate max-w-xs">{fileName}</p>}
                     </div>
                     <span className="text-xs text-[#BDD0E2]">{csvData.rows.length} Rows Found</span>
+                  </div>
+
+                  {/* 1-Click Vendor Preset Re-Mapper */}
+                  <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                        10-Minute Migration Wizard Preset
+                      </span>
+                      <span className="text-xs text-[#9FB3C8]">Click To Auto-Map All Columns</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {VENDOR_PRESET_LIST.map((preset) => {
+                        const active = vendorPreset === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleSelectVendorPreset(preset.id)}
+                            aria-pressed={active}
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                              active
+                                ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                                : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
                   <div className="space-y-2">
