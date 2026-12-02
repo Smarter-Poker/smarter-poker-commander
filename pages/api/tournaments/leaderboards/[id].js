@@ -38,6 +38,7 @@ export default async function handler(req, res) {
       // without verifying anything, so a season's full standings (every player
       // name and point total) were readable by anyone holding the uuid.
       const staff = await guardStaff(req, res); if (!staff) return;
+      res.setHeader('Cache-Control', 'private, no-store');
       const { id } = req.query;
 
       if (req.method === 'GET') return getLeaderboard(req, res, id, staff);
@@ -45,12 +46,12 @@ export default async function handler(req, res) {
       if (req.method === 'DELETE') return deactivateLeaderboard(req, res, id, staff);
 
       res.setHeader('Allow', ['GET', 'PUT', 'DELETE']);
-      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED' } });
+      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
 
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }
 
@@ -136,7 +137,7 @@ async function getLeaderboard(req, res, id, staff) {
         return res.status(200).json({ success: true, data: { leaderboard: lb, standings } });
     } catch (error) {
         console.warn('Get leaderboard error:', error);
-        return res.status(500).json({ success: false, error: { message: 'Internal Server Error' } });
+        return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
 }
 
@@ -149,8 +150,30 @@ async function updateLeaderboard(req, res, id, staff) {
         const updates = {};
         const allowed = ['name', 'season_start', 'season_end', 'point_for_entry', 'point_structure', 'is_active'];
         allowed.forEach(key => {
-            if (req.body[key] !== undefined) updates[key] = req.body[key];
+            if (req.body && req.body[key] !== undefined) updates[key] = req.body[key];
         });
+
+        if (updates.name !== undefined) {
+            const trimmed = String(updates.name).trim();
+            if (!trimmed) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Season Name Is Required' } });
+            }
+            updates.name = trimmed.slice(0, 120);
+        }
+
+        const effectiveStart = updates.season_start ?? existing.season_start;
+        const effectiveEnd = updates.season_end ?? existing.season_end;
+        if (effectiveStart && effectiveEnd && new Date(effectiveEnd) < new Date(effectiveStart)) {
+            return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Season End Must Not Be Before Season Start' } });
+        }
+
+        if (updates.point_for_entry !== undefined) {
+            const entryPts = Number(updates.point_for_entry);
+            if (!Number.isFinite(entryPts) || entryPts < 0) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Points Per Entry Must Be Zero Or Greater' } });
+            }
+            updates.point_for_entry = Math.trunc(entryPts);
+        }
 
         if (Array.isArray(updates.point_structure)) {
             updates.point_structure = updates.point_structure
@@ -177,6 +200,7 @@ async function updateLeaderboard(req, res, id, staff) {
             .from('commander_tournament_leaderboards')
             .update(updates)
             .eq('id', id)
+            .eq('venue_id', existing.venue_id)
             .select()
             .maybeSingle();
 
@@ -185,7 +209,7 @@ async function updateLeaderboard(req, res, id, staff) {
         return res.status(200).json({ success: true, data: { leaderboard: data } });
     } catch (error) {
         console.warn('Update leaderboard error:', error);
-        return res.status(500).json({ success: false, error: { message: 'Internal Server Error' } });
+        return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
 }
 
@@ -199,6 +223,7 @@ async function deactivateLeaderboard(req, res, id, staff) {
             .from('commander_tournament_leaderboards')
             .update({ is_active: false })
             .eq('id', id)
+            .eq('venue_id', existing.venue_id)
             .select()
             .maybeSingle();
 
@@ -208,6 +233,6 @@ async function deactivateLeaderboard(req, res, id, staff) {
     } catch (error) {
         try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.warn('Deactivate leaderboard error:', error);
-        return res.status(500).json({ success: false, error: { message: 'Internal Server Error' } });
+        return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
 }

@@ -43,6 +43,7 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
@@ -155,11 +156,10 @@ export default async function handler(req, res) {
           errors.push({ entry_id: move.entry_id, error: 'Entry Not Found' });
           continue;
         }
-        // Only live players can be balanced. Moving an eliminated or cancelled
-        // entry parks a dead player on a live seat that the floor then cannot fill.
-        // Only a player currently in a chair can be moved out of it. A
-        // 'bagged' player has no seat, so a balance move is meaningless.
-        if (!['active', 'seated'].includes(entry.status)) {
+        // Only live players holding a seat can be balanced. Matches
+        // balance-suggest.js (LIVE_SEAT_STATUSES: 'registered', 'seated', 'active')
+        // so pre-start or newly-registered seated players are accepted cleanly.
+        if (!LIVE_SEAT_STATUSES.includes(entry.status)) {
           errors.push({ entry_id: move.entry_id, error: `Player Is Not Active (Status: ${entry.status})` });
           continue;
         }

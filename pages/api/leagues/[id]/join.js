@@ -29,11 +29,13 @@ export default async function handler(req, res) {
     }
 
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' }
       });
     }
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id } = req.query;
 
@@ -123,6 +125,6 @@ export default async function handler(req, res) {
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }

@@ -56,6 +56,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'GET') return listLeaderboards(req, res, staff);
     if (req.method === 'POST') return createLeaderboard(req, res, staff);

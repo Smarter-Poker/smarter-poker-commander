@@ -1,11 +1,9 @@
 /**
- * Tournament Director - Color Up / Chip Race Helper
+ * Tournament Director - Color-Up & Chip Race
  * /commander/td/[tournamentId]/color-up
- * Floor helper for racing off a denomination at a break.
- * The TD types the denomination being raced and how many of those chips each
- * player holds. The screen computes total value raced, higher-denom chips owed
- * per player, the odd-chip remainders, and the race order.
- * This assists the floor. It does not run the race.
+ * Calculates chip races by denomination, lets the TD select TDA Rule 27
+ * high-card odd-chip race winners per table, applies updated stacks back to
+ * the tournament, and prints or queues floor chip race sheets.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
@@ -14,23 +12,29 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
-
-/** One shape for this screen's answer, whatever the server sent (2026-11-28). */
-function normalise(d) {
-  if (!isPlainObject(d)) return null;
-  return { ...d, tournament: asObject(d.tournament), stats: asObject(d.stats), tables: asArray(d.tables) };
-}
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
   Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
   Loader2, RefreshCw, AlertTriangle, Layers, Printer, Plus, X, Coins,
-  CheckCircle2, XCircle, Zap
+  CheckCircle2, XCircle, Zap, Award, Sparkles
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+
+/** One shape for this screen's answer, whatever the server sent (2026-11-28). */
+function normalise(d) {
+  if (!isPlainObject(d)) return null;
+  return {
+    ...d,
+    tournament: asObject(d.tournament),
+    stats: asObject(d.stats),
+    tables: asArray(d.tables),
+    clock: asObject(d.clock),
+  };
+}
 
 const NAV_ITEMS = [
   { key: 'control', icon: Trophy, label: 'Control', path: '' },
@@ -42,19 +46,22 @@ const NAV_ITEMS = [
 ];
 
 const DEFAULT_DENOMS = [25, 100, 500, 1000, 5000];
-
-// Matches the ceiling enforced by
-// pages/api/tournaments/[id]/entries/[entryId]/chips.js (MAX_CHIPS).
 const MAX_CHIPS = 2000000000;
 
 function digitsOnly(v) {
   return String(v == null ? '' : v).replace(/[^0-9]/g, '').slice(0, 10);
 }
 
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default function TDColorUp() {
-
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-color-up'); }, []);
   const router = useRouter();
   const { tournamentId } = router.query;
@@ -67,17 +74,17 @@ export default function TDColorUp() {
   const [denomsRaw, setDenomsRaw] = useState(DEFAULT_DENOMS.map(String));
   // entry_id -> raw count string of raced-off chips held
   const [held, setHeld] = useState({});
+  // TDA Rule 27 per-table winner overrides: { [tableNumber]: entry_id[] }
+  // When absent for a table, defaults to highest-remainder order; TD can tap
+  // any odd-chip player on that table to record actual high-card draw winners.
+  const [tableWinnerOverrides, setTableWinnerOverrides] = useState({});
 
   // ── Apply Chip Race ──
   const [showApplyConfirm, setShowApplyConfirm] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [queueingPrint, setQueueingPrint] = useState(false);
   const [applyProgress, setApplyProgress] = useState({ done: 0, total: 0 });
-  // entry_id -> { ok: boolean, message: string }
   const [applyResults, setApplyResults] = useState({});
-  // entry_id -> signature of the race that was already written for that player.
-  // Guards the double-subtract: once a stack is updated, floor-view refreshes
-  // with the NEW current_chips, so re-sending the same race would take the
-  // raced value off a second time.
   const [appliedSignature, setAppliedSignature] = useState({});
   const [toast, setToast] = useState(null);
 
@@ -87,14 +94,35 @@ export default function TDColorUp() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Restore persisted custom denominations for this tournament if saved
+  useEffect(() => {
+    if (!tournamentId || typeof window === 'undefined') return;
+    try {
+      const saved = localStorage.getItem(`commander_colorup_denoms_${tournamentId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setDenomsRaw(parsed.map(String));
+        }
+      }
+    } catch { /* ignore storage errors */ }
+  }, [tournamentId]);
+
+  const persistDenoms = useCallback((nextRaw) => {
+    if (!tournamentId || typeof window === 'undefined') return;
+    try {
+      localStorage.setItem(`commander_colorup_denoms_${tournamentId}`, JSON.stringify(nextRaw));
+    } catch { /* ignore storage errors */ }
+  }, [tournamentId]);
+
   const fetchFloor = useCallback(async (signal) => {
     if (!tournamentId) return;
+    const safeOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
-      // Payload split: the colour-up screen works off the table map plus the
-      // tournament header. No entry list, no clock, no chip board.
+      // Include clock so we can auto-suggest the next denomination to race off from blind_structure.
       const res = await commanderFetch(
-        `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,tables`,
-        { ...(signal ? { signal } : {}) }
+        `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,tables,clock`,
+        safeOpts
       );
       const json = await readJson(res);
       const next = apiFailed(res, json) ? null : normalise(json.data);
@@ -105,18 +133,19 @@ export default function TDColorUp() {
         setError(apiFailed(res, json) ? apiError(res, json, 'Tournament Data') : 'Tournament Not Found');
       }
     } catch (err) {
-      if (err.name !== 'AbortError') setError('Could Not Load Tournament Data');
+      if (err?.name !== 'AbortError') setError('Could Not Load Tournament Data');
     } finally {
       setLoading(false);
     }
   }, [tournamentId]);
 
-  useTournamentRealtime(tournamentId, fetchFloor);
+  useTournamentRealtime(tournamentId, () => fetchFloor());
   useEffect(() => {
+    if (!router.isReady || !tournamentId) return;
     const controller = new AbortController();
     fetchFloor(controller.signal);
     return () => controller.abort();
-  }, [fetchFloor]);
+  }, [router.isReady, tournamentId, fetchFloor]);
 
   const denoms = useMemo(
     () => denomsRaw.map(d => Number(d)).filter(d => Number.isFinite(d) && d > 0).sort((a, b) => a - b),
@@ -132,6 +161,39 @@ export default function TDColorUp() {
     () => denoms.find(d => d > raceDenom) || 0,
     [denoms, raceDenom]
   );
+
+  // P1-20: Auto-suggest next color-up denomination from blind_structure
+  const suggestedColorUp = useMemo(() => {
+    const levels = asArray(floor?.tournament?.blind_structure);
+    if (levels.length === 0 || denoms.length < 2) return null;
+    const currentIdx = Math.max(0, Number(floor?.clock?.current_level) || 0);
+    // Look at the next non-break playing level (or current if at end)
+    let nextPlaying = null;
+    for (let i = currentIdx + 1; i < levels.length; i++) {
+      const lvl = levels[i];
+      if (!lvl?.is_break && !lvl?.break) {
+        nextPlaying = lvl;
+        break;
+      }
+    }
+    if (!nextPlaying) return null;
+    const nextSb = Number(nextPlaying.small_blind ?? nextPlaying.sb ?? 0) || 0;
+    const nextAnte = Number(nextPlaying.ante ?? 0) || 0;
+    const minRequired = nextAnte > 0 ? Math.min(nextSb || nextAnte, nextAnte) : nextSb;
+    if (minRequired <= 0) return null;
+
+    // Smallest denomination strictly below the next level's smallest forced bet
+    const candidate = denoms.find(d => d < minRequired);
+    if (!candidate) return null;
+    const target = denoms.find(d => d > candidate) || 0;
+    if (!target) return null;
+    return {
+      raceDenom: candidate,
+      nextDenom: target,
+      nextSmallBlind: nextSb,
+      nextLevel: nextPlaying.level || (currentIdx + 2)
+    };
+  }, [floor, denoms]);
 
   const players = useMemo(() => {
     const out = [];
@@ -156,22 +218,69 @@ export default function TDColorUp() {
     });
   }, [players, held, raceDenom, nextDenom]);
 
+  // TDA Rule 27: Per-table odd-chip race buckets with interactive card-draw winner selection.
+  const tableRaces = useMemo(() => {
+    const map = new Map();
+    rows.forEach(r => {
+      if (r.remainderChips <= 0) return;
+      if (!map.has(r.table_number)) map.set(r.table_number, []);
+      map.get(r.table_number).push(r);
+    });
+
+    const out = [];
+    for (const [tableNumber, oddPlayers] of [...map.entries()].sort((a, b) => a[0] - b[0])) {
+      const sorted = [...oddPlayers].sort((a, b) =>
+        (b.remainderChips - a.remainderChips) ||
+        (b.remainderValue - a.remainderValue) ||
+        ((a.seat_number || 0) - (b.seat_number || 0))
+      );
+      const remainderValue = sorted.reduce((s, r) => s + r.remainderValue, 0);
+      // TDA Rule 27: one higher chip per full multiple of nextDenom, plus 1 if remainder >= half nextDenom, capped at oddPlayers.length.
+      const chipsToAward = nextDenom > 0
+        ? Math.min(sorted.length, Math.round(remainderValue / nextDenom))
+        : 0;
+      const validIds = new Set(sorted.map(r => r.entry_id));
+      const overrideList = tableWinnerOverrides[tableNumber];
+      const defaultWinners = sorted.slice(0, chipsToAward).map(r => r.entry_id);
+      const selectedWinners = Array.isArray(overrideList)
+        ? overrideList.filter(id => validIds.has(id)).slice(0, chipsToAward)
+        : defaultWinners;
+      const isCustomized = Array.isArray(overrideList);
+
+      out.push({
+        table_number: tableNumber,
+        oddPlayers: sorted,
+        remainderValue,
+        chipsToAward,
+        selectedWinners,
+        isCustomized
+      });
+    }
+    return out;
+  }, [rows, nextDenom, tableWinnerOverrides]);
+
+  const winnerIdSet = useMemo(() => {
+    const set = new Set();
+    tableRaces.forEach(tr => tr.selectedWinners.forEach(id => set.add(id)));
+    return set;
+  }, [tableRaces]);
+
   const totals = useMemo(() => {
     const totalChips = rows.reduce((s, r) => s + r.count, 0);
     const totalValue = rows.reduce((s, r) => s + r.value, 0);
     const totalReceived = rows.reduce((s, r) => s + r.received, 0);
     const totalRemainderValue = rows.reduce((s, r) => s + r.remainderValue, 0);
-    const chipsToAward = nextDenom > 0 ? Math.floor(totalRemainderValue / nextDenom) : 0;
-    return { totalChips, totalValue, totalReceived, totalRemainderValue, chipsToAward };
-  }, [rows, nextDenom]);
+    const chipsToAward = tableRaces.reduce((s, tr) => s + tr.chipsToAward, 0);
+    const winnersSelected = winnerIdSet.size;
+    return { totalChips, totalValue, totalReceived, totalRemainderValue, chipsToAward, winnersSelected };
+  }, [rows, tableRaces, winnerIdSet]);
 
   const raceOrder = useMemo(
     () => rows
       .filter(r => r.remainderChips > 0)
       .sort((a, b) =>
-        (b.remainderChips - a.remainderChips) ||
-        (b.remainderValue - a.remainderValue) ||
         (a.table_number - b.table_number) ||
+        (b.remainderChips - a.remainderChips) ||
         ((a.seat_number || 0) - (b.seat_number || 0))
       ),
     [rows]
@@ -179,38 +288,56 @@ export default function TDColorUp() {
 
   const summaryRows = useMemo(() => rows.filter(r => r.count > 0), [rows]);
 
-  // ── Post-race stacks ────────────────────────────────────────────────────
-  // The screen used to stop at "here is what everyone is owed". These rows
-  // carry the actual stack each player finishes the race with, which is what
-  // gets written back through the chips endpoint.
-  //   post = current - (chips raced off) + (higher-denom chips handed over)
-  //          + (one more chip if they win the odd-chip race)
+  // Post-race stacks using the TD-selected TDA Rule 27 winners.
   const raceRows = useMemo(() => {
-    const winners = new Set(raceOrder.slice(0, totals.chipsToAward).map(r => r.entry_id));
     return rows.map(r => {
-      const wonRaceChip = winners.has(r.entry_id);
+      const wonRaceChip = winnerIdSet.has(r.entry_id);
       const delta = (r.received * nextDenom) + (wonRaceChip ? nextDenom : 0) - r.value;
       const current = Number(r.current_chips) || 0;
       return { ...r, wonRaceChip, chipDelta: delta, postRaceChips: current + delta };
     });
-  }, [rows, raceOrder, totals.chipsToAward, nextDenom]);
+  }, [rows, winnerIdSet, nextDenom]);
 
-  // Signature of one player's slice of the race. Changing the denomination or
-  // that player's chip count produces a new signature, so a genuinely new race
-  // is applied while the same race is never applied twice.
+  const toggleTableWinner = (tableRace, entryId) => {
+    const { table_number: tbl, chipsToAward, selectedWinners } = tableRace;
+    if (chipsToAward <= 0) return;
+
+    const exists = selectedWinners.includes(entryId);
+    if (exists) {
+      const next = selectedWinners.filter(id => id !== entryId);
+      setTableWinnerOverrides(prev => ({ ...prev, [tbl]: next }));
+      return;
+    }
+
+    if (selectedWinners.length >= chipsToAward) {
+      setToast({
+        type: 'error',
+        text: `Table ${tbl} Only Awards ${chipsToAward} Race Chip${chipsToAward === 1 ? '' : 's'}. Tap An Existing Winner To Deselect First.`
+      });
+      return;
+    }
+
+    setTableWinnerOverrides(prev => ({ ...prev, [tbl]: [...selectedWinners, entryId] }));
+  };
+
+  const resetTableWinners = (tableNumber) => {
+    setTableWinnerOverrides(prev => {
+      const next = { ...prev };
+      delete next[tableNumber];
+      return next;
+    });
+  };
+
   const raceSignature = useCallback(
     (r) => `${raceDenom}:${nextDenom}:${r.count}:${r.wonRaceChip ? 1 : 0}`,
     [raceDenom, nextDenom]
   );
 
-  // Only players who actually handed chips in are written back, and never the
-  // same race twice for the same player.
   const applyRows = useMemo(
     () => raceRows.filter(r => r.count > 0 && appliedSignature[r.entry_id] !== raceSignature(r)),
     [raceRows, appliedSignature, raceSignature]
   );
 
-  // Hard guards. The TD is refused, not warned, when any of these hold.
   const applyBlockers = useMemo(() => {
     const blockers = [];
     if (raceDenom <= 0) blockers.push('Enter The Denomination Being Raced Off.');
@@ -227,6 +354,16 @@ export default function TDColorUp() {
     if (raceDenom > 0 && nextDenom > 0 && nextDenom % raceDenom !== 0) {
       blockers.push(`Denominations Are Inconsistent: ${raceDenom.toLocaleString()} Does Not Divide Evenly Into ${nextDenom.toLocaleString()}.`);
     }
+
+    // Require exact TDA Rule 27 winner count per table before applying
+    tableRaces.forEach(tr => {
+      if (tr.chipsToAward > 0 && tr.selectedWinners.length !== tr.chipsToAward) {
+        blockers.push(
+          `Table ${tr.table_number} Needs ${tr.chipsToAward} Card-Draw Winner${tr.chipsToAward === 1 ? '' : 's'} Selected (${tr.selectedWinners.length} Selected).`
+        );
+      }
+    });
+
     if (applyRows.length === 0) {
       blockers.push(summaryRows.length > 0
         ? 'This Race Has Already Been Applied. Change A Count Or Press Clear All To Start A New Race.'
@@ -251,13 +388,11 @@ export default function TDColorUp() {
       blockers.push('Computed Stacks Must Be Whole Numbers. Check The Denominations.');
     }
     return blockers;
-  }, [raceDenom, nextDenom, denoms, applyRows, summaryRows]);
+  }, [raceDenom, nextDenom, denoms, tableRaces, applyRows, summaryRows]);
 
   const canApply = applyBlockers.length === 0;
 
-  // Paper record of the race for the floor: one summary card plus one card per
-  // player. Rendered by buildActionReceiptsHtml at /commander/print-station.
-  const queueChipRaceReceipt = async (appliedRows) => {
+  const queueChipRaceReceipt = async (targetRows) => {
     let staff = {};
     try { staff = getStaffData() || {}; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     let venue = {};
@@ -280,11 +415,11 @@ export default function TDColorUp() {
         { label: 'Total Value', value: totals.totalValue.toLocaleString() },
         { label: 'Chips Handed Out', value: totals.totalReceived.toLocaleString() },
         { label: 'Race Chips Awarded', value: totals.chipsToAward.toLocaleString() },
-        { label: 'Players Updated', value: String(appliedRows.length) }
+        { label: 'Players Updated', value: String(targetRows.length) }
       ]
     }];
 
-    appliedRows.forEach(r => {
+    targetRows.forEach(r => {
       receipts.push({
         action_type: 'Chip Race',
         tournament_name: tournamentName,
@@ -315,9 +450,9 @@ export default function TDColorUp() {
           source: 'td_color_up'
         })
       });
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
       if (!res.ok || !json?.success) {
-        console.warn('[td/color-up] chip race print job failed:', json?.error?.message);
+        console.warn('[td/color-up] chip race print job failed:', extractError(json, 'Print Queue Failed'));
         return false;
       }
       return true;
@@ -327,16 +462,27 @@ export default function TDColorUp() {
     }
   };
 
-  // Sequential writes: PUT is the only method the chips route accepts, and the
-  // route is rate limited, so a parallel burst would 429 half the field.
+  // P1-20: Standalone button to queue the chip race sheet to the Floor Print Station
+  const handleSendToPrintStation = async () => {
+    const activeRaceRows = raceRows.filter(r => r.count > 0);
+    if (activeRaceRows.length === 0 || queueingPrint) return;
+    setQueueingPrint(true);
+    const ok = await queueChipRaceReceipt(activeRaceRows);
+    setQueueingPrint(false);
+    setToast({
+      type: ok ? 'success' : 'error',
+      text: ok
+        ? 'Chip Race Sheet Queued At The Floor Print Station.'
+        : 'Failed To Queue Chip Race Sheet At The Print Station.'
+    });
+  };
+
   const handleApplyRace = async () => {
     if (!canApply || applying) return;
     const targets = applyRows;
     setApplying(true);
     setApplyProgress({ done: 0, total: targets.length });
 
-    // Keep prior successes on screen (they are already excluded from targets),
-    // drop prior failures so a retry reports fresh.
     const results = Object.fromEntries(
       Object.entries(applyResults).filter(([, v]) => v?.ok)
     );
@@ -365,7 +511,7 @@ export default function TDColorUp() {
             continue;
           }
 
-          const json = await res.json().catch(() => null);
+          const json = await readJson(res);
           if (res.ok && json?.success) {
             results[r.entry_id] = { ok: true, message: `${r.postRaceChips.toLocaleString()} Chips` };
             signatures[r.entry_id] = raceSignature(r);
@@ -373,7 +519,7 @@ export default function TDColorUp() {
           } else {
             results[r.entry_id] = {
               ok: false,
-              message: json?.error?.message || json?.message || `Failed (${res.status})`
+              message: extractError(json, `Failed (${res.status})`)
             };
             failedCount++;
           }
@@ -417,23 +563,38 @@ export default function TDColorUp() {
   };
 
   const handleDenom = (index, raw) => {
-    setDenomsRaw(prev => prev.map((d, i) => (i === index ? digitsOnly(raw) : d)));
+    setDenomsRaw(prev => {
+      const next = prev.map((d, i) => (i === index ? digitsOnly(raw) : d));
+      persistDenoms(next);
+      return next;
+    });
   };
 
   const handleRemoveDenom = (index) => {
-    setDenomsRaw(prev => prev.filter((_, i) => i !== index));
+    setDenomsRaw(prev => {
+      const next = prev.filter((_, i) => i !== index);
+      persistDenoms(next);
+      return next;
+    });
   };
 
   const handleAddDenom = () => {
-    setDenomsRaw(prev => [...prev, '']);
+    setDenomsRaw(prev => {
+      const next = [...prev, ''];
+      persistDenoms(next);
+      return next;
+    });
   };
 
   const handleResetDenoms = () => {
-    setDenomsRaw(DEFAULT_DENOMS.map(String));
+    const next = DEFAULT_DENOMS.map(String);
+    setDenomsRaw(next);
+    persistDenoms(next);
   };
 
   const handleClearCounts = () => {
     setHeld({});
+    setTableWinnerOverrides({});
     setApplyResults({});
     setAppliedSignature({});
   };
@@ -441,11 +602,19 @@ export default function TDColorUp() {
   const handlePrint = () => {
     if (summaryRows.length === 0) return;
     const pw = window.open('', '_blank', 'width=760,height=900');
-    if (!pw) return;
+    // P0-19: Surface clear toast if browser popup blocker refuses the print window
+    if (!pw) {
+      setToast({
+        type: 'error',
+        text: 'Pop-Up Blocked. Allow Pop-Ups Or Tap Send To Print Station.'
+      });
+      return;
+    }
     const tName = floor?.tournament?.name || 'Tournament';
     const esc = (s) => String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    pw.document.write(`<!DOCTYPE html><html><head><title>Color Up Summary</title>
+    const summaryRaceRows = raceRows.filter(r => r.count > 0);
+    pw.document.write(`<!DOCTYPE html><html><head><title>Color-Up Summary</title>
 <style>
 @page { margin: 12mm; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -458,12 +627,12 @@ th, td { border: 1px solid #999; padding: 2mm 3mm; text-align: left; }
 th { background: #eee; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
 td.num, th.num { text-align: right; }
 </style></head><body>
-<h1>Color Up Summary</h1>
+<h1>Color-Up Summary</h1>
 <div class="meta">${esc(tName)}<br/>Racing Off ${raceDenom.toLocaleString()} Into ${nextDenom.toLocaleString()}<br/>${new Date().toLocaleString()}</div>
 <table>
-<thead><tr><th class="num">Table</th><th class="num">Seat</th><th>Player</th><th class="num">Chips Held</th><th class="num">Value</th><th class="num">Chips Received</th><th class="num">Odd Chips</th></tr></thead>
+<thead><tr><th class="num">Table</th><th class="num">Seat</th><th>Player</th><th class="num">Chips Held</th><th class="num">Value</th><th class="num">Chips Received</th><th class="num">Odd Chips</th><th>Race Winner</th></tr></thead>
 <tbody>
-${summaryRows.map(r => `<tr>
+${summaryRaceRows.map(r => `<tr>
 <td class="num">${esc(r.table_number)}</td>
 <td class="num">${esc(r.seat_number ?? '')}</td>
 <td>${esc(r.player_name)}</td>
@@ -471,24 +640,25 @@ ${summaryRows.map(r => `<tr>
 <td class="num">${r.value.toLocaleString()}</td>
 <td class="num">${r.received.toLocaleString()}</td>
 <td class="num">${r.remainderChips.toLocaleString()}</td>
+<td>${r.wonRaceChip ? 'YES (+1)' : ''}</td>
 </tr>`).join('')}
 </tbody>
 </table>
-<h2>Race Order, Highest Remainder First</h2>
+<h2>TDA Rule 27 Odd-Chip Race Results</h2>
 <table>
-<thead><tr><th class="num">Rank</th><th class="num">Table</th><th class="num">Seat</th><th>Player</th><th class="num">Odd Chips</th><th class="num">Odd Value</th></tr></thead>
+<thead><tr><th class="num">Table</th><th class="num">Seat</th><th>Player</th><th class="num">Odd Chips</th><th class="num">Odd Value</th><th>Card-Draw Result</th></tr></thead>
 <tbody>
-${raceOrder.map((r, i) => `<tr>
-<td class="num">${i + 1}</td>
+${raceOrder.map(r => `<tr>
 <td class="num">${esc(r.table_number)}</td>
 <td class="num">${esc(r.seat_number ?? '')}</td>
 <td>${esc(r.player_name)}</td>
 <td class="num">${r.remainderChips.toLocaleString()}</td>
 <td class="num">${r.remainderValue.toLocaleString()}</td>
+<td>${winnerIdSet.has(r.entry_id) ? 'Won Race Chip' : '--'}</td>
 </tr>`).join('')}
 </tbody>
 </table>
-<h2>Chips Available To Award: ${totals.chipsToAward.toLocaleString()} At ${nextDenom.toLocaleString()}</h2>
+<h2>Total Race Chips Awarded: ${totals.chipsToAward.toLocaleString()} At ${nextDenom.toLocaleString()}</h2>
 </body></html>`);
     pw.document.close();
     setTimeout(() => { pw.print(); pw.close(); }, 400);
@@ -503,7 +673,7 @@ ${raceOrder.map((r, i) => `<tr>
   // and the page image header stay (2026-11-28).
   if (loading) {
     return (
-      <CommanderLayout title="Commander - Color Up" backHref={`/commander/td/${tournamentId}`}>
+      <CommanderLayout title="Commander - Color-Up" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
           <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
         </div>
@@ -513,7 +683,7 @@ ${raceOrder.map((r, i) => `<tr>
 
   if (error || !floor) {
     return (
-      <CommanderLayout title="Commander - Color Up" backHref={`/commander/td/${tournamentId}`}>
+      <CommanderLayout title="Commander - Color-Up" backHref={`/commander/td/${tournamentId}`}>
         <div className="bg-[#040D18] p-4">
           <LoadError message={error || 'Tournament Not Found'} onRetry={() => { setLoading(true); fetchFloor(); }}>
             <button onClick={() => navigateTo('')}
@@ -527,19 +697,19 @@ ${raceOrder.map((r, i) => `<tr>
   }
 
   return (
-    <CommanderLayout title="Commander - Color Up" backHref={`/commander/td/${tournamentId}`}>
+    <CommanderLayout title="Commander - Color-Up" backHref={`/commander/td/${tournamentId}`}>
       <SEOHead
-        title="Commander - Color Up"
+        title="Commander - Color-Up"
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
 
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-24 font-['Inter']">
 
-        {/* ===== HEADER ===== */}
+        {/* ===== HEADER (P0-19 accurate summary) ===== */}
         <PageBar
-          title="Color Up Helper"
-          summary="Works Out A Chip Race For The Floor. Enter The Denomination Being Raced Off; It Colors Up Into The Next Denomination In Play. Enter Each Player's Count Of The Old Chips To See What Each Player Receives And The Race Order. It Is A Floor Helper Only: It Changes No Chip Counts, So Update Counts On The Chip Counts Screen."
+          title="Color-Up & Chip Race"
+          summary="Calculates Chip Races By Denomination, Lets You Pick TDA Rule 27 High-Card Winners Per Table, Applies Updated Stacks To The Tournament, And Prints Or Queues Floor Chip Race Sheets."
           status={`${players.length} Player${players.length === 1 ? '' : 's'} Live`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
@@ -550,6 +720,29 @@ ${raceOrder.map((r, i) => `<tr>
 
         {/* ===== RACE SETUP ===== */}
         <div className="px-4 pt-3 space-y-3">
+          {/* P1-20: Auto-Suggest Next Color-Up from Blind Structure */}
+          {suggestedColorUp && (
+            <div className="bg-[#0C55C0]/15 border border-[#1981EC]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Sparkles className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Suggested Next Color-Up</p>
+                  <p className="text-xs text-[#F2F7FF] mt-0.5">
+                    Level {suggestedColorUp.nextLevel} Small Blind Is {suggestedColorUp.nextSmallBlind.toLocaleString()}. Race Off {suggestedColorUp.raceDenom.toLocaleString()} Into {suggestedColorUp.nextDenom.toLocaleString()}.
+                  </p>
+                </div>
+              </div>
+              {raceDenom !== suggestedColorUp.raceDenom && (
+                <button
+                  onClick={() => setRaceDenomRaw(String(suggestedColorUp.raceDenom))}
+                  className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex-shrink-0 active:opacity-90"
+                >
+                  Use {suggestedColorUp.raceDenom.toLocaleString()}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <div className="flex items-center gap-2 mb-3">
               <Layers className="w-4 h-4 text-[#22D3EE]" />
@@ -606,7 +799,7 @@ ${raceOrder.map((r, i) => `<tr>
                   />
                   <button onClick={() => handleRemoveDenom(i)}
                     className="w-12 h-12 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] flex-shrink-0"
-                    title="Remove Denomination">
+                    title="Remove Denomination" aria-label={`Remove Denomination ${i + 1}`}>
                     <X className="w-4 h-4 text-[#EF4444]" />
                   </button>
                 </div>
@@ -629,19 +822,19 @@ ${raceOrder.map((r, i) => `<tr>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <p className="text-lg font-bold text-white">{totals.totalChips.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Chips Being Raced</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Chips Being Raced</p>
               </div>
               <div>
                 <p className="text-lg font-bold text-white">{totals.totalValue.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Total Value Raced</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Total Value Raced</p>
               </div>
               <div>
                 <p className="text-lg font-bold text-[#31A24C]">{totals.totalReceived.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Chips Handed Out</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Chips Handed Out</p>
               </div>
               <div>
                 <p className="text-lg font-bold text-[#22D3EE]">{totals.chipsToAward.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Chips To Award By Race</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Chips To Award By Race</p>
               </div>
             </div>
             <div className="mt-3 pt-3 border-t border-[#445E77] flex items-center justify-between">
@@ -665,28 +858,25 @@ ${raceOrder.map((r, i) => `<tr>
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] divide-y divide-[#445E77] overflow-hidden">
             {raceRows.map(r => (
               <div key={r.entry_id} className="px-4 py-3 flex items-center gap-3">
-                <span className="w-14 text-[11px] text-[#BDD0E2] font-mono flex-shrink-0">
+                <span className="w-16 text-xs text-[#BDD0E2] font-mono flex-shrink-0">
                   T{r.table_number}-S{r.seat_number ?? '-'}
                 </span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-[#F2F7FF] truncate">{r.player_name}</p>
-                  <p className="text-[11px] text-[#BDD0E2]">
+                  <p className="text-xs text-[#BDD0E2]">
                     Value {r.value.toLocaleString()}, Receives {r.received.toLocaleString()}, Odd {r.remainderChips.toLocaleString()}
                   </p>
-                  {/* Hidden once this player's slice of the race is written:
-                      current_chips has moved, so recomputing would show a
-                      second subtraction that will never happen. */}
                   {r.count > 0 && appliedSignature[r.entry_id] !== raceSignature(r) && (
-                    <p className={`text-[11px] font-semibold ${r.postRaceChips < 0 ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
+                    <p className={`text-xs font-semibold ${r.postRaceChips < 0 ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
                       New Stack {r.postRaceChips.toLocaleString()}
                       {r.wonRaceChip ? ', Wins Race Chip' : ''}
                     </p>
                   )}
                   {applyResults[r.entry_id] && (
-                    <p className={`text-[11px] font-semibold flex items-center gap-1 ${applyResults[r.entry_id].ok ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                    <p className={`text-xs font-semibold flex items-center gap-1 ${applyResults[r.entry_id].ok ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
                       {applyResults[r.entry_id].ok
-                        ? <CheckCircle2 className="w-3 h-3" />
-                        : <XCircle className="w-3 h-3" />}
+                        ? <CheckCircle2 className="w-3.5 h-3.5" />
+                        : <XCircle className="w-3.5 h-3.5" />}
                       {applyResults[r.entry_id].message}
                     </p>
                   )}
@@ -710,37 +900,79 @@ ${raceOrder.map((r, i) => `<tr>
           </div>
         </div>
 
-        {/* ===== RACE ORDER ===== */}
+        {/* ===== TDA RULE 27 CARD-DRAW RACE WINNER PICKER (P0-19) ===== */}
         <div className="px-4 pt-4">
-          <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-            Race Order, Highest Remainder First
-          </h2>
-          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
-            <p className="text-xs text-[#BDD0E2] mb-3">
-              {totals.chipsToAward.toLocaleString()} Chip{totals.chipsToAward === 1 ? '' : 's'} At {nextDenom > 0 ? nextDenom.toLocaleString() : '--'} Available To Award. One Chip Per Player Down The List.
-            </p>
-            <div className="divide-y divide-[#445E77]">
-              {raceOrder.map((r, i) => (
-                <div key={r.entry_id} className="py-2.5 flex items-center gap-3">
-                  <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${i < totals.chipsToAward
-                    ? 'bg-[#31A24C]/20 text-[#31A24C]'
-                    : 'bg-[#132A42] text-[#BDD0E2]'
-                    }`}>
-                    {i + 1}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-[#F2F7FF] truncate">{r.player_name}</p>
-                    <p className="text-[11px] text-[#BDD0E2] font-mono">T{r.table_number}-S{r.seat_number ?? '-'}</p>
-                  </div>
-                  <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
-                    {r.remainderChips.toLocaleString()} Odd
-                  </span>
-                </div>
-              ))}
-              {raceOrder.length === 0 && (
+          <div className="flex items-center gap-2 mb-2">
+            <Award className="w-4 h-4 text-[#22D3EE]" />
+            <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
+              TDA Rule 27 Odd-Chip Race Winners
+            </h2>
+          </div>
+          <div className="space-y-3">
+            {tableRaces.length === 0 ? (
+              <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
                 <p className="py-4 text-center text-sm text-[#BDD0E2]">No Odd Chips To Race</p>
-              )}
-            </div>
+              </div>
+            ) : tableRaces.map(tr => {
+              const complete = tr.selectedWinners.length === tr.chipsToAward;
+              return (
+                <div key={tr.table_number} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-white">Table {tr.table_number}</h3>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {tr.chipsToAward} Chip{tr.chipsToAward === 1 ? '' : 's'} At {nextDenom > 0 ? nextDenom.toLocaleString() : '--'} To Award · Tap High-Card Draw Winner{tr.chipsToAward === 1 ? '' : 's'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className={`px-2 py-1 rounded-lg text-xs font-bold ${complete ? 'bg-[#31A24C]/20 text-[#31A24C]' : 'bg-[#EF4444]/15 text-[#EF4444]'}`}>
+                        {tr.selectedWinners.length} / {tr.chipsToAward}
+                      </span>
+                      {tr.isCustomized && (
+                        <button
+                          onClick={() => resetTableWinners(tr.table_number)}
+                          className="text-xs text-[#86DAFF] font-semibold px-2 py-1 rounded-lg bg-[#132A42] active:bg-[#1B3753]"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="divide-y divide-[#445E77]">
+                    {tr.oddPlayers.map(r => {
+                      const isWinner = tr.selectedWinners.includes(r.entry_id);
+                      return (
+                        <button
+                          key={r.entry_id}
+                          type="button"
+                          onClick={() => toggleTableWinner(tr, r.entry_id)}
+                          disabled={tr.chipsToAward === 0}
+                          className={`w-full min-h-[52px] py-2.5 px-2 flex items-center gap-3 text-left rounded-lg transition-colors ${isWinner ? 'bg-[#31A24C]/15' : 'active:bg-[#132A42]'} disabled:opacity-50`}
+                        >
+                          <span className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${isWinner
+                            ? 'bg-[#31A24C] text-white'
+                            : 'bg-[#132A42] text-[#BDD0E2]'
+                            }`}>
+                            {isWinner ? <CheckCircle2 className="w-4 h-4" /> : `S${r.seat_number ?? '-'}`}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-[#F2F7FF] truncate">{r.player_name}</p>
+                            <p className="text-xs text-[#BDD0E2]">
+                              Seat {r.seat_number ?? '-'} · {r.remainderChips.toLocaleString()} Card{r.remainderChips === 1 ? '' : 's'} ({r.remainderValue.toLocaleString()} Odd)
+                            </p>
+                          </div>
+                          <span className={`px-2.5 py-1 rounded-lg text-xs font-bold flex-shrink-0 ${isWinner
+                            ? 'bg-[#31A24C]/25 text-[#31A24C] border border-[#31A24C]/40'
+                            : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                            {isWinner ? 'Race Winner' : 'Select'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
@@ -758,8 +990,8 @@ ${raceOrder.map((r, i) => `<tr>
               <div className="mb-3 space-y-1.5">
                 {applyBlockers.map((b, i) => (
                   <div key={i} className="flex items-start gap-2 px-3 py-2 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30">
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] flex-shrink-0 mt-0.5" />
-                    <span className="text-[11px] text-[#EF4444] leading-snug">{b}</span>
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                    <span className="text-xs text-[#EF4444] leading-snug">{b}</span>
                   </div>
                 ))}
               </div>
@@ -767,7 +999,7 @@ ${raceOrder.map((r, i) => `<tr>
 
             {applying && (
               <div className="mb-3">
-                <div className="flex items-center justify-between text-[11px] text-[#BDD0E2] mb-1.5">
+                <div className="flex items-center justify-between text-xs text-[#BDD0E2] mb-1.5">
                   <span>Updating Stacks</span>
                   <span className="font-mono">{applyProgress.done} / {applyProgress.total}</span>
                 </div>
@@ -791,33 +1023,47 @@ ${raceOrder.map((r, i) => `<tr>
           </div>
         </div>
 
-        {/* ===== PRINT / DISPLAY SUMMARY ===== */}
+        {/* ===== PRINT / FLOOR PRINT STATION SUMMARY (P1-20) ===== */}
         <div className="px-4 pt-4">
-          <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
             <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
               Print / Display Summary
             </h2>
-            <button onClick={handlePrint} disabled={summaryRows.length === 0}
-              className="px-3 h-9 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
-              <Printer className="w-3.5 h-3.5" /> Print
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={handleSendToPrintStation}
+                disabled={summaryRows.length === 0 || queueingPrint}
+                className="px-3 min-h-[40px] rounded-lg bg-[#132A42] border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40"
+              >
+                {queueingPrint ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                Send To Print Station
+              </button>
+              <button onClick={handlePrint} disabled={summaryRows.length === 0}
+                className="px-3 min-h-[40px] rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-40">
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+            </div>
           </div>
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
             <p className="text-sm font-bold text-white">{floor.tournament?.name}</p>
             <p className="text-xs text-[#BDD0E2] mb-3">
               Racing Off {raceDenom.toLocaleString()} Into {nextDenom > 0 ? nextDenom.toLocaleString() : '--'}
             </p>
-            <div className="grid grid-cols-[2.5rem_2.5rem_1fr_4.5rem] gap-x-2 gap-y-1.5 text-xs">
-              <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Table</span>
-              <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Seat</span>
-              <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Name</span>
-              <span className="text-[10px] text-[#BDD0E2] uppercase tracking-wider text-right">Received</span>
-              {summaryRows.map(r => (
+            <div className="grid grid-cols-[3rem_2.5rem_1fr_4.5rem] gap-x-2 gap-y-1.5 text-xs">
+              <span className="text-xs text-[#BDD0E2] uppercase tracking-wider">Table</span>
+              <span className="text-xs text-[#BDD0E2] uppercase tracking-wider">Seat</span>
+              <span className="text-xs text-[#BDD0E2] uppercase tracking-wider">Name</span>
+              <span className="text-xs text-[#BDD0E2] uppercase tracking-wider text-right">Received</span>
+              {raceRows.filter(r => r.count > 0).map(r => (
                 <div key={r.entry_id} className="contents">
                   <span className="text-[#F2F7FF] font-mono">{r.table_number}</span>
                   <span className="text-[#F2F7FF] font-mono">{r.seat_number ?? '-'}</span>
-                  <span className="text-[#F2F7FF] truncate">{r.player_name}</span>
-                  <span className="text-[#31A24C] font-bold text-right">{r.received.toLocaleString()}</span>
+                  <span className="text-[#F2F7FF] truncate">
+                    {r.player_name}{r.wonRaceChip ? ' (+1 Race)' : ''}
+                  </span>
+                  <span className="text-[#31A24C] font-bold text-right">
+                    {(r.received + (r.wonRaceChip ? 1 : 0)).toLocaleString()}
+                  </span>
                 </div>
               ))}
             </div>
@@ -886,7 +1132,7 @@ ${raceOrder.map((r, i) => `<tr>
                 <button key={item.key} onClick={() => navigateTo(item.path)}
                   className="flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg text-[#BDD0E2] active:text-[#F2F7FF]">
                   <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium">{item.label}</span>
+                  <span className="text-xs font-medium">{item.label}</span>
                 </button>
               );
             })}

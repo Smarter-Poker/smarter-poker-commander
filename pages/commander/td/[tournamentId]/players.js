@@ -10,12 +10,15 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildActionReceiptsHtml, printHtml, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+
+const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
+  typeof err === 'string' ? err : err?.message || fallback;
 
 const NAV_ITEMS = [
   { key: 'control', path: '' }, { key: 'tables', path: '/tables' },
@@ -68,6 +71,9 @@ export default function TDPlayers() {
   const [moveMode, setMoveMode] = useState('move');
   const [confirmAction, setConfirmAction] = useState(null); // { type, player, message }
   const [eliminatorId, setEliminatorId] = useState('');
+  // Floor advisory banner when an undo-elimination discovers an alternate
+  // already filled the busted player's seat (restore.js data.replaced_by).
+  const [replacedByAlert, setReplacedByAlert] = useState(null);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -75,34 +81,26 @@ export default function TDPlayers() {
   // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const ms = toast.type === 'warning' ? 7000 : 4000;
+    const t = setTimeout(() => setToast(null), ms);
     return () => clearTimeout(t);
   }, [toast]);
 
   const fetchFloor = useCallback(async (signal) => {
-
-  if (!router.isReady) return null;
-
+    if (!router.isReady) return null;
     if (!tournamentId) return;
     try {
-      // Payload split + pagination.
-      // This screen IS the entry list, so it asks for entries, but it does not
-      // need the clock, the alerts, the alternates queue or the chip-count
-      // board. The list itself arrives in pages: a normal field (under 1000)
-      // is a single request exactly as before, and a monster field renders the
-      // first page immediately instead of waiting on 5000 rows, then appends
-      // the rest. The screen ends up holding the same complete list either way,
-      // so search, filters and counts are unchanged.
       const base = `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,tables,entries,eliminated`;
       const opts = { ...(signal ? { signal } : {}) };
       const res = await commanderFetch(`${base}&entries_limit=${ENTRY_PAGE_SIZE}`, opts);
       if (!res.ok) throw new Error(`Request Failed (${res.status})`);
       const json = await res.json();
       if (!json.success) return;
-      setFloor(json.data);
+      const firstData = apiData(json);
+      setFloor(firstData);
 
       // Drain the remaining pages. Bounded so a bad has_more can never spin.
-      let page = json.data?.entries_page;
+      let page = firstData.entries_page;
       let guard = 0;
       while (page?.has_more && page.next_offset != null && guard < 20) {
         guard += 1;
@@ -113,28 +111,25 @@ export default function TDPlayers() {
         if (!nextRes.ok) break;
         const nextJson = await nextRes.json();
         if (!nextJson.success) break;
-        const rows = nextJson.data?.entries || [];
+        const nextData = apiData(nextJson);
+        const rows = asArray(nextData.entries);
         if (rows.length === 0) break;
-        // Functional update, deduped by entry_id: a realtime refetch may have
-        // replaced `floor` underneath this loop, and the seat ordering the
-        // pages are cut on can shift between requests, so a naive append could
-        // list the same player twice.
         setFloor(prev => {
-          if (!prev) return nextJson.data;
+          if (!prev) return nextData;
           const seen = new Set((prev.entries || []).map(e => e.entry_id));
           const fresh = rows.filter(r => !seen.has(r.entry_id));
           if (fresh.length === 0) return prev;
           return { ...prev, entries: [...(prev.entries || []), ...fresh] };
         });
-        page = nextJson.data?.entries_page;
+        page = nextData.entries_page;
       }
     } catch (err) { if (err?.name !== 'AbortError') console.warn(err); }
     finally { setLoading(false); }
-  }, [tournamentId]);
+  }, [router.isReady, tournamentId]);
 
   // Realtime first: the 30s fallback poll is unchanged while the channel is
   // unproven, and stretches to 5 minutes once it has proved itself.
-  useTournamentRealtime(tournamentId, fetchFloor, { poll: true });
+  useTournamentRealtime(tournamentId, () => fetchFloor(), { poll: true });
   useEffect(() => { const _c = new AbortController(); fetchFloor(_c.signal); return () => { _c.abort(); }; }, [fetchFloor]);
 
   // 2026-08-04 audit fix: the tables page deep-links here with ?move=<entry_id>
@@ -330,24 +325,119 @@ export default function TDPlayers() {
       });
       const json = await res.json().catch(() => null);
       if (json?.success) {
-        setToast({
-          type: 'success',
-          text: `${json.data?.message || 'Elimination Undone.'}${json.data?.bounty_reversed ? ' Bounty Reversed.' : ''}`
-        });
+        const d = apiData(json);
+        if (d.replaced_by) {
+          setReplacedByAlert({
+            restoredPlayer: player.player_name,
+            alternateName: d.replaced_by.player_name || 'Alternate',
+            tableNumber: d.replaced_by.table_number,
+            seatNumber: d.replaced_by.seat_number
+          });
+          setToast({
+            type: 'warning',
+            text: d.message || `Elimination Undone. Alternate ${d.replaced_by.player_name || 'Player'} Already Took The Seat.`
+          });
+        } else {
+          setToast({
+            type: 'success',
+            text: `${d.message || 'Elimination Undone.'}${d.bounty_reversed ? ' Bounty Reversed.' : ''}`
+          });
+        }
         setSelectedPlayer(null);
         await fetchFloor();
         broadcastChange('tournaments');
       } else if (res.status === 409 && json?.error?.code === 'PAYOUT_RECORDED' && !force) {
         setConfirmAction({
           type: 'restore_force', player,
-          message: `Undo Elimination For ${player.player_name}?`,
+          message: `Void Payout And Force Restore ${player.player_name}?`,
           detail: 'A Payout Is Already Recorded For This Player. Forcing The Undo Will Clear That Payout. Continue?',
           color: '#22D3EE' });
       } else {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Undo Elimination.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Undo Elimination.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Undo Elimination. Check Console.' }); }
     finally { setActionLoading(null); }
+  };
+
+  // One-tap re-entry directly from an eliminated player row
+  const performQuickReentry = async (player) => {
+    setActionLoading('reentry');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_id: player.user_id || null,
+          player_name: player.player_name,
+          is_reentry: true,
+          reentry_of: player.entry_id
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        const seat = d.seat_assignment;
+        setToast({
+          type: 'success',
+          text: d.is_alternate
+            ? `${player.player_name} Re-Entered On The Alternates List.`
+            : seat?.table_number && seat?.seat_number
+              ? `${player.player_name} Re-Entered At Table ${seat.table_number} Seat ${seat.seat_number}.`
+              : `${player.player_name} Re-Entered.`
+        });
+        setSelectedPlayer(null);
+        await fetchFloor();
+        broadcastChange('tournaments');
+      } else {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Re-Entry Failed.') });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Re-Entry Failed. Check Console.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  // Reprint / queue thermal seat card for an active seated player
+  const performPrintSeatCard = async (player) => {
+    setActionLoading('print-seat');
+    try {
+      const receipts = [{
+        tournament_name: floor?.tournament?.name || 'Tournament',
+        buyin_amount: floor?.tournament?.buyin_amount ?? null,
+        player_name: player.player_name || 'Player',
+        from_table: player.table_number || null,
+        from_seat: player.seat_number || null,
+        to_table: player.table_number || '',
+        to_seat: player.seat_number || '',
+        chips: player.current_chips ?? null,
+        timestamp: new Date().toISOString()
+      }];
+      const res = await commanderFetch('/api/commander/print-jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_type: 'seat_change',
+          tournament_id: tournamentId,
+          table_number: player.table_number || null,
+          title: `Seat Card, ${player.player_name}`,
+          receipts,
+          source: 'td_players'
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setToast({ type: 'success', text: `Seat Card Queued For ${player.player_name}.` });
+      } else {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Queue Seat Card.') });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Could Not Queue Seat Card.' });
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   const executeConfirmedAction = async () => {
@@ -389,36 +479,34 @@ export default function TDPlayers() {
             });
           }
         } else {
-          setToast({ type: 'error', text: res.error?.message || res.error || 'Elimination Failed.' });
+          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
         }
       } else if (type === 'rebuy') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, {});
+        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/rebuy`, {
+          idempotency_key: `rebuy-${player.entry_id}-${player.rebuy_count || 0}`
+        });
         if (res.success) {
           success = true;
           printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
         } else {
-          // 2026-08-20 audit fix: `res.error` is the { code, message } envelope,
-          // not a string. Passing the object straight to the toast rendered it
-          // as a React child and threw, so a failed rebuy showed no reason at
-          // all. Read .message, same as the eliminate branch above.
-          setToast({ type: 'error', text: res.error?.message || 'Rebuy Failed.' });
+          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Rebuy Failed.') });
         }
       } else if (type === 'addon') {
-        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/addon`, {});
+        const res = await apiCall(`/api/commander/tournaments/${tournamentId}/entries/${player.entry_id}/addon`, {
+          idempotency_key: `addon-${player.entry_id}`
+        });
         if (res.success) {
           success = true;
-          printBluetoothReceipt(player, 'Add-on', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
-          // The add-on window is advisory: the API sells the add-on regardless
-          // and flags it when the clock is not on the scheduled break, so the
-          // TD finds out at the moment of sale instead of at the audit.
-          if (res.data?.outside_addon_window) {
+          printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
+          const addonData = apiData(res);
+          if (addonData.outside_addon_window) {
             setToast({
               type: 'warning',
-              text: apiData(res).addon_window_note || 'Add-On Sold Outside The Scheduled Add-On Break.'
+              text: addonData.addon_window_note || 'Add-On Sold Outside The Scheduled Add-On Break.'
             });
           }
         } else {
-          setToast({ type: 'error', text: res.error?.message || 'Add-On Failed.' });
+          setToast({ type: 'error', text: extractErrorMessage(res.error, 'Add-On Failed.') });
         }
       } else if (type === 'restore_force') {
         // performRestore handles toast, refetch, and closing the sheet itself
@@ -452,21 +540,17 @@ export default function TDPlayers() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chips: parseInt(chipValue) })
+        body: JSON.stringify({ chips: parseInt(chipValue, 10) })
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          setChipModal(null);
-          setChipValue('');
-          setSelectedPlayer(null);
-          await fetchFloor();
-          broadcastChange('tournaments');
-        } else {
-          setToast({ type: 'error', text: json.error || 'Failed To Update Chips.' });
-        }
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setChipModal(null);
+        setChipValue('');
+        setSelectedPlayer(null);
+        await fetchFloor();
+        broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: 'Failed To Update Chips.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Update Chips.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Update Chips. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -518,7 +602,7 @@ export default function TDPlayers() {
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
-        const d = json.data || {};
+        const d = apiData(json);
         setToast({
           type: 'success',
           text: `${d.player_name || moveModal.player_name} Seated At Table ${d.to_table} Seat ${d.to_seat}.`
@@ -528,7 +612,7 @@ export default function TDPlayers() {
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: json?.error?.message || `Could Not Assign That Seat (${res.status}).` });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, `Could Not Assign That Seat (${res.status}).`) });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Could Not Assign That Seat. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -540,7 +624,7 @@ export default function TDPlayers() {
     setActionLoading('move');
     try {
       const res = await apiCall(`/api/commander/tournaments/${tournamentId}/move-player`, {
-        entry_id: moveModal.entry_id, to_table: parseInt(moveTable), to_seat: parseInt(moveSeat)
+        entry_id: moveModal.entry_id, to_table: parseInt(moveTable, 10), to_seat: parseInt(moveSeat, 10)
       });
       if (res.success) {
         closeMoveModal();
@@ -548,7 +632,7 @@ export default function TDPlayers() {
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: res.error || 'Move Failed. Seat May Be Occupied.' });
+        setToast({ type: 'error', text: extractErrorMessage(res.error, 'Move Failed. Seat May Be Occupied.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Move Failed. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -556,7 +640,15 @@ export default function TDPlayers() {
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
-  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>;
+  if (loading) {
+    return (
+      <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
+        <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
 
   return (
     <CommanderLayout title="Commander - Players" backHref={`/commander/td/${tournamentId}`}>
@@ -574,6 +666,28 @@ export default function TDPlayers() {
           status={`${allPlayers.filter(p => p.status === 'active').length} Active${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
+
+        {/* Floor Advisory: Alternate Already Replaced Restored Player */}
+        {replacedByAlert && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#22D3EE]/15 border-2 border-[#22D3EE]/50 rounded-xl p-3 flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-[#22D3EE]">Alternate Seat Advisory</p>
+                <p className="text-xs text-[#F2F7FF] mt-0.5">
+                  {replacedByAlert.restoredPlayer} Was Restored, But Alternate {replacedByAlert.alternateName} Already Took
+                  {replacedByAlert.tableNumber && replacedByAlert.seatNumber
+                    ? ` Table ${replacedByAlert.tableNumber} Seat ${replacedByAlert.seatNumber}`
+                    : ' The Seat'}. Resolve Which Player Keeps The Seat.
+                </p>
+              </div>
+              <button onClick={() => setReplacedByAlert(null)} aria-label="Dismiss Advisory"
+                className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Search */}
         <div className="px-4 py-3">
@@ -740,6 +854,9 @@ export default function TDPlayers() {
                     <ActionBtn icon={Star} label="Add-On" color="#BDD0E2"
                       loading={actionLoading === 'addon'}
                       onClick={() => handleAddon(selectedPlayer)} />
+                    <ActionBtn icon={Printer} label="Print Seat Card" color="#86DAFF"
+                      loading={actionLoading === 'print-seat'}
+                      onClick={() => performPrintSeatCard(selectedPlayer)} />
                     <ActionBtn icon={UserX} label="Eliminate" color="#EF4444" danger
                       loading={actionLoading === 'eliminate'}
                       onClick={() => handleEliminate(selectedPlayer)} />
@@ -747,11 +864,14 @@ export default function TDPlayers() {
                 )}
                 {selectedPlayer.status === 'eliminated' && (
                   <>
+                    <ActionBtn icon={RotateCcw} label="Quick Re-Enter Now" color="#31A24C"
+                      loading={actionLoading === 'reentry'}
+                      onClick={() => performQuickReentry(selectedPlayer)} />
+                    <ActionBtn icon={UserPlus} label="Re-Enter With Payment Options" color="#1981EC"
+                      onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
                     <ActionBtn icon={Undo2} label="Undo Elimination" color="#22D3EE"
                       loading={actionLoading === 'restore'}
                       onClick={() => performRestore(selectedPlayer)} />
-                    <ActionBtn icon={RotateCcw} label="Re-Entry" color="#31A24C"
-                      onClick={() => navigateTo(`/register?reentry=${selectedPlayer.entry_id}`)} />
                   </>
                 )}
                 {/* Registered but unseated. The bulk seat draw and the late-reg
@@ -968,9 +1088,19 @@ export default function TDPlayers() {
                   <select value={eliminatorId} onChange={e => setEliminatorId(e.target.value)}
                     className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-[#1981EC]">
                     <option value="">Unknown, No Bounty Awarded</option>
-                    {allPlayers.filter(p => p.status === 'active' && p.entry_id !== confirmAction.player.entry_id).map(p => (
-                      <option key={p.entry_id} value={p.entry_id}>{p.player_name}{p.table_number ? ` (T${p.table_number})` : ''}</option>
-                    ))}
+                    {allPlayers
+                      .filter(p => p.status === 'active' && p.entry_id !== confirmAction.player.entry_id)
+                      .sort((a, b) => {
+                        const aSame = a.table_number && a.table_number === confirmAction.player?.table_number ? 0 : 1;
+                        const bSame = b.table_number && b.table_number === confirmAction.player?.table_number ? 0 : 1;
+                        if (aSame !== bSame) return aSame - bSame;
+                        return (a.player_name || '').localeCompare(b.player_name || '');
+                      })
+                      .map(p => (
+                        <option key={p.entry_id} value={p.entry_id}>
+                          {p.player_name}{p.table_number ? ` (T${p.table_number}${p.table_number === confirmAction.player?.table_number ? ' - Same Table' : ''})` : ''}
+                        </option>
+                      ))}
                   </select>
                 </div>
               )}
@@ -1011,13 +1141,13 @@ export default function TDPlayers() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          // 'warning' (amber) is used for advisories such as an add-on sold
+          // 'warning' (cyan) is used for advisories such as an add-on sold
           // outside the scheduled add-on break: the action DID succeed, so
           // painting it error-red would read as a failed sale.
           background: toast.type === 'success' ? '#22C55E'
             : toast.type === 'warning' ? '#22D3EE'
               : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
+          color: toast.type === 'warning' ? '#040D18' : '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
           animation: 'slideUp 0.3s ease',

@@ -1,10 +1,9 @@
 /**
  * Tournament Director - Chip Count Entry
  * /commander/td/[tournamentId]/chips
- * Fast break-time chip count entry for the whole field.
- * Table selector filters to one table, each player gets a large numeric input
- * prefilled with their current count, and Save Table writes only the rows that
- * actually changed via PUT /api/commander/tournaments/[id]/entries/[entryId]/chips
+ * Fast break-time chip count entry for the whole field (seated + bagged/unseated).
+ * Supports K/M shorthand (e.g. 45k -> 45,000, 1.2m -> 1,200,000), Save Table,
+ * Save All Changed Tables, and Printable Break Chip-Count Sheets.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
@@ -13,21 +12,27 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
-
-/** One shape for this screen's answer, whatever the server sent (2026-11-28). */
-function normalise(d) {
-  if (!isPlainObject(d)) return null;
-  return { ...d, tournament: asObject(d.tournament), stats: asObject(d.stats), tables: asArray(d.tables) };
-}
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
   Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
-  Loader2, RefreshCw, Save, Check, AlertTriangle, Coins, Layers, ChevronRight
+  Loader2, RefreshCw, Save, Check, AlertTriangle, Coins, Layers, ChevronRight, Printer
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+
+/** One shape for this screen's answer, whatever the server sent (2026-11-28). */
+function normalise(d) {
+  if (!isPlainObject(d)) return null;
+  return {
+    ...d,
+    tournament: asObject(d.tournament),
+    stats: asObject(d.stats),
+    tables: asArray(d.tables),
+    entries: asArray(d.entries),
+  };
+}
 
 const NAV_ITEMS = [
   { key: 'control', icon: Trophy, label: 'Control', path: '' },
@@ -39,14 +44,52 @@ const NAV_ITEMS = [
 ];
 
 // Mirrors MAX_CHIPS in pages/api/tournaments/[id]/entries/[entryId]/chips.js
-const MAX_CHIPS = 2000000000;
+export const MAX_CHIPS = 2000000000;
 
-function digitsOnly(v) {
-  return String(v == null ? '' : v).replace(/[^0-9]/g, '').slice(0, 12);
+/**
+ * Parse tablet-fast chip count shorthand into a whole integer.
+ * Examples: "45k" -> 45000, "1.2m" -> 1200000, "125,500" -> 125500, "0" -> 0.
+ * Returns null when empty, invalid, negative, or above MAX_CHIPS.
+ */
+export function parseChipShorthand(raw) {
+  const s = String(raw == null ? '' : raw).trim().replace(/,/g, '');
+  if (!s) return null;
+  const match = s.match(/^(\d+(?:\.\d+)?)\s*([kKmM])?$/);
+  if (!match) return null;
+  const base = Number(match[1]);
+  if (!Number.isFinite(base) || base < 0) return null;
+  const suffix = (match[2] || '').toLowerCase();
+  const mult = suffix === 'm' ? 1000000 : suffix === 'k' ? 1000 : 1;
+  const result = Math.round(base * mult);
+  if (!Number.isFinite(result) || !Number.isInteger(result) || result < 0 || result > MAX_CHIPS) {
+    return null;
+  }
+  return result;
 }
 
-export default function TDChipCounts() {
+/** Allow digits, one decimal point, commas, and a trailing K/M while typing. */
+function sanitizeChipInput(v) {
+  return String(v == null ? '' : v).replace(/[^0-9.,kKmM]/g, '').slice(0, 14);
+}
 
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+const LIVE_UNSEATED_STATUSES = ['bagged', 'active', 'seated', 'registered'];
+
+export default function TDChipCounts() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-chips'); }, []);
   const router = useRouter();
   const { tournamentId } = router.query;
@@ -59,6 +102,7 @@ export default function TDChipCounts() {
   // entry_id -> 'saving' | 'saved' | 'failed'
   const [rowState, setRowState] = useState({});
   const [savingTable, setSavingTable] = useState(null);
+  const [savingAll, setSavingAll] = useState(false);
   const [selectedTable, setSelectedTable] = useState('all');
   const [toast, setToast] = useState(null);
 
@@ -70,12 +114,13 @@ export default function TDChipCounts() {
 
   const fetchFloor = useCallback(async (signal) => {
     if (!tournamentId) return;
+    const safeOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
-      // Payload split: the chip-count screen works off the table map and the
-      // room totals. It never reads the entry list or the clock.
+      // Include entries alongside tables so bagged and unseated live stacks
+      // are accounted for in Expected vs Entered (P0-26) and last chip corrections show.
       const res = await commanderFetch(
-        `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,tables`,
-        { ...(signal ? { signal } : {}) }
+        `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,tables,entries`,
+        safeOpts
       );
       const json = await readJson(res);
       const next = apiFailed(res, json) ? null : normalise(json.data);
@@ -86,35 +131,71 @@ export default function TDChipCounts() {
         setError(apiFailed(res, json) ? apiError(res, json, 'Tournament Data') : 'Tournament Not Found');
       }
     } catch (err) {
-      if (err.name !== 'AbortError') setError('Could Not Load Tournament Data');
+      if (err?.name !== 'AbortError') setError('Could Not Load Tournament Data');
     } finally {
       setLoading(false);
     }
   }, [tournamentId]);
 
-  // 5-min fallback only. A tight poll would fight the TD while typing, so the
-  // fast and slow tiers are both 5 minutes: this screen gains the hidden-tab
-  // suppression and the catch-up on focus, and nothing else changes.
-  useTournamentRealtime(tournamentId, fetchFloor, {
+  useTournamentRealtime(tournamentId, () => fetchFloor(), {
     poll: true,
     fastMs: 300000,
     slowMs: 300000
   });
+
   useEffect(() => {
+    if (!router.isReady || !tournamentId) return;
     const controller = new AbortController();
     fetchFloor(controller.signal);
     return () => { controller.abort(); };
-  }, [fetchFloor]);
+  }, [router.isReady, tournamentId, fetchFloor]);
 
   const tables = useMemo(() => floor?.tables || [], [floor]);
 
-  const allPlayers = useMemo(() => {
+  const entryMetaById = useMemo(() => {
+    const map = new Map();
+    (floor?.entries || []).forEach(e => {
+      if (e?.entry_id) map.set(String(e.entry_id), e);
+    });
+    return map;
+  }, [floor]);
+
+  const seatedPlayers = useMemo(() => {
     const out = [];
     tables.forEach(t => {
-      (t.players || []).forEach(p => out.push({ ...p, table_number: t.table_number }));
+      (t.players || []).forEach(p => {
+        const meta = entryMetaById.get(String(p.entry_id));
+        out.push({
+          ...p,
+          table_number: t.table_number,
+          last_chip_correction: meta?.last_chip_correction || null
+        });
+      });
     });
     return out;
-  }, [tables]);
+  }, [tables, entryMetaById]);
+
+  // P0-26: Include bagged and unseated live entries so Expected vs Entered
+  // compares the exact same population on multi-day or partially seated events.
+  const unseatedLivePlayers = useMemo(() => {
+    const seatedIds = new Set(seatedPlayers.map(p => String(p.entry_id)));
+    return (floor?.entries || [])
+      .filter(e => LIVE_UNSEATED_STATUSES.includes(e.status) && !seatedIds.has(String(e.entry_id)))
+      .map(e => ({
+        entry_id: e.entry_id,
+        player_name: e.player_name || 'Player',
+        current_chips: Number(e.current_chips) || 0,
+        seat_number: e.seat_number ?? null,
+        table_number: null,
+        status: e.status,
+        last_chip_correction: e.last_chip_correction || null
+      }));
+  }, [floor, seatedPlayers]);
+
+  const allPlayers = useMemo(
+    () => [...seatedPlayers, ...unseatedLivePlayers],
+    [seatedPlayers, unseatedLivePlayers]
+  );
 
   // Value shown in a row's input: the typed value if the TD touched it,
   // otherwise the live server count.
@@ -126,10 +207,7 @@ export default function TDChipCounts() {
 
   const parsedValue = useCallback((player) => {
     const raw = inputValue(player);
-    if (raw === '') return null;
-    const n = Number(raw);
-    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 0 || n > MAX_CHIPS) return null;
-    return n;
+    return parseChipShorthand(raw);
   }, [inputValue]);
 
   const isChanged = useCallback((player) => {
@@ -137,22 +215,23 @@ export default function TDChipCounts() {
     if (typed === undefined || typed === '') return false;
     const n = parsedValue(player);
     if (n === null) return false;
-    return n !== (player.current_chips || 0);
+    return n !== (Number(player.current_chips) || 0);
   }, [counts, parsedValue]);
 
-  // ── Chips Accounted For ──
+  // ── Chips Accounted For (P0-26) ──
   const accounting = useMemo(() => {
     let entered = 0;
     allPlayers.forEach(p => {
       const n = parsedValue(p);
-      entered += n === null ? (p.current_chips || 0) : n;
+      entered += n === null ? (Number(p.current_chips) || 0) : n;
     });
 
     const t = floor?.tournament || {};
     const s = floor?.stats || {};
     const startingChips = Number(t.starting_chips) || 0;
-    const rebuyChips = Number(t.rebuy_chips) || 0;
-    const addonChips = Number(t.addon_chips) || 0;
+    // Match rebuy.js & addon.js fallback to starting_chips when null/0
+    const rebuyChips = Number(t.rebuy_chips) || startingChips;
+    const addonChips = Number(t.addon_chips) || startingChips;
     const hasExpected = startingChips > 0;
     const expected = hasExpected
       ? (Number(s.total_entries) || 0) * startingChips
@@ -174,7 +253,7 @@ export default function TDChipCounts() {
   );
 
   const handleInput = (entryId, raw) => {
-    const clean = digitsOnly(raw);
+    const clean = sanitizeChipInput(raw);
     setCounts(prev => ({ ...prev, [entryId]: clean }));
     setRowState(prev => {
       if (!prev[entryId]) return prev;
@@ -184,20 +263,25 @@ export default function TDChipCounts() {
     });
   };
 
-  const handleSaveTable = async (table) => {
-    const players = (table.players || []).filter(isChanged);
-    if (players.length === 0) {
-      setToast({ type: 'error', text: `No Changes To Save On Table ${table.table_number}` });
-      return;
-    }
-    setSavingTable(table.table_number);
+  // Expand shorthand (e.g. "45k" -> "45000") cleanly on blur so the TD sees the exact integer.
+  const handleBlur = (entryId) => {
+    setCounts(prev => {
+      const raw = prev[entryId];
+      if (raw === undefined || raw === '') return prev;
+      const expanded = parseChipShorthand(raw);
+      if (expanded === null) return prev;
+      return { ...prev, [entryId]: String(expanded) };
+    });
+  };
 
+  const savePlayerList = async (playersToSave) => {
     let saved = 0;
     let failed = 0;
+    let lastErr = '';
 
-    // Sequential on purpose. The write route is rate limited and a break-time
-    // burst of 9 parallel writes per table would trip it.
-    for (const player of players) {
+    // Sequential on purpose: the write route is rate limited and a break-time
+    // burst of parallel writes would trip 429.
+    for (const player of playersToSave) {
       const chips = parsedValue(player);
       if (chips === null) { failed += 1; continue; }
       setRowState(prev => ({ ...prev, [player.entry_id]: 'saving' }));
@@ -210,11 +294,10 @@ export default function TDChipCounts() {
             body: JSON.stringify({ chips })
           }
         );
-        const json = await res.json().catch(() => null);
+        const json = await readJson(res);
         if (res.ok && json?.success) {
           saved += 1;
           setRowState(prev => ({ ...prev, [player.entry_id]: 'saved' }));
-          // Drop the local override so the row falls back to the server value
           setCounts(prev => {
             const next = { ...prev };
             delete next[player.entry_id];
@@ -222,15 +305,28 @@ export default function TDChipCounts() {
           });
         } else {
           failed += 1;
+          lastErr = extractError(json, 'Save Failed');
           setRowState(prev => ({ ...prev, [player.entry_id]: 'failed' }));
         }
       } catch (err) {
         console.warn('Chip save failed:', err);
         failed += 1;
+        lastErr = 'Network Error';
         setRowState(prev => ({ ...prev, [player.entry_id]: 'failed' }));
       }
     }
 
+    return { saved, failed, lastErr };
+  };
+
+  const handleSaveTable = async (table) => {
+    const players = (table.players || []).filter(isChanged);
+    if (players.length === 0) {
+      setToast({ type: 'error', text: `No Changes To Save On Table ${table.table_number}` });
+      return;
+    }
+    setSavingTable(table.table_number);
+    const { saved, failed, lastErr } = await savePlayerList(players);
     setSavingTable(null);
     await fetchFloor();
     broadcastChange('tournaments');
@@ -238,9 +334,102 @@ export default function TDChipCounts() {
     setToast({
       type: failed > 0 ? 'error' : 'success',
       text: failed > 0
-        ? `Table ${table.table_number}: ${saved} Saved, ${failed} Failed`
+        ? `Table ${table.table_number}: ${saved} Saved, ${failed} Failed${lastErr ? ` (${lastErr})` : ''}`
         : `Table ${table.table_number}: ${saved} Chip Count${saved === 1 ? '' : 's'} Saved`
     });
+  };
+
+  // P1-19: Save All Changed Tables (plus any changed bagged/unseated entries) sequentially.
+  const handleSaveAllTables = async () => {
+    const changedPlayers = allPlayers.filter(isChanged);
+    if (changedPlayers.length === 0 || savingAll || savingTable !== null) return;
+    setSavingAll(true);
+    const { saved, failed, lastErr } = await savePlayerList(changedPlayers);
+    setSavingAll(false);
+    await fetchFloor();
+    broadcastChange('tournaments');
+
+    setToast({
+      type: failed > 0 ? 'error' : 'success',
+      text: failed > 0
+        ? `Saved ${saved}, ${failed} Failed${lastErr ? ` (${lastErr})` : ''}`
+        : `All Tables Saved: ${saved} Chip Count${saved === 1 ? '' : 's'} Updated`
+    });
+  };
+
+  // P1-19: Printable Break Chip-Count Sheet for floor runners.
+  const handlePrintSheet = () => {
+    const visible = selectedTable === 'all'
+      ? tables
+      : tables.filter(t => t.table_number === selectedTable);
+    if (visible.length === 0 && unseatedLivePlayers.length === 0) {
+      setToast({ type: 'error', text: 'No Players Available To Print.' });
+      return;
+    }
+    const pw = window.open('', '_blank', 'width=820,height=960');
+    if (!pw) {
+      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print The Chip Count Sheet.' });
+      return;
+    }
+    const tName = floor?.tournament?.name || 'Tournament';
+    const tableBlocks = visible.map(tbl => {
+      const sorted = [...(tbl.players || [])].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+      const rows = sorted.map(p => `<tr>
+        <td class="num">${escapeHtml(p.seat_number ?? '-')}</td>
+        <td>${escapeHtml(p.player_name)}</td>
+        <td class="num">${(Number(p.current_chips) || 0).toLocaleString()}</td>
+        <td class="write"></td>
+        <td class="init"></td>
+      </tr>`).join('');
+      return `<div class="table-block">
+        <h2>Table ${escapeHtml(tbl.table_number)} (${sorted.length} Seated)</h2>
+        <table>
+          <thead><tr><th class="num">Seat</th><th>Player Name</th><th class="num">Previous Stack</th><th>Break Count</th><th>Initials</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5">No Players Seated</td></tr>'}</tbody>
+        </table>
+      </div>`;
+    }).join('');
+
+    const unseatedBlock = unseatedLivePlayers.length > 0 ? `<div class="table-block">
+      <h2>Bagged / Unseated Players (${unseatedLivePlayers.length})</h2>
+      <table>
+        <thead><tr><th class="num">Status</th><th>Player Name</th><th class="num">Previous Stack</th><th>Verified Count</th><th>Initials</th></tr></thead>
+        <tbody>${unseatedLivePlayers.map(p => `<tr>
+          <td class="num">${escapeHtml(p.status)}</td>
+          <td>${escapeHtml(p.player_name)}</td>
+          <td class="num">${(Number(p.current_chips) || 0).toLocaleString()}</td>
+          <td class="write"></td>
+          <td class="init"></td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>` : '';
+
+    pw.document.write(`<!DOCTYPE html><html><head><title>Break Chip Count Sheet</title>
+<style>
+@page { margin: 12mm; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 12px; }
+h1 { font-size: 18px; margin-bottom: 3px; }
+.meta { font-size: 12px; color: #444; margin-bottom: 12px; }
+.table-block { margin-bottom: 14px; page-break-inside: avoid; }
+h2 { font-size: 14px; margin-bottom: 4px; border-bottom: 1px solid #333; padding-bottom: 2px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { border: 1px solid #888; padding: 5px 6px; text-align: left; }
+th { background: #eee; font-size: 11px; text-transform: uppercase; }
+td.num, th.num { text-align: right; width: 15%; }
+td.write { width: 24%; height: 24px; }
+td.init { width: 14%; }
+.footer { margin-top: 16px; display: flex; gap: 24px; font-size: 12px; }
+.footer div { flex: 1; border-top: 1px solid #111; padding-top: 4px; }
+</style></head><body>
+<h1>Break Chip Count Sheet</h1>
+<div class="meta"><strong>${escapeHtml(tName)}</strong> &middot; Expected Total In Play: ${accounting.expected === null ? '--' : accounting.expected.toLocaleString()} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
+${tableBlocks}
+${unseatedBlock}
+<div class="footer"><div>Floor Runner Signature</div><div>Tournament Director Verification</div><div>Break / Level</div></div>
+</body></html>`);
+    pw.document.close();
+    setTimeout(() => { pw.print(); pw.close(); }, 350);
   };
 
   const navigateTo = (path) => {
@@ -293,43 +482,71 @@ export default function TDChipCounts() {
         noindex={true}
       />
 
-      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-24 font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] pb-28 font-['Inter']">
 
         {/* ===== HEADER ===== */}
         <PageBar
           title="Chip Counts"
-          summary="Enter Each Player's Chip Count, Table By Table. The Panel Below Checks That The Chips Counted Match The Chips In Play. Changes Are Held Until You Save."
-          status={`${allPlayers.length} Player${allPlayers.length === 1 ? '' : 's'} Across ${tables.length} Table${tables.length === 1 ? '' : 's'}${changedCount > 0 ? `, ${changedCount} Unsaved` : ''}`}
+          summary="Enter Each Player's Chip Count, Table By Table. Supports Shorthand Such As 45k Or 1.2m. The Panel Below Checks Seated And Bagged Chips Against Chips In Play."
+          status={`${allPlayers.length} Player${allPlayers.length === 1 ? '' : 's'} Across ${tables.length} Table${tables.length === 1 ? '' : 's'}${unseatedLivePlayers.length > 0 ? `, ${unseatedLivePlayers.length} Bagged` : ''}${changedCount > 0 ? `, ${changedCount} Unsaved` : ''}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" title="Refresh" aria-label="Refresh">
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              onClick={handlePrintSheet}
+              className="h-11 px-3 rounded-lg bg-[#132A42] text-[#F2F7FF] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+              title="Print Break Chip Count Sheet"
+            >
+              <Printer className="w-4 h-4 text-[#86DAFF]" /> Print Sheet
+            </button>
+            <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
+              <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+            </button>
+          </div>
         </PageBar>
+
+        {/* ===== STICKY UNSAVED / SAVE ALL BAR ===== */}
+        {changedCount > 0 && (
+          <div className="sticky top-0 z-30 px-4 pt-3">
+            <button
+              onClick={handleSaveAllTables}
+              disabled={savingAll || savingTable !== null}
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#31A24C] text-white text-sm font-bold shadow-lg flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
+            >
+              {savingAll
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> Saving All Changed Tables...</>
+                : <><Save className="w-4 h-4" /> Save All Changed Tables ({changedCount} Unsaved)</>
+              }
+            </button>
+          </div>
+        )}
 
         {/* ===== CHIPS ACCOUNTED FOR ===== */}
         <div className="px-4 pt-3">
           <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <Coins className="w-4 h-4 text-[#22D3EE]" />
-              <span className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold">
-                Chips Accounted For
-              </span>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Coins className="w-4 h-4 text-[#22D3EE]" />
+                <span className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold">
+                  Chips Accounted For
+                </span>
+              </div>
+              <span className="text-xs text-[#86DAFF]">Tip: Type 45k Or 1.2m</span>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="text-center">
                 <p className="text-base font-bold text-white">{accounting.entered.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider mt-0.5">Entered</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mt-0.5">Entered</p>
               </div>
               <div className="text-center">
                 <p className="text-base font-bold text-white">{accounting.recorded.toLocaleString()}</p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider mt-0.5">Recorded</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mt-0.5">Recorded</p>
               </div>
               <div className="text-center">
                 <p className="text-base font-bold text-white">
                   {accounting.expected === null ? '--' : accounting.expected.toLocaleString()}
                 </p>
-                <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider mt-0.5">Expected</p>
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mt-0.5">Expected</p>
               </div>
             </div>
             {accounting.variance !== null && (
@@ -357,7 +574,7 @@ export default function TDChipCounts() {
                 <Layers className="w-4 h-4 text-[#22D3EE]" />
               </div>
               <div className="flex flex-col items-start">
-                <span className="text-white font-semibold text-sm">Color Up Helper</span>
+                <span className="text-white font-semibold text-sm">Color-Up Helper</span>
                 <span className="text-[#BDD0E2] text-xs">Race Off A Denomination</span>
               </div>
             </div>
@@ -403,7 +620,7 @@ export default function TDChipCounts() {
               const n = parsedValue(p);
               return sum + (n === null ? (p.current_chips || 0) : n);
             }, 0);
-            const isSaving = savingTable === table.table_number;
+            const isSaving = savingTable === table.table_number || savingAll;
 
             return (
               <div key={table.table_number} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
@@ -425,7 +642,11 @@ export default function TDChipCounts() {
                   {players.map(player => {
                     const state = rowState[player.entry_id];
                     const changed = isChanged(player);
-                    const invalid = inputValue(player) !== '' && parsedValue(player) === null;
+                    const rawVal = inputValue(player);
+                    const parsed = parsedValue(player);
+                    const invalid = rawVal !== '' && parsed === null;
+                    const meta = entryMetaById.get(String(player.entry_id));
+                    const lastCorrection = meta?.last_chip_correction;
                     return (
                       <div key={player.entry_id} className="px-4 py-3 flex items-center gap-3">
                         <span className="w-9 h-9 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] flex items-center justify-center text-sm font-bold flex-shrink-0">
@@ -433,11 +654,16 @@ export default function TDChipCounts() {
                         </span>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
-                          <p className="text-[11px] text-[#BDD0E2]">
+                          <p className="text-xs text-[#BDD0E2]">
                             Seat {player.seat_number ?? '-'}, Now {(player.current_chips || 0).toLocaleString()}
                             {state === 'saved' ? ', Saved' : ''}
                             {state === 'failed' ? ', Failed' : ''}
                           </p>
+                          {lastCorrection && (
+                            <p className="text-xs text-[#86DAFF]">
+                              Last Edited: {Number(lastCorrection.from || 0).toLocaleString()} To {Number(lastCorrection.to || 0).toLocaleString()}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
                           {state === 'saving' && <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />}
@@ -445,13 +671,13 @@ export default function TDChipCounts() {
                           {state === 'failed' && <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
                           <input
                             type="text"
-                            inputMode="numeric"
-                            pattern="[0-9]*"
-                            value={inputValue(player)}
+                            inputMode="text"
+                            value={rawVal}
                             onChange={e => handleInput(player.entry_id, e.target.value)}
+                            onBlur={() => handleBlur(player.entry_id)}
                             onFocus={e => e.target.select()}
                             aria-label={`Chip Count For ${player.player_name}`}
-                            className={`w-28 h-14 rounded-xl bg-[#132A42] border px-3 text-right text-xl font-bold text-white focus:outline-none ${invalid
+                            className={`w-32 h-14 rounded-xl bg-[#132A42] border px-3 text-right text-lg font-bold text-white focus:outline-none ${invalid
                               ? 'border-[#EF4444]'
                               : state === 'failed'
                                 ? 'border-[#EF4444]'
@@ -475,7 +701,7 @@ export default function TDChipCounts() {
                     disabled={isSaving || tableChanged === 0}
                     className="w-full h-12 rounded-xl bg-[#0C55C0] text-white text-base font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-40"
                   >
-                    {isSaving
+                    {savingTable === table.table_number
                       ? <><Loader2 className="w-5 h-5 animate-spin" /> Saving Table {table.table_number}...</>
                       : <><Save className="w-5 h-5" /> Save Table {table.table_number}{tableChanged > 0 ? ` (${tableChanged})` : ''}</>
                     }
@@ -485,7 +711,59 @@ export default function TDChipCounts() {
             );
           })}
 
-          {visibleTables.length === 0 && (
+          {/* P0-26: Bagged / Unseated Live Players included in Chip Accounting */}
+          {selectedTable === 'all' && unseatedLivePlayers.length > 0 && (
+            <div className="bg-[#0A1829] rounded-xl border border-[#22D3EE]/40 overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-[#22D3EE]">Bagged &amp; Unseated Stacks</h2>
+                  <p className="text-xs text-[#BDD0E2]">
+                    {unseatedLivePlayers.length} Live Player{unseatedLivePlayers.length === 1 ? '' : 's'} Counted In Total Chips In Play
+                  </p>
+                </div>
+              </div>
+              <div className="divide-y divide-[#445E77]">
+                {unseatedLivePlayers.map(player => {
+                  const state = rowState[player.entry_id];
+                  const changed = isChanged(player);
+                  const rawVal = inputValue(player);
+                  const parsed = parsedValue(player);
+                  const invalid = rawVal !== '' && parsed === null;
+                  return (
+                    <div key={player.entry_id} className="px-4 py-3 flex items-center gap-3">
+                      <span className="px-2 py-1 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE] text-xs font-bold uppercase flex-shrink-0">
+                        {player.status === 'bagged' ? 'Bagged' : 'Unseated'}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-[#F2F7FF] truncate">{player.player_name}</p>
+                        <p className="text-xs text-[#BDD0E2]">
+                          Now {(player.current_chips || 0).toLocaleString()}
+                          {state === 'saved' ? ', Saved' : ''}
+                          {state === 'failed' ? ', Failed' : ''}
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="text"
+                        value={rawVal}
+                        onChange={e => handleInput(player.entry_id, e.target.value)}
+                        onBlur={() => handleBlur(player.entry_id)}
+                        onFocus={e => e.target.select()}
+                        aria-label={`Chip Count For ${player.player_name}`}
+                        className={`w-32 h-14 rounded-xl bg-[#132A42] border px-3 text-right text-lg font-bold text-white focus:outline-none ${invalid || state === 'failed'
+                          ? 'border-[#EF4444]'
+                          : changed
+                            ? 'border-[#22D3EE]'
+                            : 'border-[#5A7590] focus:border-[#1981EC]'}`}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {visibleTables.length === 0 && unseatedLivePlayers.length === 0 && (
             <div className="text-center py-16">
               <Coins className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
               <p className="text-[#BDD0E2]">No Active Tables</p>
@@ -502,7 +780,7 @@ export default function TDChipCounts() {
                 <button key={item.key} onClick={() => navigateTo(item.path)}
                   className="flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg text-[#BDD0E2] active:text-[#F2F7FF]">
                   <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium">{item.label}</span>
+                  <span className="text-xs font-medium">{item.label}</span>
                 </button>
               );
             })}
@@ -515,14 +793,14 @@ export default function TDChipCounts() {
         <div style={{
           position: 'fixed', bottom: 88, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
+          <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
           }}>x</button>

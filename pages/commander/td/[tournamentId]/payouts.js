@@ -1,33 +1,31 @@
 /**
  * Tournament Director - Payouts Calculator & Manager
  * /commander/td/[tournamentId]/payouts
- * Auto-calculates payouts from payout structure, allows live override for deals/chops
+ * Auto-calculates payouts from payout structure, allows live override for deals/chops,
+ * surfaces W-2G compliance thresholds, and prints signed deal agreements.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
-    Calculator, Save, RefreshCw, Loader2, FileText,
-    ChevronDown, ChevronUp, AlertTriangle, Handshake, X, Coins, Ticket
+    Save, RefreshCw, Loader2, FileText,
+    ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink
 } from 'lucide-react';
-import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM } from '../../../../src/lib/commander/icm-utils';
-// Recording a payout and PAYING it are different events. This screen records
-// them; the Cage Payouts card is where the money actually leaves the drawer,
-// and it is the same component the Results screen renders.
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
-// ordinal() lives in a dependency-free shared module; four screens had each
-// defined their own private copy.
+import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import { ordinal } from '../../../../src/lib/commander/ordinal';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -41,8 +39,24 @@ const NAV_ITEMS = [
 const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
 function formatMoney(n) {
-    if (!n && n !== 0) return '$0';
-    return '$' + Number(n).toLocaleString();
+    const num = Number(n);
+    if (!Number.isFinite(num)) return '$0';
+    return '$' + Math.round(num).toLocaleString();
+}
+
+function extractError(json, fallback) {
+    if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+    if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
+}
+
+function escapeHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
 }
 
 // Cash denominations the cage can actually pay in. 1 means exact dollars.
@@ -54,115 +68,124 @@ const DENOMINATIONS = [
 ];
 
 export default function TDPayouts() {
-
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-payouts'); }, []);
     const router = useRouter();
     const { tournamentId } = router.query;
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [saving, setSaving] = useState(false);
     const [calcData, setCalcData] = useState(null);
-    // Entry rows, needed for the cage window: what has been RECORDED against
-    // each entry (payout_amount) and whether it has been PAID (payout_status /
-    // paid_at). The calculated table cannot answer either question.
+    const [tournamentInfo, setTournamentInfo] = useState(null);
     const [entries, setEntries] = useState([]);
-    // Drives whether Save records money only (deal) or finalizes the finishing
-    // order. The payout route does not return the tournament status, so it is
-    // read from the clock route alongside the payout calculation.
     const [tournamentStatus, setTournamentStatus] = useState(null);
     const [overrides, setOverrides] = useState({});
-    const [showICM, setShowICM] = useState(false);
     const [showDealCalc, setShowDealCalc] = useState(false);
-    // Denomination the table is rounded to. null means "not chosen yet on this
-    // screen", so the tournament's own settings.payout_denomination is used and
-    // adopted into state on the first load.
     const [denomination, setDenomination] = useState(null);
     const [savingDenom, setSavingDenom] = useState(false);
 
-    // 2026-07-25 audit fix: toast state lived only in the ICMCalculator child but
-    // is rendered (and set) here; hoist it with an auto-dismiss effect.
     const [toast, setToast] = useState(null);
     useEffect(() => {
         if (!toast) return;
-        const t = setTimeout(() => setToast(null), 4000);
+        // Hold warning toasts (such as denomination-rounded deals) open longer so TDs can announce them.
+        const ms = toast.type === 'warning' ? 12000 : 5000;
+        const t = setTimeout(() => setToast(null), ms);
         return () => clearTimeout(t);
     }, [toast]);
 
-    const fetchPayouts = useCallback(async () => {
+    const fetchPayouts = useCallback(async (signal) => {
         if (!tournamentId) return;
+        const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         try {
-            // The denomination is sent as a preview parameter so the table
-            // re-renders instantly. It is persisted separately by
-            // applyDenomination below, which is what eliminate.js reads.
             const denomParam = denomination === null ? '' : `&denomination=${denomination}`;
-            const [json, clockJson, entriesJson] = await Promise.all([
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, {}),
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/clock`, {}).catch(() => null),
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/entries`, {}).catch(() => null)
+            const [payoutRes, tournamentRes, entriesRes] = await Promise.all([
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate${denomParam}`, safeOpts),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}`, safeOpts).catch(() => null),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, safeOpts).catch(() => null),
             ]);
-            if (clockJson?.success) setTournamentStatus(clockJson.data?.tournament?.status || null);
-            if (entriesJson?.success) {
-                setEntries(Array.isArray(entriesJson.data?.entries) ? apiData(entriesJson).entries : []);
-            }
-            if (json.success) {
-                setCalcData(json.data);
-                // Adopt the tournament's own setting the first time through.
-                if (denomination === null && json.data?.denomination != null) {
-                    setDenomination(Number(apiData(json).denomination) || 1);
+
+            const [json, tJson, entriesJson] = await Promise.all([
+                readJson(payoutRes),
+                tournamentRes ? readJson(tournamentRes) : Promise.resolve(null),
+                entriesRes ? readJson(entriesRes) : Promise.resolve(null),
+            ]);
+
+            if (tJson && !apiFailed(tournamentRes, tJson)) {
+                const tData = apiData(tJson);
+                const tObj = asObject(tData.tournament && typeof tData.tournament === 'object' ? tData.tournament : tData);
+                if (tObj.id || tObj.name) {
+                    setTournamentInfo(tObj);
+                    setTournamentStatus(tObj.status || null);
                 }
-                // Initialize overrides from calculated amounts
+            }
+
+            if (entriesJson && !apiFailed(entriesRes, entriesJson)) {
+                setEntries(asArray(apiData(entriesJson).entries));
+            }
+
+            if (apiFailed(payoutRes, json)) {
+                setCalcData(null);
+                setLoadError(apiError(payoutRes, json, 'Payouts'));
+            } else {
+                const payload = apiData(json);
+                setCalcData(payload);
+                setLoadError('');
+                if (denomination === null && payload.denomination != null) {
+                    setDenomination(Number(payload.denomination) || 1);
+                }
                 const initial = {};
-                (asArray(apiData(json).calculated_payouts)).forEach(p => {
+                asArray(payload.calculated_payouts).forEach(p => {
                     initial[p.position] = p.amount;
                 });
-                // If final_payouts exist, use those instead
-                if (apiData(json).final_payouts) {
-                    apiData(json).final_payouts.forEach(p => {
+                if (Array.isArray(payload.final_payouts)) {
+                    payload.final_payouts.forEach(p => {
                         initial[p.position] = p.amount;
                     });
                 }
                 setOverrides(initial);
             }
         } catch (err) {
-            console.warn('Fetch payouts error:', err);
+            if (err?.name !== 'AbortError') {
+                console.warn('Fetch payouts error:', err);
+                setLoadError('Could Not Load Payouts. Please Try Again.');
+            }
         } finally {
             setLoading(false);
         }
     }, [tournamentId, denomination]);
 
-    useTournamentRealtime(tournamentId, fetchPayouts);
-    useEffect(() => { const _c = new AbortController(); fetchPayouts(_c.signal); return () => _c.abort(); }, [fetchPayouts]);
+    useTournamentRealtime(tournamentId, () => fetchPayouts());
+    useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        fetchPayouts(controller.signal);
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, fetchPayouts]);
 
     const handleOverride = (position, value) => {
-        setOverrides(prev => ({ ...prev, [position]: parseInt(value) || 0 }));
+        setOverrides(prev => ({ ...prev, [position]: parseInt(value, 10) || 0 }));
     };
 
-    /**
-     * Change the denomination the payouts round to.
-     *
-     * The table re-renders immediately off the preview parameter, and the
-     * choice is persisted to settings.payout_denomination so that every bust
-     * (eliminate.js) and the public live page round the same way. The clock
-     * state inside settings is preserved server-side by the tournament route.
-     */
     const applyDenomination = async (value) => {
         const next = Number(value) || 1;
         setDenomination(next);
         if (!tournamentId) return;
         setSavingDenom(true);
         try {
-            const current = await commanderFetchJSON(`/api/commander/tournaments/${tournamentId}`, {}).catch(() => null);
-            const existingSettings = current?.data?.tournament?.settings;
-            const settings = (existingSettings && typeof existingSettings === 'object') ? existingSettings : {};
+            const currentRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {}).catch(() => null);
+            const currentJson = currentRes ? await readJson(currentRes) : null;
+            const currentData = apiData(currentJson);
+            const existingTournament = asObject(currentData.tournament || currentData);
+            const existingSettings = asObject(existingTournament.settings);
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ settings: { ...settings, payout_denomination: next } })
+                body: JSON.stringify({ settings: { ...existingSettings, payout_denomination: next } })
             });
-            const json = await res.json().catch(() => null);
+            const json = await readJson(res);
             if (!res.ok || !json?.success) {
                 setToast({
                     type: 'error',
-                    text: 'Denomination Previewed But Not Saved. Busts Will Still Use The Old Setting.'
+                    text: extractError(json, 'Denomination Previewed But Not Saved. Busts Will Still Use The Old Setting.')
                 });
             }
         } catch (err) {
@@ -175,29 +198,29 @@ export default function TDPayouts() {
 
     const handleSave = async () => {
         if (!calcData) return;
+
+        // Filter out projected slots (players still playing) so mid-tournament
+        // saves never stamp real payout amounts onto provisional projections.
+        const payouts = asArray(calcData.calculated_payouts).map(p => ({
+            entry_id: p.entry_id || null,
+            player_id: p.player_id,
+            position: p.position,
+            is_projected: !!p.is_projected,
+            amount: overrides[p.position] !== undefined ? overrides[p.position] : p.amount
+        })).filter(p => (p.entry_id || p.player_id) && !p.is_projected);
+
+        // P0-18 guard: never send payouts: [] from Save, which previously wiped
+        // any recorded deal in commander_tournaments.final_payouts.
+        if (payouts.length === 0) {
+            setToast({
+                type: 'warning',
+                text: 'No Finalized Places To Save Yet. Use The Deal Calculator To Record A Mid-Tournament Deal.'
+            });
+            return;
+        }
+
         setSaving(true);
         try {
-            // 2026-07-25 audit fix: pass entry_id so chop payouts for still-active
-            // players (player_id null) are saved per-entry instead of filtered out
-            // is_projected marks a slot the calculator FILLED IN from the
-            // current chip counts so the TD can see the shape of the ladder.
-            // Those players are still sitting at their tables. Saving them
-            // writes a real payout_amount against someone who has not finished,
-            // and the cage will pay it. The flag was being dropped here, so
-            // every Save mid-tournament persisted the projection. Carried
-            // through now, and the route refuses them as well.
-            const payouts = (calcData.calculated_payouts || []).map(p => ({
-                entry_id: p.entry_id || null,
-                player_id: p.player_id,
-                position: p.position,
-                is_projected: !!p.is_projected,
-                amount: overrides[p.position] !== undefined ? overrides[p.position] : p.amount
-            })).filter(p => (p.entry_id || p.player_id) && !p.is_projected);
-
-            // deal_only true records the money without ending anyone's
-            // tournament, which is the right default while play continues. Once
-            // the tournament is completed this same button is what finalizes the
-            // result, so send deal_only false to stamp the finishing order.
             const isFinalizing = tournamentStatus === 'completed';
 
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
@@ -205,21 +228,20 @@ export default function TDPayouts() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ payouts, deal_only: !isFinalizing })
             });
-            const json = await res.json().catch(() => null);
+            const json = await readJson(res);
 
             if (res.ok && json?.success) {
+                const payload = apiData(json);
                 setToast({
                     type: 'success',
-                    text: json.data?.message || (isFinalizing
+                    text: payload.message || (isFinalizing
                         ? 'Payouts Saved And Finishing Order Recorded.'
                         : 'Payouts Saved. Play Continues.')
                 });
                 await fetchPayouts();
                 broadcastChange('tournaments');
             } else {
-                // 2026-08-20 fix: a failed save was silent, so a TD could not tell
-                // a rejected save from a successful one.
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Save Payouts. Please Try Again.' });
+                setToast({ type: 'error', text: extractError(json, 'Failed To Save Payouts. Please Try Again.') });
             }
         } catch (err) {
             console.warn('Save payouts error:', err);
@@ -233,15 +255,14 @@ export default function TDPayouts() {
         router.push(`/commander/td/${tournamentId}${path}`);
     };
 
-    /**
-     * The cage window's rows.
-     *
-     * Built from the ENTRIES, not from the calculated table, because that is
-     * what the pay endpoint reads: it refuses to pay an entry whose
-     * payout_amount has not been recorded, so a place that has only been
-     * calculated (or typed into an override box and not saved) is deliberately
-     * not payable yet. Save the payouts first, then pay them.
-     */
+    const entryById = useMemo(() => {
+        const map = new Map();
+        (entries || []).forEach(e => {
+            if (e?.id) map.set(String(e.id), e);
+        });
+        return map;
+    }, [entries]);
+
     const cageRows = useMemo(() => (entries || [])
         .filter(e => e.status !== 'cancelled' && Number(e.payout_amount) > 0)
         .map(e => ({
@@ -249,16 +270,62 @@ export default function TDPayouts() {
             player_name: e.profiles?.display_name || e.player_name || 'Player',
             position: Number(e.payout_position) || Number(e.finish_position) || null,
             amount: Number(e.payout_amount) || 0,
+            invested: entryTotalInvested(tournamentInfo, e),
             paid: isEntryPaid(e),
             paid_at: e.paid_at || null,
             payout_status: entryPayoutStatus(e),
             projected: false
         }))
-        .sort((a, b) => (a.position || 9999) - (b.position || 9999)), [entries]);
+        .sort((a, b) => (a.position || 9999) - (b.position || 9999)), [entries, tournamentInfo]);
 
-    const totalOverridden = Object.values(overrides || {}).reduce((sum, v) => sum + (v || 0), 0);
-    const totalCalc = calcData?.calculated_payouts?.reduce((sum, p) => sum + p.amount, 0) || 0;
-    const prizePool = calcData?.prize_pool || 0;
+    // P1-18: Inline W-2G compliance assessment across all payable cage rows
+    // and projected/overridden breakdown slots so the cage sees W-2G before paying.
+    const w2gAlerts = useMemo(() => {
+        const byKey = new Map();
+
+        cageRows.forEach(r => {
+            const assessment = assessW2G({ grossPayout: r.amount, totalInvested: r.invested });
+            if (assessment.reportable) {
+                byKey.set(String(r.entry_id), {
+                    key: String(r.entry_id),
+                    position: r.position,
+                    player_name: r.player_name,
+                    gross: assessment.gross,
+                    buy_in: assessment.buy_in,
+                    net: assessment.net,
+                    paid: r.paid,
+                    projected: false
+                });
+            }
+        });
+
+        asArray(calcData?.calculated_payouts).forEach(slot => {
+            const amount = overrides[slot.position] !== undefined ? overrides[slot.position] : Number(slot.amount) || 0;
+            const entry = slot.entry_id ? entryById.get(String(slot.entry_id)) : null;
+            const invested = entry
+                ? entryTotalInvested(tournamentInfo, entry)
+                : Math.max(0, (Number(tournamentInfo?.buyin_amount) || 0) + (Number(tournamentInfo?.buyin_fee) || 0));
+            const assessment = assessW2G({ grossPayout: amount, totalInvested: invested });
+            const key = slot.entry_id ? String(slot.entry_id) : `pos-${slot.position}`;
+            if (assessment.reportable && !byKey.has(key)) {
+                byKey.set(key, {
+                    key,
+                    position: slot.position,
+                    player_name: slot.player_name || `${ordinal(slot.position)} Place`,
+                    gross: assessment.gross,
+                    buy_in: assessment.buy_in,
+                    net: assessment.net,
+                    paid: false,
+                    projected: !!slot.is_projected || !slot.entry_id
+                });
+            }
+        });
+
+        return [...byKey.values()].sort((a, b) => b.net - a.net);
+    }, [cageRows, calcData, overrides, entryById, tournamentInfo]);
+
+    const totalOverridden = Object.values(overrides || {}).reduce((sum, v) => sum + (Number(v) || 0), 0);
+    const prizePool = Number(calcData?.prize_pool) || 0;
     const diff = totalOverridden - prizePool;
     const activeDenom = denomination === null ? (calcData?.denomination ?? 1) : denomination;
     const roundingRemainder = Number(calcData?.rounding_remainder) || 0;
@@ -266,22 +333,47 @@ export default function TDPayouts() {
     const seatValue = Number(calcData?.seat_value) || 0;
     const seatsAwarded = Number(calcData?.seats_awarded) || 0;
     const bountyPool = Number(calcData?.bounty_pool) || 0;
+    const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
-    if (!router.isReady) return null;
-
-    if (loading) {
+    if (loading || !router.isReady) {
         return (
-            <CommanderLayout title="Payouts">
-                <div className="flex items-center justify-center min-h-screen bg-[#040D18]">
+            <CommanderLayout title="Payouts" backHref={backHref}>
+                <div className="flex items-center justify-center min-h-[50vh] bg-[#040D18]">
                     <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
                 </div>
             </CommanderLayout>
         );
     }
 
+    if (loadError || !calcData) {
+        return (
+            <CommanderLayout title="Payouts" backHref={backHref}>
+                <div className="min-h-screen bg-[#040D18] p-4">
+                    <LoadError
+                        message={loadError || 'Tournament Payouts Not Found'}
+                        onRetry={() => { setLoading(true); fetchPayouts(); }}
+                    >
+                        <button
+                            onClick={() => navigateTo('')}
+                            className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+                        >
+                            Back To Control Center
+                        </button>
+                    </LoadError>
+                </div>
+            </CommanderLayout>
+        );
+    }
+
+    const toastBg = toast?.type === 'success'
+        ? '#31A24C'
+        : toast?.type === 'warning'
+            ? '#0C55C0'
+            : '#EF4444';
+
     return (
-        <CommanderLayout title="Payouts">
-            <SEOHead title="TD Payouts" />
+        <CommanderLayout title="Payouts" backHref={backHref}>
+            <SEOHead title="TD Payouts" noindex={true} />
             <div className="min-h-screen bg-[#040D18] pb-24">
                 {/* Header */}
                 <PageBar
@@ -291,11 +383,22 @@ export default function TDPayouts() {
                     innerClassName="max-w-2xl mx-auto"
                     sticky
                 >
+                    <div className="flex items-center gap-2 ml-auto">
+                        {Math.abs(diff) > 0 && (
+                            <span
+                                className={`px-2.5 py-1 rounded-lg text-xs font-bold ${diff > 0
+                                    ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
+                                    : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'}`}
+                            >
+                                {diff > 0 ? `+${formatMoney(diff)} Over` : `${formatMoney(Math.abs(diff))} Short`}
+                            </span>
+                        )}
                         <button onClick={handleSave} disabled={saving}
-                            className="px-4 py-2 rounded-xl bg-[#31A24C] text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#31A24C] text-white text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
                             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                             {tournamentStatus === 'completed' ? 'Finalize' : 'Save'}
                         </button>
+                    </div>
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
@@ -307,34 +410,24 @@ export default function TDPayouts() {
                         </div>
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Entries</p>
-                            <p className="text-xl font-bold text-white">{calcData?.total_entries || 0}</p>
+                            <p className="text-xl font-bold text-white">{calcData.total_entries || 0}</p>
                         </div>
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
                             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">House Fees</p>
-                            <p className="text-xl font-bold text-[#22D3EE]">{formatMoney(calcData?.house_fees)}</p>
+                            <p className="text-xl font-bold text-[#22D3EE]">{formatMoney(calcData.house_fees)}</p>
                         </div>
                     </div>
 
-                    {/* prize_pool is ALREADY max(collected, guaranteed), so
-                        `guaranteed - prizePool` is 0 by construction whenever
-                        this banner is shown: it read "Exceeds Prize Pool By $0
-                        Overlay" on the one screen the TD uses to size the
-                        room's overlay exposure. The route returns the real
-                        figures - overlay and collected_pool - and they were
-                        simply never read. */}
-                    {/* A satellite whose seat schedule exceeds the pool. The
-                        room eats the difference, and until now nothing said so
-                        - the bubble remainder floors at 0 and `overlay` only
-                        measures the guarantee, so both read as fine. */}
-                    {calcData?.seats_underfunded && (
-                      <div className="mb-3 px-3 py-2 rounded-lg bg-[#F02849]/15 border border-[#F02849]/40">
-                        <p className="text-xs font-bold text-[#F02849]">
-                          Seat Schedule Exceeds The Prize Pool By {formatMoney(calcData.seat_shortfall)}.
-                          The Room Funds The Difference.
-                        </p>
-                      </div>
+                    {calcData.seats_underfunded && (
+                        <div className="px-3 py-2 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40">
+                            <p className="text-xs font-bold text-[#EF4444]">
+                                Seat Schedule Exceeds The Prize Pool By {formatMoney(calcData.seat_shortfall)}.
+                                The Room Funds The Difference.
+                            </p>
+                        </div>
                     )}
-                    {calcData?.is_overlay && (
+
+                    {calcData.is_overlay && (
                         <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl px-4 py-3 flex items-center gap-3">
                             <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
                             <div>
@@ -367,7 +460,7 @@ export default function TDPayouts() {
                                     Bounty Pool {formatMoney(bountyPool)}
                                 </p>
                                 <p className="text-xs text-[#BDD0E2]">
-                                    Held Out Of The Prize Pool And Paid On Knockouts, {formatMoney(calcData?.bounty_per_entry)} Per Entry.
+                                    Held Out Of The Prize Pool And Paid On Knockouts, {formatMoney(calcData.bounty_per_entry)} Per Entry.
                                 </p>
                             </div>
                         </div>
@@ -416,22 +509,28 @@ export default function TDPayouts() {
                             <h2 className="text-sm font-bold text-white uppercase tracking-wider">
                                 {isSatellite ? 'Seat Breakdown' : 'Payout Breakdown'}
                             </h2>
-                            <button onClick={fetchPayouts} className="text-[#86DAFF] text-xs flex items-center gap-1">
-                                <RefreshCw className="w-3 h-3" /> Recalculate
+                            <button onClick={() => fetchPayouts()} className="min-h-[36px] px-2 text-[#86DAFF] text-xs font-medium flex items-center gap-1 rounded-lg active:bg-[#132A42]">
+                                <RefreshCw className="w-3.5 h-3.5" /> Recalculate
                             </button>
                         </div>
 
                         <div className="divide-y divide-[#445E77]">
-                            {(calcData?.calculated_payouts || []).map(slot => {
+                            {asArray(calcData.calculated_payouts).map(slot => {
                                 const overrideAmount = overrides[slot.position];
+                                const effectiveAmount = overrideAmount !== undefined ? overrideAmount : slot.amount;
                                 const isOverridden = overrideAmount !== undefined && overrideAmount !== slot.amount;
+                                const linkedEntry = slot.entry_id ? entryById.get(String(slot.entry_id)) : null;
+                                const slotInvested = linkedEntry
+                                    ? entryTotalInvested(tournamentInfo, linkedEntry)
+                                    : Math.max(0, (Number(tournamentInfo?.buyin_amount) || 0) + (Number(tournamentInfo?.buyin_fee) || 0));
+                                const slotW2g = assessW2G({ grossPayout: effectiveAmount, totalInvested: slotInvested });
 
                                 return (
                                     <div key={slot.position} className="px-4 py-3 flex items-center gap-3">
                                         {/* Position */}
                                         <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold flex-shrink-0 ${slot.position === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]' :
                                             slot.position === 2 ? 'bg-[#BDD0E2]/20 text-[#BDD0E2]' :
-                                                slot.position === 3 ? 'bg-[#CD7F32]/20 text-[#CD7F32]' :
+                                                slot.position === 3 ? 'bg-[#0C55C0]/25 text-[#86DAFF]' :
                                                     'bg-[#132A42] text-[#BDD0E2]'
                                             }`}>
                                             {slot.position}
@@ -439,15 +538,23 @@ export default function TDPayouts() {
 
                                         {/* Player Name */}
                                         <div className="flex-1 min-w-0">
-                                            <p className="text-sm text-[#F2F7FF] truncate">
-                                                {slot.player_name || <span className="text-[#BDD0E2] italic">TBD</span>}
-                                            </p>
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                <p className="text-sm text-[#F2F7FF] truncate">
+                                                    {slot.player_name || <span className="text-[#BDD0E2] italic">TBD</span>}
+                                                </p>
+                                                {slotW2g.reportable && (
+                                                    <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs font-bold text-[#EF4444]">
+                                                        W-2G Required
+                                                    </span>
+                                                )}
+                                            </div>
                                             <p className="text-xs text-[#BDD0E2]">
                                                 {slot.is_seat
                                                     ? `Seat, ${formatMoney(slot.amount)} Value`
                                                     : slot.is_bubble
                                                         ? 'Bubble, Cash Prize'
                                                         : `${slot.percentage}%`}
+                                                {slot.is_projected ? ' · Projected' : ''}
                                             </p>
                                         </div>
 
@@ -460,6 +567,7 @@ export default function TDPayouts() {
                                         <div className="flex-shrink-0 w-24">
                                             <input
                                                 type="number"
+                                                aria-label={`Payout Override For Position ${slot.position}`}
                                                 value={overrideAmount !== undefined ? overrideAmount : slot.amount}
                                                 onChange={e => handleOverride(slot.position, e.target.value)}
                                                 className={`w-full px-2 py-1.5 rounded-lg text-sm text-right font-medium ${isOverridden
@@ -474,7 +582,7 @@ export default function TDPayouts() {
                         </div>
 
                         {/* Totals */}
-                        <div className="px-4 py-3 border-t border-[#445E77] bg-[#1C1D1E]">
+                        <div className="px-4 py-3 border-t border-[#445E77] bg-[#0F2236]">
                             <div className="flex items-center justify-between">
                                 <span className="text-sm font-medium text-[#BDD0E2]">Total Payouts</span>
                                 <span className={`text-lg font-bold ${Math.abs(diff) > 0 ? (diff > 0 ? 'text-[#EF4444]' : 'text-[#22D3EE]') : 'text-[#31A24C]'
@@ -490,6 +598,47 @@ export default function TDPayouts() {
                         </div>
                     </div>
 
+                    {/* P1-18: Inline W-2G Compliance Alert & Direct W-2G Link */}
+                    {w2gAlerts.length > 0 && (
+                        <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 overflow-hidden">
+                            <div className="px-4 py-2.5 border-b border-[#EF4444]/30 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+                                    <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider">
+                                        W-2G Required (Net Over {formatMoney(W2G_NET_THRESHOLD)})
+                                    </h3>
+                                </div>
+                                <button
+                                    onClick={() => router.push('/commander/reports/tax-compliance')}
+                                    className="min-h-[36px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
+                                >
+                                    <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
+                                </button>
+                            </div>
+                            <div className="divide-y divide-[#EF4444]/20">
+                                {w2gAlerts.map(item => (
+                                    <div key={item.key} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <p className="text-sm font-medium text-[#F2F7FF] truncate">
+                                                {item.position ? `${ordinal(item.position)} · ` : ''}{item.player_name}
+                                            </p>
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                Gross {formatMoney(item.gross)} · Buy-In {formatMoney(item.buy_in)}
+                                                {item.projected ? ' · Projected' : item.paid ? ' · Paid' : ' · Unpaid'}
+                                            </p>
+                                        </div>
+                                        <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
+                                            Net {formatMoney(item.net)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                            <p className="px-4 py-2 text-xs text-[#F2F7FF] border-t border-[#EF4444]/20">
+                                Collect The Taxpayer Identification Number At The Cage Window Before Paying Out.
+                            </p>
+                        </div>
+                    )}
+
                     {/* Cage window: money actually leaving the drawer */}
                     <CagePayoutsCard
                         tournamentId={tournamentId}
@@ -498,43 +647,28 @@ export default function TDPayouts() {
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
 
-                    {/* Deal Calculator */}
+                    {/* Consolidated Deal & ICM Chop Calculator */}
                     <button onClick={() => setShowDealCalc(true)}
-                        className="w-full bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between active:bg-[#132A42]">
-                        <div className="flex items-center gap-2">
-                            <Handshake className="w-4 h-4 text-[#31A24C]" />
-                            <span className="text-sm font-medium text-[#F2F7FF]">Deal Calculator</span>
+                        className="w-full min-h-[52px] bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between active:bg-[#132A42]">
+                        <div className="flex items-center gap-3 text-left">
+                            <div className="w-9 h-9 rounded-full bg-[#31A24C]/20 flex items-center justify-center flex-shrink-0">
+                                <Handshake className="w-5 h-5 text-[#31A24C]" />
+                            </div>
+                            <div>
+                                <span className="block text-sm font-bold text-[#F2F7FF]">ICM &amp; Chip-Chop Deal Calculator</span>
+                                <span className="block text-xs text-[#BDD0E2]">Even Chop, Chip Chop, Exact ICM &amp; Printable Deal Agreement</span>
+                            </div>
                         </div>
-                        <ChevronDown className="w-4 h-4 text-[#BDD0E2] rotate-[-90deg]" />
+                        <ChevronDown className="w-4 h-4 text-[#BDD0E2] rotate-[-90deg] flex-shrink-0" />
                     </button>
-
-                    {/* ICM Calculator Toggle */}
-                    <button onClick={() => setShowICM(!showICM)}
-                        className="w-full bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between active:bg-[#132A42]">
-                        <div className="flex items-center gap-2">
-                            <Calculator className="w-4 h-4 text-[#86DAFF]" />
-                            <span className="text-sm font-medium text-[#F2F7FF]">ICM Chop Calculator</span>
-                        </div>
-                        {showICM ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
-                    </button>
-
-                    {showICM && (
-                        <ICMCalculator
-                            payouts={calcData?.calculated_payouts || []}
-                            prizePool={prizePool}
-                            onApply={(icmPayouts) => {
-                                const newOverrides = {};
-                                icmPayouts.forEach(p => { newOverrides[p.position] = p.amount; });
-                                setOverrides(prev => ({ ...prev, ...newOverrides }));
-                            }}
-                        />
-                    )}
                 </div>
 
                 {/* ===== DEAL CALCULATOR SHEET ===== */}
                 {showDealCalc && (
                     <DealCalculator
                         tournamentId={tournamentId}
+                        tournamentName={tournamentInfo?.name || 'Tournament'}
+                        tournamentInfo={tournamentInfo}
                         calcData={calcData}
                         overrides={overrides}
                         setToast={setToast}
@@ -553,81 +687,63 @@ export default function TDPayouts() {
                                 <button key={item.key} onClick={() => navigateTo(item.path)}
                                     className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
                                     <Icon className="w-5 h-5" />
-                                    <span className="text-[9px] font-medium">{item.label}</span>
+                                    <span className="text-xs font-medium">{item.label}</span>
                                 </button>
                             );
                         })}
                     </div>
                 </nav>
             </div>
-        
-      {/* TOAST */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
-          <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
-        </div>
-      )}
-    </CommanderLayout>
+
+            {/* TOAST */}
+            {toast && (
+                <div style={{
+                    position: 'fixed', bottom: 84, right: 16, left: 16, zIndex: 9999,
+                    padding: '12px 16px', borderRadius: 12,
+                    background: toastBg,
+                    color: '#fff', fontSize: 13, fontWeight: 600,
+                    boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                    display: 'flex', alignItems: 'center', gap: 8,
+                    maxWidth: 460, marginLeft: 'auto', marginRight: 'auto',
+                }}>
+                    <span style={{ flex: 1 }}>{toast.text}</span>
+                    <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
+                        background: 'none', border: 'none', color: '#fff',
+                        cursor: 'pointer', fontSize: 18, lineHeight: 1, padding: '0 4px',
+                    }}>x</button>
+                </div>
+            )}
+        </CommanderLayout>
     );
 }
 
-/**
- * Deal Calculator - bottom sheet with Even Chop / Chip Chop / ICM modes.
- * Operates on the remaining players (floor-view entries with current chips)
- * and the remaining prize money (sum of unpaid payout places, editable).
- * Per-player results are whole dollars summing exactly to the chopped amount
- * (rounding remainder fixed on the largest stack). Optional Reserve For 1st
- * is taken off the top and goes to the eventual 1st place finisher (added to
- * the chip leader line when the deal is applied).
- */
 const DEAL_MODES = [
     { key: 'even', label: 'Even Chop' },
     { key: 'chip', label: 'Chip Chop' },
     { key: 'icm', label: 'ICM' },
 ];
 
-function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, onApplied }) {
-    const [players, setPlayers] = useState(null); // null = loading
+function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData, overrides, setToast, onClose, onApplied }) {
+    const [players, setPlayers] = useState(null);
     const [mode, setMode] = useState('icm');
     const [moneyInput, setMoneyInput] = useState('');
     const [reserveInput, setReserveInput] = useState('');
     const [applying, setApplying] = useState(false);
 
-    // Load remaining players from floor-view (entries carry entry_id + chips)
     useEffect(() => {
         let cancelled = false;
         (async () => {
             try {
-                // Payload split: the deal calculator needs the remaining
-                // players with their stacks, and the chip board as a fallback
-                // when no entry rows come back. Nothing else on this payload.
                 const res = await commanderFetch(
                     `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,stacks,entries`,
                     {}
                 );
-                const json = await res.json().catch(() => null);
+                const json = await readJson(res);
                 if (cancelled) return;
                 let remaining = [];
-                if (json?.success) {
-                    // Remaining players for the chop calculator. FIELD list:
-                    // a 'bagged' player is still in the tournament and still
-                    // owns their stack, so they must be in any deal. Leaving
-                    // them out would have split the prize pool between fewer
-                    // players than were actually left.
-                    remaining = (json.data?.entries || [])
+                if (!apiFailed(res, json)) {
+                    const data = apiData(json);
+                    remaining = asArray(data.entries)
                         .filter(e => ['active', 'seated', 'bagged'].includes(e.status))
                         .map(e => ({
                             entry_id: e.entry_id,
@@ -636,8 +752,7 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                             chips: Math.max(0, Number(e.current_chips) || 0)
                         }));
                     if (remaining.length === 0) {
-                        // Fallback: stacks only (cannot apply, but can still calculate)
-                        remaining = (json.data?.stats?.player_stacks || []).map(p => ({
+                        remaining = asArray(asObject(data.stats).player_stacks).map(p => ({
                             entry_id: null, player_id: null,
                             name: p.name || 'Player',
                             chips: Math.max(0, Number(p.chips) || 0)
@@ -646,9 +761,7 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                 }
                 remaining.sort((a, b) => b.chips - a.chips);
                 setPlayers(remaining);
-                // Prefill Money To Chop: sum of the unpaid payout places, which
-                // are positions 1..N for the N remaining players.
-                const slots = (calcData?.calculated_payouts || []).filter(p => p.position <= remaining.length);
+                const slots = asArray(calcData?.calculated_payouts).filter(p => p.position <= remaining.length);
                 const prefill = slots.reduce((sum, p) => sum + (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)), 0);
                 setMoneyInput(prefill > 0 ? String(Math.round(prefill)) : '');
             } catch (err) {
@@ -660,24 +773,27 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tournamentId]);
 
+    const updatePlayerChips = (idx, raw) => {
+        const clean = Math.max(0, parseInt(String(raw || '').replace(/[^0-9]/g, ''), 10) || 0);
+        setPlayers(prev => (prev || []).map((p, i) => (i === idx ? { ...p, chips: clean } : p)));
+    };
+
     const n = players?.length || 0;
     const money = Math.max(0, Math.round(Number(moneyInput) || 0));
     const reserve = Math.min(money, Math.max(0, Math.round(Number(reserveInput) || 0)));
     const chopAmount = money - reserve;
+    const totalChips = (players || []).reduce((s, p) => s + (Number(p.chips) || 0), 0);
 
-    // Per-player whole-dollar amounts summing exactly to chopAmount
     let amounts = [];
     if (n > 0 && chopAmount >= 0) {
         const chips = players.map(p => p.chips);
-        const totalChips = chips.reduce((s, c) => s + c, 0);
         let raw;
         if (mode === 'even') {
             raw = players.map(() => chopAmount / n);
         } else if (mode === 'chip') {
             raw = chips.map(c => totalChips > 0 ? (c / totalChips) * chopAmount : chopAmount / n);
         } else {
-            // ICM: scale the remaining payout places to the chopped amount
-            const baseSlots = (calcData?.calculated_payouts || []).filter(p => p.position <= n);
+            const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= n);
             let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)));
             const baseSum = prizes.reduce((s, a) => s + a, 0);
             prizes = baseSum > 0 ? prizes.map(a => (a / baseSum) * chopAmount) : [chopAmount];
@@ -686,19 +802,97 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                 : players.map(() => chopAmount / n);
         }
         amounts = raw.map(v => Math.round(v));
-        // Fix the rounding remainder on the largest stack (index 0, sorted desc)
         const drift = chopAmount - amounts.reduce((s, a) => s + a, 0);
-        if (drift !== 0) amounts[0] += drift;
+        if (drift !== 0) {
+            let maxIdx = 0;
+            for (let i = 1; i < players.length; i++) {
+                if (players[i].chips > players[maxIdx].chips) maxIdx = i;
+            }
+            amounts[maxIdx] += drift;
+        }
     }
 
     const canApply = n > 0 && money > 0 && !applying && players.every(p => p.entry_id);
+
+    const printDealAgreement = () => {
+        if (n === 0 || money <= 0) return;
+        const pw = window.open('', '_blank', 'width=820,height=920');
+        if (!pw) {
+            setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print The Deal Agreement.' });
+            return;
+        }
+        const modeLabel = DEAL_MODES.find(m => m.key === mode)?.label || 'Deal';
+        const buyInBaseline = Math.max(0, (Number(tournamentInfo?.buyin_amount) || 0) + (Number(tournamentInfo?.buyin_fee) || 0));
+        const rowsHtml = players.map((p, i) => {
+            const pct = totalChips > 0 ? ((p.chips / totalChips) * 100).toFixed(1) : (100 / n).toFixed(1);
+            const agreed = amounts[i] || 0;
+            const w2g = assessW2G({ grossPayout: agreed, totalInvested: buyInBaseline });
+            return `<tr>
+                <td class="num">${i + 1}</td>
+                <td>${escapeHtml(p.name)}</td>
+                <td class="num">${p.chips.toLocaleString()} (${pct}%)</td>
+                <td class="num"><strong>$${agreed.toLocaleString()}</strong>${w2g.reportable ? '<div class="w2g">W-2G Required</div>' : ''}</td>
+                <td class="sig"></td>
+                <td class="date"></td>
+            </tr>`;
+        }).join('');
+
+        pw.document.write(`<!DOCTYPE html><html><head><title>Tournament Deal Agreement</title>
+<style>
+@page { margin: 14mm; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 13px; line-height: 1.45; }
+h1 { font-size: 20px; margin-bottom: 4px; }
+.meta { font-size: 12px; color: #444; margin-bottom: 14px; }
+.summary { display: flex; gap: 20px; padding: 10px 12px; border: 1px solid #333; margin-bottom: 14px; background: #f7f7f7; }
+.summary div strong { display: block; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+th, td { border: 1px solid #666; padding: 8px; text-align: left; vertical-align: middle; }
+th { background: #e8e8e8; font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; }
+td.num, th.num { text-align: right; }
+td.sig { width: 28%; height: 42px; }
+td.date { width: 14%; }
+.w2g { font-size: 11px; color: #b91c1c; font-weight: bold; }
+.terms { font-size: 12px; color: #333; margin-bottom: 24px; }
+.td-sign { display: flex; gap: 24px; margin-top: 24px; }
+.td-sign div { flex: 1; border-top: 1px solid #111; padding-top: 4px; font-size: 12px; }
+</style></head><body>
+<h1>Tournament Payout Deal Agreement</h1>
+<div class="meta"><strong>${escapeHtml(tournamentName)}</strong> &middot; Method: ${escapeHtml(modeLabel)} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
+<div class="summary">
+  <div><span>Players In Deal</span><strong>${n}</strong></div>
+  <div><span>Total Pool Chopped</span><strong>$${chopAmount.toLocaleString()}</strong></div>
+  ${reserve > 0 ? `<div><span>Reserved For 1st Place</span><strong>$${reserve.toLocaleString()}</strong></div>` : ''}
+  <div><span>Grand Total</span><strong>$${money.toLocaleString()}</strong></div>
+</div>
+<table>
+  <thead>
+    <tr>
+      <th class="num">#</th>
+      <th>Player Name</th>
+      <th class="num">Chip Count</th>
+      <th class="num">Agreed Payout</th>
+      <th>Player Signature</th>
+      <th>Date / Time</th>
+    </tr>
+  </thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} Reserved To Be Played Out For 1st Place` : ''}. All Payouts Are Subject To Room Denomination Rounding And Applicable IRS W-2G Tax Reporting Requirements.</p>
+<div class="td-sign">
+  <div>Tournament Director Signature</div>
+  <div>Floor / Cage Witness Signature</div>
+  <div>Date &amp; Time</div>
+</div>
+</body></html>`);
+        pw.document.close();
+        setTimeout(() => { pw.print(); pw.close(); }, 350);
+    };
 
     const applyDeal = async () => {
         if (!canApply) return;
         setApplying(true);
         try {
-            // Positions assigned by chip count; the reserve rides on the chip
-            // leader line (1st place) so the totals reconcile.
             const payouts = players.map((p, i) => ({
                 entry_id: p.entry_id,
                 player_id: p.player_id,
@@ -708,43 +902,32 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                // deal_only: the money is recorded now, but the players are
-                // still in the tournament. Statuses and finishing order stay
-                // untouched so play continues normally.
                 body: JSON.stringify({ payouts, deal_only: true })
             });
-            const json = await res.json().catch(() => null);
-            if (json?.success) {
-                // The route rounds a deal to the room's cash denomination. That
-                // preserves the TOTAL but not the SPLIT: an even 3-way chop of
-                // $10,000 is agreed as 3334/3333/3333 and stored as
-                // 3340/3330/3330. Until now the screen read only `updated`, so
-                // the players were paid different numbers from the ones they
-                // shook hands on and nothing said so. Name it, and hold the
-                // toast open long enough to be read.
-                const adj = Array.isArray(json.data?.rounding_adjustments)
-                    ? apiData(json).rounding_adjustments
-                    : [];
+            const json = await readJson(res);
+            if (res.ok && json?.success) {
+                const payload = apiData(json);
+                const adj = asArray(payload.rounding_adjustments);
                 if (adj.length > 0) {
-                    const denom = json.data?.denomination || 1;
+                    const denom = payload.denomination || 1;
                     const detail = adj
-                        .map(a => `${ordinal(a.position)} ${formatMoney(a.from)} to ${formatMoney(a.to)}`)
+                        .map(a => `${ordinal(a.position)} ${formatMoney(a.from)} To ${formatMoney(a.to)}`)
                         .join(', ');
                     setToast({
                         type: 'warning',
                         text: `Deal Applied, Rounded To ${formatMoney(denom)} Notes: ${detail}. Tell The Table Before Paying.`
                     });
                 } else {
-                    setToast({ type: 'success', text: `Deal Applied. ${json.data?.updated ?? payouts.length} Payouts Saved. Play Continues.` });
+                    setToast({ type: 'success', text: `Deal Applied. ${payload.updated ?? payouts.length} Payouts Saved. Play Continues.` });
                 }
                 await onApplied();
                 onClose();
             } else {
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Apply Deal.' });
+                setToast({ type: 'error', text: extractError(json, 'Failed To Apply Deal.') });
             }
         } catch (err) {
             console.warn('Apply deal error:', err);
-            setToast({ type: 'error', text: 'Failed To Apply Deal. Check Console.' });
+            setToast({ type: 'error', text: 'Failed To Apply Deal. Please Try Again.' });
         } finally {
             setApplying(false);
         }
@@ -764,8 +947,8 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                             <p className="text-xs text-[#BDD0E2]">{n} Player{n === 1 ? '' : 's'} Remaining</p>
                         </div>
                     </div>
-                    <button onClick={onClose}
-                        className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+                    <button onClick={onClose} aria-label="Close Deal Calculator"
+                        className="w-11 h-11 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
                         <X className="w-5 h-5 text-[#F2F7FF]" />
                     </button>
                 </div>
@@ -781,7 +964,7 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                             <div className="flex gap-2">
                                 {DEAL_MODES.map(m => (
                                     <button key={m.key} onClick={() => setMode(m.key)}
-                                        className={`flex-1 py-2.5 rounded-xl text-sm font-medium ${mode === m.key
+                                        className={`flex-1 min-h-[44px] py-2.5 rounded-xl text-sm font-medium ${mode === m.key
                                             ? 'bg-[#0C55C0] text-white'
                                             : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}>
                                         {m.label}
@@ -805,16 +988,27 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                                 </div>
                             </div>
 
-                            {/* Results */}
+                            {/* Results with editable stacks */}
                             <div className="bg-[#040D18] rounded-xl border border-[#445E77] divide-y divide-[#445E77]">
                                 {players.map((p, i) => (
                                     <div key={p.entry_id || `${p.name}-${i}`} className="px-4 py-3 flex items-center gap-3">
                                         <span className="w-7 h-7 rounded-full bg-[#132A42] text-[#BDD0E2] flex items-center justify-center text-xs font-bold flex-shrink-0">{i + 1}</span>
                                         <div className="flex-1 min-w-0">
                                             <p className="text-sm text-[#F2F7FF] truncate">{p.name}</p>
-                                            <p className="text-xs text-[#BDD0E2]">{p.chips.toLocaleString()} Chips</p>
+                                            <div className="flex items-center gap-1.5 mt-1">
+                                                <input
+                                                    type="number"
+                                                    aria-label={`Chip Count For ${p.name}`}
+                                                    value={p.chips}
+                                                    onChange={e => updatePlayerChips(i, e.target.value)}
+                                                    className="w-24 px-2 py-1 rounded bg-[#132A42] border border-[#5A7590] text-xs text-[#F2F7FF] text-right font-mono"
+                                                />
+                                                <span className="text-xs text-[#BDD0E2]">
+                                                    Chips ({totalChips > 0 ? `${((p.chips / totalChips) * 100).toFixed(1)}%` : '0%'})
+                                                </span>
+                                            </div>
                                         </div>
-                                        <span className="text-base font-bold text-[#31A24C]">${(amounts[i] || 0).toLocaleString()}</span>
+                                        <span className="text-base font-bold text-[#31A24C] flex-shrink-0">${(amounts[i] || 0).toLocaleString()}</span>
                                     </div>
                                 ))}
                             </div>
@@ -838,107 +1032,24 @@ function DealCalculator({ tournamentId, calcData, overrides, setToast, onClose, 
                 </div>
 
                 {/* Footer */}
-                <div className="px-5 pb-5 pt-3 border-t border-[#445E77] flex gap-3">
-                    <button onClick={onClose}
-                        className="flex-1 py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</button>
-                    <button onClick={applyDeal} disabled={!canApply}
-                        className="flex-1 py-3.5 rounded-xl bg-[#31A24C] text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
-                        {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying...</> : 'Apply As Deal'}
+                <div className="px-5 pb-5 pt-3 border-t border-[#445E77] space-y-2">
+                    <button
+                        onClick={printDealAgreement}
+                        disabled={n === 0 || money <= 0}
+                        className="w-full min-h-[44px] py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-40"
+                    >
+                        <Printer className="w-4 h-4" /> Print Deal Agreement
                     </button>
-                </div>
-            </div>
-        </div>
-    );
-}
-
-/**
- * Simple ICM Calculator - input chip counts, output equity-based payouts
- */
-function ICMCalculator({ payouts, prizePool, onApply }) {
-    const [chipInputs, setChipInputs] = useState({});
-    const [results, setResults] = useState(null);
-
-  // ── Toast notification state ──
-  const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-    const calculate = () => {
-        const players = Object.entries(chipInputs || {})
-            .filter(([, chips]) => chips > 0)
-            .map(([pos, chips]) => ({ position: parseInt(pos), chips }));
-
-        if (players.length < 2) return;
-
-        const payoutAmounts = payouts.filter(p => p.position <= players.length).map(p => p.amount);
-
-        // 2026-07-28 audit fix. What stood here was labelled "the Malmuth-Harville
-        // approximation" but was not one: it paid 1st place at chip share `prob`
-        // and EVERY later place at `(1 - prob) * prob`. Those terms are not a
-        // probability distribution and do not sum to 1, so the allocated equity
-        // never summed to the prize pool. Heads-up 80/20 on a $10,000 pool paying
-        // 6000/4000 produced 5440 / 1840 - it handed the short stack $1,840 where
-        // true ICM gives $4,400, and left $2,720 of real money assigned to nobody.
-        // Three-way equal stacks on $10,000 produced 2778 each, totalling $8,334.
-        // Every deal struck off this screen mis-allocated the pool.
-        //
-        // Replaced with the exact Malmuth-Harville subset DP in
-        // src/lib/commander/icm-utils.js, whose reconciled cent-level values sum
-        // to the prize pool exactly (commander_tournament_entries.payout_amount
-        // is numeric(12,2), so the cents persist).
-        const icm = calculateICM(players.map(p => p.chips), payoutAmounts);
-
-        const icmEquities = players.map((player, i) => ({
-            ...player,
-            equity: icm[i].equity,
-            percentage: (icm[i].percentage || 0).toFixed(1)
-        }));
-
-        setResults(icmEquities);
-    };
-
-    return (
-        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
-            <p className="text-xs text-[#BDD0E2]">Enter Chip Counts For Remaining Players To Calculate Chip-Chop Values:</p>
-            <div className="space-y-2">
-                {payouts.filter(p => p.player_name).map(p => (
-                    <div key={p.position} className="flex items-center gap-3">
-                        <span className="text-sm text-[#F2F7FF] w-28 truncate">{p.player_name}</span>
-                        <input
-                            type="number"
-                            placeholder="Chip Count"
-                            value={chipInputs[p.position] || ''}
-                            onChange={e => setChipInputs(prev => ({ ...prev, [p.position]: parseInt(e.target.value) || 0 }))}
-                            className="flex-1 px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#F2F7FF] text-sm"
-                        />
+                    <div className="flex gap-3">
+                        <button onClick={onClose}
+                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Close</button>
+                        <button onClick={applyDeal} disabled={!canApply}
+                            className="flex-1 min-h-[44px] py-3 rounded-xl bg-[#31A24C] text-white font-bold active:scale-[0.98] transition-transform disabled:opacity-50 flex items-center justify-center gap-2">
+                            {applying ? <><Loader2 className="w-4 h-4 animate-spin" /> Applying...</> : 'Apply As Deal'}
+                        </button>
                     </div>
-                ))}
-            </div>
-
-            <button onClick={calculate}
-                className="w-full py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-medium flex items-center justify-center gap-2 active:scale-95">
-                <Calculator className="w-4 h-4" /> Calculate Chip Chop
-            </button>
-
-            {results && (
-                <div className="space-y-2 pt-2 border-t border-[#445E77]">
-                    {results.map(r => (
-                        <div key={r.position} className="flex items-center justify-between px-2 py-1.5">
-                            <span className="text-sm text-[#F2F7FF]">{r.percentage}% Equity</span>
-                            <span className="text-sm font-bold text-[#31A24C]">{formatMoney(r.equity)}</span>
-                        </div>
-                    ))}
-                    <button onClick={() => onApply(results.map(r => ({ position: r.position, amount: r.equity })))}
-                        className="w-full py-2 rounded-lg bg-[#31A24C]/20 text-[#31A24C] text-sm font-medium active:scale-95">
-                        Apply Chip Chop Values
-                    </button>
                 </div>
-            )}
+            </div>
         </div>
     );
 }

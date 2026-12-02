@@ -66,6 +66,7 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id: tournamentId } = req.query;
 
@@ -148,12 +149,12 @@ export default async function handler(req, res) {
         skipped.push({ waitlist_id: row.id, player_name: who, code: 'NOT_IN_QUEUE', message: `Already ${row.status}.` });
         continue;
       }
-      if (!row.player_id) {
+      if (!row.player_id && !(typeof row.player_name === 'string' && row.player_name.trim())) {
         skipped.push({
           waitlist_id: row.id,
           player_name: who,
-          code: 'NO_LINKED_ACCOUNT',
-          message: 'This Walk-In Has No Player Account. Register Them From The Add Player Screen.'
+          code: 'MISSING_PLAYER_INFO',
+          message: 'Waitlist Row Has No Linked Account Or Player Name.'
         });
         continue;
       }
@@ -163,8 +164,9 @@ export default async function handler(req, res) {
         result = await registerPlayerForTournament({
           tournamentId,
           body: {
-            player_id: row.player_id,
+            player_id: row.player_id || null,
             player_name: who,
+            ...(row.player_phone ? { player_phone: row.player_phone } : {}),
             ...(req.body?.payment_method ? { payment_method: req.body.payment_method } : {})
           },
           staff,

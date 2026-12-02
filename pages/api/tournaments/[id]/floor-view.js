@@ -223,6 +223,7 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -496,9 +497,9 @@ export default async function handler(req, res) {
         // 2026-07-25 audit fix: when backfilling mid-tournament use now as
         // levelStartedAt - using actual_start made the level appear long expired.
         clockState = {
-          isRunning: tournament.status === 'running',
+          isRunning: ['running', 'final_table'].includes(tournament.status),
           levelStartedAt: new Date().toISOString(),
-          pausedAt: null,
+          pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
           pausedDuration: 0
         };
         // Persist so this only happens once. Two guards, because this is a GET
@@ -672,7 +673,11 @@ export default async function handler(req, res) {
             clock_state: {
               ...(clockState || {}),
               remaining_seconds,
-              status: clockState?.isRunning ? 'running' : 'paused',
+              // Unstarted scheduled/registration tournaments must report 'not_started'
+              // instead of 'paused' so Play dispatches 'start' rather than 'resume'.
+              status: ['scheduled', 'registration', 'registering'].includes(tournament.status) && !clockState?.levelStartedAt
+                ? 'not_started'
+                : (clockState?.isRunning ? 'running' : 'paused'),
               started_at: tournament.actual_start,
             },
             total_levels: blindStructure.length
@@ -735,6 +740,7 @@ export default async function handler(req, res) {
             can_break_table: canBreakTable,
             hand_for_hand: clockState?.hand_for_hand || false,
             on_break: clockState?.on_break || false,
+            final_table: tournament.status === 'final_table',
             seat_conflicts: seatConflicts
       };
 

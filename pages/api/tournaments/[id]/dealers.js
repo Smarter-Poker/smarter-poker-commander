@@ -41,11 +41,18 @@ function getSupabase() {
   return _supabase;
 }
 
-// A dealer past this on one table is flagged. Most rooms push every 30
-// minutes; anything beyond it is either a missed push or a short-staffed
-// stretch, and both are things the TD wants to see before the dealer does.
-// Not exported: this is a page module, and nothing outside it reads this.
+// Default push interval in minutes; venues can override per-tournament via
+// settings.dealer_push_interval_minutes (5..120).
 const DOWN_TIME_LIMIT_MINUTES = 30;
+
+function resolveDownTimeLimit(tournament) {
+  const raw = Number(
+    tournament?.settings?.dealer_push_interval_minutes ??
+    tournament?.settings?.down_time_limit_minutes
+  );
+  if (Number.isFinite(raw) && raw >= 5 && raw <= 120) return Math.round(raw);
+  return DOWN_TIME_LIMIT_MINUTES;
+}
 
 function minutesSince(ts) {
   if (!ts) return null;
@@ -147,6 +154,8 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
+    res.setHeader('Cache-Control', 'private, no-store');
+
     const { id: tournamentId } = req.query;
 
     const { data: tournament, error: tErr } = await getSupabase()
@@ -205,6 +214,7 @@ async function getDealers(req, res, tournament) {
 
   // Push order is ascending table number, wrapping at the end. The dealer who
   // pushes INTO table i is the one currently on table i-1.
+  const downTimeLimit = resolveDownTimeLimit(tournament);
   const n = tables.length;
   const shaped = tables.map((t, i) => {
     const current = byTable.get(t.id) || null;
@@ -223,7 +233,7 @@ async function getDealers(req, res, tournament) {
           dealer_name: current.dealer_name || 'Dealer',
           started_at: current.started_at,
           minutes_down: down,
-          over_limit: down != null && down > DOWN_TIME_LIMIT_MINUTES
+          over_limit: down != null && down > downTimeLimit
         }
         : null,
       // Null when the table behind is empty too, which is the honest answer:
@@ -256,11 +266,12 @@ async function getDealers(req, res, tournament) {
     data: {
       tournament: {
         id: tournament.id,
+        venue_id: tournament.venue_id,
         name: tournament.name,
         status: tournament.status,
         on_break: !!clockState.on_break
       },
-      down_time_limit_minutes: DOWN_TIME_LIMIT_MINUTES,
+      down_time_limit_minutes: downTimeLimit,
       tables: shaped,
       available_dealers: available,
       on_break_dealers: onBreak,
@@ -285,10 +296,93 @@ async function pushDealers(req, res, tournament, staff) {
   const action = req.body?.action || 'push_all';
   const force = req.body?.force === true;
 
-  if (!['push_all', 'push_table'].includes(action)) {
+  if (!['push_all', 'push_table', 'send_on_break', 'clear_table', 'set_interval'].includes(action)) {
     return res.status(400).json({
       success: false,
-      error: { code: 'VALIDATION_ERROR', message: "action Must Be 'push_all' Or 'push_table'." }
+      error: { code: 'VALIDATION_ERROR', message: 'Invalid Dealer Rotation Action.' }
+    });
+  }
+
+  // P1-21: Configurable down-time push interval (persisted on tournament.settings)
+  if (action === 'set_interval') {
+    const minutes = parseInt(req.body?.down_time_limit_minutes, 10);
+    if (!Number.isFinite(minutes) || minutes < 5 || minutes > 120) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Push Interval Must Be Between 5 And 120 Minutes.' }
+      });
+    }
+    const existingSettings = (tournament.settings && typeof tournament.settings === 'object')
+      ? tournament.settings
+      : {};
+    const { error: uErr } = await supabase
+      .from('commander_tournaments')
+      .update({ settings: { ...existingSettings, dealer_push_interval_minutes: minutes } })
+      .eq('id', tournament.id);
+    if (uErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Save Push Interval.' }
+      });
+    }
+    return res.status(200).json({
+      success: true,
+      data: {
+        down_time_limit_minutes: minutes,
+        message: `Push Interval Updated To ${minutes} Minutes.`
+      }
+    });
+  }
+
+  // P1-21: Send Dealer On Break or Dead Spread (Clear Table)
+  if (action === 'send_on_break' || action === 'clear_table') {
+    const tableNumber = parseInt(req.body?.table_number, 10);
+    const tables = await fetchTournamentTables(supabase, tournament.id);
+    const table = tables.find(t => t.table_number === tableNumber);
+    if (!table) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'TABLE_NOT_FOUND', message: `Table ${req.body?.table_number} Is Not Assigned To This Tournament.` }
+      });
+    }
+    const rotations = await fetchActiveRotations(supabase, tournament.venue_id, [table]);
+    const current = rotations.find(r => r.table_id === table.id || r.table_number === table.table_number);
+    if (!current) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'NO_DEALER_DOWN', message: `No Dealer Is Currently Down On Table ${table.table_number}.` }
+      });
+    }
+    await endRotations(supabase, [current]);
+    if (current.dealer_id) {
+      const nextStatus = action === 'send_on_break' ? 'on_break' : 'available';
+      const dealerPatch = action === 'send_on_break'
+        ? { current_status: nextStatus, break_started_at: new Date().toISOString() }
+        : { current_status: nextStatus, break_started_at: null };
+      await supabase
+        .from('commander_dealers')
+        .update(dealerPatch)
+        .eq('id', current.dealer_id)
+        .eq('venue_id', tournament.venue_id);
+    }
+    await logAction({ action: `tournament_dealer_${action}`, category: 'tournament' }, {
+      venueId: tournament.venue_id,
+      staffId: staff.id,
+      targetId: tournament.id,
+      targetType: 'commander_tournaments',
+      targetName: tournament.name || 'Tournament',
+      metadata: { table_number: table.table_number, dealer_id: current.dealer_id, dealer_name: current.dealer_name },
+      req
+    });
+    return res.status(200).json({
+      success: true,
+      data: {
+        table_number: table.table_number,
+        dealer_name: current.dealer_name || 'Dealer',
+        message: action === 'send_on_break'
+          ? `${current.dealer_name || 'Dealer'} Sent On Break From Table ${table.table_number}.`
+          : `Table ${table.table_number} Marked Dead Spread. ${current.dealer_name || 'Dealer'} Is Now Available.`
+      }
     });
   }
 

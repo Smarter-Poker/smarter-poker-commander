@@ -232,9 +232,9 @@ async function getClockState(req, res, tournamentId) {
       // 2026-07-25 audit fix: when backfilling mid-tournament use now, not
       // actual_start - actual_start would make the current level appear expired.
       clockState = {
-        isRunning: true,
+        isRunning: ['running', 'final_table'].includes(tournament.status),
         levelStartedAt: new Date().toISOString(),
-        pausedAt: null,
+        pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
         pausedDuration: 0
       };
       // Throttled per process and guarded in the database, so a room full of
@@ -439,6 +439,7 @@ async function getClockState(req, res, tournamentId) {
 
 async function handleClockAction(req, res, tournamentId, staff) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     // Staff is already validated by guardWriteStaff at the handler level
 
     const { action } = req.body;
@@ -472,11 +473,19 @@ async function handleClockAction(req, res, tournamentId, staff) {
       pausedDuration: 0
     };
 
+    // Active play states. 'final_table' is a live running tournament just like
+    // 'running', so every clock action (pause, resume, next/prev level,
+    // set_level, set_time, add/subtract time, break, 0:00 auto-advance) must
+    // allow it and preserve 'final_table' across pauses/breaks.
+    const RUNNING_STATES = ['running', 'final_table'];
+    const ACTIVE_STATES = ['running', 'paused', 'final_table'];
+    const isCurrentlyRunning = RUNNING_STATES.includes(tournament.status);
+
     let updates = {};
 
     switch (action) {
       case 'start':
-        if (tournament.status === 'running') {
+        if (isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Already Running' }
@@ -495,7 +504,8 @@ async function handleClockAction(req, res, tournamentId, staff) {
           // Cards are in the air: a stale break flag would leave BREAK burned
           // onto every display while the event runs.
           on_break: false,
-          break_started_at: null
+          break_started_at: null,
+          pre_break_status: null
         };
 
         // --- Push Notification: Tournament Starting ---
@@ -506,7 +516,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         break;
 
       case 'pause':
-        if (tournament.status !== 'running') {
+        if (!isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
@@ -517,18 +527,23 @@ async function handleClockAction(req, res, tournamentId, staff) {
           isRunning: false,
           levelStartedAt: clockState.levelStartedAt,
           pausedAt: new Date().toISOString(),
-          pausedDuration: clockState.pausedDuration || 0
+          pausedDuration: clockState.pausedDuration || 0,
+          // Remember 'final_table' vs 'running' so resume never demotes a final table.
+          pre_break_status: tournament.status
         };
         break;
 
-      case 'resume':
+      case 'resume': {
         if (tournament.status !== 'paused') {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Paused' }
           });
         }
-        updates = { status: 'running' };
+        const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
+          ? clockState.pre_break_status
+          : 'running';
+        updates = { status: resumeTo };
         clockState = {
           isRunning: true,
           levelStartedAt: clockState.levelStartedAt,
@@ -537,12 +552,14 @@ async function handleClockAction(req, res, tournamentId, staff) {
           // Resuming play ends any break. Without this the TD could press Play
           // and the displays kept showing BREAK for the rest of the level.
           on_break: false,
-          break_started_at: null
+          break_started_at: null,
+          pre_break_status: null
         };
         break;
+      }
 
       case 'next_level': {
-        if (!['running', 'paused'].includes(tournament.status)) {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
@@ -566,7 +583,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
           // Reset the level timer on the same (last) level so clock keeps running.
           updates = {}; // stay on current level
           clockState = {
-            isRunning: tournament.status === 'running',
+            isRunning: isCurrentlyRunning,
             levelStartedAt: new Date().toISOString(),
             pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
             pausedDuration: 0,
@@ -577,7 +594,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
 
         updates = { current_level: nextLevel };
         clockState = {
-          isRunning: tournament.status === 'running',
+          isRunning: isCurrentlyRunning,
           levelStartedAt: new Date().toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
           pausedDuration: 0
@@ -587,7 +604,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
 
       case 'prev_level':
       case 'previous_level': {
-        if (!['running', 'paused'].includes(tournament.status)) {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
@@ -607,7 +624,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
         const prevLevel = currentLevelNow - 1;
         updates = { current_level: prevLevel };
         clockState = {
-          isRunning: tournament.status === 'running',
+          isRunning: isCurrentlyRunning,
           levelStartedAt: new Date().toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
           pausedDuration: 0
@@ -643,9 +660,41 @@ async function handleClockAction(req, res, tournamentId, staff) {
         }
         updates = { current_level: level };
         clockState = {
-          isRunning: tournament.status === 'running',
+          isRunning: isCurrentlyRunning,
           levelStartedAt: new Date().toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
+          pausedDuration: 0
+        };
+        break;
+      }
+
+      case 'set_time': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
+        const rawSeconds = Number(req.body.seconds);
+        if (!Number.isFinite(rawSeconds) || rawSeconds < 0) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Seconds Required' }
+          });
+        }
+        const targetSecs = Math.min(7200, Math.max(0, Math.round(rawSeconds)));
+        const levelMs = levelDurationMs(tournament, clockState);
+        const nowMs = Date.now();
+        // levelRemaining = levelMs - (refMs - levelStartedAtMs - pausedDuration)
+        // Solving for levelStartedAtMs with pausedDuration = 0:
+        // levelStartedAtMs = refMs - levelMs + targetSecs * 1000
+        const baseMs = levelMs > 0 ? levelMs : Math.max(targetSecs * 1000, 60000);
+        const levelStartedAtMs = nowMs - baseMs + targetSecs * 1000;
+        clockState = {
+          ...clockState,
+          isRunning: isCurrentlyRunning,
+          levelStartedAt: new Date(levelStartedAtMs).toISOString(),
+          pausedAt: tournament.status === 'paused' ? new Date(nowMs).toISOString() : null,
           pausedDuration: 0
         };
         break;
@@ -682,11 +731,76 @@ async function handleClockAction(req, res, tournamentId, staff) {
         if (!clockState.levelStartedAt) break;
         const subSecs = Math.min(3600, Math.max(1, Number(req.body.seconds) || 60));
         const startedMs = new Date(clockState.levelStartedAt).getTime();
-        const elapsedMs = Date.now() - startedMs - (clockState.pausedDuration || 0);
+        const refMs = (!clockState.isRunning && clockState.pausedAt)
+          ? new Date(clockState.pausedAt).getTime()
+          : Date.now();
+        const elapsedMs = refMs - startedMs - (clockState.pausedDuration || 0);
         const levelMs = levelDurationMs(tournament, clockState);
         const maxRemoveMs = Math.max(0, levelMs - elapsedMs);
         const removeMs = Math.min(subSecs * 1000, maxRemoveMs);
         clockState.levelStartedAt = new Date(startedMs - removeMs).toISOString();
+        break;
+      }
+
+      case 'start_break': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
+        const breakNow = new Date().toISOString();
+        if (isCurrentlyRunning) {
+          updates = { status: 'paused' };
+          clockState = {
+            ...clockState,
+            isRunning: false,
+            pausedAt: breakNow,
+            pausedDuration: clockState.pausedDuration || 0,
+            on_break: true,
+            break_started_at: breakNow,
+            pre_break_status: tournament.status
+          };
+        } else {
+          // Already paused: keep pausedAt and pre_break_status intact.
+          clockState = {
+            ...clockState,
+            isRunning: false,
+            on_break: true,
+            break_started_at: clockState.break_started_at || breakNow
+          };
+        }
+        break;
+      }
+
+      case 'end_break': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
+        if (tournament.status === 'paused') {
+          const resumeTo = RUNNING_STATES.includes(clockState.pre_break_status)
+            ? clockState.pre_break_status
+            : 'running';
+          updates = { status: resumeTo };
+          clockState = {
+            ...clockState,
+            isRunning: true,
+            pausedAt: null,
+            pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? Date.now() - new Date(clockState.pausedAt).getTime() : 0),
+            on_break: false,
+            break_started_at: null,
+            pre_break_status: null
+          };
+        } else {
+          clockState = {
+            ...clockState,
+            on_break: false,
+            break_started_at: null
+          };
+        }
         break;
       }
 
@@ -702,19 +816,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
         // Merge into clockState so it persists with the main settings write below
         clockState = updatedBreakField;
         // If starting break, pause the clock; if ending break, resume it.
-        //
-        // 'final_table' used to satisfy NEITHER branch - the first required
-        // 'running', the second 'paused' - so calling a break at the final
-        // table flipped on_break to true while isRunning stayed true and the
-        // status stayed 'final_table'. Every display in the room showed BREAK
-        // while the timer kept counting the level down, and ending the break
-        // did nothing either. The final table is exactly where a break gets
-        // called and watched by the most people.
-        //
         // The pre-break status is remembered so resuming returns to
         // 'final_table' rather than demoting the event to 'running'.
-        const RUNNING_STATES = ['running', 'final_table'];
-        if (!isCurrentlyOnBreak && RUNNING_STATES.includes(tournament.status)) {
+        if (!isCurrentlyOnBreak && isCurrentlyRunning) {
           updates = { status: 'paused' };
           clockState = {
             ...clockState,
@@ -740,17 +844,21 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'final_table':
-        if (tournament.status !== 'running') {
+        if (!['running', 'paused', 'final_table'].includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Running' }
           });
         }
-        updates = { status: 'final_table' };
+        if (tournament.status === 'paused') {
+          clockState = { ...clockState, pre_break_status: 'final_table' };
+        } else {
+          updates = { status: 'final_table' };
+        }
         break;
 
       case 'end':
-        if (!['running', 'paused', 'final_table'].includes(tournament.status)) {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Cannot Be Ended' }

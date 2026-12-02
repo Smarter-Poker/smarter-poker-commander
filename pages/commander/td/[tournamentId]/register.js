@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
-import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks } from 'lucide-react';
+import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -22,7 +22,26 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { buildBuyinReceiptHtml, printHtml } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
+
+const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
+
+const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
+    typeof err === 'string' ? err : err?.message || fallback;
+
+function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels) {
+    if (!Array.isArray(blindStructure) || blindStructure.length === 0) return null;
+    const cutoff = Math.min(Math.max(0, (Number(lateRegLevels) || 0) - 1), blindStructure.length - 1);
+    const idx = Number(currentLevelIdx) || 0;
+    if (idx > cutoff) return 0;
+    let secs = Math.max(0, Number(remainingSeconds) || 0);
+    for (let i = idx + 1; i <= cutoff; i++) {
+        const row = blindStructure[i];
+        secs += ((row?.duration ?? row?.duration_minutes ?? 0) * 60);
+    }
+    return Math.max(1, Math.ceil(secs / 60));
+}
 
 export default function TDRegisterPlayer() {
     const router = useRouter();
@@ -31,14 +50,21 @@ export default function TDRegisterPlayer() {
 
     const [venueId, setVenueId] = useState(null);
     const [tournament, setTournament] = useState(null);
+    const [floorStats, setFloorStats] = useState(null);
+    const [floorClock, setFloorClock] = useState(null);
+    const [entries, setEntries] = useState([]);
     const [loading, setLoading] = useState(true);
     const [registering, setRegistering] = useState(false);
+    const [printingTicket, setPrintingTicket] = useState(false);
+    const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
+    const [autoPrintTicket, setAutoPrintTicket] = useState(true);
     const [message, setMessage] = useState(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
     const [selectedPlayer, setSelectedPlayer] = useState(null);
     const [reentryName, setReentryName] = useState(null);
+    const [reentryNumber, setReentryNumber] = useState(2);
     // The busted entry this re-entry replaces. Sent to the register API as
     // reentry_of so the NEW entry row is linked to it. Without this the API
     // cannot tell a re-entry from a first-time registration, and the two rows
@@ -66,30 +92,52 @@ export default function TDRegisterPlayer() {
         try {
             const s = getStaffData();
             if (s?.venue_id) setVenueId(s.venue_id);
+            const savedAutoPrint = localStorage.getItem(AUTO_PRINT_STORAGE_KEY);
+            if (savedAutoPrint === 'false') setAutoPrintTicket(false);
         } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
     }, []);
 
-    // Load tournament header info + resolve the re-entry player name (if any)
+    const toggleAutoPrint = () => {
+        setAutoPrintTicket(prev => {
+            const next = !prev;
+            try { localStorage.setItem(AUTO_PRINT_STORAGE_KEY, String(next)); } catch (_e) { /* storage unavailable */ }
+            return next;
+        });
+    };
+
+    // Load tournament header, late-reg clock/stats, and entries for automatic re-entry detection
     const fetchTournament = useCallback(async (signal) => {
         if (!router.isReady || !tournamentId) return;
         try {
-            // Payload split: the registration screen renders the tournament
-            // header, and reads the entry list only to resolve the name behind
-            // a ?reentry=<entry_id> deep link.
             const res = await commanderFetch(
-                `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament${reentry ? ',entries' : ''}`,
+                `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,entries`,
                 { ...(signal ? { signal } : {}) }
             );
             if (!res.ok) throw new Error(`Request Failed (${res.status})`);
             const json = await res.json();
             if (json.success) {
-                setTournament(apiData(json).tournament);
-                if (reentry && apiData(json).entries) {
-                    const prior = apiData(json).entries.find(e => e.entry_id === reentry);
+                const d = apiData(json);
+                const loadedEntries = asArray(d.entries);
+                setTournament(d.tournament || null);
+                setFloorStats(d.stats || null);
+                setFloorClock(d.clock || null);
+                setEntries(loadedEntries);
+                if (reentry && loadedEntries.length > 0) {
+                    const prior = loadedEntries.find(e => e.entry_id === reentry);
                     if (prior) {
+                        const priorCount = loadedEntries.filter(e =>
+                            (prior.user_id && e.user_id === prior.user_id) ||
+                            (!prior.user_id && e.player_name?.toLowerCase() === prior.player_name?.toLowerCase())
+                        ).length;
                         setReentryName(prior.player_name);
                         setReentryOf(prior.entry_id);
-                        setSearchQuery(prior.player_name || '');
+                        setReentryNumber(Math.max(2, priorCount + 1));
+                        setSelectedPlayer({
+                            id: prior.user_id || null,
+                            player_name: prior.player_name,
+                            phone: ''
+                        });
+                        setSearchQuery('');
                     }
                 }
             }
@@ -108,7 +156,7 @@ export default function TDRegisterPlayer() {
             const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(query)}&venue_id=${vid}&limit=8`);
             if (!res.ok) throw new Error(`Request Failed (${res.status})`);
             const json = await res.json();
-            setSearchResults(json.data || []);
+            setSearchResults(asArray(json?.data));
         } catch { setSearchResults([]); }
         finally { setSearchLoading(false); }
     }, [venueId, tournament]);
@@ -126,6 +174,32 @@ export default function TDRegisterPlayer() {
         setSelectedPlayer({ id: m.id, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
+
+        // Automatic eliminated-player re-entry detection: if this player already
+        // busted out of this event and has no active entry, link reentry_of
+        // automatically so the CTA switches to "Process Re-Entry #N".
+        const matchingEntries = entries.filter(e =>
+            e.status !== 'cancelled' && (
+                (m.id && e.user_id && String(e.user_id) === String(m.id)) ||
+                (name && e.player_name && e.player_name.trim().toLowerCase() === name.trim().toLowerCase())
+            )
+        );
+        const hasLiveEntry = matchingEntries.some(e =>
+            ['registered', 'seated', 'active', 'bagged', 'alternate'].includes(e.status)
+        );
+        const eliminatedMatches = matchingEntries.filter(e => e.status === 'eliminated');
+        if (!hasLiveEntry && eliminatedMatches.length > 0) {
+            const latestBusted = [...eliminatedMatches].sort((a, b) =>
+                new Date(b.eliminated_at || b.registered_at || 0) - new Date(a.eliminated_at || a.registered_at || 0)
+            )[0];
+            setReentryOf(latestBusted.entry_id);
+            setReentryName(name);
+            setReentryNumber(matchingEntries.length + 1);
+        } else if (!reentry) {
+            setReentryOf(null);
+            setReentryName(null);
+            setReentryNumber(2);
+        }
     };
 
     /**
@@ -266,34 +340,36 @@ export default function TDRegisterPlayer() {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    player_id: selectedPlayer.id,
+                    player_id: selectedPlayer.id || null,
                     player_name: selectedPlayer.player_name,
+                    payment_method: paymentMethod,
                     // Only sent on a real re-entry. The API validates that the
                     // original entry belongs to this player and is eliminated,
                     // then creates a NEW entry and leaves the busted one (and
                     // its finish position and payout) untouched.
-                    ...(reentryOf ? { reentry_of: reentryOf } : {})
+                    ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {})
                 })
             });
             const json = await res.json().catch(() => ({}));
             if (!res.ok || !json.success) {
-                const errMsg = json.error?.message || json.error || 'Registration Failed';
+                const errMsg = extractErrorMessage(json?.error, 'Registration Failed');
                 setMessage({ type: 'error', text: errMsg });
                 return;
             }
 
             const playerName = selectedPlayer.player_name;
             const playerId = selectedPlayer.id;
-            const entry = json.data?.entry || {};
-            const seat = json.data?.seat_assignment || null;
-            const isAlternate = !!json.data?.is_alternate;
+            const resData = apiData(json);
+            const entry = resData.entry || {};
+            const seat = resData.seat_assignment || null;
+            const isAlternate = !!resData.is_alternate;
             const tableNumber = seat?.table_number ?? entry.table_number ?? '';
             const seatNumber = seat?.seat_number ?? entry.seat_number ?? '';
             const buyin = tournament?.buyin_amount || 0;
 
             setLastResult({
                 playerName, playerId, isAlternate, tableNumber, seatNumber,
-                reentry: !!reentryName,
+                reentry: !!reentryOf,
                 printed: false
             });
             setMessage({
@@ -301,25 +377,47 @@ export default function TDRegisterPlayer() {
                 text: isAlternate
                     ? `${playerName} Added To The Alternates List. Field Is Full.`
                     : tableNumber && seatNumber
-                        ? `${playerName} ${reentryName ? 'Re-Entered' : 'Registered'}, Table ${tableNumber} Seat ${seatNumber}`
-                        : `${playerName} ${reentryName ? 'Re-Entered' : 'Registered'}${buyin > 0 ? `, $${buyin.toLocaleString()} Buy-In` : ''}`
+                        ? `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}, Table ${tableNumber} Seat ${seatNumber}`
+                        : `${playerName} ${reentryOf ? 'Re-Entered' : 'Registered'}${buyin > 0 ? `, $${buyin.toLocaleString()} Buy-In` : ''}`
             });
 
-            const printed = await queueBuyinReceipt({ playerName, playerId, tableNumber, seatNumber });
-            setLastResult(prev => (prev ? { ...prev, printed: !!printed } : prev));
+            if (autoPrintTicket) {
+                const printed = await queueBuyinReceipt({ playerName, playerId, tableNumber, seatNumber });
+                setLastResult(prev => (prev ? { ...prev, printed: !!printed } : prev));
+            }
 
+            await fetchTournament();
             broadcastChange('tournaments');
-            // Ported from the retired cashier screen. Small thing, but the cage
-            // liked it and there is no reason to lose it.
             try { busEmit.celebration('confetti'); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
             setSelectedPlayer(null);
             setReentryName(null);
             setReentryOf(null);
+            setReentryNumber(2);
         } catch (err) {
             console.warn('Registration error:', err);
             setMessage({ type: 'error', text: 'Network Error. Try Again.' });
         } finally {
             setRegistering(false);
+        }
+    };
+
+    const handleQueueTicketAgain = async () => {
+        if (!lastResult || printingTicket) return;
+        setPrintingTicket(true);
+        try {
+            const ok = await queueBuyinReceipt({
+                playerName: lastResult.playerName,
+                playerId: lastResult.playerId,
+                tableNumber: lastResult.tableNumber,
+                seatNumber: lastResult.seatNumber
+            });
+            setLastResult(prev => (prev ? { ...prev, printed: !!ok } : prev));
+            setMessage({
+                type: ok ? 'success' : 'error',
+                text: ok ? 'Thermal Buy-In And Seat Ticket Queued.' : 'Could Not Queue Thermal Ticket.'
+            });
+        } finally {
+            setPrintingTicket(false);
         }
     };
 
@@ -332,7 +430,7 @@ export default function TDRegisterPlayer() {
             const res = await commanderFetch(`/api/commander/waitlist?venue_id=${vid}`);
             if (!res.ok) throw new Error(`Request Failed (${res.status})`);
             const json = await res.json();
-            setWaitlist(Array.isArray(json?.data) ? json.data : []);
+            setWaitlist(asArray(json?.data));
         } catch (err) {
             console.warn('[td/register] waitlist load failed:', err?.message || err);
             setWaitlist([]);
@@ -357,16 +455,21 @@ export default function TDRegisterPlayer() {
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/convert-waitlist`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ waitlist_ids: selectedWaitlist })
+                body: JSON.stringify({
+                    waitlist_ids: selectedWaitlist,
+                    payment_method: paymentMethod
+                })
             });
             const json = await res.json().catch(() => ({}));
             if (!res.ok || !json.success) {
-                setMessage({ type: 'error', text: json.error?.message || 'Waitlist Conversion Failed' });
+                setMessage({ type: 'error', text: extractErrorMessage(json?.error, 'Waitlist Conversion Failed') });
                 return;
             }
-            setConvertResult(json.data);
-            setMessage({ type: 'success', text: json.data?.message || 'Waitlist Converted.' });
+            const resData = apiData(json);
+            setConvertResult(resData);
+            setMessage({ type: 'success', text: resData.message || 'Waitlist Converted.' });
             setSelectedWaitlist([]);
+            await fetchTournament();
             broadcastChange('tournaments');
             await fetchWaitlist();
         } catch (err) {
@@ -379,7 +482,27 @@ export default function TDRegisterPlayer() {
         if (message) { const t = setTimeout(() => setMessage(null), 5000); return () => clearTimeout(t); }
     }, [message]);
 
-    if (loading) return <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} /></div>;
+    if (loading) {
+        return (
+            <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
+                <div style={{ minHeight: '50vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+                </div>
+            </CommanderLayout>
+        );
+    }
+
+    const lateRegMins = floorStats?.late_reg_open
+        ? computeLateRegMinutes(
+            tournament?.blind_structure,
+            floorClock?.current_level ?? 0,
+            floorClock?.clock_state?.remaining_seconds ?? 0,
+            tournament?.late_registration_levels
+        )
+        : null;
+    const isLateRegClosed = tournament?.status === 'running' &&
+        tournament?.late_registration_levels != null &&
+        !floorStats?.late_reg_open;
 
     return (
         <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
@@ -394,11 +517,41 @@ export default function TDRegisterPlayer() {
                     style={{ marginBottom: 12 }}
                 />
 
+                {/* Late-Reg Countdown Banner */}
+                {(floorStats?.late_reg_open || isLateRegClosed) && (
+                    <div style={{
+                        padding: '10px 14px', borderRadius: 12, marginBottom: 12,
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                        background: floorStats?.late_reg_open ? 'rgba(0,212,255,0.12)' : 'rgba(239,68,68,0.15)',
+                        border: `1px solid ${floorStats?.late_reg_open ? 'rgba(0,212,255,0.4)' : 'rgba(239,68,68,0.4)'}` }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <Clock size={16} color={floorStats?.late_reg_open ? '#00D4FF' : '#EF4444'} />
+                            <span style={{ fontSize: 13, fontWeight: 700, color: floorStats?.late_reg_open ? '#00D4FF' : '#EF4444' }}>
+                                {floorStats?.late_reg_open
+                                    ? `Late-Reg Open • ${floorStats.levels_until_late_reg_closes} Level${floorStats.levels_until_late_reg_closes === 1 ? '' : 's'} Left${lateRegMins != null ? ` (~${lateRegMins} Min)` : ''}`
+                                    : 'Late-Reg Closed'}
+                            </span>
+                        </div>
+                        {floorStats?.total_entries != null && (
+                            <span style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>
+                                {floorStats.total_entries} Entries
+                            </span>
+                        )}
+                    </div>
+                )}
+
                 {/* Re-Entry banner */}
                 {reentryName && (
-                    <div style={{ padding: '10px 14px', borderRadius: 12, background: 'rgba(49,162,76,0.15)', color: '#31A24C', fontSize: 13, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <RotateCcw size={16} />
-                        Re-Entering {reentryName}. Confirm The Player Below.
+                    <div style={{ padding: '10px 14px', borderRadius: 12, background: 'rgba(49,162,76,0.15)', border: '1px solid rgba(49,162,76,0.4)', color: '#31A24C', fontSize: 13, fontWeight: 600, marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <RotateCcw size={16} />
+                            Re-Entry #{reentryNumber} Detected For {reentryName}. Confirm Below.
+                        </span>
+                        <button
+                            onClick={() => { setReentryName(null); setReentryOf(null); setReentryNumber(2); }}
+                            style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                            Clear
+                        </button>
                     </div>
                 )}
 
@@ -460,25 +613,38 @@ export default function TDRegisterPlayer() {
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 12 }}>
                             <Printer size={13} color={lastResult.printed ? '#31A24C' : '#22D3EE'} />
-                            <span style={{ fontSize: 11, color: lastResult.printed ? '#31A24C' : '#22D3EE' }}>
+                            <span style={{ fontSize: 12, color: lastResult.printed ? '#31A24C' : '#22D3EE' }}>
                                 {lastResult.printed
-                                    ? 'Buy-In Receipt Queued At The Print Station'
-                                    : 'Receipt Could Not Be Queued. Reprint From The Print Station.'}
+                                    ? 'Buy-In And Seat Ticket Queued At The Print Station'
+                                    : 'Tap Below To Queue Or Print Thermal Buy-In And Seat Ticket.'}
                             </span>
                         </div>
 
-                        {/* Ported from the retired cashier screen: a wired cage
-                            workstation prints the 3 copies here and now. */}
-                        <button
-                            onClick={() => printBuyinReceiptsHere(lastResult)}
-                            style={{
-                                width: '100%', minHeight: 44, marginTop: 10, borderRadius: 10,
-                                background: '#2A4560', border: '1px solid #3A5873', color: '#F2F7FF',
-                                fontSize: 13, fontWeight: 700, cursor: 'pointer',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                            <Printer size={15} color="#1981EC" />
-                            Print Receipts Here
-                        </button>
+                        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                            <button
+                                onClick={handleQueueTicketAgain}
+                                disabled={printingTicket}
+                                style={{
+                                    flex: 1, minHeight: 44, borderRadius: 10,
+                                    background: '#0C55C0', border: '1px solid #1981EC', color: '#fff',
+                                    fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                {printingTicket
+                                    ? <Loader2 size={15} style={{ animation: 'spin 1s linear infinite' }} />
+                                    : <Printer size={15} color="#fff" />}
+                                {lastResult.printed ? 'Reprint Thermal Ticket' : 'Queue Thermal Ticket'}
+                            </button>
+                            <button
+                                onClick={() => printBuyinReceiptsHere(lastResult)}
+                                style={{
+                                    flex: 1, minHeight: 44, borderRadius: 10,
+                                    background: '#2A4560', border: '1px solid #3A5873', color: '#F2F7FF',
+                                    fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                                <Printer size={15} color="#86DAFF" />
+                                Print Receipts Here
+                            </button>
+                        </div>
                     </div>
                 )}
 
@@ -586,18 +752,19 @@ export default function TDRegisterPlayer() {
                                         {waitlist.map(w => {
                                             const checked = selectedWaitlist.includes(w.id);
                                             const linked = !!w.player_id;
+                                            const canConvert = linked || !!(typeof w.player_name === 'string' && w.player_name.trim());
                                             return (
                                                 <button
                                                     key={w.id}
-                                                    onClick={() => linked && toggleWaitlistRow(w.id)}
-                                                    disabled={!linked}
+                                                    onClick={() => canConvert && toggleWaitlistRow(w.id)}
+                                                    disabled={!canConvert}
                                                     style={{
                                                         display: 'flex', alignItems: 'center', gap: 10, minHeight: 44,
                                                         padding: '8px 12px', borderRadius: 10, textAlign: 'left',
                                                         background: checked ? 'rgba(25, 129, 236,0.18)' : 'rgba(58,59,60,0.5)',
                                                         border: `1px solid ${checked ? '#1981EC' : '#3A5873'}`,
-                                                        cursor: linked ? 'pointer' : 'not-allowed',
-                                                        opacity: linked ? 1 : 0.5, color: '#F2F7FF' }}>
+                                                        cursor: canConvert ? 'pointer' : 'not-allowed',
+                                                        opacity: canConvert ? 1 : 0.5, color: '#F2F7FF' }}>
                                                     <div style={{
                                                         width: 20, height: 20, borderRadius: 6, flexShrink: 0,
                                                         border: `1px solid ${checked ? '#1981EC' : '#93A9C0'}`,
@@ -609,10 +776,10 @@ export default function TDRegisterPlayer() {
                                                         <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>
                                                             {w.player_name || 'Walk-In'}
                                                         </p>
-                                                        <p style={{ fontSize: 10, color: '#BDD0E2', margin: 0 }}>
+                                                        <p style={{ fontSize: 12, color: '#BDD0E2', margin: 0 }}>
                                                             {[w.game_type, w.stakes].filter(Boolean).join(' ')}
                                                             {w.position != null ? `, Position ${Number(w.position).toLocaleString()}` : ''}
-                                                            {linked ? '' : ', No Player Account'}
+                                                            {linked ? '' : ', Walk-In'}
                                                         </p>
                                                     </div>
                                                 </button>
@@ -665,6 +832,50 @@ export default function TDRegisterPlayer() {
                     )}
                 </div>
 
+                {/* Payment Method & Thermal Auto-Print Settings */}
+                <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #2A4560' }}>
+                    <p style={{ fontSize: 12, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 8px' }}>
+                        Payment Method
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                        {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => {
+                            const active = paymentMethod === opt.value;
+                            return (
+                                <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => setPaymentMethod(opt.value)}
+                                    style={{
+                                        minHeight: 38, padding: '6px 12px', borderRadius: 8, cursor: 'pointer',
+                                        fontSize: 12, fontWeight: 700,
+                                        background: active ? '#0C55C0' : '#132A42',
+                                        border: `1px solid ${active ? '#86DAFF' : '#3A5873'}`,
+                                        color: active ? '#fff' : '#BDD0E2'
+                                    }}>
+                                    {opt.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={toggleAutoPrint}
+                        style={{
+                            width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10, cursor: 'pointer',
+                            background: autoPrintTicket ? 'rgba(0,212,255,0.12)' : '#132A42',
+                            border: `1px solid ${autoPrintTicket ? 'rgba(0,212,255,0.4)' : '#3A5873'}`,
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF'
+                        }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                            <Printer size={15} color={autoPrintTicket ? '#00D4FF' : '#BDD0E2'} />
+                            Auto-Queue Thermal Seat Ticket On Register
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#00D4FF' : '#BDD0E2' }}>
+                            {autoPrintTicket ? 'On' : 'Off'}
+                        </span>
+                    </button>
+                </div>
+
                 {/* Register button */}
                 <button
                     onClick={registerPlayer}
@@ -676,8 +887,8 @@ export default function TDRegisterPlayer() {
                         opacity: selectedPlayer && !registering ? 1 : 0.5,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
-                    {registering ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : (reentryName ? <RotateCcw size={18} /> : <UserPlus size={18} />)}
-                    {registering ? 'Processing...' : (reentryName ? 'Confirm Re-Entry' : 'Register Player')}
+                    {registering ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : (reentryOf ? <RotateCcw size={18} /> : <UserPlus size={18} />)}
+                    {registering ? 'Processing...' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
                 </button>
             </div>
 

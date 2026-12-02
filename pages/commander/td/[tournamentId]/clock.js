@@ -11,12 +11,31 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData } from '../../../../src/lib/commander/apiShape';
+
+const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
+  typeof err === 'string' ? err : err?.message || fallback;
+
+function parseTimeInputToSeconds(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (s.includes(':')) {
+    const parts = s.split(':');
+    if (parts.length !== 2) return null;
+    const mins = parseInt(parts[0], 10);
+    const secs = parseInt(parts[1], 10);
+    if (!Number.isFinite(mins) || !Number.isFinite(secs) || mins < 0 || secs < 0 || secs > 59) return null;
+    return mins * 60 + secs;
+  }
+  const minsOnly = Number(s);
+  if (!Number.isFinite(minsOnly) || minsOnly < 0) return null;
+  return Math.round(minsOnly * 60);
+}
 
 const NAV_ITEMS = [
   { key: 'control', path: '' }, { key: 'tables', path: '/tables' },
@@ -100,6 +119,13 @@ export default function TDClock() {
   const [showEndConfirm, setShowEndConfirm] = useState(false);
   // Key of the floor announcement currently being sent (banner + push).
   const [announcing, setAnnouncing] = useState(null);
+  // Direct MM:SS set_time override input
+  const [setTimeInput, setSetTimeInput] = useState('');
+  // Optional 30s Shot Clock panel
+  const [shotClockOpen, setShotClockOpen] = useState(false);
+  const [shotClockPreset, setShotClockPreset] = useState(30);
+  const [shotClockRemaining, setShotClockRemaining] = useState(30);
+  const [shotClockRunning, setShotClockRunning] = useState(false);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -111,12 +137,11 @@ export default function TDClock() {
     return () => clearTimeout(t);
   }, [toast]);
   const timerRef = useRef(null);
+  const shotTimerRef = useRef(null);
   const containerRef = useRef(null);
 
   const fetchFloor = useCallback(async (signal) => {
-
-  if (!router.isReady) return null;
-
+    if (!router.isReady) return null;
     if (!tournamentId) return;
     try {
       // Payload split: the TD clock draws the header, the clock, the counts
@@ -128,17 +153,18 @@ export default function TDClock() {
       if (!res.ok) throw new Error(`Request Failed (${res.status})`);
       const json = await res.json();
       if (json.success) {
-        setFloor(json.data);
-        const cs = apiData(json).clock?.clock_state;
+        const d = apiData(json);
+        setFloor(d);
+        const cs = d.clock?.clock_state;
         if (cs?.remaining_seconds !== undefined) setClockSeconds(cs.remaining_seconds);
       }
     } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
     finally { setLoading(false); }
-  }, [tournamentId]);
+  }, [router.isReady, tournamentId]);
 
   // Realtime first: 30s fallback while the channel is unproven, 5 minutes
   // once it has delivered. The countdown ticks locally in between either way.
-  useTournamentRealtime(tournamentId, fetchFloor, { poll: true });
+  useTournamentRealtime(tournamentId, () => fetchFloor(), { poll: true });
   useEffect(() => { const controller = new AbortController(); fetchFloor(controller.signal); return () => { controller.abort(); }; }, [fetchFloor]);
 
   // Client-side countdown - only restart interval when clock status changes (not on every tick)
@@ -193,14 +219,50 @@ export default function TDClock() {
     return printed;
   };
 
-  const clockAction = async (action) => {
+  const playTone = (freq = 880, dur = 0.25) => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.value = freq;
+      gain.gain.value = 0.25;
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+  };
+
+  // Optional Shot Clock countdown
+  useEffect(() => {
+    if (shotTimerRef.current) clearInterval(shotTimerRef.current);
+    if (!shotClockRunning) return;
+    shotTimerRef.current = setInterval(() => {
+      setShotClockRemaining(prev => {
+        if (prev <= 1) {
+          setShotClockRunning(false);
+          playTone(660, 0.5);
+          return 0;
+        }
+        if (prev === 6) playTone(980, 0.15);
+        return prev - 1;
+      });
+    }, 1000);
+    return () => { if (shotTimerRef.current) clearInterval(shotTimerRef.current); };
+  }, [shotClockRunning]);
+
+  const clockAction = useCallback(async (action, extra = {}) => {
     setActionLoading(action);
     try {
-      const body = { action };
+      const body = { action, ...extra };
       // Optimistic-concurrency guard: send the level index this screen believes
       // is current so two displays cannot double-advance (API 409s on conflict).
-      if (action === 'next_level') body.from_level = floor?.clock?.current_level ?? 0;
-      if (action === 'add_time' || action === 'subtract_time') body.seconds = 60;
+      if (action === 'next_level' && body.from_level === undefined) {
+        body.from_level = floor?.clock?.current_level ?? 0;
+      }
+      if ((action === 'add_time' || action === 'subtract_time') && body.seconds === undefined) {
+        body.seconds = 60;
+      }
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -212,24 +274,72 @@ export default function TDClock() {
         broadcastChange('tournaments');
         return;
       }
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          // Auto-print break receipts if the level advance triggered an auto-break
-          if (json.data?.auto_break?.executed) {
-            printAutoBreakReceipts(apiData(json).auto_break);
-          }
-          await fetchFloor();
-          broadcastChange('tournaments');
-        } else {
-          setToast({ type: 'error', text: json.error?.message || json.error || 'Clock Action Failed. Please Try Again.' });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        // Auto-print break receipts if the level advance triggered an auto-break
+        if (d.auto_break?.executed) {
+          printAutoBreakReceipts(d.auto_break);
         }
+        await fetchFloor();
+        broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: 'Clock Action Failed.' });
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Clock Action Failed. Please Try Again.')
+        });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Clock Action Failed. Check Console.' }); }
     finally { setActionLoading(null); }
+  }, [floor?.clock?.current_level, tournamentId, fetchFloor]);
+
+  const handleSetTimeSubmit = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const secs = parseTimeInputToSeconds(setTimeInput);
+    if (secs === null) {
+      setToast({ type: 'error', text: 'Enter Time As MM:SS (For Example 12:30).' });
+      return;
+    }
+    await clockAction('set_time', { seconds: secs });
+    setSetTimeInput('');
+    setToast({ type: 'success', text: `Clock Set To ${formatClock(secs)}.` });
   };
+
+  // Keyboard shortcuts for fast desk/tablet operation:
+  // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (showMessage || showEndConfirm || actionLoading) return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const cs = floor?.clock?.clock_state || {};
+      const tStatus = floor?.tournament?.status;
+      const runningNow = cs.status === 'running';
+      const notStartedNow = cs.status === 'not_started' ||
+        (['scheduled', 'registration', 'registering'].includes(tStatus) && !cs.levelStartedAt);
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        clockAction(runningNow ? 'pause' : (notStartedNow ? 'start' : 'resume'));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        clockAction('add_time', { seconds: 60 });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        clockAction('subtract_time', { seconds: 60 });
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        clockAction('next_level');
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        clockAction('prev_level');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [floor, showMessage, showEndConfirm, actionLoading, clockAction]);
 
   const toggleH4H = async () => {
     const isActive = floor?.alerts?.hand_for_hand;
@@ -239,16 +349,15 @@ export default function TDClock() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: !isActive })
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (!json.success) {
-          setToast({ type: 'error', text: json.error?.message || json.error || 'Failed To Toggle Hand-For-Hand. Please Try Again.' });
-        } else {
-          await fetchFloor();
-          broadcastChange('tournaments');
-        }
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        await fetchFloor();
+        broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: 'Failed To Toggle Hand-For-Hand.' });
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Toggle Hand-For-Hand. Please Try Again.')
+        });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Hand-For-Hand Toggle Failed.' }); }
   };
@@ -261,16 +370,15 @@ export default function TDClock() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ final_table_number: 1 })
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (!json.success) {
-          setToast({ type: 'error', text: json.error?.message || json.error || 'Final Table Action Failed. Please Try Again.' });
-        } else {
-          await fetchFloor();
-          broadcastChange('tournaments');
-        }
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        await fetchFloor();
+        broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: 'Final Table Action Failed.' });
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Final Table Action Failed. Please Try Again.')
+        });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Final Table Action Failed. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -332,12 +440,12 @@ export default function TDClock() {
       const pushJson = pushRes ? await pushRes.json().catch(() => null) : null;
       const bannerOk = !!(msgRes && msgRes.ok && msgJson?.success);
       const pushOk = !!(pushRes && pushRes.ok && pushJson?.success);
-      const notified = pushJson?.data?.in_app ?? pushJson?.data?.sent ?? 0;
+      const notified = apiData(pushJson).in_app ?? apiData(pushJson).sent ?? 0;
 
       if (!bannerOk && !pushOk) {
         setToast({
           type: 'error',
-          text: msgJson?.error?.message || pushJson?.error?.message || 'Announcement Failed. Please Try Again.'
+          text: extractErrorMessage(msgJson?.error, extractErrorMessage(pushJson?.error, 'Announcement Failed. Please Try Again.'))
         });
       } else if (!bannerOk) {
         setToast({ type: 'error', text: 'Push Sent, But The Display Banner Failed.' });
@@ -378,15 +486,25 @@ export default function TDClock() {
 
   const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
 
-  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>;
+  if (loading) {
+    return (
+      <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
+        <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
 
   const clock = floor?.clock || {};
   const stats = floor?.stats || {};
   const alerts = floor?.alerts || {};
   const tournament = floor?.tournament || {};
   const clockState = clock.clock_state || {};
-  const isRunning = clockState.status === 'running';
-  const isPaused = clockState.status === 'paused';
+  const isNotStarted = clockState.status === 'not_started' ||
+    (['scheduled', 'registration', 'registering'].includes(tournament.status) && !clockState.levelStartedAt);
+  const isRunning = !isNotStarted && clockState.status === 'running';
+  const isPaused = !isNotStarted && clockState.status === 'paused';
 
   // Break state has two sources and the screen showed neither: the manual
   // toggle (settings.clock_state.on_break, surfaced as alerts.on_break) and a
@@ -420,7 +538,7 @@ export default function TDClock() {
               <button onClick={toggleFullscreen} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Fullscreen">
                 <Maximize className="w-5 h-5 text-[#BDD0E2]" />
               </button>
-              <button onClick={fetchFloor} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
+              <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
                 <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
               </button>
             </div>
@@ -430,7 +548,7 @@ export default function TDClock() {
         {/* Main Clock Mirror */}
         <div className={`w-full bg-black relative ${isFullscreen ? 'flex-1' : 'aspect-[16/9] min-h-[250px] max-h-[50vh]'}`}>
           <iframe
-            src={`/commander/tournaments/${tournamentId}/clock-display`}
+            src={`/commander/tournaments/${tournamentId}/clock-display?preview=1&muted=1`}
             className="absolute inset-0 w-full h-full border-0 pointer-events-none"
             title="Clock Mirror"
             style={{ pointerEvents: 'none' }}
@@ -492,11 +610,11 @@ export default function TDClock() {
                 <div className="mt-3 flex gap-2">
                   {manualBreak && (
                     <button
-                      onClick={() => clockAction('break')}
+                      onClick={() => clockAction('end_break')}
                       disabled={!!actionLoading}
                       className="flex-1 h-12 rounded-xl bg-[#22D3EE] text-black text-sm font-bold flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
                     >
-                      {actionLoading === 'break'
+                      {actionLoading === 'end_break'
                         ? <><Loader2 className="w-4 h-4 animate-spin" /> Ending Break...</>
                         : <><Play className="w-4 h-4" /> End Break And Resume Play</>
                       }
@@ -519,24 +637,28 @@ export default function TDClock() {
             )}
 
             {/* Controls */}
-            <div className="flex items-center gap-3 mb-6">
-              <button onClick={() => clockAction('prev_level')} disabled={!!actionLoading}
+            <div className="flex items-center gap-3 mb-4">
+              <button onClick={() => clockAction('prev_level')} disabled={!!actionLoading || isNotStarted}
+                aria-label="Previous Level"
                 className="w-14 h-14 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50">
                 <SkipBack className="w-6 h-6 text-[#F2F7FF]" />
               </button>
 
-              <button onClick={() => clockAction('subtract_time')} disabled={!!actionLoading}
+              <button onClick={() => clockAction('subtract_time', { seconds: 60 })} disabled={!!actionLoading || isNotStarted}
+                aria-label="Subtract One Minute"
                 className="w-14 h-14 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50">
                 <Minus className="w-6 h-6 text-[#F2F7FF]" />
               </button>
 
               {isRunning ? (
                 <button onClick={() => clockAction('pause')} disabled={!!actionLoading}
+                  aria-label="Pause Clock"
                   className="w-24 h-24 rounded-3xl bg-[#22D3EE] flex items-center justify-center active:bg-[#0EA5C6] disabled:opacity-50 shadow-lg shadow-[#22D3EE]/20">
                   {actionLoading === 'pause' ? <Loader2 className="w-10 h-10 text-white animate-spin" /> : <Pause className="w-10 h-10 text-white" />}
                 </button>
               ) : (
-                <button onClick={() => clockAction(isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
+                <button onClick={() => clockAction(isNotStarted ? 'start' : isPaused ? 'resume' : 'start')} disabled={!!actionLoading}
+                  aria-label={isNotStarted ? 'Start Tournament' : 'Resume Clock'}
                   className="w-24 h-24 rounded-3xl bg-[#31A24C] flex items-center justify-center active:bg-[#28883F] disabled:opacity-50 shadow-lg shadow-[#31A24C]/20">
                   {actionLoading === 'start' || actionLoading === 'resume'
                     ? <Loader2 className="w-10 h-10 text-white animate-spin" />
@@ -544,31 +666,149 @@ export default function TDClock() {
                 </button>
               )}
 
-              <button onClick={() => clockAction('add_time')} disabled={!!actionLoading}
+              <button onClick={() => clockAction('add_time', { seconds: 60 })} disabled={!!actionLoading || isNotStarted}
+                aria-label="Add One Minute"
                 className="w-14 h-14 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50">
                 <Plus className="w-6 h-6 text-[#F2F7FF]" />
               </button>
 
-              <button onClick={() => clockAction('next_level')} disabled={!!actionLoading}
+              <button onClick={() => clockAction('next_level')} disabled={!!actionLoading || isNotStarted}
+                aria-label="Next Level"
                 className="w-14 h-14 rounded-xl bg-[#132A42] flex items-center justify-center active:bg-[#1B3753] disabled:opacity-50">
                 <SkipForward className="w-6 h-6 text-[#F2F7FF]" />
               </button>
             </div>
 
+            {/* Keyboard shortcuts legend */}
+            <div className="hidden sm:flex items-center gap-2 text-xs text-[#BDD0E2] mb-5">
+              <Keyboard className="w-3.5 h-3.5 text-[#86DAFF]" />
+              <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level</span>
+            </div>
+
+            {/* Direct Level Picker (set_level) & Direct Time Jump (set_time) */}
+            <div className="w-full max-w-lg mb-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {blindStructure.length > 0 && (
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+                  <label className="block text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-1.5">
+                    Jump To Level
+                  </label>
+                  <select
+                    value={clock.current_level ?? 0}
+                    disabled={!!actionLoading || isNotStarted}
+                    onChange={(e) => {
+                      const lvl = parseInt(e.target.value, 10);
+                      if (Number.isInteger(lvl)) clockAction('set_level', { level: lvl });
+                    }}
+                    className="w-full min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                  >
+                    {blindStructure.map((row, idx) => {
+                      let playNum = 0;
+                      for (let i = 0; i <= idx; i++) {
+                        if (!blindStructure[i]?.is_break) playNum += 1;
+                      }
+                      const dur = row.duration ?? row.duration_minutes ?? 0;
+                      const label = row.is_break
+                        ? `${row.label || 'Break'} (${dur}m)`
+                        : `Level ${playNum}: ${row.small_blind || 0}/${row.big_blind || 0}${row.ante ? ` (${row.ante}a)` : ''} - ${dur}m`;
+                      return (
+                        <option key={idx} value={idx}>{label}</option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+
+              <form onSubmit={handleSetTimeSubmit} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+                <label className="block text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-1.5">
+                  Set Clock Time (MM:SS)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={setTimeInput}
+                    onChange={(e) => setSetTimeInput(e.target.value)}
+                    placeholder={formatClock(clockSeconds ?? clockState.remaining_seconds)}
+                    disabled={!!actionLoading || isNotStarted}
+                    className="flex-1 min-w-0 min-h-[44px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm font-mono text-[#F2F7FF] placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] disabled:opacity-50"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!!actionLoading || isNotStarted || !setTimeInput.trim()}
+                    className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] text-white text-xs font-bold active:bg-[#0A4AA8] disabled:opacity-40"
+                  >
+                    Set
+                  </button>
+                </div>
+              </form>
+            </div>
+
             {/* Action buttons */}
             <div className="flex flex-wrap gap-2 justify-center max-w-lg">
-              <ActionChip icon={Coffee} label="Break" onClick={() => clockAction('break')}
-                active={alerts.on_break} activeColor="#22D3EE" />
+              <ActionChip icon={Coffee} label={manualBreak ? 'End Break' : 'Start Break'}
+                onClick={() => clockAction(manualBreak ? 'end_break' : 'start_break')}
+                active={manualBreak} activeColor="#22D3EE" disabled={!!actionLoading || isNotStarted} />
               <ActionChip icon={Hand} label={alerts.hand_for_hand ? 'End H4H' : 'H4H'}
                 onClick={toggleH4H} active={alerts.hand_for_hand} activeColor="#EF4444" />
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
                 active={floor?.tournament?.status === 'final_table'} activeColor="#1981EC"
                 disabled={stats.players_remaining > 10} />
+              <ActionChip icon={Clock} label="Shot Clock" onClick={() => setShotClockOpen(v => !v)}
+                active={shotClockOpen} activeColor="#0C55C0" />
               <ActionChip icon={Volume2} label="Announce" onClick={() => setShowMessage(true)} />
               <ActionChip icon={Maximize} label="Fullscreen" onClick={toggleFullscreen} />
               <ActionChip icon={Square} label="End Event" onClick={() => setShowEndConfirm(true)}
                 active={true} activeColor="#EF4444" disabled={!!actionLoading} />
             </div>
+
+            {/* Optional Shot Clock Widget */}
+            {shotClockOpen && (
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#00D4FF]/40">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-[#00D4FF]" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Shot Clock</h3>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {[15, 30, 60].map(sec => (
+                      <button
+                        key={sec}
+                        onClick={() => { setShotClockPreset(sec); setShotClockRemaining(sec); setShotClockRunning(false); }}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${shotClockPreset === sec ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                      >
+                        {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className={`text-4xl font-bold font-mono tabular-nums ${shotClockRemaining <= 5 ? 'text-[#EF4444]' : 'text-[#00D4FF]'}`}>
+                    {shotClockRemaining}s
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setShotClockRunning(r => !r)}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-bold text-white flex items-center gap-1.5 ${shotClockRunning ? 'bg-[#22D3EE] text-[#040D18]' : 'bg-[#31A24C]'}`}
+                    >
+                      {shotClockRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      {shotClockRunning ? 'Pause' : 'Start'}
+                    </button>
+                    <button
+                      onClick={() => setShotClockRemaining(r => r + 30)}
+                      className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0] text-white text-xs font-bold"
+                    >
+                      +30s Bank
+                    </button>
+                    <button
+                      onClick={() => { setShotClockRunning(false); setShotClockRemaining(shotClockPreset); }}
+                      aria-label="Reset Shot Clock"
+                      className="min-h-[44px] px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] flex items-center justify-center"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* ===== FLOOR ANNOUNCEMENTS (single tap: banner + push) ===== */}
             <div className="w-full max-w-lg mt-6">

@@ -89,12 +89,28 @@ export default async function handler(req, res) {
   }
 }
 
+function hydrateTemplate(row) {
+    if (!row || typeof row !== 'object') return row;
+    const settings = (row.settings && typeof row.settings === 'object') ? row.settings : {};
+    return {
+        ...row,
+        bounty_amount: row.bounty_amount !== undefined ? row.bounty_amount : (settings.bounty_amount ?? null),
+    };
+}
+
+function isMissingBountyColumnError(err) {
+    if (!err) return false;
+    const msg = String(err.message || '');
+    return err.code === 'PGRST204' || /bounty_amount/i.test(msg);
+}
+
 async function getTemplate(req, res, id, staff) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         const template = await loadOwnedTemplate(res, id, staff);
         if (!template) return;
 
-        return res.status(200).json({ success: true, data: { template } });
+        return res.status(200).json({ success: true, data: { template: hydrateTemplate(template) } });
     } catch (error) {
         console.warn('Get template error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -103,6 +119,7 @@ async function getTemplate(req, res, id, staff) {
 
 async function updateTemplate(req, res, id, staff) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         const template = await loadOwnedTemplate(res, id, staff);
         if (!template) return;
 
@@ -110,13 +127,29 @@ async function updateTemplate(req, res, id, staff) {
             'name', 'tournament_type', 'buyin_amount', 'buyin_fee', 'starting_chips',
             'blind_structure', 'break_schedule', 'payout_structure', 'late_registration_levels',
             'allows_rebuys', 'rebuy_amount', 'rebuy_chips', 'max_rebuys', 'rebuy_end_level',
-            'allows_addon', 'addon_amount', 'addon_chips', 'max_entries', 'settings', 'leaderboard_id'
+            'allows_addon', 'addon_amount', 'addon_chips', 'max_entries', 'bounty_amount',
+            'settings', 'leaderboard_id'
         ];
         const updates = {};
-        allowed.forEach(key => { if (req.body[key] !== undefined) updates[key] = req.body[key]; });
+        allowed.forEach(key => { if (req.body && req.body[key] !== undefined) updates[key] = req.body[key]; });
 
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No Editable Fields Were Provided' } });
+        }
+
+        if (updates.buyin_amount !== undefined && updates.buyin_amount !== null) {
+            const b = Number(updates.buyin_amount);
+            if (!Number.isFinite(b) || b < 0) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Buy-In Amount Must Be Zero Or Greater' } });
+            }
+            updates.buyin_amount = b;
+        }
+        if (updates.buyin_fee !== undefined && updates.buyin_fee !== null) {
+            const f = Number(updates.buyin_fee);
+            if (!Number.isFinite(f) || f < 0) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' } });
+            }
+            updates.buyin_fee = f;
         }
 
         // A template must never carry live clock state.
@@ -127,7 +160,7 @@ async function updateTemplate(req, res, id, staff) {
 
         updates.updated_at = new Date().toISOString();
 
-        const { data, error } = await getSupabase()
+        let { data, error } = await getSupabase()
             .from('commander_tournament_templates')
             .update(updates)
             .eq('id', id)
@@ -136,8 +169,27 @@ async function updateTemplate(req, res, id, staff) {
             .select()
             .maybeSingle();
 
+        if (error && 'bounty_amount' in updates && isMissingBountyColumnError(error)) {
+            const { bounty_amount, ...fallbackUpdates } = updates;
+            const mergedSettings = {
+                ...((template.settings && typeof template.settings === 'object') ? template.settings : {}),
+                ...((fallbackUpdates.settings && typeof fallbackUpdates.settings === 'object') ? fallbackUpdates.settings : {}),
+                bounty_amount,
+            };
+            fallbackUpdates.settings = mergedSettings;
+            const retry = await getSupabase()
+                .from('commander_tournament_templates')
+                .update(fallbackUpdates)
+                .eq('id', id)
+                .eq('venue_id', template.venue_id)
+                .select()
+                .maybeSingle();
+            data = retry.data;
+            error = retry.error;
+        }
+
         if (error) throw error;
-        return res.status(200).json({ success: true, data: { template: data } });
+        return res.status(200).json({ success: true, data: { template: hydrateTemplate(data) } });
     } catch (error) {
         console.warn('Update template error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -146,6 +198,7 @@ async function updateTemplate(req, res, id, staff) {
 
 async function deleteTemplate(req, res, id, staff) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         const template = await loadOwnedTemplate(res, id, staff);
         if (!template) return;
 

@@ -15,6 +15,8 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
+import { isDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -58,8 +60,8 @@ export default async function handler(req, res) {
 
 async function listTournaments(req, res) {
   try {
-    const { venue_id, status, from_date, to_date, limit: rawLimit = '50' } = req.query;
-    const limit = Math.min(parseInt(rawLimit) || 50, 500);
+    const { venue_id, status, from_date, to_date, sort, limit: rawLimit = '50' } = req.query;
+    const limit = Math.min(parseInt(rawLimit, 10) || 50, 500);
 
     // 2026-07-25 audit fix: the player hub needs a cross-venue list - when
     // venue_id is absent, return upcoming/active tournaments across venues
@@ -77,14 +79,14 @@ async function listTournaments(req, res) {
           scheduled_start, status, current_entries, max_entries,
           poker_venues (id, name, city, state)
         `)
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'break', 'hand_for_hand', 'final_table'])
         .gte('scheduled_start', since)
         .order('scheduled_start', { ascending: true })
         .limit(limit);
 
       if (error) throw error;
 
-      return res.status(200).json({ success: true, data: { tournaments: data } });
+      return res.status(200).json({ success: true, data: { tournaments: data || [] } });
     }
 
     // 2026-08-20 audit fix: guardWriteStaff returns `true` on GET, so this list
@@ -97,6 +99,10 @@ async function listTournaments(req, res) {
     const isVenueStaff = !!(staffCheck && staffCheck.staff &&
       String(staffCheck.staff.venue_id) === String(venue_id));
 
+    if (isVenueStaff) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
+
     const PUBLIC_COLUMNS = `
         id, venue_id, name, description, tournament_type, variant,
         buyin_amount, buyin_fee, starting_chips, scheduled_start,
@@ -108,19 +114,22 @@ async function listTournaments(req, res) {
         status, current_level, current_entries, players_remaining,
         total_chips_in_play, average_stack, tables_remaining,
         actual_start, ended_at, series_id, leaderboard_id,
+        is_multi_day, total_days, current_day, flight_label, resume_time, parent_tournament_id,
         poker_venues (id, name, city, state)
       `;
+
+    const sortDescending = sort === 'desc';
 
     let query = getSupabase()
       .from('commander_tournaments')
       .select(isVenueStaff ? `*, poker_venues (id, name, city, state)` : PUBLIC_COLUMNS)
       .eq('venue_id', venue_id)
-      .order('scheduled_start', { ascending: true })
+      .order('scheduled_start', { ascending: !sortDescending })
       .limit(limit);
 
     if (status && typeof status === 'string') {
       // Support comma-separated compound filters like 'upcoming,active'
-      const statusParts = status.split(',').map(s => s.trim());
+      const statusParts = status.split(',').map(s => s.trim()).filter(Boolean);
 
       // Map shorthand labels to actual DB status arrays
       // 'registration' is the real constraint value; 'registering' never matched
@@ -130,31 +139,46 @@ async function listTournaments(req, res) {
       const resolveStatuses = (label) => {
         if (label === 'upcoming') return ['scheduled', 'registration'];
         if (label === 'registering') return ['registration'];
-        if (label === 'active') return ['running', 'paused', 'final_table'];
+        if (label === 'active') return ['running', 'paused', 'break', 'final_table', 'hand_for_hand'];
         return [label]; // raw status value
       };
 
       if (status === 'current_future') {
         query = query.not('status', 'in', '("completed","cancelled")');
-      } else {
+      } else if (status !== 'all' && statusParts.length > 0) {
         const allStatuses = [...new Set(statusParts.flatMap(resolveStatuses))];
         query = query.in('status', allStatuses);
       }
     }
 
-    if (from_date) {
-      query = query.gte('scheduled_start', from_date);
-    }
+    if (from_date || to_date) {
+      const needsVenueTz = (from_date && isDateKey(from_date)) || (to_date && isDateKey(to_date));
+      const tz = needsVenueTz ? await fetchVenueTimeZone(getSupabase(), venue_id) : null;
 
-    if (to_date) {
-      query = query.lte('scheduled_start', to_date);
+      if (from_date) {
+        if (isDateKey(from_date)) {
+          const range = businessDayRange(from_date, tz);
+          if (range) query = query.gte('scheduled_start', range.start);
+        } else {
+          query = query.gte('scheduled_start', from_date);
+        }
+      }
+
+      if (to_date) {
+        if (isDateKey(to_date)) {
+          const range = businessDayRange(to_date, tz);
+          if (range) query = query.lt('scheduled_start', range.end);
+        } else {
+          query = query.lte('scheduled_start', to_date);
+        }
+      }
     }
 
     const { data, error } = await query;
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { tournaments: data } });
+    return res.status(200).json({ success: true, data: { tournaments: data || [] } });
   } catch (error) {
     captureException(error, { action: 'list_tournaments', endpoint: '/api/commander/tournaments' });
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
@@ -163,6 +187,7 @@ async function listTournaments(req, res) {
 
 async function createTournament(req, res, staff) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     // staff is already authenticated by guardWriteStaff middleware
     if (!staff || staff === true) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
@@ -173,6 +198,7 @@ async function createTournament(req, res, staff) {
       name,
       description,
       tournament_type,
+      variant,
       buyin_amount,
       buyin_fee,
       starting_chips,
@@ -198,13 +224,34 @@ async function createTournament(req, res, staff) {
       bounty_amount,
       broadcast_to_smarter,
       series_id,
+      leaderboard_id,
+      is_multi_day,
+      total_days,
+      current_day,
+      day_number,
+      parent_tournament_id,
+      flight_label,
+      resume_time,
+      bag_and_tag_level,
       settings
-    } = req.body;
+    } = req.body || {};
 
-    if (!venue_id || !name || !tournament_type || !buyin_amount || !starting_chips || !scheduled_start) {
+    // Allow $0 freerolls cleanly: buyin_amount >= 0, buyin_fee >= 0.
+    const parsedBuyin = (buyin_amount === undefined || buyin_amount === null || buyin_amount === '') ? NaN : Number(buyin_amount);
+    const parsedFee = (buyin_fee === undefined || buyin_fee === null || buyin_fee === '') ? 0 : Number(buyin_fee);
+    const parsedChips = (starting_chips === undefined || starting_chips === null || starting_chips === '') ? NaN : Number(starting_chips);
+
+    if (!venue_id || !name || !String(name).trim() || !tournament_type || !Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedChips) || parsedChips <= 0 || !scheduled_start) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Required Fields: venue_id, Name, tournament_type, buyin_amount, starting_chips, scheduled_start' }
+        error: { code: 'VALIDATION_ERROR', message: 'Required Fields: Venue, Name, Tournament Type, Buy-In Amount, Starting Chips, And Scheduled Start' }
+      });
+    }
+
+    if (!Number.isFinite(parsedFee) || parsedFee < 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' }
       });
     }
 
@@ -226,44 +273,78 @@ async function createTournament(req, res, staff) {
       return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
     }
 
+    const multiDayFlag = Boolean(is_multi_day);
+    const resolvedCurrentDay = (current_day !== undefined && current_day !== null && current_day !== '')
+      ? Math.max(1, Number(current_day) || 1)
+      : (day_number !== undefined && day_number !== null && day_number !== ''
+        ? Math.max(1, Number(day_number) || 1)
+        : 1);
+    const resolvedTotalDays = multiDayFlag
+      ? Math.max(resolvedCurrentDay, Number(total_days) || 2)
+      : Math.max(1, Number(total_days) || 1);
+
+    const baseSettings = (settings && typeof settings === 'object' && !Array.isArray(settings)) ? { ...settings } : {};
+    if (bag_and_tag_level !== undefined && bag_and_tag_level !== null && bag_and_tag_level !== '') {
+      const parsedBagLevel = Number(bag_and_tag_level);
+      if (Number.isFinite(parsedBagLevel) && parsedBagLevel > 0) {
+        baseSettings.bag_and_tag_level = parsedBagLevel;
+      }
+    }
+    if (day_number !== undefined && day_number !== null && day_number !== '') {
+      const parsedDayNum = Number(day_number);
+      if (Number.isFinite(parsedDayNum) && parsedDayNum > 0) {
+        baseSettings.day_number = parsedDayNum;
+      }
+    }
+
+    const insertRow = {
+      venue_id,
+      name: String(name).trim(),
+      description,
+      tournament_type,
+      ...(variant !== undefined ? { variant } : {}),
+      buyin_amount: parsedBuyin,
+      buyin_fee: parsedFee,
+      starting_chips: parsedChips,
+      scheduled_start,
+      registration_opens,
+      late_registration_levels: late_registration_levels !== undefined && late_registration_levels !== null ? late_registration_levels : 6,
+      min_entries: min_entries || 2,
+      max_entries,
+      guaranteed_pool,
+      // Stored in canonical { small_blind, big_blind, duration } shape. A
+      // caller sending the legacy { small, big } keys used to persist a
+      // structure no screen in the app could read (0/0 on the clock).
+      blind_structure: normalizeStructure(blind_structure),
+      break_schedule: break_schedule || [],
+      payout_structure: payout_structure || [],
+      paying_places: paying_places != null ? paying_places : (Array.isArray(payout_structure) ? payout_structure.length : null),
+      allows_rebuys: allows_rebuys || false,
+      rebuy_amount,
+      rebuy_chips,
+      max_rebuys,
+      rebuy_end_level,
+      allows_addon: allows_addon || false,
+      addon_amount,
+      addon_chips,
+      addon_at_break,
+      bounty_amount,
+      broadcast_to_smarter: broadcast_to_smarter !== false,
+      series_id,
+      ...(leaderboard_id !== undefined ? { leaderboard_id } : {}),
+      is_multi_day: multiDayFlag,
+      total_days: resolvedTotalDays,
+      current_day: resolvedCurrentDay,
+      parent_tournament_id: parent_tournament_id || null,
+      flight_label: flight_label ? String(flight_label).trim() : null,
+      resume_time: resume_time || null,
+      settings: baseSettings,
+      created_by: staff.role === 'owner' ? null : staff.id
+    };
+
     const { data: tournament, error } = await getSupabase()
       .from('commander_tournaments')
-      .insert({
-        venue_id: venue_id,
-        name,
-        description,
-        tournament_type,
-        buyin_amount,
-        buyin_fee: buyin_fee || 0,
-        starting_chips,
-        scheduled_start,
-        registration_opens,
-        late_registration_levels: late_registration_levels || 6,
-        min_entries: min_entries || 2,
-        max_entries,
-        guaranteed_pool,
-        // Stored in canonical { small_blind, big_blind, duration } shape. A
-        // caller sending the legacy { small, big } keys used to persist a
-        // structure no screen in the app could read (0/0 on the clock).
-        blind_structure: normalizeStructure(blind_structure),
-        break_schedule: break_schedule || [],
-        payout_structure: payout_structure || [],
-        paying_places: paying_places != null ? paying_places : (Array.isArray(payout_structure) ? payout_structure.length : null),
-        allows_rebuys: allows_rebuys || false,
-        rebuy_amount,
-        rebuy_chips,
-        max_rebuys,
-        rebuy_end_level,
-        allows_addon: allows_addon || false,
-        addon_amount,
-        addon_chips,
-        addon_at_break,
-        bounty_amount,
-        broadcast_to_smarter: broadcast_to_smarter !== false,
-        series_id,
-        settings: settings || {},
-        created_by: staff.role === 'owner' ? null : staff.id
-      })
+      .insert(insertRow)
       .select()
       .maybeSingle();
 
@@ -275,13 +356,13 @@ async function createTournament(req, res, staff) {
       staffId: staff.id,
       targetId: tournament?.id,
       targetType: 'commander_tournaments',
-      targetName: name,
+      targetName: String(name).trim(),
       req
     });
 
     return res.status(201).json({ success: true, data: { tournament } });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     captureException(error, { action: 'create_tournament', endpoint: '/api/commander/tournaments', venue_id: req.body?.venue_id });
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
