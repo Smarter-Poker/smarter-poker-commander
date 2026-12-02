@@ -76,7 +76,10 @@ const EXTENDED_CONFIG_KEYS = [
   'player_boxes',
 ];
 
-const ALLOWED_VENUE_PROFILE_FIELDS = [
+export const VENUE_PROFILE_SELECT =
+  'id, name, address, city, state, zip, phone, website, timezone, hours, hours_weekday, hours_weekend';
+
+export const ALLOWED_VENUE_PROFILE_FIELDS = [
   'name',
   'address',
   'city',
@@ -85,8 +88,27 @@ const ALLOWED_VENUE_PROFILE_FIELDS = [
   'phone',
   'website',
   'timezone',
-  'hours_of_operation',
+  'hours',
+  'hours_weekday',
+  'hours_weekend',
 ];
+
+function formatVenueProfile(row, venueId) {
+  if (!row || typeof row !== 'object') {
+    return { id: venueId, hours: '', hours_of_operation: '' };
+  }
+  const effectiveHours =
+    typeof row.hours === 'string' && row.hours.trim()
+      ? row.hours
+      : typeof row.hours_weekday === 'string'
+        ? row.hours_weekday
+        : '';
+  return {
+    ...row,
+    hours: row.hours ?? effectiveHours,
+    hours_of_operation: effectiveHours,
+  };
+}
 
 function isTwilioConfigured() {
   return Boolean(
@@ -227,12 +249,17 @@ export default async function handler(req, res) {
             .maybeSingle(),
           supabase
             .from('poker_venues')
-            .select('id, name, address, city, state, zip, phone, website, timezone, hours_of_operation')
+            .select(VENUE_PROFILE_SELECT)
             .eq('id', staff.venue_id)
             .maybeSingle(),
         ]);
 
         if (settingsErr || venueErr) {
+          console.warn('[settings] GET error:', {
+            venue_id: staff.venue_id,
+            settingsErr: settingsErr?.message || null,
+            venueErr: venueErr?.message || null,
+          });
           return res.status(500).json({ success: false, error: 'Failed To Load Settings' });
         }
 
@@ -244,7 +271,7 @@ export default async function handler(req, res) {
           success: true,
           data: {
             ...hydrated,
-            venue_profile: venueRow || { id: staff.venue_id },
+            venue_profile: formatVenueProfile(venueRow, staff.venue_id),
           },
         });
       }
@@ -408,18 +435,25 @@ export default async function handler(req, res) {
               venuePatch[field] = updates.venue_profile[field];
             }
           }
+          // Backwards compatibility: map legacy hours_of_operation payload onto real poker_venues.hours column
+          if (
+            venuePatch.hours === undefined &&
+            updates.venue_profile.hours_of_operation !== undefined
+          ) {
+            venuePatch.hours = updates.venue_profile.hours_of_operation;
+          }
           if (Object.keys(venuePatch).length > 0) {
             const { data: vData, error: vErr } = await supabase
               .from('poker_venues')
               .update(venuePatch)
               .eq('id', staff.venue_id)
-              .select('id, name, address, city, state, zip, phone, website, timezone, hours_of_operation')
+              .select(VENUE_PROFILE_SELECT)
               .maybeSingle();
             if (vErr) {
               console.warn('[settings] venue profile update error:', vErr.message);
               return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
             }
-            updatedVenue = vData;
+            updatedVenue = formatVenueProfile(vData, staff.venue_id);
             if (venuePatch.timezone) {
               clearVenueTimeZoneCache();
             }

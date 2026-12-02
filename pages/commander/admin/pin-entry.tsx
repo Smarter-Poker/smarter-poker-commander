@@ -158,7 +158,7 @@ export default function PinEntry() {
               )}
             </div>
             <h1 className="text-2xl font-bold text-[#F2F7FF]">
-              {mode === 'setup' ? 'Create Admin PIN' : 'Admin PIN Required'}
+              {mode === 'setup' ? 'Create Admin PIN' : 'Admin PIN'}
             </h1>
             <p className="text-sm text-[#BDD0E2] mt-1">
               {mode === 'setup'

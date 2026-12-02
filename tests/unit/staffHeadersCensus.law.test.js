@@ -79,6 +79,24 @@ describe('staff header census', () => {
     expect(read('vendor/commander-shared/src/lib/commander/roleAccess.js')).toMatch(/export const SENSITIVE_ROUTES = \[/);
     expect(read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx')).toMatch(/className="cmd-pin-gate-overlay"/);
     expect(read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx')).toMatch(/className="cmd-pin-gate-title">Access Restricted</);
+
+    // 2026-12-02 regression pin: pages/commander/admin/pin-entry.tsx changed its <h1>
+    // to "Admin PIN Required", breaking tests/e2e/staff-headers.spec.ts on all 3 admin routes.
+    // Pin both branches of the <h1> against the exact regex in staff-headers.spec.ts before merge.
+    const pinEntrySrc = read('pages/commander/admin/pin-entry.tsx');
+    const h1Match = pinEntrySrc.match(/<h1[^>]*>([\s\S]*?)<\/h1>/);
+    expect(h1Match, 'pin-entry.tsx must render an <h1>').toBeTruthy();
+    const headingRegexMatch = spec.match(/Admin PIN heading`\)\.toHaveText\((\/[^/]+\/[a-z]*)\)/);
+    expect(headingRegexMatch, 'staff-headers.spec.ts must declare Admin PIN heading regex').toBeTruthy();
+    const headingPattern = new RegExp(
+      headingRegexMatch[1].slice(1, headingRegexMatch[1].lastIndexOf('/')),
+      headingRegexMatch[1].slice(headingRegexMatch[1].lastIndexOf('/') + 1)
+    );
+    const ternaryMatch = h1Match[1].match(/\?\s*'([^']+)'\s*:\s*'([^']+)'/);
+    expect(ternaryMatch, 'pin-entry.tsx <h1> must expose setup + verify heading strings').toBeTruthy();
+    for (const heading of [ternaryMatch[1], ternaryMatch[2]]) {
+      expect(heading, `pin-entry.tsx <h1> "${heading}" must match staff-headers.spec.ts ${headingRegexMatch[1]}`).toMatch(headingPattern);
+    }
   });
 });
 

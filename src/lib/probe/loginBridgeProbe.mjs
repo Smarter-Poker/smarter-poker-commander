@@ -286,7 +286,8 @@ export async function runLoginBridgeProbe(opts = {}) {
 
     // Guarded API accepts it...
     const ok = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
-    record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}`);
+    const okErrDetail = ok.status !== 200 ? ` error=${String(ok.json?.error?.message || ok.json?.error || ok.text || '').slice(0, 80)}` : '';
+    record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}${okErrDetail}`);
 
     // ...and rejects the same session with venue_id edited (the club-switcher bug)
     const tampered = { ...staff, venue_id: Number(staff.venue_id) + 1 };
@@ -305,7 +306,8 @@ export async function runLoginBridgeProbe(opts = {}) {
     record(leg, 'staff-session/renew refuses a hand-edited session (401)', renewBad.status === 401, `status=${renewBad.status}`);
     if (renewed?.sig) {
       const okRenewed = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(renewed), authorization: `Bearer ${accessToken}` } });
-      record(leg, 'guarded API accepts the RENEWED session (200)', okRenewed.status === 200, `status=${okRenewed.status}`);
+      const okRenewedErrDetail = okRenewed.status !== 200 ? ` error=${String(okRenewed.json?.error?.message || okRenewed.json?.error || okRenewed.text || '').slice(0, 80)}` : '';
+      record(leg, 'guarded API accepts the RENEWED session (200)', okRenewed.status === 200 && okRenewed.json?.success === true, `status=${okRenewed.status}${okRenewedErrDetail}`);
     }
   }
 

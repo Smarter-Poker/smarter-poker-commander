@@ -51,7 +51,7 @@ export default async function handler(req, res) {
       const dbStart = Date.now();
       const { data: venue, error: dbErr } = await supabase
         .from('poker_venues')
-        .select('id, name, timezone, state, created_at')
+        .select('id, name, timezone, state, commander_activated_at, registration_completed_at')
         .eq('id', venueId)
         .maybeSingle();
 
@@ -183,7 +183,7 @@ export default async function handler(req, res) {
                 name: venue.name,
                 timezone: venue.timezone || null,
                 state: venue.state || null,
-                created_at: venue.created_at,
+                created_at: venue.commander_activated_at || venue.registration_completed_at || null,
               }
             : null,
           health: healthChecks,
