@@ -1,0 +1,436 @@
+/**
+ * Commander Members Batch Import API
+ * POST /api/commander/members/import
+ *
+ * Manager/Owner-gated server-side batch import (up to 250 rows per request).
+ * Eliminates HTTP 429 rate-limit failures from row 31+ when importing CSV rosters.
+ * Supports:
+ *   - dry_run: true  -> validates rows & detects duplicates without writing
+ *   - on_duplicate: 'skip' | 'update'
+ *   - Preserves mapped member_number, date_of_birth, membership_status,
+ *     membership_tier, time_balance_minutes, comp_balance, address, notes.
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardManager } from '../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const MAX_BATCH_SIZE = 250;
+const VALID_STATUSES = new Set(['active', 'suspended', 'expired', 'banned']);
+
+/**
+ * Normalize YYYY-MM-DD or MM/DD/YYYY into YYYY-MM-DD, or null when empty.
+ */
+export function normalizeImportDate(raw) {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  const s = String(raw).trim();
+  if (!s) return { ok: true, value: null };
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    if (isDateKey(s)) return { ok: true, value: s };
+    return { ok: false, value: null };
+  }
+
+  const mdy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (mdy) {
+    const mm = mdy[1].padStart(2, '0');
+    const dd = mdy[2].padStart(2, '0');
+    const yyyy = mdy[3];
+    const iso = `${yyyy}-${mm}-${dd}`;
+    if (isDateKey(iso)) {
+      return { ok: true, value: iso };
+    }
+    return { ok: false, value: null };
+  }
+
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    const key = businessDateKey(parsed);
+    if (key) return { ok: true, value: key };
+  }
+  return { ok: false, value: null };
+}
+
+function normalizeAddress(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const out = {};
+    if (raw.street) out.street = String(raw.street).trim();
+    if (raw.city) out.city = String(raw.city).trim();
+    if (raw.state) out.state = String(raw.state).trim();
+    if (raw.zip) out.zip = String(raw.zip).trim();
+    return out;
+  }
+  const s = String(raw).trim();
+  return s ? { street: s } : {};
+}
+
+function buildNameKey(first, last) {
+  return `${String(first || '').trim().toLowerCase()}::${String(last || '').trim().toLowerCase()}`;
+}
+
+export default async function handler(req, res) {
+  try {
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const {
+      venue_id: bodyVenueId,
+      rows,
+      on_duplicate = 'skip',
+      dry_run = false,
+      row_offset = 0,
+    } = req.body || {};
+
+    const staff = await guardManager(req, res, bodyVenueId || null);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const venueId = staff.venue_id !== undefined && staff.venue_id !== null
+      ? staff.venue_id
+      : bodyVenueId;
+
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return res.status(400).json({ success: false, error: 'At Least One Member Row Is Required' });
+    }
+
+    if (rows.length > MAX_BATCH_SIZE) {
+      return res.status(400).json({
+        success: false,
+        error: `Batch Size Exceeds Maximum Of ${MAX_BATCH_SIZE} Rows`,
+      });
+    }
+
+    const dedupMode = on_duplicate === 'update' ? 'update' : 'skip';
+    const isDryRun = Boolean(dry_run);
+    const baseOffset = Math.max(0, parseInt(row_offset, 10) || 0);
+
+    // Fetch existing members for this venue once (eliminates N+1 queries)
+    const { data: existingRows, error: existingErr } = await getSupabase()
+      .from('commander_members')
+      .select('id, first_name, last_name, email, member_number')
+      .eq('venue_id', venueId)
+      .limit(10000);
+
+    if (existingErr) {
+      console.warn('[members/import] fetch existing error:', existingErr);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+
+    const byName = new Map();
+    const byEmail = new Map();
+    const byNumber = new Map();
+    for (const ex of existingRows || []) {
+      const nk = buildNameKey(ex.first_name, ex.last_name);
+      if (nk !== '::') byName.set(nk, ex);
+      if (ex.email) byEmail.set(String(ex.email).trim().toLowerCase(), ex);
+      if (ex.member_number) byNumber.set(String(ex.member_number).trim().toLowerCase(), ex);
+    }
+
+    // Determine venue prefix for auto-generated member numbers
+    const { data: venue } = await getSupabase()
+      .from('poker_venues')
+      .select('name')
+      .eq('id', venueId)
+      .maybeSingle();
+
+    const prefix = (venue?.name || 'CLUB')
+      .replace(/[^A-Za-z]/g, '')
+      .substring(0, 4)
+      .toUpperCase() || 'CLUB';
+
+    let nextSeq = (existingRows?.length || 0) + 1;
+
+    const toInsert = [];
+    const toUpdate = [];
+    const errors = [];
+    const duplicates = [];
+    let skipped = 0;
+
+    // Track intra-batch keys so duplicates within the same CSV are caught too
+    const seenBatchNames = new Set();
+    const seenBatchEmails = new Set();
+    const seenBatchNumbers = new Set();
+
+    for (let i = 0; i < rows.length; i++) {
+      const rowNum = baseOffset + i + 1;
+      const raw = rows[i] || {};
+      const firstName = String(raw.first_name || '').trim();
+      const lastName = String(raw.last_name || '').trim();
+      const displayName = `${firstName} ${lastName}`.trim() || `Row ${rowNum}`;
+
+      if (!firstName || !lastName) {
+        errors.push({
+          row: rowNum,
+          name: displayName,
+          reason: 'First Name And Last Name Are Required',
+          raw,
+        });
+        continue;
+      }
+
+      // Validate dates
+      const dob = normalizeImportDate(raw.date_of_birth);
+      if (!dob.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Invalid Date Of Birth Format', raw });
+        continue;
+      }
+      const idExpiry = normalizeImportDate(raw.id_expiry);
+      if (!idExpiry.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Invalid ID Expiry Date Format', raw });
+        continue;
+      }
+      const memExpiry = normalizeImportDate(raw.membership_expires);
+      if (!memExpiry.ok) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Invalid Membership Expiry Date Format', raw });
+        continue;
+      }
+
+      // Validate numeric balances
+      let timeBalance;
+      if (raw.time_balance_minutes !== undefined && raw.time_balance_minutes !== null && String(raw.time_balance_minutes).trim() !== '') {
+        const parsedTime = Number(String(raw.time_balance_minutes).replace(/[^0-9.-]/g, ''));
+        if (!Number.isFinite(parsedTime) || parsedTime < 0) {
+          errors.push({ row: rowNum, name: displayName, reason: 'Invalid Time Balance Value', raw });
+          continue;
+        }
+        timeBalance = Math.round(parsedTime);
+      }
+
+      let compBalance;
+      if (raw.comp_balance !== undefined && raw.comp_balance !== null && String(raw.comp_balance).trim() !== '') {
+        const parsedComp = Number(String(raw.comp_balance).replace(/[$,\s]/g, ''));
+        if (!Number.isFinite(parsedComp) || parsedComp < 0) {
+          errors.push({ row: rowNum, name: displayName, reason: 'Invalid Comp Balance Value', raw });
+          continue;
+        }
+        compBalance = Math.round(parsedComp * 100) / 100;
+      }
+
+      // Validate status
+      let membershipStatus = 'active';
+      if (raw.membership_status !== undefined && raw.membership_status !== null && String(raw.membership_status).trim() !== '') {
+        const st = String(raw.membership_status).trim().toLowerCase();
+        if (!VALID_STATUSES.has(st)) {
+          errors.push({ row: rowNum, name: displayName, reason: `Invalid Status "${raw.membership_status}"`, raw });
+          continue;
+        }
+        membershipStatus = st;
+      }
+
+      const email = raw.email ? String(raw.email).trim() : null;
+      const phone = raw.phone ? String(raw.phone).trim() : null;
+      const memberNumberRaw = raw.member_number ? String(raw.member_number).trim() : '';
+      const tier = raw.membership_tier ? String(raw.membership_tier).trim().toLowerCase() : 'daily';
+      const notes = raw.notes ? String(raw.notes).trim() : null;
+
+      // Address handling (either object or flat street/city/state/zip)
+      const addrObj = raw.address && typeof raw.address === 'object'
+        ? normalizeAddress(raw.address)
+        : normalizeAddress({
+          street: raw.address || raw.street || '',
+          city: raw.city || '',
+          state: raw.state || '',
+          zip: raw.zip || '',
+        });
+
+      const nameKey = buildNameKey(firstName, lastName);
+      const emailKey = email ? email.toLowerCase() : '';
+      const numKey = memberNumberRaw ? memberNumberRaw.toLowerCase() : '';
+
+      // Check existing DB match
+      const existingMatch = (numKey && byNumber.get(numKey))
+        || (emailKey && byEmail.get(emailKey))
+        || byName.get(nameKey)
+        || null;
+
+      // Check intra-batch duplicate
+      const isIntraBatchDup = seenBatchNames.has(nameKey)
+        || (emailKey && seenBatchEmails.has(emailKey))
+        || (numKey && seenBatchNumbers.has(numKey));
+
+      if (existingMatch || isIntraBatchDup) {
+        const matchedBy = (numKey && (byNumber.has(numKey) || seenBatchNumbers.has(numKey)))
+          ? 'Member Number'
+          : (emailKey && (byEmail.has(emailKey) || seenBatchEmails.has(emailKey)))
+            ? 'Email'
+            : 'Name';
+
+        if (dedupMode === 'update' && existingMatch) {
+          const patch = {
+            updated_at: new Date().toISOString(),
+            last_edited_by: staff.display_name || 'CSV Import',
+            last_edited_by_staff_id: staff.id || null,
+            last_edited_at: new Date().toISOString(),
+          };
+          if (phone) patch.phone = phone;
+          if (email) patch.email = email;
+          if (dob.value) patch.date_of_birth = dob.value;
+          if (idExpiry.value) patch.id_expiry = idExpiry.value;
+          if (memExpiry.value) patch.membership_expires = memExpiry.value;
+          if (raw.membership_tier) patch.membership_tier = tier;
+          if (raw.membership_status) patch.membership_status = membershipStatus;
+          if (memberNumberRaw) patch.member_number = memberNumberRaw;
+          if (notes) patch.notes = notes;
+          if (Object.keys(addrObj).length > 0) patch.address = addrObj;
+          if (timeBalance !== undefined) patch.time_balance_minutes = timeBalance;
+          if (compBalance !== undefined) patch.comp_balance = compBalance;
+
+          toUpdate.push({ id: existingMatch.id, rowNum, name: displayName, patch, raw });
+          duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'update' });
+        } else {
+          skipped++;
+          duplicates.push({ row: rowNum, name: displayName, matched_by: matchedBy, action: 'skip' });
+        }
+        continue;
+      }
+
+      seenBatchNames.add(nameKey);
+      if (emailKey) seenBatchEmails.add(emailKey);
+
+      let finalMemberNumber = memberNumberRaw;
+      if (!finalMemberNumber) {
+        do {
+          finalMemberNumber = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
+          nextSeq++;
+        } while (byNumber.has(finalMemberNumber.toLowerCase()) || seenBatchNumbers.has(finalMemberNumber.toLowerCase()));
+      }
+      seenBatchNumbers.add(finalMemberNumber.toLowerCase());
+
+      const insertPayload = {
+        venue_id: venueId,
+        member_number: finalMemberNumber,
+        qr_code: `CMD-${venueId}-${crypto.randomUUID().split('-')[0]}`,
+        first_name: firstName,
+        last_name: lastName,
+        email,
+        phone,
+        date_of_birth: dob.value,
+        id_type: raw.id_type ? String(raw.id_type).trim() : 'drivers_license',
+        id_number: raw.id_number ? String(raw.id_number).trim() : null,
+        id_state: raw.id_state ? String(raw.id_state).trim() : null,
+        id_expiry: idExpiry.value,
+        address: addrObj,
+        membership_tier: tier,
+        membership_status: membershipStatus,
+        notes,
+        created_by: staff.id || null,
+      };
+      if (memExpiry.value) insertPayload.membership_expires = memExpiry.value;
+      if (timeBalance !== undefined) insertPayload.time_balance_minutes = timeBalance;
+      if (compBalance !== undefined) insertPayload.comp_balance = compBalance;
+
+      toInsert.push({ rowNum, name: displayName, payload: insertPayload, raw });
+    }
+
+    if (isDryRun) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          dry_run: true,
+          would_import: toInsert.length,
+          would_update: toUpdate.length,
+          would_skip: skipped,
+          invalid: errors.length,
+          duplicates: duplicates.slice(0, 50),
+          errors,
+        },
+      });
+    }
+
+    let imported = 0;
+    let updated = 0;
+
+    // Bulk insert new members (fallback to per-row insert only if bulk constraint fails)
+    if (toInsert.length > 0) {
+      const { data: insertedRows, error: bulkErr } = await getSupabase()
+        .from('commander_members')
+        .insert(toInsert.map((item) => item.payload))
+        .select('id');
+
+      if (!bulkErr) {
+        imported = Array.isArray(insertedRows) ? insertedRows.length : toInsert.length;
+      } else {
+        console.warn('[members/import] bulk insert failed, falling back to row-level:', bulkErr.message);
+        for (const item of toInsert) {
+          const { error: rowErr } = await getSupabase()
+            .from('commander_members')
+            .insert(item.payload)
+            .select('id')
+            .maybeSingle();
+          if (rowErr) {
+            if (rowErr.code === '23505') {
+              skipped++;
+            } else {
+              errors.push({
+                row: item.rowNum,
+                name: item.name,
+                reason: rowErr.message || 'Insert Failed',
+                raw: item.raw,
+              });
+            }
+          } else {
+            imported++;
+          }
+        }
+      }
+    }
+
+    // Apply updates for duplicate rows when on_duplicate === 'update'
+    for (const item of toUpdate) {
+      const { error: updErr } = await getSupabase()
+        .from('commander_members')
+        .update(item.patch)
+        .eq('id', item.id)
+        .eq('venue_id', venueId);
+
+      if (updErr) {
+        errors.push({
+          row: item.rowNum,
+          name: item.name,
+          reason: updErr.message || 'Update Failed',
+          raw: item.raw,
+        });
+      } else {
+        updated++;
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        dry_run: false,
+        imported,
+        updated,
+        skipped,
+        failed: errors.length,
+        duplicates: duplicates.slice(0, 50),
+        errors,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[pages/api/members/import.js]', err);
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}

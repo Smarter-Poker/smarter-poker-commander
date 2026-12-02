@@ -1,44 +1,63 @@
 /**
  * Commander Members API - List & Create
- * GET: List members for a venue (with search, filter, pagination)
- * POST: Create a new member (auto-generates member_number + qr_code)
+ * GET: List members for a venue (with search, status/tier/quick filters, sort, pagination)
+ * POST: Create a new member (preserves supplied member_number or auto-generates PREFIX-NNNNN + qr_code)
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-// 2026-07-25 audit fix: guardStaff - member list is PII and must not be public on GET
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isDateKey } from '../../../src/lib/commander/businessDate';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const VALID_STATUSES = ['active', 'suspended', 'expired', 'banned'];
+
+/**
+ * Coerce empty/whitespace strings to null for Postgres DATE / TIMESTAMP columns.
+ * Returns { ok: true, value } or { ok: false }.
+ */
+export function coerceDateField(raw) {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null) return { ok: true, value: null };
+  const s = String(raw).trim();
+  if (!s) return { ok: true, value: null };
+  // Accept YYYY-MM-DD or valid ISO string
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    if (!isDateKey(s)) return { ok: false };
+    return { ok: true, value: s };
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return { ok: false };
+  return { ok: true, value: s };
+}
+
 export default async function handler(req, res) {
   try {
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-          if (!applyRateLimit(req, res, LIMITS.write)) return;
-      }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    }
 
-      // 2026-07-25 audit fix: require staff auth on ALL methods (GET previously
-      // public via guardWriteStaff, returning full member PII).
-      const _authResult = await guardStaff(req, res);
-      if (!_authResult) return;
+    const _authResult = await guardStaff(req, res);
+    if (!_authResult) return;
 
-      if (req.method === 'GET') {
-          return handleList(req, res, _authResult);
-      } else if (req.method === 'POST') {
-          return handleCreate(req, res, _authResult);
-      }
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    res.setHeader('Cache-Control', 'private, no-store');
 
+    if (req.method === 'GET') {
+      return handleList(req, res, _authResult);
+    } else if (req.method === 'POST') {
+      return handleCreate(req, res, _authResult);
+    }
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -47,199 +66,296 @@ export default async function handler(req, res) {
 }
 
 async function handleList(req, res, staff) {
-    const { venue_id, search, status, tier, page = 1, limit: rawLimit = '50' } = req.query;
-    const limit = Math.min(parseInt(rawLimit) || 50, 500);
+  const {
+    venue_id,
+    search,
+    status,
+    tier,
+    expiring_soon,
+    expired,
+    has_time,
+    has_comps,
+    vip,
+    sort = 'created_at',
+    dir = 'desc',
+    page = 1,
+    limit: rawLimit = '50',
+  } = req.query;
 
-    if (!venue_id) {
-        return res.status(400).json({ success: false, error: 'venue_id is required' });
+  const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 500);
+  const pageNum = Math.max(parseInt(page, 10) || 1, 1);
+
+  if (!venue_id) {
+    return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+  }
+
+  if (staff.venue_id !== undefined && staff.venue_id !== null
+      && String(staff.venue_id) !== String(venue_id)) {
+    return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+  }
+
+  const SORT_COLUMNS = {
+    name: 'last_name',
+    first_name: 'first_name',
+    expires: 'membership_expires',
+    time: 'time_balance_minutes',
+    comps: 'comp_balance',
+    visits: 'total_visits',
+    created_at: 'created_at',
+  };
+  const sortCol = SORT_COLUMNS[sort] || 'created_at';
+  const ascending = String(dir).toLowerCase() === 'asc';
+
+  let query = getSupabase()
+    .from('commander_members')
+    .select('*', { count: 'exact' })
+    .eq('venue_id', venue_id)
+    .order(sortCol, { ascending, nullsFirst: false });
+
+  if (status === 'suspended_banned') {
+    query = query.in('membership_status', ['suspended', 'banned']);
+  } else if (status) {
+    query = query.eq('membership_status', status);
+  }
+
+  if (tier) {
+    query = query.eq('membership_tier', tier);
+  }
+
+  if (String(vip) === 'true') {
+    query = query.in('membership_tier', ['yearly', 'vip']);
+  }
+
+  const nowIso = new Date().toISOString();
+  if (String(expiring_soon) === 'true') {
+    const sevenDaysIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    query = query
+      .eq('membership_status', 'active')
+      .gte('membership_expires', nowIso)
+      .lte('membership_expires', sevenDaysIso);
+  }
+
+  if (String(expired) === 'true') {
+    query = query.or(`membership_status.eq.expired,membership_expires.lt.${nowIso}`);
+  }
+
+  if (String(has_time) === 'true') {
+    query = query.gt('time_balance_minutes', 0);
+  }
+
+  if (String(has_comps) === 'true') {
+    query = query.gt('comp_balance', 0);
+  }
+
+  if (search) {
+    // Sanitize to prevent PostgREST filter injection
+    const s = String(search).trim().replace(/[,().]/g, ' ').trim();
+    if (s) {
+      query = query.or(
+        `first_name.ilike.%${s}%,last_name.ilike.%${s}%,member_number.ilike.%${s}%,phone.ilike.%${s}%,email.ilike.%${s}%`
+      );
     }
+  }
 
-    // 2026-07-25 audit fix: staff can only list members of their own venue
-    if (String(staff.venue_id) !== String(venue_id)) {
-        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-    }
+  const offset = (pageNum - 1) * limit;
+  query = query.range(offset, offset + limit - 1);
 
-    let query = getSupabase()
-        .from('commander_members')
-        .select('*', { count: 'exact' })
-        .eq('venue_id', venue_id)
-        .order('created_at', { ascending: false });
+  const { data: members, error, count } = await query;
 
-    if (status) {
-        query = query.eq('membership_status', status);
-    }
+  if (error) {
+    console.warn('Members list error:', error);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
 
-    if (tier) {
-        query = query.eq('membership_tier', tier);
-    }
-
-    if (search) {
-        // BUG #270 FIX: Sanitize to prevent PostgREST filter injection
-        const s = search.trim().replace(/[,().]/g, ' ').trim();
-        if (s) {
-            query = query.or(
-                `first_name.ilike.%${s}%,last_name.ilike.%${s}%,member_number.ilike.%${s}%,phone.ilike.%${s}%,email.ilike.%${s}%`
-            );
-        }
-    }
-
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    query = query.range(offset, offset + parseInt(limit) - 1);
-
-    const { data: members, error, count } = await query;
-
-    if (error) {
-        console.warn('Members list error:', error);
-        return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    }
-
-    // 2026-07-25 audit fix: omit sensitive PII from the LIST payload (detail
-    // route keeps them) and cache privately - this is an authenticated response.
-    const sanitized = (members || []).map(({ id_number, date_of_birth, ...rest }) => rest);
-
-    res.setHeader('Cache-Control', 'private, max-age=30');
-    return res.status(200).json({
-        success: true,
-        data: {
-            members: sanitized,
-            total: count || 0,
-            page: parseInt(page),
-            limit: parseInt(limit),
-        },
-    });
+  // Preserve date_of_birth, id_number, id_type, id_state, id_expiry for authenticated staff
+  // so MemberDetailPanel renders real values and never wipes stored PII on save.
+  return res.status(200).json({
+    success: true,
+    data: {
+      members: members || [],
+      total: count || 0,
+      page: pageNum,
+      limit,
+    },
+  });
 }
 
 async function handleCreate(req, res, staff) {
-    const {
-        venue_id,
-        first_name,
-        last_name,
-        email,
-        phone,
-        date_of_birth,
-        id_type,
-        id_number,
-        id_state,
-        id_expiry,
-        photo_url,
-        address,
-        membership_tier = 'daily',
-        notes,
-        created_by,
-    } = req.body;
+  const {
+    venue_id,
+    first_name,
+    last_name,
+    email,
+    phone,
+    date_of_birth,
+    id_type,
+    id_number,
+    id_state,
+    id_expiry,
+    photo_url,
+    address,
+    member_number: rawMemberNumber,
+    membership_tier = 'daily',
+    membership_status: rawStatus = 'active',
+    membership_expires,
+    time_balance_minutes,
+    comp_balance,
+    notes,
+    created_by,
+  } = req.body || {};
 
-    if (!venue_id || !first_name || !last_name) {
-        return res.status(400).json({
-            success: false,
-            error: 'venue_id, first_name, and last_name are required',
+  if (!venue_id || !first_name || !last_name) {
+    return res.status(400).json({
+      success: false,
+      error: 'Venue ID, First Name, And Last Name Are Required',
+    });
+  }
+
+  if (staff && staff.venue_id !== undefined && staff.venue_id !== null
+      && String(staff.venue_id) !== String(venue_id)) {
+    return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+  }
+
+  const dobResult = coerceDateField(date_of_birth);
+  const idExpiryResult = coerceDateField(id_expiry);
+  const memExpiryResult = coerceDateField(membership_expires);
+  if (!dobResult.ok || !idExpiryResult.ok || !memExpiryResult.ok) {
+    return res.status(400).json({ success: false, error: 'Invalid Date Format' });
+  }
+
+  const normalizedStatus = VALID_STATUSES.includes(String(rawStatus || 'active').toLowerCase())
+    ? String(rawStatus || 'active').toLowerCase()
+    : 'active';
+
+  const trimmedFirst = String(first_name).trim();
+  const trimmedLast = String(last_name).trim();
+  const trimmedEmail = email ? String(email).trim() : null;
+  const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
+
+  try {
+    // Duplicate detection: member_number (if supplied), name, or email in same venue
+    if (trimmedMemberNum) {
+      const { data: numMatches } = await getSupabase()
+        .from('commander_members')
+        .select('*')
+        .eq('venue_id', venue_id)
+        .ilike('member_number', trimmedMemberNum);
+
+      if (numMatches && numMatches.length > 0) {
+        return res.status(200).json({
+          success: true,
+          data: { member: numMatches[0] },
+          duplicate: true,
+          message: `Member Number "${trimmedMemberNum}" Already Exists`,
         });
+      }
     }
 
-    // 2026-08-20 audit fix: venue_id came straight off the body, so staff at
-    // venue A could enroll members into venue B's roster.
-    if (staff && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    const { data: nameMatches } = await getSupabase()
+      .from('commander_members')
+      .select('*')
+      .eq('venue_id', venue_id)
+      .ilike('first_name', trimmedFirst)
+      .ilike('last_name', trimmedLast);
+
+    if (nameMatches && nameMatches.length > 0) {
+      return res.status(200).json({
+        success: true,
+        data: { member: nameMatches[0] },
+        duplicate: true,
+        message: `Member "${trimmedFirst} ${trimmedLast}" Already Exists`,
+      });
     }
 
-    try {
-        // ═══ DUPLICATE DETECTION ═══
-        // Check by name (case-insensitive) in same venue
-        let existingQuery = getSupabase()
-            .from('commander_members')
-            .select('*')
-            .eq('venue_id', venue_id)
-            .ilike('first_name', first_name.trim())
-            .ilike('last_name', last_name.trim());
+    if (trimmedEmail) {
+      const { data: emailMatches } = await getSupabase()
+        .from('commander_members')
+        .select('*')
+        .eq('venue_id', venue_id)
+        .ilike('email', trimmedEmail);
 
-        const { data: nameMatches } = await existingQuery;
-
-        if (nameMatches && nameMatches.length > 0) {
-            return res.status(200).json({
-                success: true,
-                data: { member: nameMatches[0] },
-                duplicate: true,
-                message: `Member "${first_name} ${last_name}" Already Exists`,
-            });
-        }
-
-        // Check by email (case-insensitive) if provided
-        if (email && email.trim()) {
-            const { data: emailMatches } = await getSupabase()
-                .from('commander_members')
-                .select('*')
-                .eq('venue_id', venue_id)
-                .ilike('email', email.trim());
-
-            if (emailMatches && emailMatches.length > 0) {
-                return res.status(200).json({
-                    success: true,
-                    data: { member: emailMatches[0] },
-                    duplicate: true,
-                    message: `Member With Email "${email}" Already Exists`,
-                });
-            }
-        }
-
-        // Generate unique member number: PREFIX-NNNNN
-        const { data: venue } = await getSupabase()
-            .from('poker_venues')
-            .select('name')
-            .eq('id', venue_id)
-            .maybeSingle();
-
-        const prefix = (venue?.name || 'CLUB')
-            .replace(/[^A-Za-z]/g, '')
-            .substring(0, 4)
-            .toUpperCase();
-
-        // Get current member count for sequential numbering
-        const { count } = await getSupabase()
-            .from('commander_members')
-            .select('id', { count: 'exact', head: true })
-            .eq('venue_id', venue_id)
-
-        const memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
-
-        // Generate unique QR code
-        const qrCode = `CMD-${venue_id}-${crypto.randomUUID().split('-')[0]}`;
-
-        const { data: member, error } = await getSupabase()
-            .from('commander_members')
-            .insert({
-                venue_id,
-                member_number: memberNumber,
-                qr_code: qrCode,
-                first_name: first_name.trim(),
-                last_name: last_name.trim(),
-                email: email?.trim() || null,
-                phone: phone?.trim() || null,
-                date_of_birth: date_of_birth || null,
-                id_type: id_type || 'drivers_license',
-                id_number: id_number?.trim() || null,
-                id_state: id_state || null,
-                id_expiry: id_expiry || null,
-                photo_url: photo_url || null,
-                address: address || {},
-                membership_tier,
-                membership_status: 'active',
-                notes: notes || null,
-                created_by: created_by || null,
-            })
-            .select()
-            .maybeSingle();
-
-        if (error) {
-            console.warn('Member create error:', error);
-            return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-
-        if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
-
-        return res.status(201).json({ success: true, data: { member } });
-    } catch (err) {
-        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-        console.warn('Member create exception:', err);
-        return res.status(500).json({ success: false, error: 'Failed To Create Member' });
+      if (emailMatches && emailMatches.length > 0) {
+        return res.status(200).json({
+          success: true,
+          data: { member: emailMatches[0] },
+          duplicate: true,
+          message: `Member With Email "${trimmedEmail}" Already Exists`,
+        });
+      }
     }
+
+    // Preserve supplied member_number or auto-generate PREFIX-NNNNN
+    let memberNumber = trimmedMemberNum;
+    if (!memberNumber) {
+      const { data: venue } = await getSupabase()
+        .from('poker_venues')
+        .select('name')
+        .eq('id', venue_id)
+        .maybeSingle();
+
+      const prefix = (venue?.name || 'CLUB')
+        .replace(/[^A-Za-z]/g, '')
+        .substring(0, 4)
+        .toUpperCase() || 'CLUB';
+
+      const { count } = await getSupabase()
+        .from('commander_members')
+        .select('id', { count: 'exact', head: true })
+        .eq('venue_id', venue_id);
+
+      memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
+    }
+
+    const qrCode = `CMD-${venue_id}-${crypto.randomUUID().split('-')[0]}`;
+
+    const insertRow = {
+      venue_id,
+      member_number: memberNumber,
+      qr_code: qrCode,
+      first_name: trimmedFirst,
+      last_name: trimmedLast,
+      email: trimmedEmail || null,
+      phone: phone ? String(phone).trim() || null : null,
+      date_of_birth: dobResult.value ?? null,
+      id_type: id_type || 'drivers_license',
+      id_number: id_number ? String(id_number).trim() || null : null,
+      id_state: id_state ? String(id_state).trim() || null : null,
+      id_expiry: idExpiryResult.value ?? null,
+      photo_url: photo_url || null,
+      address: address || {},
+      membership_tier: membership_tier || 'daily',
+      membership_status: normalizedStatus,
+      notes: notes ? String(notes).trim() || null : null,
+      created_by: created_by || staff?.id || null,
+    };
+
+    if (memExpiryResult.value !== undefined) {
+      insertRow.membership_expires = memExpiryResult.value;
+    }
+    if (time_balance_minutes !== undefined && Number.isFinite(Number(time_balance_minutes))) {
+      insertRow.time_balance_minutes = Math.max(0, Math.round(Number(time_balance_minutes)));
+    }
+    if (comp_balance !== undefined && Number.isFinite(Number(comp_balance))) {
+      insertRow.comp_balance = Math.max(0, Number(comp_balance));
+    }
+
+    const { data: member, error } = await getSupabase()
+      .from('commander_members')
+      .insert(insertRow)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.warn('Member create error:', error);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+
+    if (!member) return res.status(500).json({ success: false, error: 'Failed To Create Member' });
+
+    return res.status(201).json({ success: true, data: { member } });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Member create exception:', err);
+    return res.status(500).json({ success: false, error: 'Failed To Create Member' });
+  }
 }

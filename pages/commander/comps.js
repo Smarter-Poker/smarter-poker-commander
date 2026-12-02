@@ -1,29 +1,60 @@
 /**
- * Comp System - Enhanced
+ * Comp System - Table Captain 1:1+ Parity
  * /commander/comps
- * 
- * Two pillars:
- * 1. Auto Rake-Back - comps earned per hour of play (configured in Settings)
- * 2. Manual Comp Issuance - categorized comps, PIN-gated, fully documented
- * 
- * All comp issuance requires staff PIN verification. No exceptions.
- * 
- * Tabs: Dashboard | Issue Comp | Comp Log | Rates
+ *
+ * Tabs: Dashboard | Issue Comp | Redeem | Comp Log | Rates
+ * - Manager PIN override passed via signed override header/body (works on floor/cashier terminals)
+ * - Real server validation/403/429 error surfacing (never masked as Network Error)
+ * - Free Time comps valued using venue time_billing_rate
+ * - Dedicated Comp Redemption Desk with printable 80mm thermal vouchers
+ * - Full CRUD UI for per-game/tier Comp Rates
+ * - Server-aggregated KPI totals, Top Earners, and full-venue void tracking
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Gift, DollarSign, Users, Clock, Search, TrendingUp, Loader2, RefreshCw, Check, Shield, X, UtensilsCrossed, Ticket, Coins, Timer, CreditCard, ShoppingBag, FileText, Award, BarChart3 } from 'lucide-react';
+import {
+  Gift,
+  DollarSign,
+  Users,
+  Clock,
+  Search,
+  TrendingUp,
+  Loader2,
+  RefreshCw,
+  Check,
+  Shield,
+  X,
+  UtensilsCrossed,
+  Ticket,
+  Coins,
+  Timer,
+  CreditCard,
+  ShoppingBag,
+  FileText,
+  Award,
+  BarChart3,
+  Plus,
+  Pencil,
+  Trash2,
+  Printer,
+  Download,
+  Receipt,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import useDebounce from '../../src/hooks/useDebounce';
-import { getToken, getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth'
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 
-// ─── Comp Categories ─────────────────────────────────────────
+const COMP_ROLES = ['owner', 'manager', 'dualrate'];
+
+// ─── Comp Award Categories ─────────────────────────────────────────
 const COMP_CATEGORIES = [
   { key: 'free_time', label: 'Free Time', icon: Timer, color: '#3B82F6', desc: 'Comp Table Time' },
   { key: 'free_membership', label: 'Free Membership', icon: CreditCard, color: '#5AA9FF', desc: 'Comp Membership Period' },
@@ -32,7 +63,15 @@ const COMP_CATEGORIES = [
   { key: 'cash_bonus', label: 'Cash Bonus', icon: DollarSign, color: '#31A24C', desc: 'Straight Cash Comp' },
   { key: 'tournament_entry', label: 'Tournament Entry', icon: Ticket, color: '#38BDF8', desc: 'Free Tournament Seat' },
   { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#06B6D4', desc: 'Club Store Items' },
-  { key: 'other', label: 'Other', icon: FileText, color: '#6B7280', desc: 'Custom Comp' },
+  { key: 'other', label: 'Other', icon: FileText, color: '#9FB3C8', desc: 'Custom Comp' },
+];
+
+// ─── Comp Redemption Desk Categories ───────────────────────────────
+const REDEMPTION_CATEGORIES = [
+  { key: 'food_beverage', label: 'Food & Beverage', icon: UtensilsCrossed, color: '#EF4444', desc: 'Bistro, Bar, Kitchen Voucher' },
+  { key: 'merchandise', label: 'Merchandise', icon: ShoppingBag, color: '#06B6D4', desc: 'Pro Shop & Club Gear' },
+  { key: 'tournament_credit', label: 'Tournament Credit', icon: Ticket, color: '#38BDF8', desc: 'Apply Toward Tournament Entry' },
+  { key: 'cash_time', label: 'Cash Time', icon: Timer, color: '#3B82F6', desc: 'Convert Comps To Table Time' },
 ];
 
 const QUICK_AMOUNTS = [5, 10, 15, 20, 25, 50, 75, 100];
@@ -53,210 +92,531 @@ const TIME_QUICKPICKS = [
   { key: '300', label: '5 Hours', minutes: 300 },
 ];
 
+const RATE_TYPE_OPTIONS = [
+  { key: 'hourly', label: 'Hourly' },
+  { key: 'session', label: 'Per Session' },
+  { key: 'tournament', label: 'Tournament' },
+  { key: 'tier', label: 'VIP Tier' },
+  { key: 'bonus', label: 'Bonus' },
+];
+
+const EMPTY_RATE_FORM = {
+  id: null,
+  name: '',
+  description: '',
+  rate_type: 'hourly',
+  comp_value: '2',
+  unit_label: 'hr',
+  game_types: 'NLH, PLO',
+  min_stakes: '',
+  weekday_multiplier: '1',
+  weekend_multiplier: '1',
+  happy_hour_multiplier: '1',
+  vip_multiplier: '1',
+  is_active: true,
+  is_default: false,
+};
+
+function extractError(json, fallback = 'Request Failed. Please Try Again.') {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildOverrideHeaders(authorizer) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (authorizer && typeof authorizer === 'object' && authorizer.sig) {
+    const serialized = JSON.stringify(authorizer);
+    headers['x-staff-session'] = serialized;
+    headers['x-staff-override'] = serialized;
+  }
+  return headers;
+}
+
+function formatDurationMinutes(totalMins) {
+  const m = Math.max(0, parseInt(totalMins, 10) || 0);
+  const h = Math.floor(m / 60);
+  const mins = m % 60;
+  return h > 0 ? `${h}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`;
+}
+
 export default function CompSystem() {
   const router = useRouter();
 
   useEffect(() => { busEmit.sessionStart('commander-comps'); }, []);
+
   const [tab, setTab] = useState('dashboard');
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [syncVenueId] = useState(() => getVenueId());
 
-  // ─── Dashboard state ───
-  const [stats, setStats] = useState({ today: 0, week: 0, allTime: 0, count: 0 });
+  // ─── Dashboard state (server-aggregated) ───
+  const [stats, setStats] = useState({ today: 0, week: 0, allTime: 0, totalRedeemed: 0, count: 0 });
   const [topEarners, setTopEarners] = useState([]);
+  const [voidedIds, setVoidedIds] = useState([]);
 
-  // ─── Issue Comp state ───
+  // ─── Shared Member Search state ───
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [selectedMember, setSelectedMember] = useState(null);
+  const debouncedSearchQuery = useDebounce(searchQuery, 250);
+
+  // ─── Issue Comp state ───
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [compAmount, setCompAmount] = useState('');
   const [membershipCost, setMembershipCost] = useState('');
   const [compLocation, setCompLocation] = useState('');
   const [compNotes, setCompNotes] = useState('');
+  const [timeMinutes, setTimeMinutes] = useState('');
   const [awarding, setAwarding] = useState(false);
   const [awarded, setAwarded] = useState(false);
   const [awardError, setAwardError] = useState('');
   const [lastAwardData, setLastAwardData] = useState(null);
   const [successOverlay, setSuccessOverlay] = useState(null);
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
 
-  // ─── PIN auth state ───
-  const [showPinModal, setShowPinModal] = useState(false);
+  // ─── Redemption Desk state ───
+  const [redeemCategory, setRedeemCategory] = useState(null);
+  const [redeemAmount, setRedeemAmount] = useState('');
+  const [redeemLocation, setRedeemLocation] = useState('');
+  const [redeemNotes, setRedeemNotes] = useState('');
+  const [redeeming, setRedeeming] = useState(false);
+  const [redeemedVoucher, setRedeemedVoucher] = useState(null);
+  const [redeemError, setRedeemError] = useState('');
+
+  // ─── Unified PIN Authorization Modal state ───
+  // pinContext: { mode: 'award' | 'redeem' | 'void' | 'rate_save' | 'rate_toggle' | 'rate_delete', payload }
+  const [pinContext, setPinContext] = useState(null);
   const [pinCode, setPinCode] = useState('');
   const [pinError, setPinError] = useState('');
   const [verifying, setVerifying] = useState(false);
 
   // ─── Comp Log state ───
   const [compLog, setCompLog] = useState([]);
+  const [logTotal, setLogTotal] = useState(0);
   const [logFilter, setLogFilter] = useState('all');
+  const [logSearch, setLogSearch] = useState('');
+  const [logDateFrom, setLogDateFrom] = useState('');
+  const [logDateTo, setLogDateTo] = useState('');
 
-  // ─── Void comp state ───
-  const [voidPinModal, setVoidPinModal] = useState(null);
-  const [voidPinCode, setVoidPinCode] = useState('');
-  const [voidPinError, setVoidPinError] = useState('');
-  const [voidLoading, setVoidLoading] = useState(false);
-  const [timeMinutes, setTimeMinutes] = useState('');
-
-  // ─── Settings state ───
-  const [autoCompRate, setAutoCompRate] = useState(1);
+  // ─── Settings & Rates CRUD state ───
+  const [autoCompRate, setAutoCompRate] = useState(0);
+  const [timeBillingRate, setTimeBillingRate] = useState(0);
   const [membershipPlans, setMembershipPlans] = useState([]);
-  // 2026-08-06 fix: the Rates tab showed fabricated per-game multipliers -
-  // back it with real commander_comp_rates rows scoped to the venue.
   const [compRates, setCompRates] = useState([]);
+  const [ratesLoading, setRatesLoading] = useState(false);
+  const [rateModalOpen, setRateModalOpen] = useState(false);
+  const [rateForm, setRateForm] = useState(EMPTY_RATE_FORM);
+  const [rateSaving, setRateSaving] = useState(false);
 
-  // ── Toast notification state ──
+  // ─── Toast notification state ───
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  // Auth redirect guard on mount (never return router.replace from useEffect)
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    if (typeof window === 'undefined') return;
+    if (!getStaffSession()) {
+      router.replace('/commander/login');
+    }
+  }, [router]);
+
+  // Toast auto-dismiss
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // ─── Auth helpers ───
-  const getHeaders = () => {
-    const token = getToken();
-    const staffSession = getStaffSession();
-    const headers = { };
-    if (staffSession) headers['x-staff-session'] = staffSession;
-    return headers;
-  };
-
-  // ─── Load settings (auto comp rate) ───
+  // ─── Deep-link support: /commander/comps?member=<id> or ?member_id=<id>&tab=issue|redeem (CP-P0-4) ───
   useEffect(() => {
-    const staffSession = getStaffSession();
-    if (!staffSession) return;
-    commanderFetch('/api/commander/settings', { headers: getHeaders() })
-      .then(r => r.json())
-      .then(data => {
-        if (data?.data?.auto_comp_rate !== undefined) {
-          setAutoCompRate(apiData(data).auto_comp_rate);
+    if (!router.isReady) return undefined;
+    const targetMemberId = router.query.member || router.query.member_id;
+    const requestedTab = router.query.tab;
+
+    if (requestedTab && ['dashboard', 'issue', 'redeem', 'log', 'rates'].includes(String(requestedTab))) {
+      setTab(String(requestedTab));
+    }
+    if (!targetMemberId || !getStaffSession()) return undefined;
+
+    let cancelled = false;
+    const loadLinkedMember = async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(String(targetMemberId))}`);
+        const json = await readJson(res);
+        if (!cancelled && res.ok && json?.success) {
+          const d = apiData(json);
+          const m = d.member && typeof d.member === 'object' ? d.member : d;
+          if (m && m.id) {
+            setSelectedMember(m);
+            setTab(requestedTab === 'redeem' ? 'redeem' : 'issue');
+          }
         }
-      })
-      .catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      } catch (err) {
+        console.warn('Deep-link member load failed:', err);
+      }
+    };
+    loadLinkedMember();
+    return () => { cancelled = true; };
+  }, [router.isReady, router.query.member, router.query.member_id, router.query.tab]);
 
-    // Fetch membership plans for auto-populating comp costs
+  // ─── Load venue settings, membership plans, and comp rates ───
+  const loadCompRates = useCallback(async () => {
     const venueId = getVenueId();
-    if (venueId) {
-      commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`, { headers: getHeaders() })
-        .then(r => r.json())
-        .then(data => {
-          if (data?.success && data.data?.plans) {
-            setMembershipPlans(asArray(apiData(data).plans));
-          }
-        })
-        .catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-
-      // 2026-08-06 fix: load real comp rates for the Rates tab
-      commanderFetch(`/api/commander/comps/rates?venue_id=${venueId}`, { headers: getHeaders() })
-        .then(r => r.json())
-        .then(data => {
-          if (data?.success && Array.isArray(data.data?.rates)) {
-            setCompRates(asArray(apiData(data).rates));
-          }
-        })
-        .catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+    if (!venueId) return;
+    setRatesLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/comps/rates?venue_id=${venueId}&active_only=false`);
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setCompRates(asArray(apiData(json).rates));
+      }
+    } catch (err) {
+      console.warn('Load comp rates error:', err);
+    } finally {
+      setRatesLoading(false);
     }
   }, []);
 
-  // ─── Fetch tab data ───
+  useEffect(() => {
+    if (!getStaffSession()) return undefined;
+    let cancelled = false;
+
+    const loadStaticConfig = async () => {
+      try {
+        const settingsRes = await commanderFetch('/api/commander/settings');
+        const settingsJson = await readJson(settingsRes);
+        if (!cancelled && settingsRes.ok && settingsJson?.success) {
+          const sd = apiData(settingsJson);
+          setAutoCompRate(asNumber(sd.auto_comp_rate, 0));
+          setTimeBillingRate(asNumber(sd.time_billing_rate, 0));
+        }
+      } catch (err) {
+        console.warn('Settings load failed:', err);
+      }
+
+      const venueId = getVenueId();
+      if (!venueId) return;
+
+      try {
+        const plansRes = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`);
+        const plansJson = await readJson(plansRes);
+        if (!cancelled && plansRes.ok && plansJson?.success) {
+          setMembershipPlans(asArray(apiData(plansJson).plans));
+        }
+      } catch (err) {
+        console.warn('Membership plans load failed:', err);
+      }
+
+      if (!cancelled) {
+        await loadCompRates();
+      }
+    };
+
+    loadStaticConfig();
+    return () => { cancelled = true; };
+  }, [loadCompRates]);
+
+  // ─── Fetch Dashboard & Comp Log data (server-aggregated KPIs + Top Earners) ───
   const fetchData = useCallback(async () => {
-    const controller = new AbortController();
-    const { signal } = controller;
+    const venueId = getVenueId();
+    if (!venueId) return;
+
+    if (tab === 'rates') {
+      await loadCompRates();
+      return;
+    }
 
     setLoading(true);
     try {
-      const venueId = getVenueId();
-      const headers = getHeaders();
-
-      if (tab === 'dashboard') {
-        const [membersRes, logRes] = await Promise.all([
-          commanderFetch(`/api/commander/members?venue_id=${venueId}&has_comps=true&limit=100`, { headers }).catch(() => ({ ok: false })),
-          commanderFetch(`/api/commander/comps/balances?venue_id=${venueId}&history=true`, { headers }).catch(() => ({ ok: false }))
-        ]);
-        if (!membersRes || typeof membersRes.json !== 'function') throw new Error('Members Fetch Failed (Network Error)');
-        if (!membersRes.ok) throw new Error(`Request Failed (${membersRes.status})`);
-        const membersJson = await membersRes.json();
-        if (!logRes || typeof logRes.json !== 'function') throw new Error('Comp Log Fetch Failed (Network Error)');
-        if (!logRes.ok) throw new Error(`Request Failed (${logRes.status})`);
-        const logJson = await logRes.json();
-
-        const members = membersJson.data?.members || membersJson.data || [];
-        const withComps = members
-          .filter(m => (m.comp_balance || 0) > 0)
-          .sort((a, b) => (b.comp_balance || 0) - (a.comp_balance || 0))
-          .slice(0, 5);
-        setTopEarners(withComps);
-
-        const txns = logJson.data?.transactions || [];
-        const now = new Date();
-        const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const weekStart = new Date(todayStart);
-        weekStart.setDate(weekStart.getDate() - 7);
-
-        let today = 0, week = 0, allTime = 0, count = 0;
-        txns.forEach(t => {
-          if (t.type === 'void') return; // Don't count voids in totals
-          const amt = Math.abs(t.amount || 0);
-          allTime += amt;
-          count++;
-          const d = new Date(t.created_at);
-          if (d >= todayStart) today += amt;
-          if (d >= weekStart) week += amt;
-        });
-        setStats({ today, week, allTime, count });
-
-      } else if (tab === 'log') {
-        const json = await commanderFetchJSON(`/api/commander/comps/balances?venue_id=${venueId}&history=true`, { headers });
-        setCompLog(json.data?.transactions || []);
+      const params = new URLSearchParams({
+        venue_id: String(venueId),
+        history: 'true',
+        limit: '100',
+      });
+      if (tab === 'log') {
+        if (logFilter && logFilter !== 'all') params.set('comp_category', logFilter);
+        if (logDateFrom) params.set('date_from', logDateFrom);
+        if (logDateTo) params.set('date_to', logDateTo);
+        if (logSearch.trim()) params.set('search', logSearch.trim());
       }
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, [tab]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
-  useCommanderSync(getVenueId(), fetchData, { entities: ['members'] });
+      const res = await commanderFetch(`/api/commander/comps/balances?${params.toString()}`);
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setLoadError(extractError(json, `Failed To Load Comp Data (${res.status})`));
+        return;
+      }
+
+      setLoadError('');
+      const d = apiData(json);
+      const txns = asArray(d.transactions);
+      setCompLog(txns);
+      setLogTotal(asNumber(d.total, txns.length));
+      setVoidedIds(asArray(d.voided_ids));
+
+      const top = asArray(d.top_earners);
+      setTopEarners(top);
+
+      if (d.summary && typeof d.summary === 'object') {
+        setStats({
+          today: asNumber(d.summary.today, 0),
+          week: asNumber(d.summary.week, 0),
+          allTime: asNumber(d.summary.all_time, 0),
+          totalRedeemed: asNumber(d.summary.total_redeemed, 0),
+          count: asNumber(d.summary.total_count, 0),
+        });
+      }
+    } catch (err) {
+      console.warn('Comps fetch error:', err);
+      setLoadError('Unable To Load Comp Data. Check Your Connection.');
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, logFilter, logDateFrom, logDateTo, logSearch, loadCompRates]);
+
+  useEffect(() => {
+    if (tab === 'dashboard' || tab === 'log' || tab === 'rates') {
+      fetchData();
+    }
+  }, [fetchData, tab]);
+
+  useCommanderSync(syncVenueId, () => fetchData(), { entities: ['members'] });
 
   // ─── Member search ───
-  const searchMembers = async (query) => {
-    const q = query !== undefined ? query : searchQuery;
-    if (!q || q.length < 2) { setSearchResults([]); return; }
+  const searchMembers = useCallback(async (query) => {
+    const q = (query || '').trim();
+    if (q.length < 2) {
+      setSearchResults([]);
+      return;
+    }
     setSearching(true);
     try {
       const venueId = getVenueId();
-      const headers = {};
-      const staffSession = getStaffSession();
-      if (staffSession) headers['x-staff-session'] = staffSession;
-      const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(q)}&limit=10${venueId ? `&venue_id=${venueId}` : ''}`, { headers });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) setSearchResults(json.data || []);
-    } catch (err) { console.warn(err); }
-    finally { setSearching(false); }
+      const res = await commanderFetch(
+        `/api/commander/members/search?q=${encodeURIComponent(q)}&limit=10${venueId ? `&venue_id=${venueId}` : ''}`
+      );
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setSearchResults(asArray(json.data));
+      } else {
+        setSearchResults([]);
+      }
+    } catch (err) {
+      console.warn('Member search error:', err);
+      setSearchResults([]);
+    } finally {
+      setSearching(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!debouncedSearchQuery || debouncedSearchQuery.trim().length < 2) {
+      setSearchResults([]);
+      return undefined;
+    }
+    searchMembers(debouncedSearchQuery);
+    return undefined;
+  }, [debouncedSearchQuery, searchMembers]);
+
+  // ─── Audio feedback (properly closes AudioContext to prevent leak) ───
+  const playSuccessSound = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const o1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      o1.type = 'triangle';
+      o1.connect(g1);
+      g1.connect(ctx.destination);
+      o1.frequency.setValueAtTime(1200, ctx.currentTime);
+      o1.frequency.setValueAtTime(1600, ctx.currentTime + 0.08);
+      g1.gain.setValueAtTime(0.5, ctx.currentTime);
+      g1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
+      o1.start(ctx.currentTime);
+      o1.stop(ctx.currentTime + 0.15);
+
+      const o2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      o2.type = 'sine';
+      o2.connect(g2);
+      g2.connect(ctx.destination);
+      o2.frequency.setValueAtTime(1800, ctx.currentTime + 0.12);
+      g2.gain.setValueAtTime(0.4, ctx.currentTime + 0.12);
+      g2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
+      o2.start(ctx.currentTime + 0.12);
+      o2.stop(ctx.currentTime + 0.5);
+
+      setTimeout(() => {
+        try { ctx.close(); } catch { /* ignore */ }
+      }, 900);
+    } catch (e) {
+      console.warn('[App] Handled exception:', e?.message || e);
+    }
   };
 
-  // Auto-search with debounce as user types
-  useEffect(() => {
-    if (!debouncedSearchQuery || debouncedSearchQuery.length < 2) { setSearchResults([]); return; }
-    searchMembers(debouncedSearchQuery);
-  }, [debouncedSearchQuery]);
+  const showSuccessPopup = ({ title, amount, detail, balance }) => {
+    setSuccessOverlay({ title, amount, detail, balance });
+    setTimeout(() => { setSuccessOverlay(null); }, 3200);
+  };
 
-  // ─── Step 1: Click Issue Comp → show PIN modal ───
-  const requestComp = () => {
-    if (!selectedMember || !compAmount || !selectedCategory) return;
+  // ─── HTML-escaped Thermal Receipt & Redemption Voucher Printing ───
+  const printCompReceipt = (data) => {
+    try {
+      const receiptWindow = window.open('', '_blank', 'width=400,height=600');
+      if (!receiptWindow) {
+        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipts.' });
+        return;
+      }
+      const safeMember = escapeHtml(data.memberName);
+      const safeCategory = escapeHtml(data.category);
+      const safeNotes = escapeHtml(data.notes || '');
+      const safeAuth = escapeHtml(data.authorizedBy || 'Staff');
+      const safeTime = escapeHtml(data.timestamp || new Date().toLocaleString());
+      const safeDuration = escapeHtml(data.durationLabel || '');
+
+      const amountLine = data.isMembership
+        ? `<div class="amount">${safeDuration}</div>
+           <div class="center bold" style="font-size:16px;margin:-8px 0 4px">$${Number(data.amount || 0).toFixed(2)} Club Expense</div>`
+        : `<div class="amount">$${Number(data.amount || 0).toFixed(2)}</div>`;
+
+      const balanceLine = data.isMembership && data.newExpires
+        ? `<div class="row"><span>Active Through:</span><span class="bold">${escapeHtml(new Date(data.newExpires).toLocaleDateString())}</span></div>`
+        : `<div class="row"><span>New Comp Balance:</span><span class="bold">$${Number(data.newBalance || 0).toFixed(2)}</span></div>`;
+
+      receiptWindow.document.write(`<!DOCTYPE html>
+        <html>
+        <head><title>Comp Receipt</title>
+        <style>
+          @page { margin: 0; size: 80mm auto; }
+          body { font-family: 'Courier New', monospace; width: 280px; margin: 0 auto; padding: 16px 0; color: #000; }
+          .center { text-align: center; }
+          .divider { border-top: 1px dashed #000; margin: 8px 0; }
+          .bold { font-weight: bold; }
+          .row { display: flex; justify-content: space-between; margin: 4px 0; font-size: 12px; gap: 8px; }
+          h2 { margin: 0 0 4px; font-size: 16px; }
+          .amount { font-size: 26px; font-weight: bold; text-align: center; margin: 10px 0; }
+          .footer { font-size: 10px; text-align: center; margin-top: 14px; color: #444; }
+          .stamp { border: 2px solid #000; padding: 4px 12px; display: inline-block; font-weight: bold; font-size: 11px; margin-top: 8px; letter-spacing: 1px; }
+        </style>
+        </head>
+        <body>
+          <div class="center">
+            <h2>COMP AWARD RECEIPT</h2>
+            <p style="font-size:11px;margin:0;">Smarter.Poker Club Commander</p>
+          </div>
+          <div class="divider"></div>
+          <div class="row"><span>Date:</span><span>${safeTime}</span></div>
+          <div class="row"><span>Member:</span><span class="bold">${safeMember}</span></div>
+          <div class="row"><span>Category:</span><span>${safeCategory}</span></div>
+          ${safeNotes ? `<div class="row"><span>Notes:</span><span>${safeNotes}</span></div>` : ''}
+          <div class="divider"></div>
+          ${amountLine}
+          <div class="divider"></div>
+          ${balanceLine}
+          <div class="row"><span>Authorized By:</span><span>${safeAuth}</span></div>
+          <div class="center" style="margin-top:12px;"><span class="stamp">STAFF PIN VERIFIED</span></div>
+          <div class="footer">
+            <p>This Comp Has Been Logged And Documented.</p>
+          </div>
+        </body>
+        </html>`);
+      receiptWindow.document.close();
+      setTimeout(() => { try { receiptWindow.print(); } catch { /* ignore */ } }, 300);
+    } catch (e) {
+      console.warn('Receipt print failed:', e);
+    }
+  };
+
+  const printRedemptionVoucher = (v) => {
+    try {
+      const win = window.open('', '_blank', 'width=400,height=620');
+      if (!win) {
+        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Vouchers.' });
+        return;
+      }
+      const safeCode = escapeHtml(v.voucher_code || 'VOUCHER');
+      const safeMember = escapeHtml(v.member_name || 'Member');
+      const safeLabel = escapeHtml(v.redemption_label || v.redemption_type || 'Comp Redemption');
+      const safeLocation = escapeHtml(v.location || '');
+      const safeNotes = escapeHtml(v.notes || '');
+      const safeAuth = escapeHtml(v.authorized_by || 'Staff');
+      const safeDate = escapeHtml(v.created_at ? new Date(v.created_at).toLocaleString() : new Date().toLocaleString());
+
+      win.document.write(`<!DOCTYPE html>
+        <html>
+        <head><title>Comp Redemption Voucher</title>
+        <style>
+          @page { margin: 0; size: 80mm auto; }
+          body { font-family: 'Courier New', monospace; width: 280px; margin: 0 auto; padding: 16px 0; color: #000; }
+          .center { text-align: center; }
+          .divider { border-top: 1px dashed #000; margin: 8px 0; }
+          .bold { font-weight: bold; }
+          .row { display: flex; justify-content: space-between; margin: 4px 0; font-size: 12px; gap: 8px; }
+          .code { font-size: 14px; font-weight: bold; letter-spacing: 2px; border: 1px solid #000; padding: 4px 8px; display: inline-block; margin-top: 6px; }
+          .amount { font-size: 28px; font-weight: bold; text-align: center; margin: 10px 0; }
+          .footer { font-size: 10px; text-align: center; margin-top: 14px; color: #444; }
+        </style>
+        </head>
+        <body>
+          <div class="center">
+            <h2 style="margin:0;font-size:16px;">COMP REDEMPTION VOUCHER</h2>
+            <p style="font-size:11px;margin:2px 0 0;">Smarter.Poker Club Commander</p>
+            <div class="code">${safeCode}</div>
+          </div>
+          <div class="divider"></div>
+          <div class="row"><span>Date:</span><span>${safeDate}</span></div>
+          <div class="row"><span>Member:</span><span class="bold">${safeMember}</span></div>
+          <div class="row"><span>Redeem For:</span><span class="bold">${safeLabel}</span></div>
+          ${safeLocation ? `<div class="row"><span>Location:</span><span>${safeLocation}</span></div>` : ''}
+          ${Number(v.time_minutes_added) > 0 ? `<div class="row"><span>Table Time Added:</span><span class="bold">${escapeHtml(formatDurationMinutes(v.time_minutes_added))}</span></div>` : ''}
+          ${safeNotes ? `<div class="row"><span>Notes:</span><span>${safeNotes}</span></div>` : ''}
+          <div class="divider"></div>
+          <div class="amount">$${Number(v.amount || 0).toFixed(2)}</div>
+          <div class="center" style="font-size:11px;font-weight:bold;">REDEEMED VALUE</div>
+          <div class="divider"></div>
+          <div class="row"><span>Remaining Balance:</span><span class="bold">$${Number(v.new_balance || 0).toFixed(2)}</span></div>
+          <div class="row"><span>Processed By:</span><span>${safeAuth}</span></div>
+          <div class="footer">
+            <p>Present This Voucher At Point Of Service.</p>
+          </div>
+        </body>
+        </html>`);
+      win.document.close();
+      setTimeout(() => { try { win.print(); } catch { /* ignore */ } }, 300);
+    } catch (e) {
+      console.warn('Voucher print failed:', e);
+    }
+  };
+
+  // ─── Open Unified PIN Modal ───
+  const openPinModal = (mode, payload = null) => {
     setPinCode('');
     setPinError('');
-    setShowPinModal(true);
+    setPinContext({ mode, payload });
   };
 
-  // ─── Step 2: Verify PIN → award comp ───
-  const verifyPinAndAward = async () => {
+  // ─── Unified PIN Verification & Execution (fixes CP-P0-1 & CP-P0-2) ───
+  const handlePinAuthorize = async () => {
+    if (!pinContext) return;
     if (!pinCode || pinCode.length !== 4) {
       setPinError('Enter Your 4-Digit Staff PIN');
       return;
     }
+
     setVerifying(true);
     setPinError('');
     try {
@@ -264,46 +624,74 @@ export default function CompSystem() {
       const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: pinCode })
+        body: JSON.stringify({ venue_id: venueId, pin_code: pinCode }),
       });
-      if (!pinRes.ok) throw new Error(`Request Failed (${pinRes.status})`);
-      const pinData = await pinRes.json();
+      const pinJson = await readJson(pinRes);
+      const pinData = apiData(pinJson);
 
-      // Check both HTTP status and the 'valid' field from the API
-      if (!pinRes.ok || !pinData.success || !pinData.data?.valid) {
-        setPinError(pinData.error?.message || 'Invalid PIN, Please Try Again');
-        setVerifying(false);
+      if (!pinRes.ok || !pinJson?.success || !pinData.valid) {
+        setPinError(extractError(pinJson, 'Invalid PIN. Please Try Again.'));
         return;
       }
 
-      const authorizer = pinData.data?.staff;
+      const authorizer = pinData.staff;
       const authorizerName = authorizer?.display_name || 'Staff';
 
-      // ── ROLE CHECK: Only owner, manager, dualrate can issue comps ──
-      const compRoles = ['owner', 'manager', 'dualrate'];
-      if (!authorizer?.role || !compRoles.includes(authorizer.role)) {
-        setPinError(`Insufficient Permissions, ${authorizer?.role || 'unknown'} Role Cannot Issue Comps. Requires Owner, Manager, Or Dual Rate.`);
-        setVerifying(false);
-        return;
+      // Manager/Owner/Dualrate gate for Award, Void, and Rate CRUD
+      if (['award', 'void', 'rate_save', 'rate_toggle', 'rate_delete'].includes(pinContext.mode)) {
+        if (!authorizer?.role || !COMP_ROLES.includes(authorizer.role)) {
+          setPinError(`Insufficient Permissions. ${authorizer?.role || 'Staff'} Role Cannot Perform This Action. Requires Owner, Manager, Or Dual Rate.`);
+          return;
+        }
       }
 
-      setShowPinModal(false);
-      setAwarding(true);
-      setAwardError('');
-      const token = getToken();
-      const staffSession = getStaffSession();
-      const headers = { 'Content-Type': 'application/json' };
-      if (staffSession) headers['x-staff-session'] = staffSession;
+      const ctx = pinContext;
+      setPinContext(null);
+      setPinCode('');
 
+      if (ctx.mode === 'award') {
+        await executeAwardComp(authorizer, authorizerName);
+      } else if (ctx.mode === 'redeem') {
+        await executeRedeemComp(authorizer, authorizerName);
+      } else if (ctx.mode === 'void') {
+        await executeVoidComp(ctx.payload, authorizer, authorizerName);
+      } else if (ctx.mode === 'rate_save') {
+        await executeSaveRate(ctx.payload, authorizer);
+      } else if (ctx.mode === 'rate_toggle') {
+        await executeToggleRate(ctx.payload, authorizer);
+      } else if (ctx.mode === 'rate_delete') {
+        await executeDeleteRate(ctx.payload, authorizer);
+      }
+    } catch (err) {
+      console.warn('PIN authorization error:', err);
+      setPinError('Network Error. Please Try Again.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  // ─── Execute Award Comp with Signed Manager Override ───
+  const executeAwardComp = async (authorizer, authorizerName) => {
+    if (!selectedMember || !selectedCategory) return;
+    setAwarding(true);
+    setAwardError('');
+    try {
       const catLabel = COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label || selectedCategory;
       const isMembership = selectedCategory === 'free_membership';
+      const isFreeTime = selectedCategory === 'free_time';
       const durationLabel = isMembership
         ? (MEMBERSHIP_DURATIONS.find(d => d.key === compAmount)?.label || `${compAmount} Days`)
         : null;
 
+      const numericAmount = isMembership
+        ? (parseFloat(membershipCost) || 0)
+        : isFreeTime
+          ? (parseFloat(compAmount) || 0)
+          : parseFloat(compAmount);
+
       const body = {
         member_id: selectedMember.id,
-        amount: isMembership ? (parseFloat(membershipCost) || 0) : parseFloat(compAmount),
+        amount: numericAmount,
         reason: isMembership
           ? `Free Membership - ${durationLabel}${compNotes ? ' - ' + compNotes : ''}`
           : selectedCategory === 'free_food' && compLocation
@@ -315,270 +703,391 @@ export default function CompSystem() {
           ? `Location: ${compLocation}${compNotes ? ' - ' + compNotes : ''}`
           : (compNotes || ''),
         authorized_by: authorizerName,
-        authorized_pin: true };
-      if (isMembership) {
-        body.membership_days = parseInt(compAmount);
-      }
-      if (selectedCategory === 'free_time' && timeMinutes) {
-        body.time_minutes = parseInt(timeMinutes);
-      }
+        authorized_pin: true,
+        override_staff_session: authorizer,
+        idempotency_key: `award_${selectedMember.id}_${Date.now()}`,
+      };
+      if (isMembership) body.membership_days = parseInt(compAmount, 10);
+      if (isFreeTime && timeMinutes) body.time_minutes = parseInt(timeMinutes, 10);
 
       const res = await commanderFetch('/api/commander/comps/balances', {
         method: 'POST',
-        headers,
-        body: JSON.stringify(body)
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        broadcastChange('members');
-        busEmit.celebration('confetti');
-        const receiptData = {
-          memberName: `${selectedMember.first_name} ${selectedMember.last_name}`,
-          amount: isMembership ? (parseFloat(membershipCost) || 0) : parseFloat(compAmount),
-          category: catLabel,
-          durationLabel: durationLabel,
-          isMembership: isMembership,
-          notes: compNotes,
-          authorizedBy: authorizerName,
-          newBalance: json.data?.new_balance,
-          newExpires: json.data?.membership_expires,
-          timestamp: new Date().toLocaleString()
-        };
-        setLastAwardData(receiptData);
-        setAwarded(true);
-
-        // Play ka-ching and show full-screen success overlay
-        playSuccessSound();
-        showSuccessPopup({
-          title: 'Comp Issued',
-          amount: isMembership ? receiptData.durationLabel : selectedCategory === 'free_time' ? `${(() => { const m = parseInt(timeMinutes || 0); const h = Math.floor(m / 60); const mins = m % 60; return h > 0 ? `${h}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`; })()} ($${receiptData.amount.toFixed(2)})` : `$${receiptData.amount.toFixed(2)}`,
-          detail: `${catLabel} > ${receiptData.memberName}`,
-          balance: isMembership && json.data?.membership_expires
-            ? `Active Through ${new Date(apiData(json).membership_expires).toLocaleDateString()}`
-            : `Comp Balance: $${(json.data?.new_balance || 0).toFixed(2)}`
-        });
-
-        // Auto-print receipt
-        printCompReceipt(receiptData);
-
-        setTimeout(() => {
-          setAwarded(false);
-          setSelectedMember(null);
-          setSelectedCategory(null);
-          setCompAmount('');
-          setMembershipCost('');
-          setCompNotes('');
-          setCompLocation('');
-          setTimeMinutes('');
-          setSearchQuery('');
-          setSearchResults([]);
-          setLastAwardData(null);
-        }, 4000);
-      } else {
-        setAwardError(json.error || 'Failed To Issue Comp, Please Try Again');
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        const msg = extractError(json, `Failed To Issue Comp (${res.status})`);
+        setAwardError(msg);
+        setToast({ type: 'error', text: msg });
+        return;
       }
+
+      const d = apiData(json);
+      broadcastChange('members');
+      busEmit.celebration('confetti');
+
+      const receiptData = {
+        memberName: `${selectedMember.first_name} ${selectedMember.last_name}`,
+        amount: numericAmount,
+        category: catLabel,
+        durationLabel,
+        isMembership,
+        notes: compNotes,
+        authorizedBy: authorizerName,
+        newBalance: asNumber(d.new_balance, asNumber(selectedMember.comp_balance, 0)),
+        newExpires: d.membership_expires || null,
+        timestamp: new Date().toLocaleString(),
+      };
+      setLastAwardData(receiptData);
+      setAwarded(true);
+
+      playSuccessSound();
+      showSuccessPopup({
+        title: 'Comp Issued',
+        amount: isMembership
+          ? receiptData.durationLabel
+          : isFreeTime
+            ? `${formatDurationMinutes(timeMinutes)} ($${receiptData.amount.toFixed(2)})`
+            : `$${receiptData.amount.toFixed(2)}`,
+        detail: `${catLabel} - ${receiptData.memberName}`,
+        balance: isMembership && receiptData.newExpires
+          ? `Active Through ${new Date(receiptData.newExpires).toLocaleDateString()}`
+          : `Comp Balance: $${receiptData.newBalance.toFixed(2)}`,
+      });
+
+      printCompReceipt(receiptData);
+      setSelectedMember(prev => prev ? {
+        ...prev,
+        comp_balance: receiptData.newBalance,
+        time_balance_minutes: d.new_time_balance ?? prev.time_balance_minutes,
+      } : prev);
     } catch (err) {
-      console.warn(err);
-      setAwardError('Network Error, Please Try Again');
+      console.warn('Award comp error:', err);
+      const msg = 'Network Error. Please Try Again.';
+      setAwardError(msg);
+      setToast({ type: 'error', text: msg });
+    } finally {
+      setAwarding(false);
     }
-    finally { setAwarding(false); setVerifying(false); }
   };
 
-  // ─── Auto-print receipt on comp completion ───
-  const printCompReceipt = (data) => {
+  // ─── Execute Comp Redemption Desk (CP-P1-1) ───
+  const executeRedeemComp = async (authorizer, authorizerName) => {
+    if (!selectedMember || !redeemCategory) return;
+    setRedeeming(true);
+    setRedeemError('');
     try {
-      const receiptWindow = window.open('', '_blank', 'width=400,height=600');
-      if (!receiptWindow) return; // popup blocked
-      const amountLine = data.isMembership
-        ? `<div class="amount" style="color:#5AA9FF">${data.durationLabel}</div>
-           <div style="text-align:center;font-size:18px;font-weight:bold;color:#31A24C;margin:-8px 0 4px">$${(data.amount || 0).toFixed(2)} Club Expense</div>`
-        : `<div class="amount">$${data.amount.toFixed(2)}</div>`;
-      const balanceLine = data.isMembership && data.newExpires
-        ? `<div class="row"><span>Active Through:</span><span class="bold">${new Date(data.newExpires).toLocaleDateString()}</span></div>`
-        : `<div class="row"><span>New Balance:</span><span class="bold">$${(data.newBalance || 0).toFixed(2)}</span></div>`;
-      receiptWindow.document.write(`
-        <html>
-        <head><title>Comp Receipt</title>
-        <style>
-          body { font-family: 'Courier New', monospace; width: 280px; margin: 0 auto; padding: 20px 0; color: #000; }
-          .center { text-align: center; }
-          .divider { border-top: 1px dashed #000; margin: 8px 0; }
-          .bold { font-weight: bold; }
-          .row { display: flex; justify-content: space-between; margin: 4px 0; font-size: 13px; }
-          h2 { margin: 0 0 4px; font-size: 16px; }
-          .amount { font-size: 28px; font-weight: bold; text-align: center; margin: 12px 0; }
-          .footer { font-size: 10px; text-align: center; margin-top: 16px; color: #666; }
-          .stamp { border: 2px solid #000; padding: 4px 12px; display: inline-block; font-weight: bold; font-size: 11px; margin-top: 8px; letter-spacing: 1px; }
-        </style>
-        </head>
-        <body>
-          <div class="center">
-            <h2>COMP RECEIPT</h2>
-            <p style="font-size:11px;margin:0;">Club Commander</p>
-          </div>
-          <div class="divider"></div>
-          <div class="row"><span>Date:</span><span>${data.timestamp}</span></div>
-          <div class="row"><span>Member:</span><span class="bold">${data.memberName}</span></div>
-          <div class="row"><span>Category:</span><span>${data.category}</span></div>
-          ${data.notes ? `<div class="row"><span>Notes:</span><span>${data.notes}</span></div>` : ''}
-          <div class="divider"></div>
-          ${amountLine}
-          <div class="divider"></div>
-          ${balanceLine}
-          <div class="row"><span>Authorized By:</span><span>${data.authorizedBy}</span></div>
-          <div class="center" style="margin-top:12px;">
-            <span class="stamp">STAFF PIN VERIFIED</span>
-          </div>
-          <div class="footer">
-            <p>This comp has been logged and documented.</p>
-            <p>Thank you for playing!</p>
-          </div>
-        </body>
-        </html>
-      `);
-      receiptWindow.document.close();
-      setTimeout(() => { receiptWindow.print(); }, 300);
-    } catch (e) { console.warn('Receipt print failed:', e); }
+      const parsedAmount = parseFloat(redeemAmount);
+      const venueId = getVenueId();
+      const timeMins = redeemCategory === 'cash_time' && timeBillingRate > 0
+        ? Math.max(1, Math.round((parsedAmount / timeBillingRate) * 60))
+        : undefined;
+
+      const res = await commanderFetch('/api/commander/comps/redeem', {
+        method: 'POST',
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify({
+          venue_id: venueId,
+          member_id: selectedMember.id,
+          amount: parsedAmount,
+          redemption_type: redeemCategory,
+          location: redeemLocation.trim() || undefined,
+          notes: redeemNotes.trim() || undefined,
+          time_minutes: timeMins,
+          authorized_by: authorizerName,
+          authorized_pin: true,
+          override_staff_session: authorizer,
+          idempotency_key: `redeem_${selectedMember.id}_${Date.now()}`,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        const msg = extractError(json, `Redemption Failed (${res.status})`);
+        setRedeemError(msg);
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+
+      const voucher = apiData(json);
+      setRedeemedVoucher(voucher);
+      setSelectedMember(prev => prev ? {
+        ...prev,
+        comp_balance: asNumber(voucher.new_balance, prev.comp_balance),
+        time_balance_minutes: voucher.new_time_balance ?? prev.time_balance_minutes,
+      } : prev);
+
+      playSuccessSound();
+      showSuccessPopup({
+        title: 'Comp Redeemed',
+        amount: `$${parsedAmount.toFixed(2)}`,
+        detail: `${voucher.redemption_label || redeemCategory} - ${voucher.member_name || selectedMember.first_name}`,
+        balance: `Remaining Balance: $${asNumber(voucher.new_balance, 0).toFixed(2)}`,
+      });
+      printRedemptionVoucher(voucher);
+      broadcastChange('members');
+    } catch (err) {
+      console.warn('Redeem comp error:', err);
+      const msg = 'Network Error. Please Try Again.';
+      setRedeemError(msg);
+      setToast({ type: 'error', text: msg });
+    } finally {
+      setRedeeming(false);
+    }
+  };
+
+  // ─── Execute Void/Revoke Comp with Signed Manager Override (refactored to async/await) ───
+  const executeVoidComp = async (payload, authorizer, authorizerName) => {
+    const { logEntry, actionLabel } = payload || {};
+    if (!logEntry?.id) return;
+    try {
+      const res = await commanderFetch('/api/commander/comps/balances', {
+        method: 'PATCH',
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify({
+          comp_log_id: logEntry.id,
+          authorized_by: authorizerName,
+          authorized_pin: true,
+          override_staff_session: authorizer,
+          void_reason: `${actionLabel} By ${authorizerName}`,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Void Failed (${res.status})`) });
+        return;
+      }
+      const d = apiData(json);
+      playSuccessSound();
+      showSuccessPopup({
+        title: `${actionLabel} Processed`,
+        amount: `$${Math.abs(asNumber(logEntry.amount, 0)).toFixed(2)}`,
+        detail: `${logEntry.member_name || 'Member'} - Comp Reversed`,
+        balance: `New Balance: $${asNumber(d.new_balance, 0).toFixed(2)}`,
+      });
+      broadcastChange('members');
+      await fetchData();
+    } catch (err) {
+      console.warn('Void comp error:', err);
+      setToast({ type: 'error', text: 'Void Failed. Check Your Connection.' });
+    }
+  };
+
+  // ─── Comp Rates CRUD Executions (CP-P1-1) ───
+  const executeSaveRate = async (formPayload, authorizer) => {
+    setRateSaving(true);
+    try {
+      const isEdit = Boolean(formPayload.id);
+      const res = await commanderFetch('/api/commander/comps/rates', {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify({
+          ...formPayload,
+          comp_value: parseFloat(formPayload.comp_value),
+          weekday_multiplier: parseFloat(formPayload.weekday_multiplier) || 1,
+          weekend_multiplier: parseFloat(formPayload.weekend_multiplier) || 1,
+          happy_hour_multiplier: parseFloat(formPayload.happy_hour_multiplier) || 1,
+          vip_multiplier: parseFloat(formPayload.vip_multiplier) || 1,
+          override_staff_session: authorizer,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Save Rate (${res.status})`) });
+        return;
+      }
+      setRateModalOpen(false);
+      setRateForm(EMPTY_RATE_FORM);
+      setToast({ type: 'success', text: isEdit ? 'Comp Rate Updated' : 'Comp Rate Created' });
+      await loadCompRates();
+      broadcastChange('settings');
+    } catch (err) {
+      console.warn('Save comp rate error:', err);
+      setToast({ type: 'error', text: 'Failed To Save Comp Rate. Check Your Connection.' });
+    } finally {
+      setRateSaving(false);
+    }
+  };
+
+  const executeToggleRate = async (rate, authorizer) => {
+    try {
+      const res = await commanderFetch('/api/commander/comps/rates', {
+        method: 'PATCH',
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify({
+          id: rate.id,
+          is_active: !rate.is_active,
+          override_staff_session: authorizer,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Update Rate (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: `${rate.name}: ${!rate.is_active ? 'Enabled' : 'Disabled'}` });
+      await loadCompRates();
+    } catch (err) {
+      console.warn('Toggle rate error:', err);
+      setToast({ type: 'error', text: 'Failed To Update Rate. Check Your Connection.' });
+    }
+  };
+
+  const executeDeleteRate = async (rate, authorizer) => {
+    try {
+      const res = await commanderFetch(`/api/commander/comps/rates?id=${encodeURIComponent(rate.id)}`, {
+        method: 'DELETE',
+        headers: buildOverrideHeaders(authorizer),
+        body: JSON.stringify({ id: rate.id, override_staff_session: authorizer }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, `Failed To Delete Rate (${res.status})`) });
+        return;
+      }
+      setToast({ type: 'success', text: `Deleted Comp Rate: ${rate.name}` });
+      await loadCompRates();
+    } catch (err) {
+      console.warn('Delete rate error:', err);
+      setToast({ type: 'error', text: 'Failed To Delete Rate. Check Your Connection.' });
+    }
   };
 
   const resetIssueFlow = () => {
-    setSelectedMember(null);
     setSelectedCategory(null);
     setCompAmount('');
     setMembershipCost('');
     setCompNotes('');
     setCompLocation('');
     setTimeMinutes('');
-    setSearchQuery('');
-    setSearchResults([]);
     setAwarded(false);
     setAwardError('');
+    setLastAwardData(null);
   };
 
-  // ─── Void/Revoke comp ───
-  var voidCompEntry = function (logEntry) {
-    var minutesAgo = (Date.now() - new Date(logEntry.created_at).getTime()) / 60000;
-    var actionLabel = minutesAgo <= 15 ? 'Void' : 'Revoke';
-    setVoidPinModal({ logEntry: logEntry, actionLabel: actionLabel });
-    setVoidPinCode('');
-    setVoidPinError('');
+  const resetRedeemFlow = () => {
+    setRedeemCategory(null);
+    setRedeemAmount('');
+    setRedeemLocation('');
+    setRedeemNotes('');
+    setRedeemedVoucher(null);
+    setRedeemError('');
   };
 
-  var executeVoidComp = function () {
-    if (!voidPinCode || voidPinCode.length !== 4) {
-      setVoidPinError('Enter Your 4-Digit Staff PIN');
-      return;
-    }
-    setVoidLoading(true);
-    setVoidPinError('');
-    var venueId = getVenueId();
-    commanderFetch('/api/commander/staff/verify-pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ venue_id: venueId, pin_code: voidPinCode })
-    }).then(r => { if (!r.ok) throw new Error('fail'); return r; })
-      .then(function (r) { return r.json(); })
-      .then(function (pinData) {
-        if (!pinData.success || !pinData.data || !apiData(pinData).valid) {
-          setVoidPinError(pinData.error && pinData.error.message ? pinData.error.message : 'Invalid PIN');
-          setVoidLoading(false);
-          return;
-        }
-        var staff = apiData(pinData).staff;
-        // ── ROLE CHECK: Only owner, manager, dualrate can void comps ──
-        var voidRoles = ['owner', 'manager', 'dualrate'];
-        if (!staff || !staff.role || voidRoles.indexOf(staff.role) === -1) {
-          setVoidPinError('Insufficient Permissions, ' + (staff && staff.role || 'unknown') + ' Role Cannot Void Comps. Requires Owner, Manager, Or Dual Rate.');
-          setVoidLoading(false);
-          return;
-        }
-        var entry = voidPinModal.logEntry;
-        var token = getToken();
-        var staffSession = getStaffSession();
-        var headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
-        if (staffSession) headers['x-staff-session'] = staffSession;
-        // Record void transaction via PATCH (voidComp handler)
-        return commanderFetch('/api/commander/comps/balances', {
-          method: 'PATCH',
-          headers: headers,
-          body: JSON.stringify({
-            comp_log_id: entry.id,
-            authorized_by: (staff && staff.display_name) || 'Staff',
-            authorized_pin: true,
-            void_reason: voidPinModal.actionLabel + ' By ' + ((staff && staff.display_name) || 'Staff')
-          })
-        }).then(r => { if (!r.ok) throw new Error('fail'); return r; })
-          .then(function (r) { return r.json(); })
-          .then(function (json) {
-            if (json.success) {
-              playSuccessSound();
-              showSuccessPopup({
-                title: voidPinModal.actionLabel + ' Processed',
-                amount: '$' + Math.abs(entry.amount || 0).toFixed(2),
-                detail: (entry.member_name || 'Member') + ' - Comp Reversed',
-                balance: 'New Balance: $' + (json.data && apiData(json).new_balance !== undefined ? apiData(json).new_balance.toFixed(2) : '0.00')
-              });
-              broadcastChange('members');
-              fetchData();
-            } else {
-              setVoidPinError(json.error || 'Void Failed');
-            }
-            setVoidPinModal(null);
-            setVoidPinCode('');
-            setVoidLoading(false);
-          });
-      })
-      .catch(function (err) {
-        console.warn(err);
-        setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
-        setVoidPinError('Network Error');
-        setVoidLoading(false);
-      });
+  const clearSelectedMember = () => {
+    setSelectedMember(null);
+    setSearchQuery('');
+    setSearchResults([]);
+    resetIssueFlow();
+    resetRedeemFlow();
   };
 
-  // Ka-ching cash register sound - loud and unmistakable
-  const playSuccessSound = () => {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const o1 = ctx.createOscillator(); const g1 = ctx.createGain();
-      o1.type = 'triangle'; o1.connect(g1); g1.connect(ctx.destination);
-      o1.frequency.setValueAtTime(1200, ctx.currentTime);
-      o1.frequency.setValueAtTime(1600, ctx.currentTime + 0.08);
-      g1.gain.setValueAtTime(0.6, ctx.currentTime);
-      g1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
-      o1.start(ctx.currentTime); o1.stop(ctx.currentTime + 0.15);
-      const o2 = ctx.createOscillator(); const g2 = ctx.createGain();
-      o2.type = 'sine'; o2.connect(g2); g2.connect(ctx.destination);
-      o2.frequency.setValueAtTime(1800, ctx.currentTime + 0.12);
-      g2.gain.setValueAtTime(0.5, ctx.currentTime + 0.12);
-      g2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
-      o2.start(ctx.currentTime + 0.12); o2.stop(ctx.currentTime + 0.5);
-      const o3 = ctx.createOscillator(); const g3 = ctx.createGain();
-      o3.type = 'sine'; o3.connect(g3); g3.connect(ctx.destination);
-      o3.frequency.setValueAtTime(2400, ctx.currentTime + 0.25);
-      g3.gain.setValueAtTime(0.4, ctx.currentTime + 0.25);
-      g3.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.7);
-      o3.start(ctx.currentTime + 0.25); o3.stop(ctx.currentTime + 0.7);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+  // Export current Comp Log rows to CSV
+  const exportLogCsv = () => {
+    if (compLog.length === 0) return;
+    const headers = ['Date', 'Member', 'Type', 'Category', 'Amount', 'Reason', 'Authorized By', 'Status'];
+    const csvRows = [headers.join(',')];
+    compLog.forEach(t => {
+      const isVoided = t.is_voided || t.type === 'void' || voidedIdsSet.has(String(t.id));
+      const row = [
+        t.created_at ? new Date(t.created_at).toISOString() : '',
+        t.member_name || 'Member',
+        t.type || 'award',
+        t.comp_category || 'cash_bonus',
+        Number(t.amount || 0).toFixed(2),
+        t.reason || '',
+        t.authorized_by || '',
+        t.type === 'void' ? 'Void Entry' : isVoided ? 'Voided' : 'Active',
+      ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+      csvRows.push(row.join(','));
+    });
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `comp-log-${businessDateKey()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
-  // Show full-screen success overlay
-  const showSuccessPopup = ({ title, amount, detail, balance }) => {
-    setSuccessOverlay({ title, amount, detail, balance });
-    setTimeout(() => { setSuccessOverlay(null); }, 3500);
-  };
+  const voidedIdsSet = useMemo(() => new Set(voidedIds.map(String)), [voidedIds]);
 
   const TABS = [
     { key: 'dashboard', label: 'Dashboard', icon: BarChart3 },
     { key: 'issue', label: 'Issue Comp', icon: Gift },
+    { key: 'redeem', label: 'Redeem', icon: Receipt },
     { key: 'log', label: 'Comp Log', icon: FileText },
     { key: 'rates', label: 'Rates', icon: TrendingUp },
   ];
 
-  const filteredLog = logFilter === 'all'
-    ? compLog
-    : compLog.filter(t => (t.comp_category || 'cash_bonus') === logFilter);
+  // Issue Comp button disabled validation (CP-P0-6: free_food checks BOTH location AND amount > 0)
+  const issueDisabled = (() => {
+    if (awarding || !selectedMember || !selectedCategory) return true;
+    if (selectedCategory === 'free_membership') {
+      return !compAmount || !membershipCost || parseFloat(membershipCost) < 0;
+    }
+    if (selectedCategory === 'free_time') {
+      return !timeMinutes || parseInt(timeMinutes, 10) <= 0;
+    }
+    if (selectedCategory === 'free_food') {
+      return !compLocation.trim() || !compAmount || parseFloat(compAmount) <= 0;
+    }
+    return !compAmount || parseFloat(compAmount) <= 0;
+  })();
+
+  // Redeem Comp button disabled validation
+  const memberCompBalance = asNumber(selectedMember?.comp_balance, 0);
+  const parsedRedeemAmt = parseFloat(redeemAmount);
+  const redeemExceedsBalance = Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > memberCompBalance;
+  const redeemDisabled = redeeming
+    || !selectedMember
+    || !redeemCategory
+    || !Number.isFinite(parsedRedeemAmt)
+    || parsedRedeemAmt <= 0
+    || redeemExceedsBalance;
+
+  const pinModalMeta = (() => {
+    if (!pinContext) return null;
+    if (pinContext.mode === 'award') {
+      return {
+        title: 'Manager PIN Required',
+        subtitle: `Authorize ${COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label || 'Comp'} For ${selectedMember?.first_name || ''} ${selectedMember?.last_name || ''}`,
+        accent: '#31A24C',
+        cta: 'Authorize',
+      };
+    }
+    if (pinContext.mode === 'redeem') {
+      return {
+        title: 'Staff PIN Required',
+        subtitle: `Redeem $${Number(parsedRedeemAmt || 0).toFixed(2)} ${REDEMPTION_CATEGORIES.find(c => c.key === redeemCategory)?.label || 'Comp'} For ${selectedMember?.first_name || ''} ${selectedMember?.last_name || ''}`,
+        accent: '#0C55C0',
+        cta: 'Confirm Redemption',
+      };
+    }
+    if (pinContext.mode === 'void') {
+      const { logEntry, actionLabel } = pinContext.payload || {};
+      return {
+        title: `${actionLabel || 'Void'} Comp`,
+        subtitle: `Reverse $${Math.abs(asNumber(logEntry?.amount, 0)).toFixed(2)} From ${logEntry?.member_name || 'Member'}`,
+        accent: '#EF4444',
+        cta: actionLabel || 'Void',
+      };
+    }
+    if (pinContext.mode === 'rate_delete') {
+      return {
+        title: 'Manager PIN Required',
+        subtitle: `Delete Comp Rate "${pinContext.payload?.name || ''}"`,
+        accent: '#EF4444',
+        cta: 'Delete Rate',
+      };
+    }
+    return {
+      title: 'Manager PIN Required',
+      subtitle: 'Authorize Comp Rate Configuration Change',
+      accent: '#0C55C0',
+      cta: 'Authorize',
+    };
+  })();
 
   return (
     <CommanderLayout title="Comp System" backHref="/commander/dashboard?card=displays">
@@ -592,7 +1101,7 @@ export default function CompSystem() {
 
           {successOverlay && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80">
-              <div className="text-center">
+              <div className="text-center px-6">
                 <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5">
                   <Check className="w-14 h-14 text-[#31A24C]" />
                 </div>
@@ -600,32 +1109,24 @@ export default function CompSystem() {
                 <p className="text-4xl font-black text-[#31A24C] mb-3">{successOverlay.amount}</p>
                 <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
                 {successOverlay.balance && (
-                  <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">{successOverlay.balance}</p>
+                  <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
+                    {successOverlay.balance}
+                  </p>
                 )}
               </div>
             </div>
           )}
 
-          {/* ═══ PIN Authorization Modal ═══ */}
-          {showPinModal && (
+          {/* ═══ Unified Staff/Manager PIN Modal ═══ */}
+          {pinContext && pinModalMeta && (
             <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center px-4">
               <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm border border-[#445E77] shadow-2xl">
                 <div className="p-5 text-center border-b border-[#445E77]">
                   <div className="w-14 h-14 rounded-full bg-[#22D3EE]/10 flex items-center justify-center mx-auto mb-3">
                     <Shield className="w-7 h-7 text-[#22D3EE]" />
                   </div>
-                  <h3 className="text-lg font-bold text-white">Staff PIN Required</h3>
-                  <p className="text-sm text-[#BDD0E2] mt-1">
-                    Authorize{' '}
-                    {selectedCategory === 'free_membership'
-                      ? <><span className="text-[#5AA9FF] font-bold">{MEMBERSHIP_DURATIONS.find(d => d.key === compAmount)?.label || 'Membership'}</span>{' '}<span className="text-[#31A24C] font-bold">(${membershipCost || '0'})</span></>
-                      : <span className="text-[#31A24C] font-bold">${compAmount}</span>
-                    }{' '}
-                    <span className="text-white font-medium">
-                      {COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label}
-                    </span>{' '}
-                    To <span className="text-white font-medium">{selectedMember?.first_name} {selectedMember?.last_name}</span>
-                  </p>
+                  <h3 className="text-lg font-bold text-white">{pinModalMeta.title}</h3>
+                  <p className="text-sm text-[#BDD0E2] mt-1">{pinModalMeta.subtitle}</p>
                 </div>
                 <div className="p-5 space-y-4">
                   <input
@@ -634,7 +1135,7 @@ export default function CompSystem() {
                     maxLength={4}
                     value={pinCode}
                     onChange={e => { setPinCode(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                    onKeyDown={e => e.key === 'Enter' && verifyPinAndAward()}
+                    onKeyDown={e => { if (e.key === 'Enter') handlePinAuthorize(); }}
                     placeholder="Enter 4-Digit PIN"
                     autoFocus
                     className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1981EC]"
@@ -643,14 +1144,20 @@ export default function CompSystem() {
                     <p className="text-sm text-[#EF4444] text-center">{pinError}</p>
                   )}
                   <div className="flex gap-3">
-                    <button onClick={() => { setShowPinModal(false); setPinCode(''); setPinError(''); }}
-                      className="flex-1 py-3 rounded-xl bg-[#132A42] text-white font-medium active:bg-[#1B3753]">
+                    <button
+                      onClick={() => { setPinContext(null); setPinCode(''); setPinError(''); }}
+                      className="flex-1 py-3 rounded-xl bg-[#132A42] text-white font-medium active:bg-[#1B3753]"
+                    >
                       Cancel
                     </button>
-                    <button onClick={verifyPinAndAward} disabled={verifying || pinCode.length !== 4}
-                      className="flex-1 py-3 rounded-xl bg-[#31A24C] text-white font-medium flex items-center justify-center gap-2 disabled:opacity-50 active:bg-[#28883F]">
+                    <button
+                      onClick={handlePinAuthorize}
+                      disabled={verifying || pinCode.length !== 4}
+                      style={{ backgroundColor: pinModalMeta.accent }}
+                      className="flex-1 py-3 rounded-xl text-white font-medium flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
                       {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shield className="w-4 h-4" />}
-                      {verifying ? 'Verifying...' : 'Authorize'}
+                      {verifying ? 'Verifying...' : pinModalMeta.cta}
                     </button>
                   </div>
                 </div>
@@ -658,39 +1165,136 @@ export default function CompSystem() {
             </div>
           )}
 
-          {/* ═══ Void PIN Modal ═══ */}
-          {voidPinModal && (
-            <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center px-4">
-              <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm border border-[#445E77] shadow-2xl">
-                <div className="p-5 text-center border-b border-[#445E77]">
-                  <div className="w-14 h-14 rounded-full bg-[#EF4444]/10 flex items-center justify-center mx-auto mb-3">
-                    <X className="w-7 h-7 text-[#EF4444]" />
-                  </div>
-                  <h3 className="text-lg font-bold text-white">{voidPinModal.actionLabel} Comp</h3>
-                  <p className="text-sm text-[#BDD0E2] mt-1">
-                    Reverse <span className="text-[#EF4444] font-bold">${Math.abs(voidPinModal.logEntry.amount || 0).toFixed(2)}</span>
-                    {' '}<span className="text-white">{(COMP_CATEGORIES.find(c => c.key === voidPinModal.logEntry.comp_category)?.label) || 'Comp'}</span>
-                    {' '}From <span className="text-white font-medium">{voidPinModal.logEntry.member_name || 'Member'}</span>
-                  </p>
+          {/* ═══ Rate Create/Edit Modal (CP-P1-1) ═══ */}
+          {rateModalOpen && (
+            <div className="fixed inset-0 bg-black/70 z-40 flex items-center justify-center px-4">
+              <div className="bg-[#0A1829] rounded-2xl w-full max-w-md border border-[#445E77] shadow-2xl max-h-[90vh] overflow-y-auto">
+                <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
+                  <h3 className="text-base font-bold text-white">
+                    {rateForm.id ? 'Edit Comp Rate' : 'New Comp Rate'}
+                  </h3>
+                  <button
+                    onClick={() => { setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM); }}
+                    aria-label="Close Rate Modal"
+                    className="p-1 text-[#BDD0E2]"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
-                <div className="p-5 space-y-4">
-                  <input
-                    type="password" inputMode="numeric" maxLength={4}
-                    value={voidPinCode}
-                    onChange={e => { setVoidPinCode(e.target.value.replace(/\D/g, '')); setVoidPinError(''); }}
-                    onKeyDown={e => e.key === 'Enter' && executeVoidComp()}
-                    placeholder="Enter 4-Digit PIN"
-                    autoFocus
-                    className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#EF4444]"
-                  />
-                  {voidPinError && <p className="text-sm text-[#EF4444] text-center">{voidPinError}</p>}
-                  <div className="flex gap-3">
-                    <button onClick={() => { setVoidPinModal(null); setVoidPinCode(''); setVoidPinError(''); }}
-                      className="flex-1 py-3 rounded-xl bg-[#132A42] text-white font-medium active:bg-[#1B3753]">Cancel</button>
-                    <button onClick={executeVoidComp} disabled={voidLoading || voidPinCode.length !== 4}
-                      className="flex-1 py-3 rounded-xl bg-[#EF4444] text-white font-medium flex items-center justify-center gap-2 disabled:opacity-50 active:bg-[#DC2626]">
-                      {voidLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
-                      {voidLoading ? 'Processing...' : voidPinModal.actionLabel}
+                <div className="p-4 space-y-3">
+                  <div>
+                    <label className="text-xs text-[#BDD0E2] block mb-1">Rate Name</label>
+                    <input
+                      type="text"
+                      value={rateForm.name}
+                      onChange={e => setRateForm(f => ({ ...f, name: e.target.value }))}
+                      placeholder="E.g., High-Stakes PLO Hourly"
+                      className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Rate Type</label>
+                      <select
+                        value={rateForm.rate_type}
+                        onChange={e => setRateForm(f => ({ ...f, rate_type: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm"
+                      >
+                        {RATE_TYPE_OPTIONS.map(opt => (
+                          <option key={opt.key} value={opt.key}>{opt.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Comp Value ($)</label>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min="0"
+                        value={rateForm.comp_value}
+                        onChange={e => setRateForm(f => ({ ...f, comp_value: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Game Types</label>
+                      <input
+                        type="text"
+                        value={rateForm.game_types}
+                        onChange={e => setRateForm(f => ({ ...f, game_types: e.target.value }))}
+                        placeholder="NLH, PLO, Mixed"
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Min Stakes</label>
+                      <input
+                        type="text"
+                        value={rateForm.min_stakes}
+                        onChange={e => setRateForm(f => ({ ...f, min_stakes: e.target.value }))}
+                        placeholder="E.g., 2/5"
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Weekend Multiplier</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.5"
+                        value={rateForm.weekend_multiplier}
+                        onChange={e => setRateForm(f => ({ ...f, weekend_multiplier: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">VIP Multiplier</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0.5"
+                        value={rateForm.vip_multiplier}
+                        onChange={e => setRateForm(f => ({ ...f, vip_multiplier: e.target.value }))}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-4 pt-1">
+                    <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                      <input
+                        type="checkbox"
+                        checked={rateForm.is_active}
+                        onChange={e => setRateForm(f => ({ ...f, is_active: e.target.checked }))}
+                      />
+                      Active Rate
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                      <input
+                        type="checkbox"
+                        checked={rateForm.is_default}
+                        onChange={e => setRateForm(f => ({ ...f, is_default: e.target.checked }))}
+                      />
+                      Default For Type
+                    </label>
+                  </div>
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      onClick={() => { setRateModalOpen(false); setRateForm(EMPTY_RATE_FORM); }}
+                      className="flex-1 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => openPinModal('rate_save', { ...rateForm })}
+                      disabled={rateSaving || !rateForm.name.trim() || rateForm.comp_value === '' || Number(rateForm.comp_value) < 0}
+                      className="flex-1 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold disabled:opacity-50 flex items-center justify-center gap-1.5"
+                    >
+                      <Shield className="w-4 h-4" />
+                      Save With PIN
                     </button>
                   </div>
                 </div>
@@ -701,13 +1305,17 @@ export default function CompSystem() {
           {/* ═══ Header ═══ */}
           <PageBar
             title="Comp System"
-            summary="Player Comps Earned From Play. The Pill Shows The Hourly Rake-Back Rate. Dashboard Shows Balances And Totals, Issue Comp Spends A Player's Comp Balance, Comp Log Lists Every Comp, And Rates Sets How Fast Comps Are Earned."
+            summary="Manage Player Comps And Rewards. Dashboard Shows Venue Totals And Top Balances, Issue Comp Awards Comps With Manager PIN, Redeem Spends Comp Balances For Vouchers Or Table Time, Comp Log Audits Every Entry, And Rates Configures Earn Rules."
             className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
           >
             <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/20 text-[#31A24C] font-medium">
-              ${autoCompRate}/hr Rake-Back
+              ${autoCompRate.toFixed(2)}/hr Rake-Back
             </span>
-            <button onClick={fetchData} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh">
+            <button
+              onClick={fetchData}
+              className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto"
+              aria-label="Refresh Comps"
+            >
               <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
             </button>
           </PageBar>
@@ -715,40 +1323,51 @@ export default function CompSystem() {
           {/* ═══ Tabs ═══ */}
           <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1 overflow-x-auto">
             {TABS.map(t => (
-              <button key={t.key} onClick={() => setTab(t.key)}
-                className={`px-3 py-3 text-sm font-medium flex items-center gap-1.5 border-b-2 -mb-px whitespace-nowrap ${tab === t.key ? 'text-[#86DAFF] border-[#1981EC]' : 'text-[#BDD0E2] border-transparent'
-                  }`}>
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                className={`px-3 py-3 text-sm font-medium flex items-center gap-1.5 border-b-2 -mb-px whitespace-nowrap ${
+                  tab === t.key ? 'text-[#86DAFF] border-[#1981EC]' : 'text-[#BDD0E2] border-transparent'
+                }`}
+              >
                 <t.icon className="w-4 h-4" /> {t.label}
               </button>
             ))}
           </div>
 
-          <div className="p-4 max-w-lg mx-auto">
+          <div className="p-4 max-w-3xl mx-auto">
+
+            {loadError && (
+              <div className="mb-4">
+                <LoadError message={loadError} onRetry={() => fetchData()} />
+              </div>
+            )}
 
             {/* ═══════════ DASHBOARD TAB ═══════════ */}
             {tab === 'dashboard' && (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <StatCard label="Today" value={`$${stats.today.toFixed(2)}`} icon={Clock} color="#1981EC" />
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <StatCard label="Awarded Today" value={`$${stats.today.toFixed(2)}`} icon={Clock} color="#1981EC" />
                   <StatCard label="This Week" value={`$${stats.week.toFixed(2)}`} icon={TrendingUp} color="#31A24C" />
-                  <StatCard label="All Time" value={`$${stats.allTime.toFixed(2)}`} icon={Award} color="#22D3EE" />
-                  <StatCard label="Total Comps" value={stats.count} icon={Gift} color="#5AA9FF" />
+                  <StatCard label="All-Time Awarded" value={`$${stats.allTime.toFixed(2)}`} icon={Award} color="#22D3EE" />
+                  <StatCard label="Total Redeemed" value={`$${stats.totalRedeemed.toFixed(2)}`} icon={Receipt} color="#5AA9FF" />
                 </div>
 
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className="w-10 h-10 rounded-lg bg-[#31A24C]/10 flex items-center justify-center">
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-[#31A24C]/10 flex items-center justify-center shrink-0">
                       <DollarSign className="w-5 h-5 text-[#31A24C]" />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-white">Auto Rake-Back Rate</p>
-                      <p className="text-[13px] text-[#BDD0E2]">Players Earn Comps Per Hour Of Play</p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {stats.count} Active Awards Logged · Time Billing Rate: ${timeBillingRate.toFixed(2)}/hr
+                      </p>
                     </div>
                   </div>
-                  <div className="text-3xl font-bold text-[#31A24C] text-center py-2">
-                    ${autoCompRate.toFixed(2)}<span className="text-base text-[#BDD0E2] font-normal">/hour</span>
+                  <div className="text-2xl font-bold text-[#31A24C] font-mono">
+                    ${autoCompRate.toFixed(2)}<span className="text-sm text-[#BDD0E2] font-normal">/hr</span>
                   </div>
-                  <p className="text-[13px] text-[#93A9C0] text-center">Configured In Settings</p>
                 </div>
 
                 <div>
@@ -758,14 +1377,21 @@ export default function CompSystem() {
                   ) : topEarners.length === 0 ? (
                     <p className="py-6 text-center text-sm text-[#BDD0E2]">No Comp Balances Yet</p>
                   ) : (
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       {topEarners.map((m, i) => (
                         <div key={m.id} className="flex items-center gap-3 px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl">
-                          <span className="text-xs text-[#93A9C0] w-5 font-bold">#{i + 1}</span>
-                          <div className="flex-1">
-                            <p className="text-sm font-medium text-white">{m.first_name} {m.last_name}</p>
+                          <span className="text-xs text-[#93A9C0] w-6 font-bold">#{i + 1}</span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-white truncate">{m.first_name} {m.last_name}</p>
+                            {m.member_number && <p className="text-xs text-[#93A9C0]">{m.member_number}</p>}
                           </div>
-                          <span className="text-base font-bold text-[#31A24C]">${(m.comp_balance || 0).toFixed(2)}</span>
+                          <span className="text-base font-bold text-[#31A24C] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
+                          <button
+                            onClick={() => { setSelectedMember(m); setTab('redeem'); resetRedeemFlow(); }}
+                            className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-medium"
+                          >
+                            Redeem
+                          </button>
                         </div>
                       ))}
                     </div>
@@ -777,7 +1403,6 @@ export default function CompSystem() {
             {/* ═══════════ ISSUE COMP TAB ═══════════ */}
             {tab === 'issue' && (
               <div className="space-y-4">
-                {/* Error Banner */}
                 {awardError && (
                   <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 flex items-center gap-2">
                     <X className="w-5 h-5 text-[#EF4444] shrink-0" />
@@ -786,102 +1411,63 @@ export default function CompSystem() {
                   </div>
                 )}
 
-                {awarded ? (
-                  <div className="py-12 text-center">
-                    <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-4">
-                      <Check className="w-10 h-10 text-[#31A24C]" />
+                {awarded && lastAwardData ? (
+                  <div className="py-10 text-center bg-[#0A1829] border border-[#445E77] rounded-2xl p-6">
+                    <div className="w-16 h-16 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-4">
+                      <Check className="w-9 h-9 text-[#31A24C]" />
                     </div>
                     <h2 className="text-2xl font-bold text-white">Comp Issued</h2>
                     <p className="text-[#BDD0E2] mt-2">
-                      {lastAwardData?.isMembership
-                        ? `${lastAwardData.durationLabel} Free Membership ($${(lastAwardData.amount || 0).toFixed(2)}) To ${selectedMember?.first_name} ${selectedMember?.last_name}`
-                        : `$${compAmount} ${COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label} To ${selectedMember?.first_name} ${selectedMember?.last_name}`
-                      }
+                      {lastAwardData.isMembership
+                        ? `${lastAwardData.durationLabel} Free Membership ($${lastAwardData.amount.toFixed(2)}) To ${lastAwardData.memberName}`
+                        : `$${lastAwardData.amount.toFixed(2)} ${lastAwardData.category} To ${lastAwardData.memberName}`}
                     </p>
-                    {lastAwardData?.newExpires && (
-                      <p className="text-[13px] text-[#5AA9FF] mt-1">Membership Active Through {new Date(lastAwardData.newExpires).toLocaleDateString()}</p>
+                    {lastAwardData.newExpires && (
+                      <p className="text-xs text-[#5AA9FF] mt-1">
+                        Membership Active Through {new Date(lastAwardData.newExpires).toLocaleDateString()}
+                      </p>
                     )}
-                    <p className="text-[13px] text-[#31A24C] mt-1">PIN Verified And Documented</p>
-                    {lastAwardData && (
-                      <p className="text-[13px] text-[#BDD0E2] mt-1">Authorized By: {lastAwardData.authorizedBy}</p>
-                    )}
-                    {lastAwardData && (
-                      <button onClick={() => printCompReceipt(lastAwardData)}
-                        className="mt-4 px-6 py-2 rounded-xl bg-[#132A42] text-white text-sm font-medium active:bg-[#1B3753]">
+                    <p className="text-xs text-[#31A24C] mt-1">PIN Verified And Documented · Authorized By: {lastAwardData.authorizedBy}</p>
+                    <div className="flex justify-center gap-3 mt-5">
+                      <button
+                        onClick={() => printCompReceipt(lastAwardData)}
+                        className="px-4 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium flex items-center gap-1.5"
+                      >
+                        <Printer className="w-4 h-4" />
                         Print Receipt Again
                       </button>
-                    )}
-                  </div>
-
-                ) : !selectedMember ? (
-                  <>
-                    <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Step 1: Select Member</p>
-                    <div className="flex gap-2">
-                      <div className="flex-1 relative">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" />
-                        <input type="text" value={searchQuery}
-                          onChange={e => setSearchQuery(e.target.value)}
-                          placeholder="Search By Name Or Phone..."
-                          autoFocus
-                          className="w-full pl-10 pr-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]" />
-                        {searching && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />}
-                      </div>
+                      <button
+                        onClick={() => resetIssueFlow()}
+                        className="px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-medium"
+                      >
+                        Issue Another Comp
+                      </button>
                     </div>
-
-                    {searchResults.length > 0 && (
-                      <div className="space-y-1">
-                        {searchResults.map(m => (
-                          <button key={m.id} onClick={() => setSelectedMember(m)}
-                            className="w-full px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex items-center gap-3 active:bg-[#2D2E2F]">
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center ${m._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
-                              <Users className={`w-5 h-5 ${m._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
-                            </div>
-                            <div className="flex-1">
-                              <p className="text-sm font-medium text-white">
-                                {m._is_staff && <span className="text-[#22D3EE] font-semibold">{(m._staff_role || 'STAFF').toUpperCase()} · </span>}
-                                {m.first_name} {m.last_name}
-                              </p>
-                              <p className="text-xs text-[#BDD0E2]">{m.phone || m.email || m.member_number || ''}</p>
-                            </div>
-                            <span className="text-sm font-bold text-[#31A24C]">${(m.comp_balance || 0).toFixed(2)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-
+                  </div>
+                ) : !selectedMember ? (
+                  <MemberSearchPanel
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
+                    searching={searching}
+                    searchResults={searchResults}
+                    onSelect={m => { setSelectedMember(m); setSearchResults([]); }}
+                  />
                 ) : (
                   <>
-                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3">
-                      <div className={`w-12 h-12 rounded-full flex items-center justify-center ${selectedMember._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
-                        <Users className={`w-6 h-6 ${selectedMember._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
-                      </div>
-                      <div className="flex-1">
-                        <p className="text-lg font-bold text-white">
-                          {selectedMember.first_name} {selectedMember.last_name}
-                          {selectedMember._is_staff && (
-                            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-[#22D3EE]/20 text-[#22D3EE] font-semibold align-middle">
-                              {(selectedMember._staff_role || 'STAFF').toUpperCase()}
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-[13px] text-[#BDD0E2]">
-                          Balance: <span className="text-[#31A24C] font-bold">${(selectedMember.comp_balance || 0).toFixed(2)}</span>
-                        </p>
-                      </div>
-                      <button onClick={resetIssueFlow}
-                        className="text-xs text-[#BDD0E2] px-2 py-1 rounded-lg active:bg-[#132A42]">Change</button>
-                    </div>
+                    <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
 
                     {!selectedCategory ? (
                       <>
                         <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Step 2: Comp Type</p>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {COMP_CATEGORIES.map(cat => {
                             const Icon = cat.icon;
                             return (
-                              <button key={cat.key} onClick={() => setSelectedCategory(cat.key)}
-                                className="p-4 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex flex-col gap-2 active:border-[#1981EC] hover:border-[#5A7590] transition-colors">
+                              <button
+                                key={cat.key}
+                                onClick={() => setSelectedCategory(cat.key)}
+                                className="p-4 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex flex-col gap-2 active:border-[#1981EC] hover:border-[#5A7590] transition-colors"
+                              >
                                 <div className="w-10 h-10 rounded-lg flex items-center justify-center" style={{ backgroundColor: cat.color + '20' }}>
                                   <Icon className="w-5 h-5" style={{ color: cat.color }} />
                                 </div>
@@ -898,26 +1484,30 @@ export default function CompSystem() {
                       <>
                         <div className="flex items-center gap-2">
                           <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">
-                            {selectedCategory === 'free_membership' ? 'Step 3: Duration' : selectedCategory === 'free_time' ? 'Step 3: Time' : 'Step 3: Amount'}
+                            {selectedCategory === 'free_membership'
+                              ? 'Step 3: Duration'
+                              : selectedCategory === 'free_time'
+                                ? 'Step 3: Free Time'
+                                : 'Step 3: Amount'}
                           </p>
-                          <button onClick={() => { setSelectedCategory(null); setCompAmount(''); setMembershipCost(''); setTimeMinutes(''); }}
-                            className="ml-auto text-xs px-2 py-1 rounded-lg flex items-center gap-1 active:bg-[#132A42]"
-                            style={{ color: COMP_CATEGORIES.find(c => c.key === selectedCategory)?.color }}>
-                            {(() => { const Cat = COMP_CATEGORIES.find(c => c.key === selectedCategory); const Icon = Cat?.icon; return Icon ? <Icon className="w-3 h-3" /> : null; })()}
+                          <button
+                            onClick={() => { setSelectedCategory(null); setCompAmount(''); setMembershipCost(''); setTimeMinutes(''); }}
+                            className="ml-auto text-xs px-2 py-1 rounded-lg flex items-center gap-1 bg-[#132A42]"
+                            style={{ color: COMP_CATEGORIES.find(c => c.key === selectedCategory)?.color }}
+                          >
                             {COMP_CATEGORIES.find(c => c.key === selectedCategory)?.label}
                             <X className="w-3 h-3 ml-1 text-[#93A9C0]" />
                           </button>
                         </div>
 
                         {selectedCategory === 'free_membership' ? (
-                          /* ── Membership Duration + Cost ── */
                           <>
                             <div className="grid grid-cols-3 gap-2">
                               {MEMBERSHIP_DURATIONS.map(dur => (
-                                <button key={dur.key}
+                                <button
+                                  key={dur.key}
                                   onClick={() => {
                                     setCompAmount(dur.key);
-                                    // Search ALL plans to find the one with the matching price field
                                     let cost = 0;
                                     for (const plan of membershipPlans) {
                                       const basePrice = parseFloat(plan[dur.priceField]) || 0;
@@ -926,101 +1516,285 @@ export default function CompSystem() {
                                         break;
                                       }
                                     }
-                                    setMembershipCost(cost > 0 ? String(cost.toFixed(2)) : '0.00');
+                                    setMembershipCost(cost > 0 ? cost.toFixed(2) : '0.00');
                                   }}
-                                  className={`py-3 rounded-xl text-sm font-semibold ${compAmount === dur.key ? 'bg-[#5AA9FF] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}>
+                                  className={`py-3 rounded-xl text-sm font-semibold ${compAmount === dur.key ? 'bg-[#5AA9FF] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                >
                                   {dur.label}
                                 </button>
                               ))}
                             </div>
                             {compAmount && (
-                              <div>
+                              <div className="w-full px-4 py-3 bg-[#0A1829] border border-[#5A7590] rounded-xl text-center">
                                 <p className="text-xs text-[#BDD0E2] mb-1">Membership Value (Club Expense)</p>
-                                <div className="w-full px-4 py-3 bg-[#2D2E2F] border border-[#5A7590] rounded-xl text-center">
-                                  <span className="text-2xl font-bold text-[#31A24C]">${membershipCost || '0.00'}</span>
-                                </div>
-                                <p className="text-xs text-[#93A9C0] mt-1 flex items-center justify-center gap-1">
-                                  <Shield className="w-3 h-3 text-[#22D3EE]" /> Locked, Pulled From Membership Plan Pricing
-                                </p>
+                                <span className="text-2xl font-bold text-[#31A24C]">${membershipCost || '0.00'}</span>
                               </div>
                             )}
                           </>
                         ) : selectedCategory === 'free_time' ? (
-                          /* ── Time Picker for Free Time ── */
+                          /* ── Free Time Picker: uses venue time_billing_rate (CP-P0-3) ── */
                           <>
                             <div className="grid grid-cols-3 gap-2">
                               {TIME_QUICKPICKS.map(tp => (
-                                <button key={tp.key}
+                                <button
+                                  key={tp.key}
                                   onClick={() => {
                                     setTimeMinutes(String(tp.minutes));
-                                    const dollarVal = (tp.minutes / 60) * autoCompRate;
-                                    setCompAmount(String(dollarVal.toFixed(2)));
+                                    const dollarVal = (tp.minutes / 60) * timeBillingRate;
+                                    setCompAmount(dollarVal.toFixed(2));
                                   }}
-                                  className={`py-3 rounded-xl text-sm font-semibold ${timeMinutes === String(tp.minutes) ? 'bg-[#3B82F6] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}>
+                                  className={`py-3 rounded-xl text-sm font-semibold ${timeMinutes === String(tp.minutes) ? 'bg-[#3B82F6] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                >
                                   {tp.label}
                                 </button>
                               ))}
                             </div>
                             {timeMinutes && (
-                              <div>
-                                <p className="text-xs text-[#BDD0E2] mb-1">Comp Value (Auto-Calculated)</p>
-                                <div className="w-full px-4 py-3 bg-[#2D2E2F] border border-[#5A7590] rounded-xl text-center">
-                                  <span className="text-2xl font-bold text-[#31A24C]">${compAmount || '0.00'}</span>
-                                  <span className="text-sm text-[#93A9C0] ml-2">({Math.floor(parseInt(timeMinutes) / 60)}h{parseInt(timeMinutes) % 60 > 0 ? ` ${parseInt(timeMinutes) % 60}m` : ''} × ${autoCompRate}/hr)</span>
-                                </div>
+                              <div className="w-full px-4 py-3 bg-[#0A1829] border border-[#5A7590] rounded-xl text-center">
+                                <p className="text-xs text-[#BDD0E2] mb-1">Comp Value (Based On Time Billing Rate)</p>
+                                <span className="text-2xl font-bold text-[#31A24C]">${compAmount || '0.00'}</span>
+                                <span className="text-sm text-[#93A9C0] ml-2">
+                                  ({formatDurationMinutes(timeMinutes)} × ${timeBillingRate.toFixed(2)}/hr)
+                                </span>
                               </div>
                             )}
                           </>
                         ) : (
-                          /* ── Dollar Amount Picker ── */
                           <>
                             <div className="grid grid-cols-4 gap-2">
                               {QUICK_AMOUNTS.map(amt => (
-                                <button key={amt}
+                                <button
+                                  key={amt}
                                   onClick={() => setCompAmount(String(amt))}
-                                  className={`py-2.5 rounded-xl text-sm font-semibold ${compAmount === String(amt) ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
-                                    }`}>${amt}</button>
+                                  className={`py-2.5 rounded-xl text-sm font-semibold ${compAmount === String(amt) ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                                >
+                                  ${amt}
+                                </button>
                               ))}
                             </div>
-                            <input type="number" value={compAmount}
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={compAmount}
                               onChange={e => setCompAmount(e.target.value)}
                               placeholder="Custom Amount"
-                              className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] text-center text-lg" />
+                              className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] text-center text-lg"
+                            />
                           </>
                         )}
 
-                        {/* Location field - required for Food & Beverage */}
                         {selectedCategory === 'free_food' && (
                           <div>
                             <p className="text-xs text-[#EF4444] mb-1 font-semibold">Location (Required)</p>
-                            <input type="text" value={compLocation}
+                            <input
+                              type="text"
+                              value={compLocation}
                               onChange={e => setCompLocation(e.target.value)}
                               placeholder="E.g., The Bistro, Main Bar, VIP Lounge..."
-                              className="w-full px-4 py-2.5 bg-[#132A42] border border-[#EF4444] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] text-sm focus:outline-none focus:border-[#1981EC]" />
+                              className="w-full px-4 py-2.5 bg-[#132A42] border border-[#EF4444] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] text-sm focus:outline-none focus:border-[#1981EC]"
+                            />
                           </div>
                         )}
 
                         <div>
                           <p className="text-xs text-[#BDD0E2] mb-1">Notes (Optional)</p>
-                          <input type="text" value={compNotes}
+                          <input
+                            type="text"
+                            value={compNotes}
                             onChange={e => setCompNotes(e.target.value)}
-                            placeholder="E.g., Birthday Bonus, 2 Hours Free Table Time..."
-                            className="w-full px-4 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] text-sm focus:outline-none focus:border-[#1981EC]" />
+                            placeholder="E.g., Birthday Bonus, Table Promotion..."
+                            className="w-full px-4 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] text-sm focus:outline-none focus:border-[#1981EC]"
+                          />
                         </div>
 
-                        <button onClick={requestComp} disabled={awarding || !compAmount || (selectedCategory === 'free_membership' ? (!membershipCost || parseFloat(membershipCost) <= 0) : selectedCategory === 'free_time' ? !timeMinutes : selectedCategory === 'free_food' ? (!compLocation || !compLocation.trim()) : parseFloat(compAmount) <= 0)}
-                          className="w-full py-4 rounded-xl bg-[#31A24C] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-50">
+                        <button
+                          onClick={() => openPinModal('award')}
+                          disabled={issueDisabled}
+                          className="w-full py-4 rounded-xl bg-[#31A24C] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#28883F] disabled:opacity-50"
+                        >
                           {awarding ? <Loader2 className="w-5 h-5 animate-spin" /> : <Shield className="w-5 h-5" />}
                           {selectedCategory === 'free_membership'
                             ? `Issue ${MEMBERSHIP_DURATIONS.find(d => d.key === compAmount)?.label || 'Membership'} ($${membershipCost || '0'}) - Requires PIN`
                             : selectedCategory === 'free_time'
-                              ? `Issue ${(() => { const m = parseInt(timeMinutes || 0); const h = Math.floor(m / 60); const mins = m % 60; return h > 0 ? `${h}h${mins > 0 ? ` ${mins}m` : ''}` : `${mins}m`; })()} ($${compAmount || '0'}) - Requires PIN`
+                              ? `Issue ${formatDurationMinutes(timeMinutes)} ($${compAmount || '0.00'}) - Requires PIN`
                               : `Issue $${compAmount || '0'} - Requires PIN`}
                         </button>
-                        <p className="text-[13px] text-[#93A9C0] text-center">
-                          All Comps Require Staff PIN Verification And Are Fully Documented
-                        </p>
                       </>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* ═══════════ COMP REDEMPTION DESK TAB (CP-P1-1) ═══════════ */}
+            {tab === 'redeem' && (
+              <div className="space-y-4">
+                {redeemError && (
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 flex items-center gap-2">
+                    <X className="w-5 h-5 text-[#EF4444] shrink-0" />
+                    <p className="text-sm text-[#EF4444] flex-1">{redeemError}</p>
+                    <button onClick={() => setRedeemError('')} className="text-[#EF4444] text-xs underline">Dismiss</button>
+                  </div>
+                )}
+
+                {redeemedVoucher ? (
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 text-center space-y-3">
+                    <div className="w-16 h-16 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
+                      <Check className="w-9 h-9 text-[#31A24C]" />
+                    </div>
+                    <h2 className="text-xl font-bold text-white">Voucher Issued</h2>
+                    <p className="text-sm font-mono px-3 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] inline-block">
+                      {redeemedVoucher.voucher_code}
+                    </p>
+                    <p className="text-3xl font-black text-[#31A24C]">
+                      ${asNumber(redeemedVoucher.amount, 0).toFixed(2)}
+                    </p>
+                    <p className="text-sm text-[#BDD0E2]">
+                      {redeemedVoucher.redemption_label} · {redeemedVoucher.member_name}
+                    </p>
+                    {asNumber(redeemedVoucher.time_minutes_added, 0) > 0 && (
+                      <p className="text-xs text-[#86DAFF]">
+                        Added {formatDurationMinutes(redeemedVoucher.time_minutes_added)} To Prepaid Time Balance
+                      </p>
+                    )}
+                    <p className="text-xs text-[#93A9C0]">
+                      Remaining Comp Balance: ${asNumber(redeemedVoucher.new_balance, 0).toFixed(2)}
+                    </p>
+                    <div className="flex justify-center gap-3 pt-2">
+                      <button
+                        onClick={() => printRedemptionVoucher(redeemedVoucher)}
+                        className="px-4 py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium flex items-center gap-1.5"
+                      >
+                        <Printer className="w-4 h-4" />
+                        Print Voucher Again
+                      </button>
+                      <button
+                        onClick={() => resetRedeemFlow()}
+                        className="px-4 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-medium"
+                      >
+                        New Redemption
+                      </button>
+                    </div>
+                  </div>
+                ) : !selectedMember ? (
+                  <MemberSearchPanel
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
+                    searching={searching}
+                    searchResults={searchResults}
+                    onSelect={m => { setSelectedMember(m); setSearchResults([]); }}
+                  />
+                ) : (
+                  <>
+                    <SelectedMemberBanner member={selectedMember} onClear={clearSelectedMember} />
+
+                    {memberCompBalance <= 0 && (
+                      <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 text-xs text-[#EF4444] font-medium">
+                        This Member Has $0.00 Available Comp Balance To Redeem.
+                      </div>
+                    )}
+
+                    <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Select Redemption Category</p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {REDEMPTION_CATEGORIES.map(cat => {
+                        const Icon = cat.icon;
+                        const selected = redeemCategory === cat.key;
+                        return (
+                          <button
+                            key={cat.key}
+                            onClick={() => setRedeemCategory(cat.key)}
+                            className={`p-3.5 rounded-xl text-left border transition-colors ${
+                              selected ? 'bg-[#132A42] border-[#1981EC]' : 'bg-[#0A1829] border-[#445E77]'
+                            }`}
+                          >
+                            <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-2" style={{ backgroundColor: cat.color + '20' }}>
+                              <Icon className="w-5 h-5" style={{ color: cat.color }} />
+                            </div>
+                            <p className="text-sm font-medium text-white">{cat.label}</p>
+                            <p className="text-xs text-[#93A9C0] mt-0.5">{cat.desc}</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {redeemCategory && (
+                      <div className="space-y-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs text-[#BDD0E2] uppercase tracking-wider">Redemption Amount</label>
+                          <button
+                            type="button"
+                            disabled={memberCompBalance <= 0}
+                            onClick={() => setRedeemAmount(memberCompBalance.toFixed(2))}
+                            className="text-xs text-[#86DAFF] hover:underline disabled:opacity-40"
+                          >
+                            Use Full Balance (${memberCompBalance.toFixed(2)})
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2">
+                          {QUICK_AMOUNTS.map(amt => (
+                            <button
+                              key={amt}
+                              disabled={amt > memberCompBalance}
+                              onClick={() => setRedeemAmount(String(amt))}
+                              className={`py-2 rounded-lg text-sm font-semibold disabled:opacity-35 ${
+                                redeemAmount === String(amt) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
+                              }`}
+                            >
+                              ${amt}
+                            </button>
+                          ))}
+                        </div>
+
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={redeemAmount}
+                          onChange={e => setRedeemAmount(e.target.value)}
+                          placeholder="Custom Redemption Amount ($)"
+                          className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-center text-lg font-mono"
+                        />
+
+                        {redeemExceedsBalance && (
+                          <p className="text-xs text-[#EF4444] text-center">
+                            Exceeds Available Comp Balance (${memberCompBalance.toFixed(2)})
+                          </p>
+                        )}
+
+                        {redeemCategory === 'cash_time' && Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > 0 && timeBillingRate > 0 && (
+                          <p className="text-xs text-[#86DAFF] text-center">
+                            Credits {formatDurationMinutes(Math.max(1, Math.round((parsedRedeemAmt / timeBillingRate) * 60)))} To Prepaid Time At ${timeBillingRate.toFixed(2)}/hr
+                          </p>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={redeemLocation}
+                            onChange={e => setRedeemLocation(e.target.value)}
+                            placeholder="Location / Counter (Optional)"
+                            className="px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0]"
+                          />
+                          <input
+                            type="text"
+                            value={redeemNotes}
+                            onChange={e => setRedeemNotes(e.target.value)}
+                            placeholder="Voucher Notes (Optional)"
+                            className="px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0]"
+                          />
+                        </div>
+
+                        <button
+                          onClick={() => openPinModal('redeem')}
+                          disabled={redeemDisabled}
+                          className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+                        >
+                          {redeeming ? <Loader2 className="w-5 h-5 animate-spin" /> : <Receipt className="w-5 h-5" />}
+                          Redeem ${Number.isFinite(parsedRedeemAmt) && parsedRedeemAmt > 0 ? parsedRedeemAmt.toFixed(2) : '0.00'} & Print Voucher
+                        </button>
+                      </div>
                     )}
                   </>
                 )}
@@ -1030,46 +1804,106 @@ export default function CompSystem() {
             {/* ═══════════ COMP LOG TAB ═══════════ */}
             {tab === 'log' && (
               <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <div className="sm:col-span-2 relative">
+                    <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={logSearch}
+                      onChange={e => setLogSearch(e.target.value)}
+                      placeholder="Filter By Member, Reason, Or Staff..."
+                      className="w-full pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-xs"
+                    />
+                  </div>
+                  <input
+                    type="date"
+                    aria-label="From Date"
+                    value={logDateFrom}
+                    onChange={e => setLogDateFrom(e.target.value)}
+                    className="px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-xs"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      aria-label="To Date"
+                      value={logDateTo}
+                      onChange={e => setLogDateTo(e.target.value)}
+                      className="flex-1 px-2.5 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-xs"
+                    />
+                    <button
+                      onClick={exportLogCsv}
+                      disabled={compLog.length === 0}
+                      className="px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-medium disabled:opacity-40 flex items-center gap-1"
+                      title="Export CSV"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      CSV
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  <button onClick={() => setLogFilter('all')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${logFilter === 'all' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                  <button
+                    onClick={() => setLogFilter('all')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${logFilter === 'all' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                  >
                     All
                   </button>
                   {COMP_CATEGORIES.map(cat => (
-                    <button key={cat.key} onClick={() => setLogFilter(cat.key)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap flex items-center gap-1 ${logFilter === cat.key ? 'text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
-                      style={logFilter === cat.key ? { backgroundColor: cat.color } : {}}>
+                    <button
+                      key={cat.key}
+                      onClick={() => setLogFilter(cat.key)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${logFilter === cat.key ? 'text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                      style={logFilter === cat.key ? { backgroundColor: cat.color } : {}}
+                    >
                       {cat.label}
                     </button>
                   ))}
                 </div>
 
-                <p className="text-xs text-[#93A9C0]">{filteredLog.length} Comp Transaction{filteredLog.length !== 1 ? 's' : ''}</p>
+                <p className="text-xs text-[#93A9C0]">
+                  Showing {compLog.length} Of {logTotal} Comp Transaction{logTotal !== 1 ? 's' : ''}
+                </p>
 
                 {loading ? (
                   <div className="py-10 flex justify-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" /></div>
-                ) : filteredLog.length === 0 ? (
-                  <p className="py-10 text-center text-[#BDD0E2]">No Comp Transactions Yet</p>
+                ) : compLog.length === 0 ? (
+                  <p className="py-10 text-center text-[#BDD0E2]">No Comp Transactions Found</p>
                 ) : (
-                  <div className="space-y-1">
-                    {filteredLog.slice(0, 50).map((t, i) => {
-                      const cat = COMP_CATEGORIES.find(c => c.key === (t.comp_category || 'cash_bonus')) || COMP_CATEGORIES[4];
+                  <div className="space-y-1.5">
+                    {compLog.map((t, i) => {
+                      const cat = COMP_CATEGORIES.find(c => c.key === (t.comp_category || 'cash_bonus'))
+                        || REDEMPTION_CATEGORIES.find(c => c.key === t.comp_category)
+                        || COMP_CATEGORIES[4];
                       const CatIcon = cat.icon;
                       const isVoidEntry = t.type === 'void';
-                      const isVoided = isVoidEntry || compLog.some(v => v.type === 'void' && (v.notes || '').startsWith(`VOID-REF:${t.id} `));
+                      const isRedeemEntry = t.type === 'redeem';
+                      const isVoided = isVoidEntry || t.is_voided || voidedIdsSet.has(String(t.id));
                       const txTime = t.created_at ? new Date(t.created_at) : new Date();
                       const minutesAgo = (Date.now() - txTime.getTime()) / 60000;
                       const voidLabel = minutesAgo <= 15 ? 'Void' : 'Revoke';
+                      const amtVal = Math.abs(asNumber(t.amount, 0));
+
                       return (
-                        <div key={t.id || i} className={`flex items-center gap-3 px-4 py-3 bg-[#0A1829] border rounded-xl ${isVoided ? 'border-[#EF4444]/30 opacity-50' : 'border-[#445E77]'}`}>
-                          <div className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
-                            style={{ backgroundColor: isVoidEntry ? '#EF444420' : cat.color + '20' }}>
+                        <div
+                          key={t.id || i}
+                          className={`flex items-center gap-3 px-4 py-3 bg-[#0A1829] border rounded-xl ${
+                            isVoided ? 'border-[#EF4444]/30 opacity-60' : 'border-[#445E77]'
+                          }`}
+                        >
+                          <div
+                            className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+                            style={{ backgroundColor: (isVoidEntry ? '#EF4444' : cat.color) + '20' }}
+                          >
                             {isVoidEntry ? <X className="w-4 h-4 text-[#EF4444]" /> : <CatIcon className="w-4 h-4" style={{ color: cat.color }} />}
                           </div>
                           <div className="flex-1 min-w-0">
-                            <p className={`text-sm font-medium truncate ${isVoided ? 'text-[#93A9C0] line-through' : 'text-white'}`}>{t.member_name || 'Member'}</p>
+                            <p className={`text-sm font-medium truncate ${isVoided ? 'text-[#93A9C0] line-through' : 'text-white'}`}>
+                              {t.member_name || 'Member'}
+                            </p>
                             <p className="text-xs text-[#93A9C0] truncate">
                               {isVoidEntry ? <span className="text-[#EF4444] font-semibold">VOID - </span> : null}
+                              {isRedeemEntry ? <span className="text-[#86DAFF] font-semibold">REDEEM - </span> : null}
                               {t.reason || cat.label}
                               {t.authorized_pin && <span className="text-[#31A24C] ml-1">[PIN]</span>}
                             </p>
@@ -1081,26 +1915,27 @@ export default function CompSystem() {
                             )}
                           </div>
                           <div className="text-right flex-shrink-0">
-                            {t.comp_category === 'free_membership' && !isVoidEntry ? (
-                              <>
-                                <p className={`text-sm font-bold ${isVoided ? 'text-[#93A9C0] line-through' : 'text-[#5AA9FF]'}`}>
-                                  {(t.reason || '').replace(/^Free Membership [\u2014-]\s*/, '').split(/\s[\u2014-]\s/)[0] || 'Membership'}
-                                </p>
-                                {(t.amount || 0) > 0 && (
-                                  <p className={`text-[13px] font-medium ${isVoided ? 'text-[#93A9C0] line-through' : 'text-[#31A24C]'}`}>${(t.amount || 0).toFixed(2)}</p>
-                                )}
-                              </>
-                            ) : (
-                              <p className={`text-sm font-bold ${isVoidEntry ? 'text-[#EF4444]' : (t.amount || 0) > 0 ? (isVoided ? 'text-[#93A9C0] line-through' : 'text-[#31A24C]') : 'text-[#EF4444]'}`}>
-                                {isVoidEntry ? '−' : (t.amount || 0) > 0 ? '+' : ''}${Math.abs(t.amount || 0).toFixed(2)}
-                              </p>
-                            )}
+                            <p className={`text-sm font-bold font-mono ${
+                              isVoidEntry || isRedeemEntry
+                                ? 'text-[#EF4444]'
+                                : isVoided
+                                  ? 'text-[#93A9C0] line-through'
+                                  : 'text-[#31A24C]'
+                            }`}>
+                              {isVoidEntry || isRedeemEntry ? '-' : '+'}${amtVal.toFixed(2)}
+                            </p>
                             <p className="text-xs text-[#93A9C0]">
-                              {t.created_at ? new Date(t.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+                              {t.created_at
+                                ? new Date(t.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+                                : ''}
                             </p>
                             {!isVoided && !isVoidEntry && (
-                              <button onClick={() => voidCompEntry(t)}
-                                className={`mt-1 text-xs px-2 py-0.5 rounded font-medium ${minutesAgo <= 15 ? 'bg-[#EF4444]/10 text-[#EF4444]' : 'bg-[#22D3EE]/10 text-[#22D3EE]'}`}>
+                              <button
+                                onClick={() => openPinModal('void', { logEntry: t, actionLabel: voidLabel })}
+                                className={`mt-1 text-xs px-2 py-0.5 rounded font-medium ${
+                                  minutesAgo <= 15 ? 'bg-[#EF4444]/10 text-[#EF4444]' : 'bg-[#22D3EE]/10 text-[#22D3EE]'
+                                }`}
+                              >
                                 {voidLabel}
                               </button>
                             )}
@@ -1113,55 +1948,135 @@ export default function CompSystem() {
               </div>
             )}
 
-            {/* ═══════════ RATES TAB ═══════════ */}
+            {/* ═══════════ RATES TAB (Full CRUD UI - CP-P1-1) ═══════════ */}
             {tab === 'rates' && (
               <div className="space-y-4">
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-5">
-                  <div className="flex items-center gap-3 mb-3">
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-lg bg-[#31A24C]/10 flex items-center justify-center">
                       <TrendingUp className="w-5 h-5 text-[#31A24C]" />
                     </div>
                     <div>
-                      <p className="text-base font-bold text-white">Auto Rake-Back</p>
-                      <p className="text-[13px] text-[#BDD0E2]">Comps Earned Automatically Per Hour Of Play</p>
+                      <p className="text-base font-bold text-white">Default Auto Rake-Back</p>
+                      <p className="text-[13px] text-[#BDD0E2]">Players Earn Comps Per Hour Of Play Based On Active Table Rate</p>
                     </div>
                   </div>
-                  <div className="text-4xl font-bold text-[#31A24C] text-center py-3">
-                    ${autoCompRate.toFixed(2)}<span className="text-lg text-[#BDD0E2] font-normal">/hour</span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl font-bold text-[#31A24C] font-mono">
+                      ${autoCompRate.toFixed(2)}/hr
+                    </span>
+                    <button
+                      onClick={() => router.push('/commander/settings')}
+                      className="px-3 py-2 rounded-xl bg-[#132A42] text-white text-xs font-medium"
+                    >
+                      Venue Settings
+                    </button>
                   </div>
-                  <p className="text-[13px] text-[#93A9C0] text-center mb-3">Applied To All Seated Players. Configure In Settings.</p>
-                  <button onClick={() => router.push('/commander/settings')}
-                    className="w-full py-2.5 rounded-xl bg-[#132A42] text-white text-sm font-medium active:bg-[#1B3753]">
-                    Edit Rate In Settings
-                  </button>
                 </div>
 
                 <div>
-                  <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Configured Comp Rates</p>
-                  {compRates.length > 0 ? (
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Per-Game & Tier Comp Rates</p>
+                    <button
+                      onClick={() => { setRateForm(EMPTY_RATE_FORM); setRateModalOpen(true); }}
+                      className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      New Comp Rate
+                    </button>
+                  </div>
+
+                  {ratesLoading ? (
+                    <div className="py-8 flex justify-center"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" /></div>
+                  ) : compRates.length > 0 ? (
                     <div className="space-y-2">
-                      {compRates.map((r) => (
-                        <div key={r.id} className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">{r.name}</p>
-                            {Array.isArray(r.game_types) && r.game_types.length > 0 && (
-                              <p className="text-xs text-[#93A9C0] truncate">{r.game_types.join(', ')}</p>
-                            )}
+                      {compRates.map(r => (
+                        <div
+                          key={r.id}
+                          className={`p-4 bg-[#0A1829] border rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            r.is_active === false ? 'border-[#445E77]/50 opacity-60' : 'border-[#445E77]'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-sm font-bold text-white truncate">{r.name}</p>
+                              {r.is_default && (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-[#0C55C0]/25 text-[#86DAFF] font-semibold">
+                                  Default
+                                </span>
+                              )}
+                              <span className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                                r.is_active === false ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#31A24C]/15 text-[#31A24C]'
+                              }`}>
+                                {r.is_active === false ? 'Inactive' : 'Active'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#93A9C0] mt-1">
+                              {(RATE_TYPE_OPTIONS.find(o => o.key === r.rate_type)?.label) || 'Hourly'}
+                              {Array.isArray(r.game_types) && r.game_types.length > 0 ? ` · ${r.game_types.join(', ')}` : ''}
+                              {r.min_stakes ? ` · Min ${r.min_stakes}` : ''}
+                              {Number(r.weekend_multiplier) > 1 ? ` · Weekend ${r.weekend_multiplier}x` : ''}
+                              {Number(r.vip_multiplier) > 1 ? ` · VIP ${r.vip_multiplier}x` : ''}
+                            </p>
                           </div>
-                          <span className="text-base font-bold text-[#86DAFF] whitespace-nowrap">${Number(r.comp_value || 0).toFixed(2)}{r.unit_label ? `/${r.unit_label}` : '/hr'}</span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-base font-bold text-[#86DAFF] font-mono mr-2">
+                              ${asNumber(r.comp_value, 0).toFixed(2)}/{r.unit_label || 'hr'}
+                            </span>
+                            <button
+                              onClick={() => openPinModal('rate_toggle', r)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs text-[#BDD0E2] font-medium"
+                            >
+                              {r.is_active === false ? 'Enable' : 'Disable'}
+                            </button>
+                            <button
+                              onClick={() => {
+                                setRateForm({
+                                  id: r.id,
+                                  name: r.name || '',
+                                  description: r.description || '',
+                                  rate_type: r.rate_type || 'hourly',
+                                  comp_value: String(r.comp_value ?? 0),
+                                  unit_label: r.unit_label || 'hr',
+                                  game_types: Array.isArray(r.game_types) ? r.game_types.join(', ') : '',
+                                  min_stakes: r.min_stakes || '',
+                                  weekday_multiplier: String(r.weekday_multiplier ?? 1),
+                                  weekend_multiplier: String(r.weekend_multiplier ?? 1),
+                                  happy_hour_multiplier: String(r.happy_hour_multiplier ?? 1),
+                                  vip_multiplier: String(r.vip_multiplier ?? 1),
+                                  is_active: r.is_active !== false,
+                                  is_default: Boolean(r.is_default),
+                                });
+                                setRateModalOpen(true);
+                              }}
+                              aria-label="Edit Comp Rate"
+                              className="p-2 rounded-lg bg-[#132A42] text-[#86DAFF]"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => openPinModal('rate_delete', r)}
+                              aria-label="Delete Comp Rate"
+                              className="p-2 rounded-lg bg-[#EF4444]/10 text-[#EF4444]"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : (
                     <div className="px-4 py-6 bg-[#0A1829] border border-[#445E77] rounded-xl text-center">
-                      <p className="text-[13px] text-[#93A9C0]">No Custom Comp Rates Configured. The Auto Rake-Back Rate Of ${autoCompRate.toFixed(2)}/hr Applies To All Seated Players.</p>
+                      <p className="text-xs text-[#93A9C0]">
+                        No Custom Comp Rates Configured Yet. Click New Comp Rate To Add Per-Game Or Tier Rules.
+                      </p>
                     </div>
                   )}
                 </div>
 
                 <div>
                   <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Manual Comp Categories</p>
-                  <div className="space-y-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                     {COMP_CATEGORIES.map(cat => {
                       const Icon = cat.icon;
                       return (
@@ -1171,44 +2086,118 @@ export default function CompSystem() {
                           </div>
                           <div className="flex-1">
                             <p className="text-sm font-medium text-white">{cat.label}</p>
-                            <p className="text-[13px] text-[#93A9C0]">{cat.desc}</p>
+                            <p className="text-xs text-[#93A9C0]">{cat.desc}</p>
                           </div>
-                          <Shield className="w-3 h-3 text-[#22D3EE]" />
+                          <Shield className="w-3.5 h-3.5 text-[#22D3EE]" />
                         </div>
                       );
                     })}
                   </div>
-                  <p className="text-[13px] text-[#93A9C0] text-center mt-2 flex items-center justify-center gap-1">
-                    <Shield className="w-3 h-3 text-[#22D3EE]" /> All Manual Comps Require Staff PIN Verification
-                  </p>
                 </div>
               </div>
             )}
-
           </div>
         </div>
       </>
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
+          maxWidth: 380,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
     </CommanderLayout>
+  );
+}
+
+function MemberSearchPanel({ searchQuery, setSearchQuery, searching, searchResults, onSelect }) {
+  return (
+    <>
+      <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Step 1: Select Member</p>
+      <div className="relative">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          placeholder="Search By Name Or Phone..."
+          autoFocus
+          className="w-full pl-10 pr-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+        />
+        {searching && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />}
+      </div>
+
+      {searchResults.length > 0 && (
+        <div className="space-y-1.5">
+          {searchResults.map(m => (
+            <button
+              key={m.id}
+              onClick={() => onSelect(m)}
+              className="w-full px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl text-left flex items-center gap-3 active:bg-[#132A42]"
+            >
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center ${m._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
+                <Users className={`w-5 h-5 ${m._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-white truncate">
+                  {m._is_staff && <span className="text-[#22D3EE] font-semibold">{(m._staff_role || 'STAFF').toUpperCase()} · </span>}
+                  {m.first_name} {m.last_name}
+                </p>
+                <p className="text-xs text-[#BDD0E2] truncate">{m.phone || m.email || m.member_number || ''}</p>
+              </div>
+              <span className="text-sm font-bold text-[#31A24C] font-mono">${asNumber(m.comp_balance, 0).toFixed(2)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function SelectedMemberBanner({ member, onClear }) {
+  return (
+    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3">
+      <div className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 ${member._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
+        <Users className={`w-6 h-6 ${member._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-lg font-bold text-white truncate">
+          {member.first_name} {member.last_name}
+          {member._is_staff && (
+            <span className="ml-2 text-xs px-2 py-0.5 rounded-full bg-[#22D3EE]/20 text-[#22D3EE] font-semibold align-middle">
+              {(member._staff_role || 'STAFF').toUpperCase()}
+            </span>
+          )}
+        </p>
+        <p className="text-xs text-[#BDD0E2]">
+          Comp Balance: <span className="text-[#31A24C] font-bold font-mono">${asNumber(member.comp_balance, 0).toFixed(2)}</span>
+          {asNumber(member.time_balance_minutes, 0) > 0 && (
+            <span className="ml-2 text-[#86DAFF]">· Time: {formatDurationMinutes(member.time_balance_minutes)}</span>
+          )}
+        </p>
+      </div>
+      <button onClick={onClear} className="text-xs text-[#BDD0E2] px-2.5 py-1.5 rounded-lg bg-[#132A42]">
+        Change
+      </button>
+    </div>
   );
 }
 
@@ -1219,7 +2208,7 @@ function StatCard({ label, value, icon: Icon, color }) {
         <Icon className="w-4 h-4" style={{ color }} />
         <span className="text-xs text-[#BDD0E2]">{label}</span>
       </div>
-      <p className="text-xl font-bold text-white">{value}</p>
+      <p className="text-xl font-bold text-white font-mono">{value}</p>
     </div>
   );
 }

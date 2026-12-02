@@ -12,16 +12,6 @@
       "reason": "hand_type value saved to high_hands rows and a key of RANK_SCORES; existing rows hold this exact text"
     },
     {
-      "file": "vendor/commander-shared/src/components/commander/promotions/HighHandDisplay.jsx",
-      "text": "Four of a Kind",
-      "reason": "the same stored hand_type value, listed in HAND_RANKS in this component"
-    },
-    {
-      "file": "vendor/commander-shared/src/components/commander/promotions/HighHandDisplay.jsx",
-      "text": "Three of a Kind",
-      "reason": "the same stored hand_type value, listed in HAND_RANKS in this component"
-    },
-    {
       "file": "vendor/commander-shared/src/components/commander/comps/CompIssueModal.jsx",
       "text": "Manual comp issued",
       "reason": "default ledger description written to comp transactions, identical to the server default in pages/api/comps/transactions.js (p_description)"

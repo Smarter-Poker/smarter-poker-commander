@@ -1,36 +1,39 @@
 /**
  * Comp Redemption API
- * Reference: IMPLEMENTATION_PHASES.md - Phase 5
- * POST /api/commander/comps/redeem - Redeem player comps
- * GET /api/commander/comps/redeem - List redemptions
+ * POST /api/commander/comps/redeem - Redeem member comps (Desk) or player self-service comps
+ * GET  /api/commander/comps/redeem - List redemptions (works for PIN staff terminals and Bearer players)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-// 2026-07-25 audit fix: import verifyStaffSession + getUser so redemptions can be
-// authorized by a verified staff session OR a Bearer player redeeming their own balance.
 import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const VALID_DESK_TYPES = {
+  food_beverage: 'Food & Beverage',
+  merchandise: 'Merchandise',
+  tournament_credit: 'Tournament Credit',
+  cash_time: 'Cash Time',
+  chips: 'Live Chips',
+  other: 'Comp Redemption',
+};
+
 export default async function handler(req, res) {
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-07-25 audit fix: auth is handled per-method below - POST accepts either
-    // a verified staff session or a Bearer player redeeming their own balance, so
-    // the blanket guardWriteStaff (staff-only) gate was removed.
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'POST') {
       return redeemComps(req, res);
@@ -41,8 +44,7 @@ export default async function handler(req, res) {
     }
 
     res.setHeader('Allow', ['GET', 'POST']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
-
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -50,64 +52,226 @@ export default async function handler(req, res) {
   }
 }
 
+async function resolveStaffWithOverride(req) {
+  const sessionResult = await verifyStaffSession(req);
+  if (!sessionResult?.staff) return { staff: null };
+
+  const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) return { staff: sessionResult.staff, overrideUsed: false };
+
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const overrideResult = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!overrideResult?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (String(overrideResult.staff.venue_id) !== String(sessionResult.staff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: overrideResult.staff, overrideUsed: true };
+}
+
 async function redeemComps(req, res) {
   try {
     const {
       venue_id,
+      member_id,
       player_id,
       amount,
       redemption_type,
-      description
-    } = req.body;
+      description,
+      notes,
+      location,
+      authorized_by,
+      authorized_pin,
+      idempotency_key,
+      time_minutes,
+    } = req.body || {};
 
-    if (!venue_id || !player_id || !amount || !redemption_type) {
-      return res.status(400).json({
-        error: 'Venue ID, Player ID, Amount, And Redemption Type Are Required'
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid Positive Redemption Amount Required' });
+    }
+
+    // ═══ PATH A: Club Commander Member Redemption Desk (member_id) ═══
+    if (member_id) {
+      const staffRes = await resolveStaffWithOverride(req);
+      if (staffRes.error) {
+        return res.status(staffRes.error.status).json({ success: false, error: staffRes.error.message });
+      }
+      const staff = staffRes.staff;
+      if (!staff) {
+        return res.status(401).json({ success: false, error: 'Staff Authentication Required' });
+      }
+
+      if (!redemption_type || !VALID_DESK_TYPES[redemption_type]) {
+        return res.status(400).json({ success: false, error: 'Valid Redemption Category Required' });
+      }
+
+      const { data: member, error: memberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id, first_name, last_name, comp_balance, time_balance_minutes, membership_status')
+        .eq('id', member_id)
+        .maybeSingle();
+
+      if (memberErr || !member) {
+        return res.status(404).json({ success: false, error: 'Member Not Found' });
+      }
+
+      if (String(member.venue_id) !== String(staff.venue_id)) {
+        return res.status(403).json({ success: false, error: 'Staff Not Authorized For This Venue' });
+      }
+      if (venue_id && String(venue_id) !== String(staff.venue_id)) {
+        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+      }
+
+      const mStatus = (member.membership_status || 'active').toLowerCase();
+      if (mStatus === 'banned') {
+        return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Redeem Comps' });
+      }
+      if (mStatus === 'suspended') {
+        return res.status(403).json({ success: false, error: 'Membership Is Suspended - Cannot Redeem Comps' });
+      }
+
+      const currentBalance = parseFloat(member.comp_balance || 0);
+      if (currentBalance < parsedAmount) {
+        return res.status(400).json({
+          success: false,
+          error: `Insufficient Comp Balance. Available: $${currentBalance.toFixed(2)}`,
+        });
+      }
+
+      // If redeeming for Cash Time, convert dollar amount to table minutes using venue time_billing_rate
+      let timeDeltaMinutes = 0;
+      if (redemption_type === 'cash_time') {
+        const explicitMins = parseInt(time_minutes, 10);
+        if (Number.isFinite(explicitMins) && explicitMins > 0) {
+          timeDeltaMinutes = explicitMins;
+        } else {
+          const { data: settings } = await getSupabase()
+            .from('commander_venue_settings')
+            .select('time_billing_rate')
+            .eq('venue_id', member.venue_id)
+            .maybeSingle();
+          const hourlyRate = Number(settings?.time_billing_rate) || 0;
+          if (hourlyRate > 0) {
+            timeDeltaMinutes = Math.max(1, Math.round((parsedAmount / hourlyRate) * 60));
+          }
+        }
+      }
+
+      const label = VALID_DESK_TYPES[redemption_type];
+      const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+        ? idempotency_key.trim().slice(0, 200)
+        : null;
+      const voucherCode = `VCH-${String(member.venue_id).slice(-4)}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+      const authorizerName = authorized_by || staff.display_name || 'Staff';
+
+      const reasonParts = [
+        `Redeemed: ${label}`,
+        location ? `@ ${String(location).trim()}` : null,
+        description ? String(description).trim() : null,
+      ].filter(Boolean);
+
+      const noteParts = [
+        `Voucher: ${voucherCode}`,
+        timeDeltaMinutes > 0 ? `+${timeDeltaMinutes}m Time Credit` : null,
+        notes ? String(notes).trim() : null,
+      ].filter(Boolean);
+
+      const { data: compResult, error: rpcErr } = await getSupabase().rpc('commander_txn_award_comp', {
+        p_member_id: member.id,
+        p_venue_id: member.venue_id,
+        p_log_amount: -parsedAmount,
+        p_comp_delta: -parsedAmount,
+        p_time_delta: timeDeltaMinutes,
+        p_earned_delta: 0,
+        p_redeemed_delta: parsedAmount,
+        p_type: 'redeem',
+        p_reason: reasonParts.join(' - '),
+        p_authorized_by: authorizerName,
+        p_authorized_pin: Boolean(authorized_pin || staffRes.overrideUsed),
+        p_processed_by: staff.id,
+        p_comp_category: redemption_type,
+        p_notes: noteParts.join(' | '),
+        p_idempotency_key: idemKey,
+      });
+
+      if (rpcErr) {
+        if (rpcErr.code === 'P0001') {
+          return res.status(400).json({ success: false, error: rpcErr.message || 'Insufficient Comp Balance' });
+        }
+        throw rpcErr;
+      }
+
+      const newBalance = compResult?.member?.comp_balance ?? Math.max(0, Math.round((currentBalance - parsedAmount) * 100) / 100);
+      const newTimeBalance = compResult?.member?.time_balance_minutes ?? ((member.time_balance_minutes || 0) + timeDeltaMinutes);
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          voucher_code: voucherCode,
+          member_id: member.id,
+          member_name: `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member',
+          amount: parsedAmount,
+          redemption_type,
+          redemption_label: label,
+          location: location || null,
+          notes: notes || description || null,
+          time_minutes_added: timeDeltaMinutes,
+          new_balance: newBalance,
+          new_time_balance: newTimeBalance,
+          authorized_by: authorizerName,
+          replayed: compResult?.replayed === true,
+          created_at: new Date().toISOString(),
+        },
+        message: `$${parsedAmount.toFixed(2)} Comps Redeemed Successfully`,
       });
     }
 
-    // 2026-07-25 audit fix: authorize via EITHER a verified (HMAC-signed) staff
-    // session at this venue, OR an authenticated Bearer player redeeming their
-    // OWN balance (p_staff_id null for self-service redemptions).
+    // ═══ PATH B: Legacy Player Self-Service Redemption (player_id) ═══
+    if (!venue_id || !player_id || !redemption_type) {
+      return res.status(400).json({
+        success: false,
+        error: 'Venue ID, Player ID, Amount, And Redemption Type Are Required',
+      });
+    }
+
     let staffId = null;
     const sessionResult = await verifyStaffSession(req);
     if (sessionResult.staff) {
       if (String(sessionResult.staff.venue_id) !== String(venue_id)) {
-        return res.status(403).json({ error: 'Not Authorized For This Venue' });
+        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }
       staffId = sessionResult.staff.id;
     } else {
       const user = await getUser(req, res);
       if (!user) {
-        return res.status(401).json({ error: 'Authorization Required' });
+        return res.status(401).json({ success: false, error: 'Authorization Required' });
       }
       if (String(user.id) !== String(player_id)) {
-        return res.status(403).json({ error: 'Staff Access Required To Redeem Comps For Another Player' });
+        return res.status(403).json({ success: false, error: 'Staff Access Required To Redeem Comps For Another Player' });
       }
     }
 
-    // Use the database function to redeem
     const { data, error } = await getSupabase().rpc('redeem_comps', {
       p_venue_id: venue_id,
       p_player_id: player_id,
-      p_amount: parseFloat(amount),
+      p_amount: parsedAmount,
       p_redemption_type: redemption_type,
-      p_description: description || `${redemption_type} redemption`,
-      p_staff_id: staffId
+      p_description: description || `${redemption_type} Redemption`,
+      p_staff_id: staffId,
     });
 
     if (error) {
-      // Handle specific error messages from the function
-      if (error.message.includes('Insufficient')) {
-        return res.status(400).json({ error: error.message });
+      if (error.message && error.message.includes('Insufficient')) {
+        return res.status(400).json({ success: false, error: error.message });
       }
-      if (error.message.includes('frozen')) {
-        return res.status(403).json({ error: 'Player Comp Balance Is Frozen' });
+      if (error.message && error.message.includes('frozen')) {
+        return res.status(403).json({ success: false, error: 'Player Comp Balance Is Frozen' });
       }
       throw error;
     }
 
-    // Get the redemption details
     const { data: redemption } = await getSupabase()
       .from('commander_comp_redemptions')
       .select(`
@@ -118,7 +282,6 @@ async function redeemComps(req, res) {
       .eq('id', data)
       .maybeSingle();
 
-    // Get updated balance
     const { data: balance } = await getSupabase()
       .from('commander_comp_balances')
       .select('*')
@@ -127,30 +290,35 @@ async function redeemComps(req, res) {
       .maybeSingle();
 
     return res.status(200).json({
+      success: true,
       redemption,
       balance,
-      // 2026-07-25 audit fix: amount may arrive as a string; coerce before toFixed.
-      message: `$${parseFloat(amount).toFixed(2)} comps redeemed successfully`
+      message: `$${parsedAmount.toFixed(2)} Comps Redeemed Successfully`,
     });
   } catch (error) {
     console.warn('Redeem comps error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
 async function listRedemptions(req, res) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
+    // Support BOTH PIN-only staff sessions and Bearer player sessions
+    const sessionResult = await verifyStaffSession(req);
+    let verifiedStaff = sessionResult?.staff || null;
+    let user = null;
 
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
+    if (!verifiedStaff) {
+      const authHeader = req.headers.authorization;
+      if (!authHeader) {
+        return res.status(401).json({ success: false, error: 'Authorization Required' });
+      }
+      const token = authHeader.replace('Bearer ', '');
+      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
+      if (authError || !authData?.user) {
+        return res.status(401).json({ success: false, error: 'Invalid Token' });
+      }
+      user = authData.user;
     }
 
     const {
@@ -158,9 +326,12 @@ async function listRedemptions(req, res) {
       player_id,
       status,
       redemption_type,
-      limit = 50,
-      offset = 0
+      limit = '50',
+      offset = '0',
     } = req.query;
+
+    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+    const parsedOffset = Math.max(parseInt(offset, 10) || 0, 0);
 
     let query = getSupabase()
       .from('commander_comp_redemptions')
@@ -170,23 +341,28 @@ async function listRedemptions(req, res) {
         commander_staff:processed_by (id, display_name)
       `, { count: 'exact' })
       .order('created_at', { ascending: false })
-      .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+      .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
-    if (venue_id) {
-      // Check if staff
+    if (verifiedStaff) {
+      const scopedVenueId = verifiedStaff.venue_id;
+      if (venue_id && String(venue_id) !== String(scopedVenueId)) {
+        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      }
+      query = query.eq('venue_id', scopedVenueId);
+      if (player_id) query = query.eq('player_id', player_id);
+    } else if (venue_id) {
       const { data: staff } = await getSupabase()
         .from('commander_staff')
         .select('id, role')
         .eq('venue_id', venue_id)
-        .eq('user_id', user.id)
+        .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
         .eq('is_active', true)
+        .limit(1)
         .maybeSingle();
 
       if (staff) {
         query = query.eq('venue_id', venue_id);
-        if (player_id) {
-          query = query.eq('player_id', player_id);
-        }
+        if (player_id) query = query.eq('player_id', player_id);
       } else {
         query = query.eq('venue_id', venue_id).eq('player_id', user.id);
       }
@@ -194,27 +370,22 @@ async function listRedemptions(req, res) {
       query = query.eq('player_id', user.id);
     }
 
-    if (status) {
-      query = query.eq('status', status);
-    }
-
-    if (redemption_type) {
-      query = query.eq('redemption_type', redemption_type);
-    }
+    if (status) query = query.eq('status', status);
+    if (redemption_type) query = query.eq('redemption_type', redemption_type);
 
     const { data, error, count } = await query;
-
     if (error) throw error;
 
     return res.status(200).json({
-      redemptions: data,
-      total: count,
-      limit: parseInt(limit),
-      offset: parseInt(offset)
+      success: true,
+      redemptions: data || [],
+      total: count ?? 0,
+      limit: parsedLimit,
+      offset: parsedOffset,
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('List redemptions error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

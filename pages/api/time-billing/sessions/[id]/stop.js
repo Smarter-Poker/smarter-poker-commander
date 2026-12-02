@@ -1,7 +1,9 @@
 /**
  * Stop Time Billing Session
  * POST /api/commander/time-billing/sessions/[id]/stop
- * Ends session, calculates total charge based on duration and rate
+ * Ends an active, paused, or meal-break session, calculating total charge
+ * based on billable duration (excluding paused time) and hourly rate.
+ * Does NOT post to cashier - payment collection handles cashier recording once.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
@@ -10,81 +12,123 @@ import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF_WRITE - accepts PIN-authenticated staff terminals and owner JWT sessions
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
+    const staff = await guardWriteStaff(req, res);
+    if (!staff) return;
 
-    if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
 
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) return res.status(401).json({ success: false, error: 'Authorization Required' });
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      if (!user) return res.status(401).json({ success: false, error: 'Invalid Token' });
-
       const { id } = req.query;
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'Session ID Required' });
+      }
 
-      const { data: session } = await getSupabase()
+      const { data: session, error: fetchErr } = await getSupabase()
         .from('commander_table_sessions')
         .select('*')
         .eq('id', id)
         .maybeSingle();
 
+      if (fetchErr) {
+        console.warn('Stop session fetch error:', fetchErr);
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
       if (!session) return res.status(404).json({ success: false, error: 'Session Not Found' });
 
-      // 2026-08-20 audit fix: the session id was acted on with no venue
-      // ownership check, so staff at venue A could close out (and set the
-      // total_charge on) venue B's table sessions.
-      if (_g && _g !== true && _g.venue_id !== undefined && _g.venue_id !== null
-          && String(_g.venue_id) !== String(session.venue_id)) {
+      // Enforce venue ownership
+      if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
+          && String(staff.venue_id) !== String(session.venue_id)) {
         return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
 
-      if (session.status !== 'active') return res.status(400).json({ success: false, error: 'Session Not Active' });
+      // Allow stopping active, paused, or meal_break sessions
+      if (!['active', 'paused', 'meal_break'].includes(session.status)) {
+        return res.status(400).json({ success: false, error: 'Session Is Not Active' });
+      }
+
+      // Null-safe hourly rate fallback (TB-P0-3: prevents NaN or $0 when dealer tablet created session with null/0 rate)
+      const rawRate = session.rate_per_hour;
+      let ratePerHour = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
+      if (!Number.isFinite(ratePerHour) || ratePerHour <= 0) {
+        const { data: settings } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('time_billing_rate')
+          .eq('venue_id', session.venue_id)
+          .maybeSingle();
+        const venueRate = Number(settings?.time_billing_rate);
+        ratePerHour = Number.isFinite(venueRate) && venueRate >= 0 ? venueRate : 0;
+      }
 
       const endedAt = new Date();
-      const hours = (endedAt - new Date(session.started_at)) / 3600000;
-      const halfHours = Math.ceil(hours * 2);
-      const totalCharge = (halfHours / 2) * session.rate_per_hour;
+      const startedMs = session.started_at ? new Date(session.started_at).getTime() : endedAt.getTime();
+      const priorPausedMinutes = Number(session.total_paused_minutes) || 0;
+      const openPausedMinutes = session.paused_at
+        ? Math.max(0, Math.round((endedAt.getTime() - new Date(session.paused_at).getTime()) / 60000))
+        : 0;
+      const finalTotalPausedMinutes = priorPausedMinutes + openPausedMinutes;
+
+      const grossMs = Math.max(0, endedAt.getTime() - startedMs);
+      const billableMs = Math.max(0, grossMs - finalTotalPausedMinutes * 60000);
+      const hours = billableMs / 3600000;
+      const halfHours = hours > 0 ? Math.ceil(hours * 2) : 0;
+      const totalCharge = Math.round(((halfHours / 2) * ratePerHour) * 100) / 100;
+      const durationMinutes = Math.round(billableMs / 60000);
+
+      // Works for both PIN terminals (staff.id) and JWT logins (staff.user_id)
+      const endedBy = (staff && staff !== true)
+        ? (staff.user_id || staff.linked_user_id || staff.id || null)
+        : null;
 
       const { data: updated, error } = await getSupabase()
         .from('commander_table_sessions')
         .update({
           status: 'completed',
           ended_at: endedAt.toISOString(),
-          total_charge: Math.round(totalCharge * 100) / 100,
-          duration_minutes: Math.round(hours * 60),
-          ended_by: user.id
+          paused_at: null,
+          total_paused_minutes: finalTotalPausedMinutes,
+          rate_per_hour: ratePerHour,
+          total_charge: totalCharge,
+          duration_minutes: durationMinutes,
+          ended_by: endedBy,
         })
         .eq('id', id)
+        .eq('venue_id', session.venue_id)
+        .in('status', ['active', 'paused', 'meal_break'])
         .select()
         .maybeSingle();
 
-      if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-      if (!updated) return res.status(404).json({ success: false, error: 'Session Not Found' });
+      if (error) {
+        console.warn('Stop session update error:', error);
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
+      if (!updated) return res.status(409).json({ success: false, error: 'Session Already Stopped' });
       return res.status(200).json({ success: true, data: updated });
     } catch (err) {
       console.warn('Stop session error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

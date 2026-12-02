@@ -1,57 +1,120 @@
 /**
  * Member Import
  * /commander/member-import
- * 
- * Bulk import members from CSV files.
- * Supports column mapping, validation, duplicate detection.
- * Handles files from other poker room management systems.
+ *
+ * Bulk import members from CSV files using server-side batch endpoint
+ * POST /api/commander/members/import (chunks of up to 250 rows, manager-gated).
+ * Supports RFC-4180 CSV parsing, drag-and-drop, sample CSV download,
+ * Skip vs Update duplicate mode, dry-run validation preview, and error CSV export.
+ * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Upload, Check, AlertTriangle, Loader2, ChevronRight } from 'lucide-react';
+import {
+  Upload, Check, AlertTriangle, Loader2, ChevronRight,
+  ChevronLeft, Download, RotateCcw, FileSpreadsheet,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 const REQUIRED_FIELDS = ['first_name', 'last_name'];
-const OPTIONAL_FIELDS = ['phone', 'email', 'member_number', 'membership_tier', 'notes', 'address', 'city', 'state', 'zip'];
-const ALL_FIELDS = [...REQUIRED_FIELDS, ...OPTIONAL_FIELDS];
+const FIELD_OPTIONS = [
+  { key: 'first_name', label: 'First Name (Required)' },
+  { key: 'last_name', label: 'Last Name (Required)' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'email', label: 'Email' },
+  { key: 'member_number', label: 'Member Number' },
+  { key: 'membership_tier', label: 'Membership Tier' },
+  { key: 'membership_status', label: 'Membership Status' },
+  { key: 'date_of_birth', label: 'Date Of Birth (DOB)' },
+  { key: 'time_balance_minutes', label: 'Time Balance (Minutes)' },
+  { key: 'comp_balance', label: 'Comp Balance ($)' },
+  { key: 'notes', label: 'Notes' },
+  { key: 'address', label: 'Street Address' },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'zip', label: 'ZIP Code' },
+];
 
-function parseCSV(text) {
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-  if (lines.length < 2) return { headers: [], rows: [] };
+const BATCH_SIZE = 250;
 
-  const parseRow = (line) => {
-    const result = [];
-    let current = '';
-    let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      if (line[i] === '"') { inQuotes = !inQuotes; continue; }
-      if (line[i] === ',' && !inQuotes) { result.push(current.trim()); current = ''; continue; }
-      current += line[i];
+/**
+ * RFC-4180 compliant CSV parser:
+ * - Strips UTF-8 BOM
+ * - Supports escaped quotes ("") inside quoted fields
+ * - Supports embedded commas and embedded newlines inside quoted fields
+ */
+export function parseCSV(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const records = [];
+  let currentRow = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        currentField += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        currentField += ch;
+      }
+      continue;
     }
-    result.push(current.trim());
-    return result;
-  };
 
-  const headers = parseRow(lines[0]);
-  const rows = lines.slice(1).map(l => parseRow(l));
-  return { headers, rows };
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentField.trim());
+      currentField = '';
+    } else if (ch === '\r' && next === '\n') {
+      currentRow.push(currentField.trim());
+      if (currentRow.some((cell) => cell !== '')) records.push(currentRow);
+      currentRow = [];
+      currentField = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      currentRow.push(currentField.trim());
+      if (currentRow.some((cell) => cell !== '')) records.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += ch;
+    }
+  }
+
+  currentRow.push(currentField.trim());
+  if (currentRow.some((cell) => cell !== '')) records.push(currentRow);
+
+  if (records.length < 2) return { headers: [], rows: [] };
+  return { headers: records[0], rows: records.slice(1) };
 }
 
-function guessMapping(header) {
-  const h = header.toLowerCase().replace(/[^a-z0-9]/g, '');
+export function guessMapping(header) {
+  const h = String(header || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   if (h.includes('first') || h === 'fname') return 'first_name';
   if (h.includes('last') || h === 'lname') return 'last_name';
   if (h.includes('phone') || h.includes('mobile') || h.includes('cell')) return 'phone';
   if (h.includes('email') || h.includes('mail')) return 'email';
-  if (h.includes('member') && h.includes('num') || h.includes('memberid')) return 'member_number';
-  if (h.includes('tier') || h.includes('level') || h.includes('status')) return 'membership_tier';
+  if ((h.includes('member') && (h.includes('num') || h.includes('id'))) || h === 'memberno' || h === 'cardnumber') return 'member_number';
+  if (h.includes('status')) return 'membership_status';
+  if (h.includes('tier') || h.includes('level') || h.includes('plan')) return 'membership_tier';
+  if (h.includes('dob') || h.includes('birth')) return 'date_of_birth';
+  if (h.includes('time') || h.includes('minute')) return 'time_balance_minutes';
+  if (h.includes('comp')) return 'comp_balance';
   if (h.includes('note') || h.includes('comment')) return 'notes';
   if (h.includes('addr') || h.includes('street')) return 'address';
   if (h.includes('city')) return 'city';
@@ -60,271 +123,693 @@ function guessMapping(header) {
   return '';
 }
 
+function csvCell(val) {
+  const s = val == null ? '' : String(val);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+function extractErrText(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
 export default function MemberImport() {
-  useCommanderSync(getVenueId(), () => {}, { entities: ['members'] });
   useEffect(() => { busEmit.sessionStart('commander-member-import'); }, []);
   const router = useRouter();
   const fileRef = useRef(null);
+
+  const [venueId, setVenueId] = useState(null);
+  const [authReady, setAuthReady] = useState(false);
+
   const [step, setStep] = useState(1); // 1: upload, 2: map, 3: preview, 4: importing, 5: done
   const [csvData, setCsvData] = useState({ headers: [], rows: [] });
   const [mapping, setMapping] = useState({});
+  const [dedupMode, setDedupMode] = useState('skip'); // 'skip' | 'update'
+  const [dragging, setDragging] = useState(false);
+  const [fileName, setFileName] = useState('');
+  const [fileError, setFileError] = useState('');
+
+  // Dry-run preview state
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [dryRunData, setDryRunData] = useState(null);
+  const [dryRunError, setDryRunError] = useState('');
+
+  // Import progress & results
   const [importing, setImporting] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [results, setResults] = useState({ imported: 0, skipped: 0, errors: [] });
-  const [fileName, setFileName] = useState('');
+  const [results, setResults] = useState({ imported: 0, updated: 0, skipped: 0, errors: [] });
 
-  const handleFile = (e) => {
-    const file = e.target.files?.[0];
+  // Auth guard
+  useEffect(() => {
+    const toLogin = () => {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    };
+    const stored = getStaffSession();
+    if (!stored) { toLogin(); return; }
+    try {
+      const sd = JSON.parse(stored);
+      if (!sd?.venue_id) { toLogin(); return; }
+      setVenueId(sd.venue_id);
+      setAuthReady(true);
+    } catch {
+      toLogin();
+    }
+  }, [router]);
+
+  useCommanderSync(venueId, () => {}, { entities: ['members'] });
+
+  const processFile = (file) => {
     if (!file) return;
+    setFileError('');
     setFileName(file.name);
     const reader = new FileReader();
     reader.onload = (evt) => {
-      const text = evt.target.result;
+      const text = evt.target?.result;
       const data = parseCSV(text);
+      if (!data.headers.length || !data.rows.length) {
+        setFileError('CSV File Must Contain A Header Row And At Least One Member Row');
+        return;
+      }
       setCsvData(data);
-      // Auto-map columns
       const autoMap = {};
       data.headers.forEach((h, i) => {
         const guess = guessMapping(h);
         if (guess) autoMap[i] = guess;
       });
       setMapping(autoMap);
+      setDryRunData(null);
+      setDryRunError('');
       setStep(2);
+    };
+    reader.onerror = () => {
+      setFileError('Could Not Read Selected File');
     };
     reader.readAsText(file);
   };
 
-  const mappedFields = Object.values(mapping || {}).filter(Boolean);
-  const hasRequired = REQUIRED_FIELDS.every(f => mappedFields.includes(f));
+  const handleFileInput = (e) => {
+    const file = e.target.files?.[0];
+    if (file) processFile(file);
+    e.target.value = '';
+  };
 
-  const getMappedRows = () => {
-    return csvData.rows.map(row => {
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!dragging) setDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragging(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) processFile(file);
+  };
+
+  const downloadSampleCSV = () => {
+    const headers = [
+      'First Name', 'Last Name', 'Phone', 'Email', 'Member Number',
+      'Membership Tier', 'Membership Status', 'DOB', 'Time Balance', 'Comp Balance',
+      'Address', 'City', 'State', 'ZIP', 'Notes',
+    ];
+    const sample1 = [
+      'Jordan', 'Taylor', '555-234-5678', 'jordan.taylor@example.com', 'CLUB-10001',
+      'monthly', 'active', '1988-05-14', '120', '25.00',
+      '100 Main St', 'Austin', 'TX', '78701', 'VIP Regular',
+    ];
+    const sample2 = [
+      'Morgan', 'Reed', '555-987-6543', 'morgan.reed@example.com', 'CLUB-10002',
+      'yearly', 'active', '1991-11-02', '60', '10.50',
+      '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
+    ];
+    const csv = [headers, sample1, sample2].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'commander-member-import-sample.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const mappedFields = Object.values(mapping || {}).filter(Boolean);
+  const hasRequired = REQUIRED_FIELDS.every((f) => mappedFields.includes(f));
+
+  const { validRows, invalidCount } = useMemo(() => {
+    const mapped = csvData.rows.map((row) => {
       const obj = {};
       Object.entries(mapping || {}).forEach(([colIdx, field]) => {
-        if (field && row[parseInt(colIdx)]) {
-          obj[field] = row[parseInt(colIdx)];
+        const val = row[parseInt(colIdx, 10)];
+        if (field && val !== undefined && val !== '') {
+          obj[field] = val;
         }
       });
       return obj;
-    }).filter(r => r.first_name && r.last_name);
-  };
+    });
+    const valid = mapped.filter((r) => r.first_name && r.last_name);
+    return { validRows: valid, invalidCount: mapped.length - valid.length };
+  }, [csvData.rows, mapping]);
+
+  // Run server-side dry-run preview whenever entering Step 3 or switching dedupMode
+  useEffect(() => {
+    if (step !== 3 || !venueId || validRows.length === 0) return;
+    let cancelled = false;
+    const runPreview = async () => {
+      setDryRunLoading(true);
+      setDryRunError('');
+      try {
+        const sampleChunk = validRows.slice(0, BATCH_SIZE);
+        const res = await commanderFetch('/api/commander/members/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            venue_id: venueId,
+            rows: sampleChunk,
+            on_duplicate: dedupMode,
+            dry_run: true,
+          }),
+        });
+        const json = await readJson(res);
+        if (cancelled) return;
+        if (!res.ok || !json?.success) {
+          setDryRunError(extractErrText(json, `Preview Failed (${res.status})`));
+          setDryRunData(null);
+          return;
+        }
+        setDryRunData(apiData(json));
+      } catch {
+        if (!cancelled) setDryRunError('Could Not Run Pre-Import Duplicate Check');
+      } finally {
+        if (!cancelled) setDryRunLoading(false);
+      }
+    };
+    runPreview();
+    return () => { cancelled = true; };
+  }, [step, venueId, validRows, dedupMode]);
 
   const startImport = async () => {
+    if (!venueId || validRows.length === 0 || importing) return;
     setStep(4);
     setImporting(true);
-    const rows = getMappedRows();
-    let imported = 0, skipped = 0;
-    const errors = [];
+    setProgress(0);
 
-    // 2026-07-25 audit fix: the members POST handler requires venue_id (every
-    // row 400'd without it) and expects address as an object - map the flat
-    // csv address/city/state/zip columns into that shape.
-    const venueId = getVenueId();
+    let imported = 0;
+    let updated = 0;
+    let skipped = 0;
+    const allErrors = [];
 
-    for (let i = 0; i < rows.length; i++) {
+    const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
+
+    for (let c = 0; c < totalChunks; c++) {
+      const start = c * BATCH_SIZE;
+      const chunk = validRows.slice(start, start + BATCH_SIZE);
+
       try {
-        const { address, city, state, zip, ...rest } = rows[i];
-        const payload = { ...rest, venue_id: venueId };
-        if (address || city || state || zip) {
-          payload.address = {
-            ...(address ? { street: address } : {}),
-            ...(city ? { city } : {}),
-            ...(state ? { state } : {}),
-            ...(zip ? { zip } : {}),
-          };
-        }
-const res = await commanderFetch('/api/commander/members', {
+        const res = await commanderFetch('/api/commander/members/import', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' || '' },
-          body: JSON.stringify(payload)
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            venue_id: venueId,
+            rows: chunk,
+            on_duplicate: dedupMode,
+            dry_run: false,
+            row_offset: start,
+          }),
         });
-        if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-        const json = await res.json();
-        if (json.success) imported++;
-        else {
-          if (json.duplicate || /duplicate|already exists/i.test(json.error || json.message || '')) skipped++;
-          else errors.push(`Row ${i + 1}: ${json.error || 'Unknown Error'}`);
+        const json = await readJson(res);
+        if (!res.ok || !json?.success) {
+          const reason = extractErrText(json, `Batch Failed (${res.status})`);
+          for (let i = 0; i < chunk.length; i++) {
+            const r = chunk[i];
+            allErrors.push({
+              row: start + i + 1,
+              name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${start + i + 1}`,
+              reason,
+              raw: r,
+            });
+          }
+        } else {
+          const payload = apiData(json);
+          imported += Number(payload.imported || 0);
+          updated += Number(payload.updated || 0);
+          skipped += Number(payload.skipped || 0);
+          const chunkErrs = asArray(payload.errors);
+          for (const e of chunkErrs) {
+            allErrors.push(e);
+          }
         }
       } catch (err) {
-        errors.push(`Row ${i + 1}: ${err.message}`);
+        const reason = err?.message || 'Network Error';
+        for (let i = 0; i < chunk.length; i++) {
+          const r = chunk[i];
+          allErrors.push({
+            row: start + i + 1,
+            name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${start + i + 1}`,
+            reason,
+            raw: r,
+          });
+        }
       }
-      setProgress(Math.round(((i + 1) / rows.length) * 100));
+
+      setProgress(Math.round(((c + 1) / totalChunks) * 100));
     }
 
-    setResults({ imported, skipped, errors: errors.slice(0, 20) });
+    setResults({ imported, updated, skipped, errors: allErrors });
     setImporting(false);
     setStep(5);
-    if (imported > 0) broadcastChange('members');
+    if (imported > 0 || updated > 0) broadcastChange('members');
   };
 
-  const previewRows = getMappedRows().slice(0, 5);
+  const downloadErrorReportCSV = () => {
+    if (!results.errors.length) return;
+    const headers = ['Row', 'Name', 'Error Reason', 'Email', 'Phone', 'Member Number'];
+    const lines = [headers.map(csvCell).join(',')];
+    for (const err of results.errors) {
+      const raw = err.raw || {};
+      lines.push([
+        err.row ?? '',
+        err.name || '',
+        err.reason || '',
+        raw.email || '',
+        raw.phone || '',
+        raw.member_number || '',
+      ].map(csvCell).join(','));
+    }
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `member-import-errors-${businessDateKey()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const resetWizard = () => {
+    setStep(1);
+    setCsvData({ headers: [], rows: [] });
+    setMapping({});
+    setFileName('');
+    setFileError('');
+    setDryRunData(null);
+    setDryRunError('');
+    setProgress(0);
+    setResults({ imported: 0, updated: 0, skipped: 0, errors: [] });
+  };
+
+  const previewRows = validRows.slice(0, 5);
 
   return (
-    <CommanderLayout title="Import Members" backHref="/commander/dashboard?card=waitlist">
+    <CommanderLayout title="Import Members" backHref="/commander/members">
       <>
         <SEOHead
           title="Commander - Member Import"
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
 
-          {/* Header */}
-          <PageBar
-            title="Import Members"
-            summary="Bring Your Existing Member List Into Commander In Five Steps: Upload A CSV File, Match Its Columns To Member Fields, Review The Preview, Import, Then Check The Results."
-            status={`Step ${step} Of 5`}
-            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
-          />
+        {!authReady ? (
+          <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
+            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          </div>
+        ) : (
+          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+            {/* Header */}
+            <PageBar
+              title="Import Members"
+              summary="Bring Your Existing Member List Into Commander In Five Steps: Upload A CSV File, Match Columns, Choose Duplicate Handling, Batch Import Without Rate Limits, And Download Any Error Report."
+              status={`Step ${step} Of 5`}
+              className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+            >
+              <button
+                type="button"
+                onClick={downloadSampleCSV}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" /> Download Sample CSV
+              </button>
+            </PageBar>
 
-          <div className="p-4 max-w-lg mx-auto space-y-4">
+            <div className="p-4 max-w-xl mx-auto space-y-4 pb-12">
+              {/* STEP 1: Upload */}
+              {step === 1 && (
+                <>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Upload CSV File Dropzone"
+                    onClick={() => fileRef.current?.click()}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') fileRef.current?.click(); }}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                    className={`border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-colors ${
+                      dragging
+                        ? 'border-[#86DAFF] bg-[#0C55C0]/15'
+                        : 'border-[#445E77] bg-[#0A1829]/40 hover:border-[#1981EC]'
+                    }`}
+                  >
+                    <Upload className={`w-12 h-12 mx-auto mb-4 ${dragging ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`} />
+                    <h2 className="text-xl font-bold text-white mb-2">
+                      {dragging ? 'Drop CSV File Here' : 'Upload CSV File'}
+                    </h2>
+                    <p className="text-sm text-[#BDD0E2] mb-4">
+                      Drag And Drop Or Tap To Select A CSV File With Member Data
+                    </p>
+                    <button
+                      type="button"
+                      className="px-6 py-3 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-xl font-semibold"
+                    >
+                      Choose File
+                    </button>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept=".csv,.txt,text/csv"
+                      className="hidden"
+                      onChange={handleFileInput}
+                    />
+                  </div>
 
-            {/* STEP 1: Upload */}
-            {step === 1 && (
-              <>
-                <div className="border-2 border-dashed border-[#445E77] rounded-2xl p-10 text-center"
-                  onClick={() => fileRef.current?.click()}>
-                  <Upload className="w-12 h-12 text-[#BDD0E2] mx-auto mb-4" />
-                  <h2 className="text-xl font-bold text-white mb-2">Upload CSV File</h2>
-                  <p className="text-sm text-[#BDD0E2] mb-4">
-                    Drag And Drop Or Tap To Select A .csv File With Member Data
-                  </p>
-                  <button className="px-6 py-3 bg-[#0C55C0] text-white rounded-xl font-semibold active:bg-[#0A4AA8]">
-                    Choose File
-                  </button>
-                  <input ref={fileRef} type="file" accept=".csv,.txt" className="hidden" onChange={handleFile} />
-                </div>
-
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-                  <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Expected Format</p>
-                  <p className="text-sm text-white mb-2">CSV With Headers. Required: First Name, Last Name</p>
-                  <p className="text-xs text-[#BDD0E2]">Optional: Phone, Email, Member Number, Tier, Notes, Address</p>
-                </div>
-              </>
-            )}
-
-            {/* STEP 2: Map Columns */}
-            {step === 2 && (
-              <>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xl font-bold text-white">Map Columns</h2>
-                  <span className="text-xs text-[#BDD0E2]">{csvData.rows.length} Rows Found</span>
-                </div>
-
-                <div className="space-y-2">
-                  {csvData.headers.map((header, idx) => (
-                    <div key={idx} className="flex items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl px-4 py-3">
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-white truncate">{header}</p>
-                        <p className="text-[10px] text-[#BDD0E2] truncate">
-                          E.g. {csvData.rows[0]?.[idx] || '-'}
-                        </p>
-                      </div>
-                      <select value={mapping[idx] || ''}
-                        onChange={e => setMapping({ ...mapping, [idx]: e.target.value })}
-                        className="bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC]">
-                        <option value="">Skip</option>
-                        {ALL_FIELDS.map(f => (
-                          <option key={f} value={f}>{f.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}</option>
-                        ))}
-                      </select>
+                  {fileError && (
+                    <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 flex items-center gap-2" role="alert">
+                      <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
+                      <p className="text-sm text-[#EF4444]">{fileError}</p>
                     </div>
-                  ))}
-                </div>
+                  )}
 
-                {!hasRequired && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 flex items-center gap-2">
-                    <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
-                    <p className="text-sm text-[#EF4444]">Map Both First_name And Last_name To Continue</p>
-                  </div>
-                )}
-
-                <button onClick={() => setStep(3)} disabled={!hasRequired}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-30">
-                  Preview <ChevronRight className="w-5 h-5" />
-                </button>
-              </>
-            )}
-
-            {/* STEP 3: Preview */}
-            {step === 3 && (
-              <>
-                <h2 className="text-xl font-bold text-white">Preview Import</h2>
-                <p className="text-sm text-[#BDD0E2]">
-                  {getMappedRows().length} Valid Rows Will Be Imported. Showing First 5:
-                </p>
-
-                <div className="space-y-2">
-                  {previewRows.map((row, i) => (
-                    <div key={i} className="bg-[#0A1829] border border-[#445E77] rounded-xl px-4 py-3">
-                      <p className="text-sm font-medium text-white">{row.first_name} {row.last_name}</p>
-                      <div className="flex flex-wrap gap-2 mt-1">
-                        {row.phone && <span className="text-[10px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.phone}</span>}
-                        {row.email && <span className="text-[10px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.email}</span>}
-                        {row.member_number && <span className="text-[10px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">#{row.member_number}</span>}
-                      </div>
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs text-[#9FB3C8] uppercase tracking-wider font-semibold">Expected Format</p>
+                      <button
+                        type="button"
+                        onClick={downloadSampleCSV}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#86DAFF] hover:underline"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" /> Sample CSV Template
+                      </button>
                     </div>
-                  ))}
-                </div>
-
-                <button onClick={startImport}
-                  className="w-full py-4 rounded-xl bg-[#31A24C] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#28883F]">
-                  <Upload className="w-5 h-5" /> Import {getMappedRows().length} Members
-                </button>
-              </>
-            )}
-
-            {/* STEP 4: Importing */}
-            {step === 4 && (
-              <div className="py-12 text-center">
-                <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin mx-auto mb-6" />
-                <h2 className="text-xl font-bold text-white mb-2">Importing Members...</h2>
-                <div className="w-full bg-[#132A42] rounded-full h-3 mb-2">
-                  <div className="bg-[#0C55C0] h-3 rounded-full transition-all duration-300" style={{ width: `${progress}%` }} />
-                </div>
-                <p className="text-sm text-[#BDD0E2]">{progress}% Complete</p>
-              </div>
-            )}
-
-            {/* STEP 5: Done */}
-            {step === 5 && (
-              <div className="py-6 text-center space-y-4">
-                <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
-                  <Check className="w-10 h-10 text-[#31A24C]" />
-                </div>
-                <h2 className="text-2xl font-bold text-white">Import Complete</h2>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-3 text-center">
-                    <p className="text-2xl font-bold text-[#31A24C]">{results.imported}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Imported</p>
+                    <p className="text-sm text-white">CSV With Headers. Required: First Name, Last Name</p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Optional: Phone, Email, Member Number, Tier, Status, DOB, Time Balance, Comp Balance, Address, Notes
+                    </p>
                   </div>
-                  <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3 text-center">
-                    <p className="text-2xl font-bold text-[#22D3EE]">{results.skipped}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Skipped</p>
-                  </div>
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 text-center">
-                    <p className="text-2xl font-bold text-[#EF4444]">{results.errors.length}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Errors</p>
-                  </div>
-                </div>
+                </>
+              )}
 
-                {results.errors.length > 0 && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 text-left max-h-40 overflow-y-auto">
-                    {results.errors.map((e, i) => (
-                      <p key={i} className="text-xs text-[#EF4444]">{e}</p>
+              {/* STEP 2: Map Columns */}
+              {step === 2 && (
+                <>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-xl font-bold text-white">Map Columns</h2>
+                      {fileName && <p className="text-xs text-[#9FB3C8] truncate max-w-xs">{fileName}</p>}
+                    </div>
+                    <span className="text-xs text-[#BDD0E2]">{csvData.rows.length} Rows Found</span>
+                  </div>
+
+                  <div className="space-y-2">
+                    {csvData.headers.map((header, idx) => (
+                      <div key={idx} className="flex items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl px-4 py-3">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-white truncate">{header}</p>
+                          <p className="text-[11px] text-[#BDD0E2] truncate">
+                            Sample: {csvData.rows[0]?.[idx] || '--'}
+                          </p>
+                        </div>
+                        <select
+                          aria-label={`Map Column ${header}`}
+                          value={mapping[idx] || ''}
+                          onChange={(e) => setMapping({ ...mapping, [idx]: e.target.value })}
+                          className="bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC]"
+                        >
+                          <option value="">Skip</option>
+                          {FIELD_OPTIONS.map((f) => (
+                            <option key={f.key} value={f.key}>{f.label}</option>
+                          ))}
+                        </select>
+                      </div>
                     ))}
                   </div>
-                )}
 
-                <button onClick={() => router.push('/commander/members')}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold active:bg-[#0A4AA8]">
-                  View Members
-                </button>
-              </div>
-            )}
+                  {!hasRequired && (
+                    <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 flex items-center gap-2" role="alert">
+                      <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
+                      <p className="text-sm text-[#EF4444]">Map Both First Name And Last Name To Continue</p>
+                    </div>
+                  )}
+
+                  {hasRequired && invalidCount > 0 && (
+                    <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3 flex items-center gap-2">
+                      <AlertTriangle className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                      <p className="text-xs text-[#22D3EE]">
+                        {invalidCount} Rows Are Missing First Name Or Last Name And Will Be Excluded ({validRows.length} Valid Rows Ready)
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="px-5 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <ChevronLeft className="w-4 h-4" /> Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStep(3)}
+                      disabled={!hasRequired || validRows.length === 0}
+                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-30"
+                    >
+                      Preview <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* STEP 3: Preview & Dedup Mode */}
+              {step === 3 && (
+                <>
+                  <h2 className="text-xl font-bold text-white">Preview Import</h2>
+
+                  {/* Duplicate Handling Mode */}
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2">
+                    <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">Duplicate Handling</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDedupMode('skip')}
+                        aria-pressed={dedupMode === 'skip'}
+                        className={`p-3 rounded-lg border text-left transition-colors ${
+                          dedupMode === 'skip'
+                            ? 'bg-[#0C55C0]/20 border-[#1981EC] text-white'
+                            : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                        }`}
+                      >
+                        <p className="text-sm font-semibold">Skip Duplicates</p>
+                        <p className="text-[11px] text-[#9FB3C8] mt-0.5">Keep Existing Member Records Untouched</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDedupMode('update')}
+                        aria-pressed={dedupMode === 'update'}
+                        className={`p-3 rounded-lg border text-left transition-colors ${
+                          dedupMode === 'update'
+                            ? 'bg-[#0C55C0]/20 border-[#1981EC] text-white'
+                            : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                        }`}
+                      >
+                        <p className="text-sm font-semibold">Update Existing</p>
+                        <p className="text-[11px] text-[#9FB3C8] mt-0.5">Merge Mapped Fields Into Matching Members</p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Pre-import Dry-Run Summary */}
+                  {dryRunLoading ? (
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3">
+                      <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin flex-shrink-0" />
+                      <p className="text-sm text-[#BDD0E2]">Checking For Duplicates And Validation Warnings...</p>
+                    </div>
+                  ) : dryRunError ? (
+                    <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3 flex items-center gap-2" role="alert">
+                      <AlertTriangle className="w-5 h-5 text-[#EF4444] flex-shrink-0" />
+                      <p className="text-xs text-[#EF4444]">{dryRunError}</p>
+                    </div>
+                  ) : dryRunData && (
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-2">
+                      <p className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">
+                        Pre-Import Check {validRows.length > BATCH_SIZE ? `(First ${BATCH_SIZE} Rows)` : ''}
+                      </p>
+                      <div className="grid grid-cols-4 gap-2 text-center">
+                        <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg p-2">
+                          <p className="text-lg font-bold text-[#31A24C]">{dryRunData.would_import ?? 0}</p>
+                          <p className="text-[10px] text-[#BDD0E2]">New</p>
+                        </div>
+                        <div className="bg-[#1981EC]/10 border border-[#1981EC]/30 rounded-lg p-2">
+                          <p className="text-lg font-bold text-[#86DAFF]">{dryRunData.would_update ?? 0}</p>
+                          <p className="text-[10px] text-[#BDD0E2]">Update</p>
+                        </div>
+                        <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg p-2">
+                          <p className="text-lg font-bold text-[#22D3EE]">{dryRunData.would_skip ?? 0}</p>
+                          <p className="text-[10px] text-[#BDD0E2]">Skip</p>
+                        </div>
+                        <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2">
+                          <p className="text-lg font-bold text-[#EF4444]">{dryRunData.invalid ?? 0}</p>
+                          <p className="text-[10px] text-[#BDD0E2]">Invalid</p>
+                        </div>
+                      </div>
+                      {asArray(dryRunData.errors).length > 0 && (
+                        <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg p-2.5 max-h-28 overflow-y-auto space-y-1">
+                          {asArray(dryRunData.errors).slice(0, 10).map((e, i) => (
+                            <p key={i} className="text-xs text-[#EF4444]">
+                              Row {e.row}: {e.name} — {e.reason}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <p className="text-sm text-[#BDD0E2]">
+                    {validRows.length} Valid Rows Ready To Import. Showing First {previewRows.length}:
+                  </p>
+
+                  <div className="space-y-2">
+                    {previewRows.map((row, i) => (
+                      <div key={i} className="bg-[#0A1829] border border-[#445E77] rounded-xl px-4 py-3">
+                        <p className="text-sm font-medium text-white">{row.first_name} {row.last_name}</p>
+                        <div className="flex flex-wrap gap-2 mt-1">
+                          {row.member_number && <span className="text-[11px] font-mono text-[#86DAFF] bg-[#132A42] px-2 py-0.5 rounded">#{row.member_number}</span>}
+                          {row.phone && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.phone}</span>}
+                          {row.email && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.email}</span>}
+                          {row.membership_tier && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_tier}</span>}
+                          {row.membership_status && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">{row.membership_status}</span>}
+                          {row.date_of_birth && <span className="text-[11px] text-[#BDD0E2] bg-[#132A42] px-2 py-0.5 rounded">DOB: {row.date_of_birth}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="px-5 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <ChevronLeft className="w-4 h-4" /> Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={startImport}
+                      disabled={importing || validRows.length === 0}
+                      className="flex-1 py-3.5 rounded-xl bg-[#31A24C] hover:bg-[#28883F] text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-40"
+                    >
+                      <Upload className="w-5 h-5" /> Import {validRows.length} Members
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* STEP 4: Importing */}
+              {step === 4 && (
+                <div className="py-12 text-center">
+                  <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin mx-auto mb-6" />
+                  <h2 className="text-xl font-bold text-white mb-2">Importing Members...</h2>
+                  <div className="w-full bg-[#132A42] rounded-full h-3 mb-2">
+                    <div className="bg-[#0C55C0] h-3 rounded-full transition-all duration-300" style={{ width: `${progress}%` }} />
+                  </div>
+                  <p className="text-sm text-[#BDD0E2]">{progress}% Complete</p>
+                </div>
+              )}
+
+              {/* STEP 5: Done */}
+              {step === 5 && (
+                <div className="py-6 text-center space-y-4">
+                  <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
+                    <Check className="w-10 h-10 text-[#31A24C]" />
+                  </div>
+                  <h2 className="text-2xl font-bold text-white">Import Complete</h2>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-3 text-center">
+                      <p className="text-2xl font-bold text-[#31A24C]">{results.imported}</p>
+                      <p className="text-[11px] text-[#BDD0E2]">Imported</p>
+                    </div>
+                    <div className="bg-[#1981EC]/10 border border-[#1981EC]/30 rounded-xl p-3 text-center">
+                      <p className="text-2xl font-bold text-[#86DAFF]">{results.updated}</p>
+                      <p className="text-[11px] text-[#BDD0E2]">Updated</p>
+                    </div>
+                    <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3 text-center">
+                      <p className="text-2xl font-bold text-[#22D3EE]">{results.skipped}</p>
+                      <p className="text-[11px] text-[#BDD0E2]">Skipped</p>
+                    </div>
+                    <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 text-center">
+                      <p className="text-2xl font-bold text-[#EF4444]">{results.errors.length}</p>
+                      <p className="text-[11px] text-[#BDD0E2]">Errors</p>
+                    </div>
+                  </div>
+
+                  {results.errors.length > 0 && (
+                    <div className="space-y-2 text-left">
+                      <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-3 max-h-44 overflow-y-auto space-y-1">
+                        {results.errors.slice(0, 30).map((e, i) => (
+                          <p key={i} className="text-xs text-[#EF4444]">
+                            Row {e.row}: {e.name} — {e.reason}
+                          </p>
+                        ))}
+                        {results.errors.length > 30 && (
+                          <p className="text-xs text-[#BDD0E2] pt-1">
+                            And {results.errors.length - 30} More Errors — Download CSV Report For Full List
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={downloadErrorReportCSV}
+                        className="w-full py-2.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-2"
+                      >
+                        <Download className="w-4 h-4" /> Download Error Report CSV
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={resetWizard}
+                      className="flex-1 py-3.5 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <RotateCcw className="w-4 h-4" /> Import Another File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => router.push('/commander/members')}
+                      className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold"
+                    >
+                      View Members
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
         <InlineStyle css={`
 `} />
       </>

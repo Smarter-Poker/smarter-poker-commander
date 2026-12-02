@@ -1,207 +1,409 @@
 /**
  * Commander Membership Plans API
- * GET    - List plans for venue
- * POST   - Create new plan
- * PUT    - Update plan (requires ?id=)
- * DELETE - Deactivate plan (requires ?id=)
+ * GET    - List plans for venue (staff auth) with active subscriber counts per tier
+ * POST   - Create new plan (manager/owner auth)
+ * PUT    - Update plan (manager/owner auth, explicit allowlist — zero mass-assignment)
+ * DELETE - Deactivate plan (manager/owner auth)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../src/lib/commander/auth';
+import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const PLAN_UPDATE_ALLOWLIST = [
+  'name',
+  'description',
+  'color',
+  'sort_order',
+  'price_daily',
+  'price_weekly',
+  'price_monthly',
+  'price_yearly',
+  'seat_fee_override',
+  'seat_fee_discount_pct',
+  'comp_multiplier',
+  'priority_waitlist',
+  'free_food_drinks',
+  'free_parking',
+  'guest_passes_per_month',
+  'reserved_seating',
+  'tournament_discount_pct',
+  'custom_perks',
+  'max_members',
+  'is_active',
+];
+
+const NULLABLE_PRICE_FIELDS = new Set([
+  'price_daily',
+  'price_weekly',
+  'price_monthly',
+  'price_yearly',
+  'seat_fee_override',
+]);
+
+const PCT_FIELDS = new Set(['seat_fee_discount_pct', 'tournament_discount_pct']);
+const BOOL_FIELDS = new Set([
+  'priority_waitlist',
+  'free_food_drinks',
+  'free_parking',
+  'reserved_seating',
+  'is_active',
+]);
+
+function parseNullableNumber(val, { min = 0, max = null, integer = false } = {}) {
+  if (val === undefined) return { ok: true, value: undefined };
+  if (val === null || String(val).trim() === '') return { ok: true, value: null };
+  const n = Number(val);
+  if (!Number.isFinite(n)) return { ok: false };
+  if (min !== null && n < min) return { ok: false };
+  if (max !== null && n > max) return { ok: false };
+  return { ok: true, value: integer ? Math.round(n) : Math.round(n * 100) / 100 };
+}
+
+function sanitizeCustomPerks(val) {
+  if (!Array.isArray(val)) return [];
+  return val.map((p) => String(p || '').trim()).filter(Boolean).slice(0, 20);
+}
+
+async function fetchActiveMemberCounts(venueId) {
+  const counts = {};
+  try {
+    const { data: rows } = await getSupabase()
+      .from('commander_members')
+      .select('membership_tier')
+      .eq('venue_id', venueId)
+      .eq('membership_status', 'active')
+      .limit(10000);
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        const tier = String(r.membership_tier || '').toLowerCase();
+        if (!tier) continue;
+        counts[tier] = (counts[tier] || 0) + 1;
+      }
+    }
+  } catch (err) {
+    console.warn('[membership-plans] member counts warning:', err);
+  }
+  return counts;
+}
+
 export default async function handler(req, res) {
   try {
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-  }
+    const isWrite = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method);
+    if (isWrite) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    }
 
-  // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-  // without verifying anything - a venue's full membership price list was
-  // public. Worse, venue_id came straight off the query string on POST/PUT/
-  // DELETE too, so any staff member could create, edit or deactivate another
-  // venue's membership plans.
-  const _authResult = await guardStaff(req, res);
-  if (!_authResult) return;
+    const { venue_id, id, include_inactive } = req.query;
+    if (!venue_id) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
 
-  const { venue_id, id, include_inactive } = req.query;
-  if (!venue_id) return res.status(400).json({ success: false, error: 'venue_id required' });
+    // GET requires staff auth + venue scope; writes require manager or owner role + venue scope
+    const _authResult = isWrite
+      ? await guardManager(req, res, venue_id)
+      : await guardStaff(req, res);
+    if (!_authResult) return;
 
-  if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-      && String(_authResult.venue_id) !== String(venue_id)) {
-    return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-  }
+    if (!isWrite && _authResult.venue_id !== undefined && _authResult.venue_id !== null
+        && String(_authResult.venue_id) !== String(venue_id)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
 
-  // GET - List plans (auto-seeds defaults if none exist)
-  if (req.method === 'GET') {
-    let query = getSupabase()
-      .from('commander_membership_plans')
-      .select('*')
-      .eq('venue_id', venue_id)
-      .order('sort_order', { ascending: true })
-          .limit(100);
+    res.setHeader('Cache-Control', 'private, no-store');
 
-    if (!include_inactive) query = query.eq('is_active', true);
-
-    const { data, error } = await query;
-    if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-
-    // Auto-seed default interval plans for new venues
-    if (!data || data.length === 0) {
-      const DEFAULT_PLANS = [
-        {
-          tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass',
-          color: '#22D3EE', sort_order: 0,
-          price_daily: 5, price_weekly: null, price_monthly: null, price_yearly: null,
-          comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-          priority_waitlist: false, reserved_seating: false,
-          free_food_drinks: false, free_parking: false,
-          guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-        },
-        {
-          tier: 'weekly', name: 'Weekly Membership', description: 'Seven-Day Access Pass',
-          color: '#31A24C', sort_order: 1,
-          price_daily: null, price_weekly: 10, price_monthly: null, price_yearly: null,
-          comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-          priority_waitlist: false, reserved_seating: false,
-          free_food_drinks: false, free_parking: false,
-          guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-        },
-        {
-          tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass',
-          color: '#22D3EE', sort_order: 2,
-          price_daily: null, price_weekly: null, price_monthly: 25, price_yearly: null,
-          comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-          priority_waitlist: false, reserved_seating: false,
-          free_food_drinks: false, free_parking: false,
-          guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-        },
-        {
-          tier: 'yearly', name: 'Yearly Membership', description: 'Full-Year Access Pass',
-          color: '#5AA9FF', sort_order: 3,
-          price_daily: null, price_weekly: null, price_monthly: null, price_yearly: 199,
-          comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
-          priority_waitlist: false, reserved_seating: false,
-          free_food_drinks: false, free_parking: false,
-          guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
-        },
-      ].map(p => ({ ...p, venue_id: parseInt(venue_id) }));
-
-      const { data: seeded, error: seedErr } = await getSupabase()
+    // GET - List plans (auto-seeds defaults if none exist) + active subscriber counts
+    if (req.method === 'GET') {
+      let query = getSupabase()
         .from('commander_membership_plans')
-        .insert(DEFAULT_PLANS)
-        .select()
-        .order('sort_order', { ascending: true });
+        .select('*')
+        .eq('venue_id', venue_id)
+        .order('sort_order', { ascending: true })
+        .limit(100);
 
-      if (seedErr) {
-        console.warn('[Membership] Auto-seed error:', seedErr);
-        return res.json({ success: true, data: { plans: [] } });
+      if (!include_inactive) query = query.eq('is_active', true);
+
+      const [{ data, error }, memberCounts] = await Promise.all([
+        query,
+        fetchActiveMemberCounts(venue_id),
+      ]);
+
+      if (error) {
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
-      return res.json({ success: true, data: { plans: seeded || [] } });
+
+      const attachCounts = (list) => (list || []).map((plan) => ({
+        ...plan,
+        color: normalizeSdColor(plan.color, '#1981EC'),
+        active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
+      }));
+
+      // Auto-seed default interval plans for new venues
+      if (!data || data.length === 0) {
+        const DEFAULT_PLANS = [
+          {
+            tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass',
+            color: '#22D3EE', sort_order: 0,
+            price_daily: 5, price_weekly: null, price_monthly: null, price_yearly: null,
+            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
+            priority_waitlist: false, reserved_seating: false,
+            free_food_drinks: false, free_parking: false,
+            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
+          },
+          {
+            tier: 'weekly', name: 'Weekly Membership', description: 'Seven-Day Access Pass',
+            color: '#31A24C', sort_order: 1,
+            price_daily: null, price_weekly: 10, price_monthly: null, price_yearly: null,
+            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
+            priority_waitlist: false, reserved_seating: false,
+            free_food_drinks: false, free_parking: false,
+            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
+          },
+          {
+            tier: 'monthly', name: 'Monthly Membership', description: '30-Day Access Pass',
+            color: '#22D3EE', sort_order: 2,
+            price_daily: null, price_weekly: null, price_monthly: 25, price_yearly: null,
+            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
+            priority_waitlist: false, reserved_seating: false,
+            free_food_drinks: false, free_parking: false,
+            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
+          },
+          {
+            tier: 'yearly', name: 'Yearly Membership', description: 'Full-Year Access Pass',
+            color: '#5AA9FF', sort_order: 3,
+            price_daily: null, price_weekly: null, price_monthly: null, price_yearly: 199,
+            comp_multiplier: 1.0, seat_fee_discount_pct: 0, tournament_discount_pct: 0,
+            priority_waitlist: false, reserved_seating: false,
+            free_food_drinks: false, free_parking: false,
+            guest_passes_per_month: 0, custom_perks: [], max_members: null, is_active: true,
+          },
+        ].map((p) => ({ ...p, venue_id: parseInt(venue_id, 10) }));
+
+        const { data: seeded, error: seedErr } = await getSupabase()
+          .from('commander_membership_plans')
+          .insert(DEFAULT_PLANS)
+          .select()
+          .order('sort_order', { ascending: true });
+
+        if (seedErr) {
+          console.warn('[Membership] Auto-seed error:', seedErr);
+          return res.status(200).json({ success: true, data: { plans: [], member_counts: memberCounts } });
+        }
+        return res.status(200).json({
+          success: true,
+          data: { plans: attachCounts(seeded), member_counts: memberCounts },
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        data: { plans: attachCounts(data), member_counts: memberCounts },
+      });
     }
 
-    return res.json({ success: true, data: { plans: data || [] } });
-  }
+    // POST - Create plan (manager/owner only)
+    if (req.method === 'POST') {
+      const body = req.body || {};
+      const rawTier = String(body.tier || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '');
+      const name = String(body.name || '').trim();
 
-  // POST - Create plan
-  if (req.method === 'POST') {
-    const {
-      tier, name, description, color, sort_order,
-      price_daily, price_weekly, price_monthly, price_yearly,
-      seat_fee_override, seat_fee_discount_pct,
-      comp_multiplier, priority_waitlist, free_food_drinks, free_parking,
-      guest_passes_per_month, reserved_seating, tournament_discount_pct,
-      custom_perks, max_members
-    } = req.body;
+      if (!rawTier || !name) {
+        return res.status(400).json({ success: false, error: 'Tier And Plan Name Are Required' });
+      }
 
-    if (!tier || !name) {
-      return res.status(400).json({ success: false, error: 'tier and name are required' });
+      // Check duplicate tier at this venue
+      const { data: dup } = await getSupabase()
+        .from('commander_membership_plans')
+        .select('id')
+        .eq('venue_id', venue_id)
+        .eq('tier', rawTier)
+        .maybeSingle();
+
+      if (dup) {
+        return res.status(409).json({ success: false, error: 'A Plan With That Tier Already Exists' });
+      }
+
+      const pDaily = parseNullableNumber(body.price_daily, { min: 0 });
+      const pWeekly = parseNullableNumber(body.price_weekly, { min: 0 });
+      const pMonthly = parseNullableNumber(body.price_monthly, { min: 0 });
+      const pYearly = parseNullableNumber(body.price_yearly, { min: 0 });
+      const seatOverride = parseNullableNumber(body.seat_fee_override, { min: 0 });
+      const seatDisc = parseNullableNumber(body.seat_fee_discount_pct ?? 0, { min: 0, max: 100 });
+      const tourneyDisc = parseNullableNumber(body.tournament_discount_pct ?? 0, { min: 0, max: 100 });
+      const compMult = parseNullableNumber(body.comp_multiplier ?? 1.0, { min: 0, max: 100 });
+      const guestPasses = parseNullableNumber(body.guest_passes_per_month ?? 0, { min: 0, integer: true });
+      const maxMembers = parseNullableNumber(body.max_members, { min: 1, integer: true });
+      const sortOrder = parseNullableNumber(body.sort_order ?? 10, { min: 0, integer: true });
+
+      if (!pDaily.ok || !pWeekly.ok || !pMonthly.ok || !pYearly.ok || !seatOverride.ok) {
+        return res.status(400).json({ success: false, error: 'Prices Must Be Zero Or Greater' });
+      }
+      if (!seatDisc.ok || !tourneyDisc.ok) {
+        return res.status(400).json({ success: false, error: 'Discounts Must Be Between 0 And 100 Percent' });
+      }
+      if (!compMult.ok || !guestPasses.ok || !maxMembers.ok || !sortOrder.ok) {
+        return res.status(400).json({ success: false, error: 'Invalid Numeric Plan Value' });
+      }
+
+      const { color } = body;
+      const { data, error } = await getSupabase()
+        .from('commander_membership_plans')
+        .insert({
+          venue_id: parseInt(venue_id, 10),
+          tier: rawTier,
+          name,
+          description: body.description ? String(body.description).trim() : '',
+          color: normalizeSdColor(color, '#1981EC'),
+          sort_order: sortOrder.value ?? 10,
+          price_daily: pDaily.value ?? null,
+          price_weekly: pWeekly.value ?? null,
+          price_monthly: pMonthly.value ?? null,
+          price_yearly: pYearly.value ?? null,
+          seat_fee_override: seatOverride.value ?? null,
+          seat_fee_discount_pct: seatDisc.value ?? 0,
+          comp_multiplier: compMult.value ?? 1.0,
+          priority_waitlist: Boolean(body.priority_waitlist),
+          free_food_drinks: Boolean(body.free_food_drinks),
+          free_parking: Boolean(body.free_parking),
+          guest_passes_per_month: guestPasses.value ?? 0,
+          reserved_seating: Boolean(body.reserved_seating),
+          tournament_discount_pct: tourneyDisc.value ?? 0,
+          custom_perks: sanitizeCustomPerks(body.custom_perks),
+          max_members: maxMembers.value ?? null,
+          is_active: body.is_active !== false,
+        })
+        .select()
+        .maybeSingle();
+
+      if (error) {
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
+      return res.status(201).json({ success: true, data: { plan: data } });
     }
 
-    const { data, error } = await getSupabase()
-      .from('commander_membership_plans')
-      .insert({
-        venue_id: parseInt(venue_id),
-        tier, name, description, color: normalizeSdColor(color, '#1981EC'),
-        sort_order: sort_order || 0,
-        price_daily: price_daily || null,
-        price_weekly: price_weekly || null,
-        price_monthly: price_monthly || null,
-        price_yearly: price_yearly || null,
-        seat_fee_override: seat_fee_override || null,
-        seat_fee_discount_pct: seat_fee_discount_pct || 0,
-        comp_multiplier: comp_multiplier || 1.0,
-        priority_waitlist: priority_waitlist || false,
-        free_food_drinks: free_food_drinks || false,
-        free_parking: free_parking || false,
-        guest_passes_per_month: guest_passes_per_month || 0,
-        reserved_seating: reserved_seating || false,
-        tournament_discount_pct: tournament_discount_pct || 0,
-        custom_perks: custom_perks || [],
-        max_members: max_members || null,
-        is_active: true
-      })
-      .select()
-      .maybeSingle();
+    // PUT - Update plan (manager/owner only, strict field allowlist)
+    if (req.method === 'PUT') {
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'Plan ID Is Required' });
+      }
 
-    if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    return res.json({ success: true, data: { plan: data } });
-  }
+      const body = req.body || {};
+      const updates = {};
 
-  // PUT - Update plan
-  if (req.method === 'PUT') {
-    if (!id) return res.status(400).json({ success: false, error: 'id required' });
+      for (const field of PLAN_UPDATE_ALLOWLIST) {
+        if (body[field] === undefined) continue;
 
-    const updates = { ...req.body, updated_at: new Date().toISOString() };
-    delete updates.id;
-    delete updates.venue_id;
-    delete updates.created_at;
-    if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1981EC');
+        if (field === 'name') {
+          const trimmed = String(body[field] || '').trim();
+          if (!trimmed) {
+            return res.status(400).json({ success: false, error: 'Plan Name Cannot Be Empty' });
+          }
+          updates.name = trimmed;
+        } else if (field === 'description') {
+          updates.description = body[field] == null ? '' : String(body[field]).trim();
+        } else if (field === 'color') {
+          updates.color = body[field];
+        } else if (NULLABLE_PRICE_FIELDS.has(field)) {
+          const parsed = parseNullableNumber(body[field], { min: 0 });
+          if (!parsed.ok) {
+            return res.status(400).json({ success: false, error: 'Prices Must Be Zero Or Greater' });
+          }
+          updates[field] = parsed.value;
+        } else if (PCT_FIELDS.has(field)) {
+          const parsed = parseNullableNumber(body[field], { min: 0, max: 100 });
+          if (!parsed.ok) {
+            return res.status(400).json({ success: false, error: 'Discounts Must Be Between 0 And 100 Percent' });
+          }
+          updates[field] = parsed.value ?? 0;
+        } else if (field === 'comp_multiplier') {
+          const parsed = parseNullableNumber(body[field], { min: 0, max: 100 });
+          if (!parsed.ok) {
+            return res.status(400).json({ success: false, error: 'Comp Multiplier Must Be Zero Or Greater' });
+          }
+          updates[field] = parsed.value ?? 1.0;
+        } else if (field === 'guest_passes_per_month' || field === 'sort_order') {
+          const parsed = parseNullableNumber(body[field], { min: 0, integer: true });
+          if (!parsed.ok) {
+            return res.status(400).json({ success: false, error: 'Invalid Numeric Plan Value' });
+          }
+          updates[field] = parsed.value ?? 0;
+        } else if (field === 'max_members') {
+          const parsed = parseNullableNumber(body[field], { min: 1, integer: true });
+          if (!parsed.ok) {
+            return res.status(400).json({ success: false, error: 'Max Members Must Be At Least 1 Or Blank' });
+          }
+          updates[field] = parsed.value;
+        } else if (BOOL_FIELDS.has(field)) {
+          updates[field] = Boolean(body[field]);
+        } else if (field === 'custom_perks') {
+          updates[field] = sanitizeCustomPerks(body[field]);
+        }
+      }
 
-    const { data, error } = await getSupabase()
-      .from('commander_membership_plans')
-      .update(updates)
-      .eq('id', id)
-      .eq('venue_id', venue_id)
-      .select()
-      .maybeSingle();
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ success: false, error: 'No Valid Fields To Update' });
+      }
 
-    if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    return res.json({ success: true, data: { plan: data } });
-  }
+      if (updates.color !== undefined) updates.color = normalizeSdColor(updates.color, '#1981EC');
+      updates.updated_at = new Date().toISOString();
 
-  // DELETE - Soft deactivate
-  if (req.method === 'DELETE') {
-    if (!id) return res.status(400).json({ success: false, error: 'id required' });
+      const { data, error } = await getSupabase()
+        .from('commander_membership_plans')
+        .update(updates)
+        .eq('id', id)
+        .eq('venue_id', venue_id)
+        .select()
+        .maybeSingle();
 
-    const { data, error } = await getSupabase()
-      .from('commander_membership_plans')
-      .update({ is_active: false, updated_at: new Date().toISOString() })
-      .eq('id', id)
-      .eq('venue_id', venue_id)
-      .select()
-      .maybeSingle();
+      if (error) {
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
+      if (!data) {
+        return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
+      }
+      return res.status(200).json({ success: true, data: { plan: data } });
+    }
 
-    if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    return res.json({ success: true, data: { plan: data } });
-  }
+    // DELETE - Soft deactivate (manager/owner only)
+    if (req.method === 'DELETE') {
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'Plan ID Is Required' });
+      }
 
-  return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      const { data, error } = await getSupabase()
+        .from('commander_membership_plans')
+        .update({ is_active: false, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('venue_id', venue_id)
+        .select()
+        .maybeSingle();
+
+      if (error) {
+        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      }
+      if (!data) {
+        return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
+      }
+      return res.status(200).json({ success: true, data: { plan: data } });
+    }
+
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/membership-plans.js]', err);
-    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

@@ -3,28 +3,90 @@
  * Reference: SCOPE_LOCK.md - Phase 5 Components
  * UI: Dark industrial sci-fi gaming theme, no emojis, Inter font
  */
-import { useState } from 'react';
-import { Star, Clock, DollarSign, Trophy, User, Table2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Star, Clock, DollarSign, Trophy, User, Table2, AlertCircle } from 'lucide-react';
 
 const HAND_RANKS = [
-  'Royal Flush', 'Straight Flush', 'Four of a Kind', 'Full House',
-  'Flush', 'Straight', 'Three of a Kind', 'Two Pair', 'One Pair', 'High Card'
+  { value: 10, label: 'Royal Flush' },
+  { value: 9, label: 'Straight Flush' },
+  { value: 8, label: 'Four Of A Kind' },
+  { value: 7, label: 'Full House' },
+  { value: 6, label: 'Flush' },
+  { value: 5, label: 'Straight' },
+  { value: 4, label: 'Three Of A Kind' },
+  { value: 3, label: 'Two Pair' },
+  { value: 2, label: 'One Pair' },
+  { value: 1, label: 'High Card' },
 ];
 
-const SUIT_SYMBOLS = {
-  spades: { symbol: 'S', color: '#A9BDD1' },
-  hearts: { symbol: 'H', color: '#EF4444' },
-  diamonds: { symbol: 'D', color: '#3B82F6' },
-  clubs: { symbol: 'C', color: '#10B981' }
-};
+function formatHandRank(rank) {
+  if (rank === null || rank === undefined || rank === '') return '';
+  const numeric = Number(rank);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    const exact = HAND_RANKS.find(r => r.value === numeric);
+    if (exact) return exact.label;
+    return `Rank ${numeric}`;
+  }
+  const text = String(rank).trim();
+  const byName = HAND_RANKS.find(r => r.label.toLowerCase() === text.toLowerCase());
+  return byName ? byName.label : text;
+}
+
+function getHandDescription(hand) {
+  if (!hand) return '';
+  return hand.hand_description || hand.notes || '';
+}
+
+function getPromotionPrize(promotion) {
+  const val = promotion?.prize_value ?? promotion?.prize_amount ?? 0;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function getHandPayout(hand) {
+  const val = hand?.prize_amount ?? hand?.payout_amount ?? 0;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+function getQualifyingHandLabel(promotion) {
+  const raw = promotion?.qualifying_hands || promotion?.qualifying_hand;
+  if (!raw) return '';
+  if (Array.isArray(raw)) return raw.filter(Boolean).join(', ');
+  return String(raw);
+}
+
+function parseEndTime(endTime, now) {
+  if (!endTime || !now) return null;
+  if (typeof endTime === 'string') {
+    const hhmm = endTime.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (hhmm) {
+      const target = new Date(now.getTime());
+      target.setHours(Number(hhmm[1]), Number(hhmm[2]), Number(hhmm[3] || 0), 0);
+      return target;
+    }
+  }
+  const parsed = new Date(endTime);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
 
 function TimeRemaining({ endTime }) {
-  const [now, setNow] = useState(new Date());
+  const [now, setNow] = useState(null);
 
-  // Simple countdown - parent should handle interval updates
+  useEffect(() => {
+    setNow(new Date());
+    const id = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(id);
+  }, []);
+
   if (!endTime) return null;
-  const end = new Date(endTime);
-  const diffMs = end - now;
+  if (!now) return <span className="text-[#22D3EE] font-mono">--</span>;
+
+  const end = parseEndTime(endTime, now);
+  if (!end) return null;
+
+  const diffMs = end.getTime() - now.getTime();
+  if (!Number.isFinite(diffMs)) return null;
   if (diffMs <= 0) return <span className="text-[#EF4444]">Ended</span>;
 
   const hours = Math.floor(diffMs / 3600000);
@@ -57,12 +119,34 @@ export default function HighHandDisplay({
     game_type: 'nlhe'
   });
   const [submitLoading, setSubmitLoading] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  const promoPrize = getPromotionPrize(promotion);
+  const qualifyingHand = getQualifyingHandLabel(promotion);
+  const currentPrize = getHandPayout(currentHighHand) || promoPrize;
+  const currentDescription = getHandDescription(currentHighHand);
+  const currentRankLabel = formatHandRank(currentHighHand?.hand_rank);
 
   const handleSubmit = async () => {
     if (!submitData.player_name.trim() || !submitData.hand_description.trim()) return;
     setSubmitLoading(true);
+    setSubmitError('');
     try {
-      await onSubmitHand?.(submitData);
+      const parsedRank = submitData.hand_rank ? Number(submitData.hand_rank) : null;
+      const numericRank = Number.isFinite(parsedRank) && parsedRank > 0 ? parsedRank : null;
+      const trimmedTable = submitData.table_number.trim();
+      const parsedTable = trimmedTable ? Number(trimmedTable) : null;
+      const result = await onSubmitHand?.({
+        ...submitData,
+        player_name: submitData.player_name.trim(),
+        hand_description: submitData.hand_description.trim(),
+        hand_rank: numericRank,
+        table_number: Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : (trimmedTable || null),
+      });
+      if (result === false) {
+        setSubmitError('Failed To Submit High Hand. Please Try Again.');
+        return;
+      }
       setSubmitData({
         player_name: '',
         hand_description: '',
@@ -71,6 +155,8 @@ export default function HighHandDisplay({
         game_type: 'nlhe'
       });
       setShowSubmitForm(false);
+    } catch (err) {
+      setSubmitError(err?.message || 'Failed To Submit High Hand. Please Try Again.');
     } finally {
       setSubmitLoading(false);
     }
@@ -113,21 +199,23 @@ export default function HighHandDisplay({
                   <p className="text-xl font-bold text-white">
                     {currentHighHand.player_name || currentHighHand.profiles?.display_name || 'Unknown'}
                   </p>
-                  <p className="text-lg font-medium text-[#22D3EE]">
-                    {currentHighHand.hand_description}
-                  </p>
-                  {currentHighHand.hand_rank && (
-                    <p className="text-sm text-[#9FB3C8]">{currentHighHand.hand_rank}</p>
+                  {currentDescription && (
+                    <p className="text-lg font-medium text-[#22D3EE]">
+                      {currentDescription}
+                    </p>
+                  )}
+                  {currentRankLabel && (
+                    <p className="text-sm text-[#9FB3C8]">{currentRankLabel}</p>
                   )}
                 </div>
               </div>
 
               {/* Prize */}
-              {promotion?.prize_amount && (
+              {currentPrize > 0 && (
                 <div className="text-right">
                   <p className="text-sm text-[#9FB3C8]">Prize</p>
                   <p className="text-2xl font-bold text-[#10B981]">
-                    ${promotion.prize_amount.toLocaleString()}
+                    ${currentPrize.toLocaleString()}
                   </p>
                 </div>
               )}
@@ -159,9 +247,9 @@ export default function HighHandDisplay({
           <div className="bg-[#0B1426] rounded-lg p-8 text-center">
             <Trophy size={48} className="mx-auto text-[#8FA6BE] mb-2" />
             <p className="text-[#9FB3C8]">No Qualifying Hand Yet This Period</p>
-            {promotion?.qualifying_hand && (
+            {qualifyingHand && (
               <p className="text-xs text-[#8FA6BE] mt-1">
-                Minimum: {promotion.qualifying_hand}
+                Minimum: {qualifyingHand}
               </p>
             )}
           </div>
@@ -173,6 +261,12 @@ export default function HighHandDisplay({
             {showSubmitForm ? (
               <div className="bg-[#0B1426] rounded-lg p-4 space-y-3">
                 <h4 className="font-medium text-white">Submit New High Hand</h4>
+                {submitError && (
+                  <div className="p-2.5 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 flex items-center gap-2 text-xs text-[#EF4444]">
+                    <AlertCircle size={14} className="flex-shrink-0" />
+                    <span>{submitError}</span>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-[#9FB3C8] mb-1">
@@ -223,7 +317,7 @@ export default function HighHandDisplay({
                     >
                       <option value="">Select Rank...</option>
                       {HAND_RANKS.map(rank => (
-                        <option key={rank} value={rank}>{rank}</option>
+                        <option key={rank.value} value={rank.value}>{rank.label}</option>
                       ))}
                     </select>
                   </div>
@@ -245,12 +339,14 @@ export default function HighHandDisplay({
                 </div>
                 <div className="flex gap-2">
                   <button
-                    onClick={() => setShowSubmitForm(false)}
+                    type="button"
+                    onClick={() => { setShowSubmitForm(false); setSubmitError(''); }}
                     className="cmd-btn cmd-btn-secondary text-sm"
                   >
                     Cancel
                   </button>
                   <button
+                    type="button"
                     onClick={handleSubmit}
                     disabled={!submitData.player_name.trim() || !submitData.hand_description.trim() || submitLoading}
                     className="cmd-btn cmd-btn-primary text-sm disabled:opacity-50"
@@ -261,7 +357,8 @@ export default function HighHandDisplay({
               </div>
             ) : (
               <button
-                onClick={() => setShowSubmitForm(true)}
+                type="button"
+                onClick={() => { setSubmitError(''); setShowSubmitForm(true); }}
                 className="cmd-btn cmd-btn-primary text-sm w-full"
               >
                 Submit New High Hand
@@ -276,18 +373,18 @@ export default function HighHandDisplay({
         <div className="cmd-panel p-4">
           <h4 className="font-medium text-white mb-3">{promotion.name || 'High Hand Promotion'}</h4>
           <div className="grid grid-cols-2 gap-3 text-sm">
-            {promotion.prize_amount && (
+            {promoPrize > 0 && (
               <div className="flex items-center gap-2">
                 <DollarSign size={14} className="text-[#10B981]" />
                 <span className="text-[#9FB3C8]">Prize:</span>
-                <span className="text-white font-medium">${promotion.prize_amount.toLocaleString()}</span>
+                <span className="text-white font-medium">${promoPrize.toLocaleString()}</span>
               </div>
             )}
-            {promotion.qualifying_hand && (
+            {qualifyingHand && (
               <div className="flex items-center gap-2">
                 <Star size={14} className="text-[#22D3EE]" />
                 <span className="text-[#9FB3C8]">Min Hand:</span>
-                <span className="text-white font-medium">{promotion.qualifying_hand}</span>
+                <span className="text-white font-medium">{qualifyingHand}</span>
               </div>
             )}
             {promotion.min_stakes && (
@@ -309,49 +406,59 @@ export default function HighHandDisplay({
         <div className="cmd-panel p-4">
           <h4 className="font-medium text-white mb-3">Recent High Hands</h4>
           <div className="space-y-2">
-            {recentHighHands.map((hand, index) => (
-              <div
-                key={hand.id || index}
-                className="flex items-center gap-3 p-3 rounded-lg bg-[#0B1426]"
-              >
+            {recentHighHands.map((hand, index) => {
+              const desc = getHandDescription(hand);
+              const rankText = formatHandRank(hand?.hand_rank);
+              const payout = getHandPayout(hand);
+              return (
                 <div
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"
-                  style={{
-                    backgroundColor: index === 0 ? '#22D3EE' :
-                      index === 1 ? '#9CA3AF' :
-                      index === 2 ? '#0E7490' : '#445E77'
-                  }}
+                  key={hand.id || index}
+                  className="flex items-center gap-3 p-3 rounded-lg bg-[#0B1426]"
                 >
-                  {index + 1}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-white truncate">
-                      {hand.player_name || hand.profiles?.display_name || 'Unknown'}
-                    </span>
+                  <div
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold text-white"
+                    style={{
+                      backgroundColor: index === 0 ? '#22D3EE' :
+                        index === 1 ? '#9CA3AF' :
+                        index === 2 ? '#0E7490' : '#445E77'
+                    }}
+                  >
+                    {index + 1}
                   </div>
-                  <p className="text-sm text-[#22D3EE]">{hand.hand_description}</p>
-                </div>
-                <div className="text-right text-sm flex-shrink-0">
-                  {hand.table_number && (
-                    <p className="text-[#9FB3C8]">Table {hand.table_number}</p>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-white truncate">
+                        {hand.player_name || hand.profiles?.display_name || 'Unknown'}
+                      </span>
+                      {rankText && (
+                        <span className="text-xs text-[#9FB3C8] flex-shrink-0">{rankText}</span>
+                      )}
+                    </div>
+                    {desc && (
+                      <p className="text-sm text-[#22D3EE]">{desc}</p>
+                    )}
+                  </div>
+                  <div className="text-right text-sm flex-shrink-0">
+                    {hand.table_number && (
+                      <p className="text-[#9FB3C8]">Table {hand.table_number}</p>
+                    )}
+                    {hand.created_at && (
+                      <p className="text-[#8FA6BE] text-xs">
+                        {new Date(hand.created_at).toLocaleTimeString([], {
+                          hour: 'numeric',
+                          minute: '2-digit'
+                        })}
+                      </p>
+                    )}
+                  </div>
+                  {payout > 0 && (
+                    <span className="text-[#10B981] font-medium text-sm flex-shrink-0">
+                      ${payout.toLocaleString()}
+                    </span>
                   )}
-                  {hand.created_at && (
-                    <p className="text-[#8FA6BE] text-xs">
-                      {new Date(hand.created_at).toLocaleTimeString([], {
-                        hour: 'numeric',
-                        minute: '2-digit'
-                      })}
-                    </p>
-                  )}
                 </div>
-                {hand.payout_amount > 0 && (
-                  <span className="text-[#10B981] font-medium text-sm flex-shrink-0">
-                    ${hand.payout_amount.toLocaleString()}
-                  </span>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

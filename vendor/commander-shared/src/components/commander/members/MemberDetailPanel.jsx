@@ -1,5 +1,5 @@
 /**
- * Member Detail Panel - Full member profile view with PIN-protected edit
+ * Member Detail Panel — Full member profile view with PIN-protected edit
  * NO EMOJIS (per /no-emoji-commander)
  * 
  * Features:
@@ -9,13 +9,15 @@
  * - Audit trail: last_edited_by + last_edited_at
  * - Bottom section: Club Status, Available Time, Comps Available
  */
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import {
     X, User, Mail, Phone, MapPin, Calendar, CreditCard,
     Clock, FileText, Edit2, Shield, Printer,
     DollarSign, AlertTriangle, Lock
 } from 'lucide-react';
 import MemberCard from './MemberCard';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
 
 const TIER_COLORS = { daily: '#3B82F6', weekly: '#22D3EE', monthly: '#10B981', yearly: '#5AA9FF' };
 const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
@@ -28,7 +30,39 @@ const US_STATES = [
     'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
 ];
 
+function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function apiData(json) {
+    return isPlainObject(json) && isPlainObject(json.data) ? json.data : {};
+}
+
+function extractError(json, fallback) {
+    if (!isPlainObject(json)) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (isPlainObject(json.error) && typeof json.error.message === 'string' && json.error.message.trim()) {
+        return json.error.message.trim();
+    }
+    if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
+}
+
+function sanitizeDateField(value) {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+}
+
+function sanitizeOptionalText(value) {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+}
+
 export default function MemberDetailPanel({ member, venueName, onClose, onUpdate }) {
+    const [fullMember, setFullMember] = useState(member || null);
+    const [detailLoaded, setDetailLoaded] = useState(false);
     const [editing, setEditing] = useState(false);
     const [editForm, setEditForm] = useState({});
     const [saving, setSaving] = useState(false);
@@ -41,29 +75,61 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     const [pinLoading, setPinLoading] = useState(false);
     const pinInputRef = useRef(null);
 
+    // Hydrate full member detail (list endpoint strips date_of_birth and id_number)
+    useEffect(() => {
+        setFullMember(member || null);
+        setDetailLoaded(false);
+        setEditing(false);
+        if (!member?.id) return;
+
+        const controller = new AbortController();
+        let active = true;
+        commanderFetch(`/api/commander/members/${encodeURIComponent(member.id)}`, { signal: controller.signal })
+            .then(async (res) => {
+                const json = await res.json().catch(() => null);
+                if (!active || !res.ok || !json?.success) return;
+                const detailed = apiData(json).member;
+                if (detailed) {
+                    setFullMember(prev => (prev ? { ...prev, ...detailed } : detailed));
+                    setDetailLoaded(true);
+                }
+            })
+            .catch((err) => {
+                if (err?.name !== 'AbortError') {
+                    console.warn('Member detail fetch error:', err?.message || err);
+                }
+            });
+
+        return () => {
+            active = false;
+            controller.abort();
+        };
+    }, [member]);
+
     if (!member) return null;
 
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(member.qr_code)}&bgcolor=ffffff&color=000000`;
+    const activeMember = fullMember || member;
+    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(activeMember.qr_code || '')}&bgcolor=ffffff&color=000000`;
 
     const startEdit = () => {
-        const addr = member.address || {};
+        const addr = activeMember.address || {};
         setEditForm({
-            first_name: member.first_name || '',
-            last_name: member.last_name || '',
-            email: member.email || '',
-            phone: member.phone || '',
-            date_of_birth: member.date_of_birth || '',
-            id_type: member.id_type || 'drivers_license',
-            id_number: member.id_number || '',
-            id_state: member.id_state || '',
-            id_expiry: member.id_expiry || '',
+            first_name: activeMember.first_name || '',
+            last_name: activeMember.last_name || '',
+            email: activeMember.email || '',
+            phone: activeMember.phone || '',
+            date_of_birth: activeMember.date_of_birth || '',
+            id_type: activeMember.id_type || 'drivers_license',
+            id_number: activeMember.id_number || '',
+            id_state: activeMember.id_state || '',
+            id_expiry: activeMember.id_expiry || '',
             address_street: addr.street || '',
             address_city: addr.city || '',
             address_state: addr.state || '',
             address_zip: addr.zip || '',
-            membership_tier: member.membership_tier || 'daily',
-            membership_status: member.membership_status || 'active',
-            notes: member.notes || '',
+            membership_tier: activeMember.membership_tier || 'daily',
+            membership_status: activeMember.membership_status || 'active',
+            notes: activeMember.notes || '',
         });
         setEditing(true);
     };
@@ -83,76 +149,102 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
             return;
         }
         setPinLoading(true);
+        setSaving(true);
         setPinError('');
 
         try {
-            // Get venue_id from staff session
-            const staffData = JSON.parse(localStorage.getItem('commander_staff') || '{}');
-            const venueId = staffData.venue_id;
+            const venueId = activeMember.venue_id || getVenueId();
 
-            const pinRes = await fetch('/api/commander/staff/verify-pin', {
+            const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ venue_id: venueId, pin_code: pinValue }),
             });
-            if (!pinRes.ok) throw new Error('Request Failed');
-            const pinJson = await pinRes.json();
+            const pinJson = await pinRes.json().catch(() => null);
 
-            if (!pinJson.success || !pinJson.data?.valid) {
-                setPinError('Invalid PIN');
-                setPinLoading(false);
+            if (!pinRes.ok || !pinJson?.success) {
+                setPinError(extractError(pinJson, `PIN Verification Failed (${pinRes.status})`));
+                return;
+            }
+
+            const pinData = apiData(pinJson);
+            if (!pinData.valid) {
+                setPinError(extractError(pinJson, 'Invalid PIN'));
                 return;
             }
 
             // Check role - only floor, manager, dualrate, owner allowed
-            const staffRole = pinJson.data.staff?.role;
+            const staffRole = pinData.staff?.role;
             const allowedRoles = ['floor', 'manager', 'dualrate', 'owner'];
             if (!allowedRoles.includes(staffRole)) {
                 setPinError('Insufficient Permissions - Floor Manager Or Above Required');
-                setPinLoading(false);
                 return;
             }
 
-            const editorName = pinJson.data.staff?.display_name || 'Staff';
-            const editorStaffId = pinJson.data.staff?.id;
+            const editorName = pinData.staff?.display_name || 'Staff';
+            const editorStaffId = pinData.staff?.id;
 
-            // Build update payload
-            const payload = { ...editForm };
-            // Restructure address into JSON object
-            payload.address = {
-                street: editForm.address_street || '',
-                city: editForm.address_city || '',
-                state: editForm.address_state || '',
-                zip: editForm.address_zip || '',
-            };
-            delete payload.address_street;
-            delete payload.address_city;
-            delete payload.address_state;
-            delete payload.address_zip;
+            // Build sanitized update payload (Postgres DATE columns reject empty strings)
+            const dobValue = sanitizeDateField(editForm.date_of_birth);
+            const idExpiryValue = sanitizeDateField(editForm.id_expiry);
+            const idNumberValue = sanitizeOptionalText(editForm.id_number);
 
-            // Audit trail
-            payload.last_edited_by = editorName;
-            payload.last_edited_by_staff_id = editorStaffId;
-            payload.last_edited_at = new Date().toISOString();
-
-            const res = await fetch(`/api/commander/members/${member.id}`, {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-staff-session': localStorage.getItem('commander_staff') || '',
+            const payload = {
+                first_name: (editForm.first_name || '').trim(),
+                last_name: (editForm.last_name || '').trim(),
+                email: sanitizeOptionalText(editForm.email),
+                phone: sanitizeOptionalText(editForm.phone),
+                id_type: editForm.id_type || 'drivers_license',
+                id_state: sanitizeOptionalText(editForm.id_state),
+                membership_tier: editForm.membership_tier || 'daily',
+                membership_status: editForm.membership_status || 'active',
+                notes: sanitizeOptionalText(editForm.notes),
+                address: {
+                    street: (editForm.address_street || '').trim(),
+                    city: (editForm.address_city || '').trim(),
+                    state: editForm.address_state || '',
+                    zip: (editForm.address_zip || '').trim(),
                 },
+                last_edited_by: editorName,
+                last_edited_by_staff_id: editorStaffId,
+                last_edited_at: new Date().toISOString(),
+            };
+
+            // Only include DOB / ID fields when loaded or explicitly entered so an
+            // unhydrated list row can never accidentally wipe stored PII.
+            if (dobValue !== null || detailLoaded || activeMember.date_of_birth !== undefined) {
+                payload.date_of_birth = dobValue;
+            }
+            if (idExpiryValue !== null || detailLoaded || activeMember.id_expiry !== undefined) {
+                payload.id_expiry = idExpiryValue;
+            }
+            if (idNumberValue !== null || detailLoaded || activeMember.id_number !== undefined) {
+                payload.id_number = idNumberValue;
+            }
+
+            const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(activeMember.id)}`, {
+                method: 'PUT',
                 body: JSON.stringify(payload),
             });
-            if (!res.ok) throw new Error('Request Failed');
-            const data = await res.json();
-            if (data.success && onUpdate) onUpdate(data.data.member);
+            const data = await res.json().catch(() => null);
+
+            if (!res.ok || !data?.success) {
+                setPinError(extractError(data, `Failed To Update Member (${res.status})`));
+                return;
+            }
+
+            const updated = apiData(data).member;
+            if (updated) {
+                setFullMember(updated);
+                if (onUpdate) onUpdate(updated);
+            }
             setEditing(false);
             setShowPinModal(false);
         } catch (err) {
             console.warn('Update error:', err);
-            setPinError('Network Error - Try Again');
+            setPinError(err?.message || 'Unable To Save Changes. Please Try Again.');
         } finally {
             setPinLoading(false);
+            setSaving(false);
         }
     };
 
@@ -168,7 +260,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
         return `$${Number(amount).toFixed(2)}`;
     };
 
-    const addr = member.address || {};
+    const addr = activeMember.address || {};
     const fullAddress = [addr.street, addr.city, addr.state, addr.zip].filter(Boolean).join(', ');
 
     // Input field component for edit form
@@ -199,28 +291,28 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                     {/* Profile Header */}
                     <div className="text-center">
                         <div className="w-20 h-20 bg-[#132A42] rounded-full flex items-center justify-center mx-auto mb-3 overflow-hidden">
-                            {member.photo_url ? <img src={member.photo_url} alt="" className="w-20 h-20 rounded-full object-cover" /> : <User className="w-10 h-10 text-[#BDD0E2]" />}
+                            {activeMember.photo_url ? <img src={activeMember.photo_url} alt="" className="w-20 h-20 rounded-full object-cover" /> : <User className="w-10 h-10 text-[#BDD0E2]" />}
                         </div>
-                        <h3 className="text-xl font-bold text-[#F2F7FF]">{member.first_name} {member.last_name}</h3>
-                        <p className="text-sm font-mono text-[#86DAFF]">{member.member_number}</p>
+                        <h3 className="text-xl font-bold text-[#F2F7FF]">{activeMember.first_name} {activeMember.last_name}</h3>
+                        <p className="text-sm font-mono text-[#86DAFF]">{activeMember.member_number}</p>
                         <div className="flex items-center justify-center gap-2 mt-2">
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[member.membership_tier] || '#BDD0E2' }}>{(TIER_LABELS[member.membership_tier] || member.membership_tier || '-').toUpperCase()}</span>
-                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (STATUS_COLORS[member.membership_status] || '#9FB3C8') + '20', color: STATUS_COLORS[member.membership_status] }}>{member.membership_status?.toUpperCase()}</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[activeMember.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[activeMember.membership_tier] || '#BDD0E2' }}>{(TIER_LABELS[activeMember.membership_tier] || activeMember.membership_tier || '-').toUpperCase()}</span>
+                            <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') + '20', color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }}>{activeMember.membership_status?.toUpperCase()}</span>
                         </div>
                     </div>
 
                     {/* Stats */}
                     <div className="grid grid-cols-3 gap-2">
                         <div className="bg-[#040D18] rounded-lg p-3 text-center">
-                            <div className="text-lg font-bold text-[#F2F7FF]">{member.total_visits || 0}</div>
+                            <div className="text-lg font-bold text-[#F2F7FF]">{activeMember.total_visits || 0}</div>
                             <div className="text-xs text-[#9FB3C8]">Visits</div>
                         </div>
                         <div className="bg-[#040D18] rounded-lg p-3 text-center">
-                            <div className="text-lg font-bold text-[#F2F7FF]">{Number(member.total_hours_played || 0).toFixed(0)}h</div>
+                            <div className="text-lg font-bold text-[#F2F7FF]">{Number(activeMember.total_hours_played || 0).toFixed(0)}h</div>
                             <div className="text-xs text-[#9FB3C8]">Hours</div>
                         </div>
                         <div className="bg-[#040D18] rounded-lg p-3 text-center">
-                            <div className="text-lg font-bold text-[#F2F7FF]">{member.last_visit ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}</div>
+                            <div className="text-lg font-bold text-[#F2F7FF]">{activeMember.last_visit ? new Date(activeMember.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}</div>
                             <div className="text-xs text-[#9FB3C8]">Last Visit</div>
                         </div>
                     </div>
@@ -348,18 +440,18 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             {/* Contact Info */}
                             <div className="bg-[#040D18] rounded-xl p-4 space-y-2.5 text-sm">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-2">Contact Information</h4>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Mail className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{member.email || 'No Email On File'}</span></div>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Phone className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{member.phone || 'No Phone On File'}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Mail className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.email || 'No Email On File'}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Phone className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.phone || 'No Phone On File'}</span></div>
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><MapPin className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{fullAddress || 'No Address On File'}</span></div>
                             </div>
 
                             {/* Personal Info */}
                             <div className="bg-[#040D18] rounded-xl p-4 space-y-2.5 text-sm">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-2">Personal Details</h4>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{member.date_of_birth ? new Date(member.date_of_birth + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'No DOB On File'}</span></div>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{member.id_number ? `${(member.id_type || 'ID').replace('_', ' ')} - ${member.id_number}${member.id_state ? ` (${member.id_state})` : ''}` : 'No ID On File'}</span></div>
-                                {member.notes && <div className="flex items-start gap-3 text-[#BDD0E2]"><FileText className="w-4 h-4 flex-shrink-0 mt-0.5" /><span className="text-[#F2F7FF]">{member.notes}</span></div>}
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {new Date(member.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.date_of_birth ? new Date(activeMember.date_of_birth + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'No DOB On File'}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.id_number ? `${(activeMember.id_type || 'ID').replace('_', ' ')} - ${activeMember.id_number}${activeMember.id_state ? ` (${activeMember.id_state})` : ''}` : 'No ID On File'}</span></div>
+                                {activeMember.notes && <div className="flex items-start gap-3 text-[#BDD0E2]"><FileText className="w-4 h-4 flex-shrink-0 mt-0.5" /><span className="text-[#F2F7FF]">{activeMember.notes}</span></div>}
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {activeMember.created_at ? new Date(activeMember.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '--'}</span></div>
                             </div>
 
                             {/* ── BOTTOM SECTION: Club Status, Time, Comps ── */}
@@ -368,45 +460,45 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                                 <div className="grid grid-cols-3 gap-2">
                                     {/* Club Status */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=membership&member=${encodeURIComponent((member.first_name + ' ' + member.last_name).trim())}&member_id=${member.id}`}
+                                        onClick={() => window.location.href = `/commander/cashier?action=membership&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center"
-                                            style={{ backgroundColor: (STATUS_COLORS[member.membership_status] || '#9FB3C8') + '20' }}>
-                                            <Shield className="w-4 h-4" style={{ color: STATUS_COLORS[member.membership_status] || '#9FB3C8' }} />
+                                            style={{ backgroundColor: (STATUS_COLORS[activeMember.membership_status] || '#9FB3C8') + '20' }}>
+                                            <Shield className="w-4 h-4" style={{ color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }} />
                                         </div>
-                                        <div className="text-sm font-bold capitalize" style={{ color: STATUS_COLORS[member.membership_status] || '#9FB3C8' }}>
-                                            {member.membership_status || 'Unknown'}
+                                        <div className="text-sm font-bold capitalize" style={{ color: STATUS_COLORS[activeMember.membership_status] || '#9FB3C8' }}>
+                                            {activeMember.membership_status || 'Unknown'}
                                         </div>
-                                        <div className={`text-[10px] mt-0.5 ${member.membership_expires && new Date(member.membership_expires) < new Date() ? 'text-[#EF4444] font-bold' : 'text-[#9FB3C8]'}`}>
-                                            {member.membership_expires ? `Expires ${new Date(member.membership_expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : 'Club Status'}
+                                        <div className={`text-[10px] mt-0.5 ${activeMember.membership_expires && new Date(activeMember.membership_expires) < new Date() ? 'text-[#EF4444] font-bold' : 'text-[#9FB3C8]'}`}>
+                                            {activeMember.membership_expires ? `Expires ${new Date(activeMember.membership_expires).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}` : 'Club Status'}
                                         </div>
                                     </button>
 
                                     {/* Available Time */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((member.first_name + ' ' + member.last_name).trim())}&member_id=${member.id}`}
+                                        onClick={() => window.location.href = `/commander/cashier?action=addtime&member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#3B82F6]/20">
                                             <Clock className="w-4 h-4 text-[#3B82F6]" />
                                         </div>
                                         <div className="text-sm font-bold text-[#3B82F6]">
-                                            {formatTime(member.time_balance_minutes)}
+                                            {formatTime(activeMember.time_balance_minutes)}
                                         </div>
                                         <div className="text-[10px] text-[#9FB3C8] mt-0.5">Available Time</div>
                                     </button>
 
                                     {/* Comps Available */}
                                     <button
-                                        onClick={() => window.location.href = `/commander/comps?member=${encodeURIComponent((member.first_name + ' ' + member.last_name).trim())}&member_id=${member.id}`}
+                                        onClick={() => window.location.href = `/commander/comps?member=${encodeURIComponent((activeMember.first_name + ' ' + activeMember.last_name).trim())}&member_id=${activeMember.id}`}
                                         className="bg-[#0A1829] rounded-lg p-3 text-center border border-[#445E77] hover:bg-[#132A42]/50 transition-colors cursor-pointer block w-full"
                                     >
                                         <div className="w-8 h-8 rounded-full mx-auto mb-2 flex items-center justify-center bg-[#10B981]/20">
                                             <DollarSign className="w-4 h-4 text-[#10B981]" />
                                         </div>
                                         <div className="text-sm font-bold text-[#10B981]">
-                                            {formatCurrency(member.comp_balance)}
+                                            {formatCurrency(activeMember.comp_balance)}
                                         </div>
                                         <div className="text-[10px] text-[#9FB3C8] mt-0.5">Comps Available</div>
                                     </button>
@@ -414,17 +506,17 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             </div>
 
                             {/* Audit Trail */}
-                            {member.last_edited_by && (
+                            {activeMember.last_edited_by && (
                                 <div className="text-xs text-[#9FB3C8] text-center px-4">
-                                    Last Edited By <span className="text-[#BDD0E2] font-medium">{member.last_edited_by}</span>
-                                    {member.last_edited_at && <> on {new Date(member.last_edited_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at {new Date(member.last_edited_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</>}
+                                    Last Edited By <span className="text-[#BDD0E2] font-medium">{activeMember.last_edited_by}</span>
+                                    {activeMember.last_edited_at && <> On {new Date(activeMember.last_edited_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} At {new Date(activeMember.last_edited_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</>}
                                 </div>
                             )}
 
                             {/* Card Preview */}
                             {showCard ? (
                                 <div className="flex flex-col items-center">
-                                    <MemberCard member={member} venueName={venueName} qrCodeUrl={qrCodeUrl} />
+                                    <MemberCard member={activeMember} venueName={venueName} qrCodeUrl={qrCodeUrl} />
                                     <button onClick={() => setShowCard(false)} className="mt-2 text-sm text-[#BDD0E2]">Hide Card</button>
                                 </div>
                             ) : (

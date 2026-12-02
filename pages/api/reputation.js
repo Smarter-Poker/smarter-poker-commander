@@ -1,8 +1,8 @@
 /**
  * Player Reputation API
- * GET /api/commander/reputation?player_id=X - Get player reputation score
- * POST /api/commander/reputation - Submit a reputation review
- * GET /api/commander/reputation?venue_id=X - Get all player scores for venue
+ * GET  /api/commander/reputation?player_id=X - Get venue-scoped player reputation score & reviews
+ * GET  /api/commander/reputation?venue_id=X  - Get all reviewed player scores for venue (resolves members + profiles)
+ * POST /api/commander/reputation             - Submit a staff reputation review for any club member
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
@@ -11,153 +11,378 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const VALID_CONTEXTS = new Set(['cash_game', 'tournament', 'home_game', 'general']);
+
+function sanitizeId(raw) {
+  if (raw === undefined || raw === null) return '';
+  return String(raw).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function computeAggregateFromReviews(playerId, reviews) {
+  const list = Array.isArray(reviews) ? reviews : [];
+  const count = list.length;
+  const avg = (field) => {
+    const vals = list
+      .map((r) => Number(r[field]))
+      .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
+    return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  };
+  const relAvg = avg('reliability');
+  const sptAvg = avg('sportsmanship');
+  const etqAvg = avg('etiquette');
+  const comAvg = avg('communication');
+  const allAvgs = [relAvg, sptAvg, etqAvg, comAvg].filter((v) => v > 0);
+  const overall = allAvgs.length > 0 ? allAvgs.reduce((a, b) => a + b, 0) / allAvgs.length : 0;
+
+  return {
+    player_id: playerId,
+    overall_score: Math.round(overall * 100) / 100,
+    reliability_avg: Math.round(relAvg * 100) / 100,
+    sportsmanship_avg: Math.round(sptAvg * 100) / 100,
+    etiquette_avg: Math.round(etqAvg * 100) / 100,
+    communication_avg: Math.round(comAvg * 100) / 100,
+    total_reviews: count
+  };
+}
+
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+    } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - anyone could pull any player's reputation
-    // score and the free-text staff reviews written about them.
-    const _authResult = await guardStaff(req, res);
-    if (!_authResult) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
-    if (req.method === 'GET') return getReputation(req, res, _authResult);
-    // 2026-07-25 audit fix: pass the verified staff session so the reviewer
-    // identity is derived server-side instead of trusted from the body.
-    if (req.method === 'POST') return submitReview(req, res, _authResult);
-    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED' } });
+    if (req.method === 'GET') return getReputation(req, res, staff);
+    if (req.method === 'POST') return submitReview(req, res, staff);
 
+    return res.status(405).json({
+      success: false,
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+    });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Internal Server Error' }
+      });
+    }
   }
 }
 
+async function resolvePlayerNames(supabase, venueId, playerIds) {
+  const nameMap = {};
+  const memberMetaMap = {};
+  if (!playerIds || playerIds.length === 0) return { nameMap, memberMetaMap };
+
+  const uniqueIds = Array.from(new Set(playerIds.filter(Boolean).map(String)));
+  if (uniqueIds.length === 0) return { nameMap, memberMetaMap };
+
+  // Query BOTH commander_members (id + user_id at this venue) AND profiles so
+  // club-only members never appear as "Unknown" (RP-P0-4).
+  const [membersByIdRes, membersByUserRes, profilesRes] = await Promise.all([
+    venueId !== null && venueId !== undefined
+      ? supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, member_number, phone')
+          .eq('venue_id', venueId)
+          .in('id', uniqueIds)
+          .limit(500)
+      : Promise.resolve({ data: [] }),
+    venueId !== null && venueId !== undefined
+      ? supabase
+          .from('commander_members')
+          .select('id, user_id, first_name, last_name, member_number, phone')
+          .eq('venue_id', venueId)
+          .in('user_id', uniqueIds)
+          .limit(500)
+      : Promise.resolve({ data: [] }),
+    supabase
+      .from('profiles')
+      .select('id, display_name, full_name')
+      .in('id', uniqueIds)
+      .limit(500)
+  ]);
+
+  for (const p of profilesRes?.data || []) {
+    const label = p.display_name || p.full_name || null;
+    if (label) nameMap[String(p.id)] = label;
+  }
+
+  for (const m of [...(membersByIdRes?.data || []), ...(membersByUserRes?.data || [])]) {
+    const full = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+    const meta = {
+      member_id: m.id,
+      member_number: m.member_number || null,
+      phone_verified: Boolean(m.phone)
+    };
+    if (m.id) {
+      if (full) nameMap[String(m.id)] = full;
+      memberMetaMap[String(m.id)] = meta;
+    }
+    if (m.user_id) {
+      if (full && !nameMap[String(m.user_id)]) nameMap[String(m.user_id)] = full;
+      memberMetaMap[String(m.user_id)] = meta;
+    }
+  }
+
+  return { nameMap, memberMetaMap };
+}
+
 async function getReputation(req, res, staff) {
-  const { player_id, limit = 20 } = req.query;
-  // Venue scope comes from the verified staff session.
-  const venue_id = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+  const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
     ? staff.venue_id
-    : req.query.venue_id;
+    : null;
+
+  if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
+    });
+  }
+
+  const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
+  const rawPlayerId = sanitizeId(req.query.player_id);
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
+  const supabase = getSupabase();
 
   try {
-    if (player_id) {
-      // Get single player score + recent reviews
-      const { data: score } = await getSupabase()
-        .from('commander_player_reputation_scores')
-        .select('*')
-        .eq('player_id', player_id)
-        .maybeSingle();
-
-      const { data: reviews } = await getSupabase()
+    if (rawPlayerId) {
+      // RP-P0-4: Always scope player reviews strictly to this venue so private
+      // staff comments written at other venues are never exposed.
+      let reviewQuery = supabase
         .from('commander_player_reputation')
-        .select('reliability, sportsmanship, etiquette, communication, comment, context, reviewer_type, created_at')
-        .eq('player_id', player_id)
+        .select('id, player_id, venue_id, reliability, sportsmanship, etiquette, communication, comment, context, reviewer_type, created_at')
+        .eq('player_id', rawPlayerId)
         .order('created_at', { ascending: false })
-        .limit(10);
+        .limit(25);
+
+      if (venueId !== null && venueId !== undefined) {
+        reviewQuery = reviewQuery.eq('venue_id', venueId);
+      }
+
+      const [scoreRes, reviewsRes, resolvedNames] = await Promise.all([
+        supabase
+          .from('commander_player_reputation_scores')
+          .select('*')
+          .eq('player_id', rawPlayerId)
+          .maybeSingle(),
+        reviewQuery,
+        resolvePlayerNames(supabase, venueId, [rawPlayerId])
+      ]);
+
+      if (scoreRes.error) throw scoreRes.error;
+      if (reviewsRes.error) throw reviewsRes.error;
+
+      const reviews = reviewsRes.data || [];
+      const fallbackScore = computeAggregateFromReviews(rawPlayerId, reviews);
 
       return res.status(200).json({
         success: true,
         data: {
-          score: score || { overall_score: 0, total_reviews: 0 },
-          recent_reviews: reviews || []
+          score: scoreRes.data || fallbackScore,
+          player_name: resolvedNames.nameMap[rawPlayerId] || 'Club Member',
+          recent_reviews: reviews
         }
       });
     }
 
-    if (venue_id) {
-      // Get all player scores for venue (players who have been reviewed at this venue)
-      const { data: reviews } = await getSupabase()
+    if (venueId !== null && venueId !== undefined) {
+      // Get venue reviews so scores, contexts, and counts are strictly scoped to this venue
+      const { data: venueReviews, error: reviewsErr } = await supabase
         .from('commander_player_reputation')
-        .select('player_id')
-        .eq('venue_id', venue_id)
-            .limit(100);
+        .select('player_id, reliability, sportsmanship, etiquette, communication, context, created_at')
+        .eq('venue_id', venueId)
+        .order('created_at', { ascending: false })
+        .limit(500);
 
-      const playerIds = [...new Set((reviews || []).map(r => r.player_id))];
+      if (reviewsErr) throw reviewsErr;
 
-      if (playerIds.length === 0) {
+      const rows = venueReviews || [];
+      if (rows.length === 0) {
         return res.status(200).json({ success: true, data: { scores: [] } });
       }
 
-      const { data: scores } = await getSupabase()
-        .from('commander_player_reputation_scores')
-        .select('*')
-        .in('player_id', playerIds.slice(0, parseInt(limit)))
-        .order('overall_score', { ascending: false })
-            .limit(100);
+      const reviewsByPlayer = {};
+      for (const r of rows) {
+        const pid = String(r.player_id);
+        if (!reviewsByPlayer[pid]) reviewsByPlayer[pid] = [];
+        reviewsByPlayer[pid].push(r);
+      }
 
-      // Get names
-      const { data: profiles } = await getSupabase()
-        .from('profiles')
-        .select('id, display_name, full_name')
-        .in('id', playerIds.slice(0, parseInt(limit)))
-        .limit(500);
+      const playerIds = Object.keys(reviewsByPlayer).slice(0, limit);
 
-      const nameMap = {};
-      (profiles || []).forEach(p => { nameMap[p.id] = p.display_name || p.full_name || 'Unknown'; });
+      const [scoresRes, resolvedNames] = await Promise.all([
+        supabase
+          .from('commander_player_reputation_scores')
+          .select('*')
+          .in('player_id', playerIds)
+          .limit(limit),
+        resolvePlayerNames(supabase, venueId, playerIds)
+      ]);
 
-      const enriched = (scores || []).map(s => ({
-        ...s,
-        player_name: nameMap[s.player_id] || 'Unknown'
-      }));
+      if (scoresRes.error) throw scoresRes.error;
 
-      return res.status(200).json({ success: true, data: { scores: enriched } });
+      const scoreByPlayer = {};
+      for (const s of scoresRes.data || []) {
+        scoreByPlayer[String(s.player_id)] = s;
+      }
+
+      const enriched = playerIds.map((pid) => {
+        const playerReviews = reviewsByPlayer[pid] || [];
+        const computed = computeAggregateFromReviews(pid, playerReviews);
+        const stored = scoreByPlayer[pid] || {};
+        const contexts = Array.from(new Set(playerReviews.map((r) => r.context || 'general')));
+        const latestReviewAt = playerReviews[0]?.created_at || stored.updated_at || null;
+        const meta = resolvedNames.memberMetaMap[pid] || {};
+
+        return {
+          ...computed,
+          ...stored,
+          player_id: pid,
+          overall_score: stored.overall_score ?? computed.overall_score,
+          reliability_avg: stored.reliability_avg ?? computed.reliability_avg,
+          sportsmanship_avg: stored.sportsmanship_avg ?? computed.sportsmanship_avg,
+          etiquette_avg: stored.etiquette_avg ?? computed.etiquette_avg,
+          communication_avg: stored.communication_avg ?? computed.communication_avg,
+          total_reviews: stored.total_reviews ?? computed.total_reviews,
+          venue_review_count: playerReviews.length,
+          contexts,
+          latest_review_at: latestReviewAt,
+          member_id: meta.member_id || null,
+          member_number: meta.member_number || null,
+          phone_verified: Boolean(stored.phone_verified || meta.phone_verified),
+          player_name: resolvedNames.nameMap[pid] || 'Club Member'
+        };
+      });
+
+      enriched.sort((a, b) => (Number(b.overall_score) || 0) - (Number(a.overall_score) || 0));
+
+      return res.status(200).json({
+        success: true,
+        data: { scores: enriched }
+      });
     }
 
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'player_id or venue_id required' } });
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_FIELDS', message: 'Player ID Or Venue ID Required' }
+    });
   } catch (error) {
     console.warn('Get reputation error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Load Reputation Data' }
+    });
   }
 }
 
 async function submitReview(req, res, staff) {
-  // 2026-07-25 audit fix: reviewer_id/reviewer_type are no longer accepted from
-  // the request body - any caller could impersonate another reviewer. The
-  // reviewer is the verified staff session; there is no player review path in
-  // this endpoint (POST is staff-gated), so reviewer_type is always 'staff'.
-  const { player_id, reliability, sportsmanship, etiquette, communication, comment, context } = req.body;
+  const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+    ? staff.venue_id
+    : null;
 
-  if (!player_id) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'player_id required' } });
+  if (req.body?.venue_id && staffVenueId !== null && String(req.body.venue_id) !== String(staffVenueId)) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Cannot Submit Reviews For Another Venue' }
+    });
   }
 
-  // Validate ratings
-  const ratings = { reliability, sportsmanship, etiquette, communication };
-  for (const [name, val] of Object.entries(ratings || {})) {
-    if (val !== undefined && val !== null && (val < 1 || val > 5)) {
-      return res.status(400).json({ success: false, error: { code: 'INVALID_RANGE', message: `${name} Must Be 1-5` } });
+  const rawTarget = sanitizeId(req.body?.player_id || req.body?.member_id);
+  if (!rawTarget) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_FIELDS', message: 'Player Selection Required' }
+    });
+  }
+
+  const ratingFields = [
+    ['reliability', 'Reliability'],
+    ['sportsmanship', 'Sportsmanship'],
+    ['etiquette', 'Etiquette'],
+    ['communication', 'Communication']
+  ];
+
+  const parsedRatings = {};
+  let hasAtLeastOneRating = false;
+  for (const [field, label] of ratingFields) {
+    const val = req.body?.[field];
+    if (val === undefined || val === null || val === '') {
+      parsedRatings[field] = null;
+      continue;
     }
+    const num = Number(val);
+    if (!Number.isFinite(num) || num < 1 || num > 5) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_RANGE', message: `${label} Must Be Between 1 And 5` }
+      });
+    }
+    parsedRatings[field] = Math.round(num);
+    hasAtLeastOneRating = true;
   }
+
+  if (!hasAtLeastOneRating) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_RATINGS', message: 'At Least One Rating Category Required' }
+    });
+  }
+
+  const rawContext = String(req.body?.context || 'cash_game').toLowerCase();
+  const safeContext = VALID_CONTEXTS.has(rawContext) ? rawContext : 'cash_game';
+  const safeComment = typeof req.body?.comment === 'string' && req.body.comment.trim()
+    ? req.body.comment.trim().slice(0, 1000)
+    : null;
+
+  const supabase = getSupabase();
 
   try {
-    // Insert review
-    const { data: review, error: reviewErr } = await getSupabase()
+    // Resolve canonical target ID if a commander_members.id was selected from the member picker
+    let canonicalPlayerId = rawTarget;
+    if (staffVenueId !== null) {
+      const { data: members } = await supabase
+        .from('commander_members')
+        .select('id, user_id')
+        .eq('venue_id', staffVenueId)
+        .or(`id.eq.${rawTarget},user_id.eq.${rawTarget}`)
+        .limit(5);
+
+      const matched = (members || []).find((m) => String(m.id) === rawTarget) || (members || [])[0];
+      if (matched) {
+        canonicalPlayerId = matched.user_id || matched.id;
+      }
+    }
+
+    const { data: review, error: reviewErr } = await supabase
       .from('commander_player_reputation')
       .insert({
-        player_id,
-        // 2026-07-25 audit fix: identity from the verified staff session only.
-        reviewer_id: staff.id,
+        player_id: canonicalPlayerId,
+        reviewer_id: staff.id || staff.user_id || null,
         reviewer_type: 'staff',
-        venue_id: staff.venue_id || null,
-        reliability: reliability || null,
-        sportsmanship: sportsmanship || null,
-        etiquette: etiquette || null,
-        communication: communication || null,
-        comment: comment?.trim() || null,
-        context: context || null
+        venue_id: staffVenueId,
+        reliability: parsedRatings.reliability,
+        sportsmanship: parsedRatings.sportsmanship,
+        etiquette: parsedRatings.etiquette,
+        communication: parsedRatings.communication,
+        comment: safeComment,
+        context: safeContext
       })
       .select()
       .maybeSingle();
@@ -165,43 +390,35 @@ async function submitReview(req, res, staff) {
     if (reviewErr) throw reviewErr;
 
     // Recalculate aggregate scores
-    const { data: allReviews } = await getSupabase()
+    const { data: allReviews, error: allErr } = await supabase
       .from('commander_player_reputation')
       .select('reliability, sportsmanship, etiquette, communication')
-      .eq('player_id', player_id);
+      .eq('player_id', canonicalPlayerId)
+      .limit(500);
 
-    const count = (allReviews || []).length;
-    const avg = (field) => {
-      const vals = (allReviews || []).filter(r => r[field] != null).map(r => r[field]);
-      return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
-    };
+    if (allErr) throw allErr;
 
-    const relAvg = avg('reliability');
-    const sptAvg = avg('sportsmanship');
-    const etqAvg = avg('etiquette');
-    const comAvg = avg('communication');
-    const allAvgs = [relAvg, sptAvg, etqAvg, comAvg].filter(v => v > 0);
-    const overall = allAvgs.length > 0 ? allAvgs.reduce((a, b) => a + b, 0) / allAvgs.length : 0;
+    const aggregate = computeAggregateFromReviews(canonicalPlayerId, allReviews || []);
 
-    const { error: upsertErr } = await getSupabase()
+    const { error: upsertErr } = await supabase
       .from('commander_player_reputation_scores')
       .upsert({
-        player_id,
-        overall_score: Math.round(overall * 100) / 100,
-        reliability_avg: Math.round(relAvg * 100) / 100,
-        sportsmanship_avg: Math.round(sptAvg * 100) / 100,
-        etiquette_avg: Math.round(etqAvg * 100) / 100,
-        communication_avg: Math.round(comAvg * 100) / 100,
-        total_reviews: count,
+        ...aggregate,
         updated_at: new Date().toISOString()
       }, { onConflict: 'player_id' });
 
     if (upsertErr) throw upsertErr;
 
-    return res.status(201).json({ success: true, data: { review } });
+    return res.status(201).json({
+      success: true,
+      data: { review, score: aggregate }
+    });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Submit review error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Submit Review' }
+    });
   }
 }

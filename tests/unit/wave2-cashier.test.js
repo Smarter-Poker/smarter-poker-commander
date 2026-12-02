@@ -1,0 +1,509 @@
+/**
+ * Wave 2A Regression Tests: Cashier Cage & Reconciliation
+ * Pins every P0 bug fix (C-P0-1 through C-P0-8) and P1 Table Captain 1:1+ upgrade across:
+ *   - pages/api/cashier.js
+ *   - pages/api/cashier/receipt.js
+ *   - pages/api/cashier/session-totals.js
+ *   - pages/commander/cashier.js
+ *   - src/components/commander/cashier/*
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  extractErrorMessage,
+  escapeHtml,
+  resolveTxType,
+  getTxDisplayMeta,
+  getMemberCardQrPayload,
+  computeDrawerReconciliation,
+  buildThermalReceiptHtml,
+  buildMemberCardHtml,
+} from '../../src/components/commander/cashier/cashierUtils';
+
+const ROOT = join(__dirname, '..', '..');
+const read = (p) => readFileSync(join(ROOT, p), 'utf8');
+
+// ─── Configurable Supabase Mock State for API Handler Tests ───
+let mockStaff = { id: 'staff-1', venue_id: 101, role: 'cashier', display_name: 'Alice' };
+let mockTxRows = [];
+let mockSingleTxRow = null;
+let mockSessionRow = null;
+let mockActiveSessions = [];
+let mockVenueRow = { name: 'Bellagio Poker Room' };
+let mockInsertCalls = [];
+let mockUpdateCalls = [];
+let mockSimulateCheckConstraint = false;
+let mockConditionalVoidReturnsNull = false;
+
+function makeQueryChain(resolveFn) {
+  const chain = {
+    _eqs: [],
+    _isNulls: [],
+    select: vi.fn(() => chain),
+    eq: vi.fn((col, val) => { chain._eqs.push([col, val]); return chain; }),
+    in: vi.fn(() => chain),
+    gte: vi.fn(() => chain),
+    lt: vi.fn(() => chain),
+    is: vi.fn((col, val) => { chain._isNulls.push([col, val]); return chain; }),
+    order: vi.fn(() => chain),
+    limit: vi.fn(() => chain),
+    maybeSingle: vi.fn(async () => resolveFn('maybeSingle', chain)),
+    then: (resolve, reject) => Promise.resolve(resolveFn('list', chain)).then(resolve, reject),
+  };
+  return chain;
+}
+
+vi.mock('../../src/lib/supabaseServerClient', () => ({
+  createClient: () => ({
+    from: (tableName) => {
+      if (tableName === 'commander_cash_transactions') {
+        const base = makeQueryChain((mode) => {
+          if (mode === 'maybeSingle') return { data: mockSingleTxRow, error: null };
+          return { data: mockTxRows, error: null };
+        });
+        base.insert = vi.fn((payload) => {
+          mockInsertCalls.push(payload);
+          if (mockSimulateCheckConstraint && (payload.type === 'chip_fill' || payload.type === 'table_credit')) {
+            return makeQueryChain(() => ({
+              data: null,
+              error: { code: '23514', message: 'violates check constraint commander_cash_transactions_type_check' },
+            }));
+          }
+          return makeQueryChain(() => ({
+            data: { id: `tx-${mockInsertCalls.length}`, created_at: '2026-12-01T18:00:00Z', ...payload },
+            error: null,
+          }));
+        });
+        base.update = vi.fn((payload) => {
+          const uChain = makeQueryChain(() => {
+            if (mockConditionalVoidReturnsNull) return { data: null, error: null };
+            return { data: { ...mockSingleTxRow, ...payload }, error: null };
+          });
+          mockUpdateCalls.push({ payload, chain: uChain });
+          return uChain;
+        });
+        return base;
+      }
+
+      if (tableName === 'commander_table_sessions') {
+        return makeQueryChain((mode) => {
+          if (mode === 'maybeSingle') return { data: mockSessionRow, error: null };
+          return { data: mockActiveSessions, error: null };
+        });
+      }
+
+      if (tableName === 'poker_venues') {
+        return makeQueryChain(() => ({ data: mockVenueRow, error: null }));
+      }
+
+      return makeQueryChain(() => ({ data: null, error: null }));
+    },
+  }),
+}));
+
+vi.mock('../../src/lib/commander/auth', () => ({
+  guardStaff: vi.fn(async (_req, res) => {
+    if (!mockStaff) {
+      res.status(401).json({ success: false, error: { code: 'UNAUTHORIZED', message: 'Staff Session Required' } });
+      return null;
+    }
+    return mockStaff;
+  }),
+}));
+
+vi.mock('../../src/lib/commander/audit', () => ({
+  logAction: vi.fn(async () => {}),
+}));
+
+vi.mock('../../src/lib/apiRateLimit', () => ({
+  applyRateLimit: vi.fn(() => true),
+  LIMITS: { read: {}, write: {} },
+}));
+
+vi.mock('../../src/lib/apiErrorHandler', () => ({
+  reportApiError: vi.fn(),
+}));
+
+vi.mock('../../src/lib/commander/venueTimeZone', () => ({
+  fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
+}));
+
+function makeRes() {
+  const headers = {};
+  return {
+    statusCode: 200,
+    headersSent: false,
+    body: null,
+    headers,
+    setHeader(k, v) { headers[k.toLowerCase()] = v; },
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.body = payload; this.headersSent = true; return this; },
+  };
+}
+
+// ─── 1. Cashier Utility & P0 Unit Tests ───
+
+describe('C-P0-1: Print New Card QR payload never encodes raw UUID', () => {
+  it('prefers qr_code, falls back to member_number, and refuses raw id UUID', () => {
+    expect(getMemberCardQrPayload({
+      id: '11111111-2222-3333-4444-555555555555',
+      qr_code: 'CMD-101-ABC99',
+      member_number: 'MEM-001',
+    })).toBe('CMD-101-ABC99');
+
+    expect(getMemberCardQrPayload({
+      id: '11111111-2222-3333-4444-555555555555',
+      member_number: 'MEM-001',
+    })).toBe('MEM-001');
+
+    // Only UUID present -> must return null so unscannable card is never printed
+    expect(getMemberCardQrPayload({
+      id: '11111111-2222-3333-4444-555555555555',
+    })).toBeNull();
+  });
+
+  it('builds escaped member card HTML encoding qr_code and blocking UUID-only cards', () => {
+    const uuid = '11111111-2222-3333-4444-555555555555';
+    expect(buildMemberCardHtml({ id: uuid, name: 'No QR Player' })).toBeNull();
+
+    const html = buildMemberCardHtml({
+      id: uuid,
+      qr_code: 'CMD-101-XYZ',
+      member_number: 'VIP-42',
+      name: 'Phil <script>alert(1)</script> Ivey',
+      membership_tier: 'yearly',
+    });
+    expect(html).toContain('data=CMD-101-XYZ');
+    expect(html).not.toContain(uuid);
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+  });
+});
+
+describe('C-P0-2: Safe API error extraction prevents React error-object crash', () => {
+  it('extracts string message from { code, message } guardStaff 401/403 objects', () => {
+    expect(extractErrorMessage({
+      success: false,
+      error: { status: 401, code: 'UNAUTHORIZED', message: 'Staff Session Expired' },
+    })).toBe('Staff Session Expired');
+
+    expect(extractErrorMessage({
+      success: false,
+      error: { code: 'WRONG_VENUE', message: 'Transaction Belongs To A Different Venue' },
+    })).toBe('Transaction Belongs To A Different Venue');
+
+    expect(extractErrorMessage({ success: false, error: 'Too Many Attempts' })).toBe('Too Many Attempts');
+    expect(extractErrorMessage({ success: false, error: {} }, 'Fallback Error')).toBe('Fallback Error');
+    expect(extractErrorMessage(null, 'Fallback Error')).toBe('Fallback Error');
+  });
+});
+
+describe('C-P0-5: Type-aware thermal receipts & HTML escaping', () => {
+  it.each([
+    ['buy_in', 'Cash Game Buy-In Receipt', 'BUY-IN'],
+    ['cash_out', 'Cash-Out Receipt', 'CASH-OUT'],
+    ['time_purchase', 'Time Purchase Receipt', 'TIME PURCHASE'],
+    ['membership', 'Membership Receipt', 'MEMBERSHIP'],
+    ['chip_fill', 'Table Chip Fill Receipt', 'CHIP FILL'],
+    ['table_credit', 'Table Credit Receipt', 'TABLE CREDIT'],
+    ['void', 'Void / Refund Receipt', 'VOID / REFUND'],
+  ])('renders correct title and heading for %s transactions', (type, expectedTitle, expectedHeading) => {
+    const html = buildThermalReceiptHtml({
+      id: 'abcd1234-5678',
+      type,
+      player_name: 'Daniel <Negreanu>',
+      table_number: 4,
+      amount: 500,
+      payment_method: 'cash',
+      staff_name: 'Bob "Cage"',
+    });
+    expect(html).toContain(`<title>${expectedTitle}</title>`);
+    expect(html).toContain(expectedHeading);
+    expect(html).toContain('Daniel &lt;Negreanu&gt;');
+    expect(html).toContain('Bob &quot;Cage&quot;');
+    expect(html).not.toContain('<Negreanu>');
+  });
+
+  it('classifies CHECK-fallback chip fill and table credit notes accurately', () => {
+    expect(resolveTxType({ type: 'cash_out', notes: '[CHIP FILL] Table #3' })).toBe('chip_fill');
+    expect(resolveTxType({ type: 'add_on', notes: '[TABLE CREDIT] Table #3' })).toBe('table_credit');
+    expect(getTxDisplayMeta({ type: 'cash_out', voided_at: '2026-12-01T19:00:00Z' }).heading).toBe('CASH-OUT (VOIDED)');
+  });
+});
+
+describe('P1: Live Daily Cage Drawer Reconciliation calculation', () => {
+  it('computes Buy-Ins, Cash-Outs, Net Chip Drop, Time, Memberships, Fills, Credits, Voids, and Expected Cash Drawer', () => {
+    const txns = [
+      { id: '1', type: 'buy_in', amount: 500, payment_method: 'cash', voided_at: null },
+      { id: '2', type: 'buy_in', amount: 300, payment_method: 'card', voided_at: null },
+      { id: '3', type: 'cash_out', amount: 250, payment_method: 'cash', voided_at: null },
+      { id: '4', type: 'time_purchase', amount: 60, payment_method: 'cash', voided_at: null },
+      { id: '5', type: 'membership', amount: 40, payment_method: 'comp', voided_at: null },
+      { id: '6', type: 'chip_fill', amount: 2000, payment_method: 'chips', voided_at: null },
+      { id: '7', type: 'table_credit', amount: 1500, payment_method: 'chips', voided_at: null },
+      // Voided buy-in & void audit row should NOT inflate drawer totals
+      { id: '8', type: 'buy_in', amount: 100, payment_method: 'cash', voided_at: '2026-12-01T18:10:00Z' },
+      { id: '9', type: 'void', amount: 100, payment_method: 'cash', voided_at: null },
+    ];
+
+    const rec = computeDrawerReconciliation(txns, null, 1000);
+    expect(rec.buyIns).toBe(800);
+    expect(rec.cashOuts).toBe(250);
+    expect(rec.netChipDrop).toBe(550);
+    expect(rec.timeCollected).toBe(60);
+    expect(rec.memberships).toBe(40);
+    expect(rec.chipFills).toBe(2000);
+    expect(rec.tableCredits).toBe(1500);
+    expect(rec.netTableChips).toBe(-500);
+    expect(rec.voidCount).toBe(1);
+    expect(rec.voidTotal).toBe(100);
+    // Expected Cash = Opening Bank ($1000) + Cash In ($500 buy-in + $60 time) - Cash Out ($250) = $1310
+    expect(rec.cashIn).toBe(560);
+    expect(rec.cashOutCash).toBe(250);
+    expect(rec.cardIn).toBe(300);
+    expect(rec.compIn).toBe(40);
+    expect(rec.expectedCashDrawer).toBe(1310);
+  });
+});
+
+// ─── 2. API Handler Tests ───
+
+describe('pages/api/cashier.js: venue scoping, chip fill/credit, and atomic double-void guard', () => {
+  beforeEach(() => {
+    mockStaff = { id: 'staff-1', venue_id: 101, role: 'cashier', display_name: 'Alice' };
+    mockTxRows = [];
+    mockSingleTxRow = null;
+    mockInsertCalls = [];
+    mockUpdateCalls = [];
+    mockSimulateCheckConstraint = false;
+    mockConditionalVoidReturnsNull = false;
+  });
+
+  it('rejects cross-venue GET, POST, and PATCH with 403 and sets private, no-store', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+
+    // Cross-venue GET
+    const resGet = makeRes();
+    await handler({ method: 'GET', query: { venue_id: '202' } }, resGet);
+    expect(resGet.statusCode).toBe(403);
+    expect(resGet.body?.error?.code).toBe('WRONG_VENUE');
+    expect(resGet.headers['cache-control']).toBe('private, no-store');
+
+    // Cross-venue POST
+    const resPost = makeRes();
+    await handler({
+      method: 'POST',
+      body: { venue_id: 202, player_name: 'Jane', type: 'buy_in', amount: 100 },
+    }, resPost);
+    expect(resPost.statusCode).toBe(403);
+    expect(resPost.body?.error?.code).toBe('WRONG_VENUE');
+
+    // Cross-venue PATCH
+    mockSingleTxRow = { id: 'tx-foreign', venue_id: 202, voided_at: null, type: 'buy_in' };
+    const resPatch = makeRes();
+    await handler({ method: 'PATCH', body: { transaction_id: 'tx-foreign' } }, resPatch);
+    expect(resPatch.statusCode).toBe(403);
+    expect(resPatch.body?.error?.code).toBe('WRONG_VENUE');
+  });
+
+  it('records chip_fill and table_credit, with graceful CHECK-constraint fallback', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    mockSimulateCheckConstraint = true;
+
+    const resFill = makeRes();
+    await handler({
+      method: 'POST',
+      body: { venue_id: 101, type: 'chip_fill', table_number: 5, amount: 2500, notes: '100x $25' },
+    }, resFill);
+    expect(resFill.statusCode).toBe(201);
+    expect(resFill.body?.success).toBe(true);
+    expect(resFill.body?.data?.type).toBe('chip_fill');
+    expect(resFill.body?.data?.notes).toContain('[CHIP FILL] Table #5');
+    expect(mockInsertCalls).toHaveLength(2);
+    expect(mockInsertCalls[1].payment_method).toBe('chips');
+
+    // Rejects chip_fill without table number
+    const resMissingTable = makeRes();
+    await handler({
+      method: 'POST',
+      body: { venue_id: 101, type: 'chip_fill', amount: 500 },
+    }, resMissingTable);
+    expect(resMissingTable.statusCode).toBe(400);
+  });
+
+  it('prevents double-voids (both already-voided and concurrent race condition)', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+
+    // Already voided
+    mockSingleTxRow = { id: 'tx-1', venue_id: 101, voided_at: '2026-12-01T18:05:00Z', type: 'buy_in' };
+    const resAlready = makeRes();
+    await handler({ method: 'PATCH', body: { transaction_id: 'tx-1' } }, resAlready);
+    expect(resAlready.statusCode).toBe(400);
+    expect(resAlready.body?.error).toBe('Transaction Already Voided');
+
+    // Cannot void a void audit record
+    mockSingleTxRow = { id: 'tx-void', venue_id: 101, voided_at: null, type: 'void' };
+    const resVoidAudit = makeRes();
+    await handler({ method: 'PATCH', body: { transaction_id: 'tx-void' } }, resVoidAudit);
+    expect(resVoidAudit.statusCode).toBe(400);
+
+    // Concurrent race: conditional `.is('voided_at', null)` matches 0 rows -> 409
+    mockSingleTxRow = { id: 'tx-race', venue_id: 101, voided_at: null, type: 'buy_in' };
+    mockConditionalVoidReturnsNull = true;
+    const resRace = makeRes();
+    await handler({ method: 'PATCH', body: { transaction_id: 'tx-race' } }, resRace);
+    expect(resRace.statusCode).toBe(409);
+    expect(resRace.body?.error).toBe('Transaction Already Voided');
+    expect(mockUpdateCalls[0].chain._isNulls).toContainEqual(['voided_at', null]);
+  });
+
+  it('returns enriched daily summary on GET', async () => {
+    const { default: handler } = await import('../../pages/api/cashier.js');
+    mockTxRows = [
+      { id: '1', type: 'buy_in', amount: 400, payment_method: 'cash', voided_at: null },
+      { id: '2', type: 'cash_out', amount: 150, payment_method: 'cash', voided_at: null },
+      { id: '3', type: 'time_purchase', amount: 50, payment_method: 'card', voided_at: null },
+      { id: '4', type: 'cash_out', amount: 1000, payment_method: 'chips', notes: '[CHIP FILL] Table #2', voided_at: null },
+    ];
+    const res = makeRes();
+    await handler({ method: 'GET', query: { venue_id: '101' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body?.summary?.buy_ins_only).toBe(400);
+    expect(res.body?.summary?.total_cash_outs).toBe(150);
+    expect(res.body?.summary?.total_chip_fills).toBe(1000);
+    expect(res.body?.summary?.total_time_sales).toBe(50);
+    expect(res.body?.summary?.expected_cash_drawer).toBe(250);
+  });
+});
+
+describe('pages/api/cashier/receipt.js: PIN-terminal compatible & venue-scoped', () => {
+  beforeEach(() => {
+    mockStaff = { id: 'pin-staff-1', venue_id: 101, role: 'cashier' };
+    mockSingleTxRow = null;
+    mockSessionRow = null;
+  });
+
+  it('works on PIN-only terminals (no Authorization header) and returns type-aware label', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    mockSingleTxRow = {
+      id: 'tx-time-1',
+      venue_id: 101,
+      type: 'time_purchase',
+      player_name: 'Chris Moneymaker',
+      amount: 60,
+      payment_method: 'cash',
+      notes: 'Time Purchase: 300 minutes (5 Hr Pack)',
+      created_at: '2026-12-01T18:00:00Z',
+    };
+    const res = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { transaction_id: 'tx-time-1' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.body?.data?.transaction?.type_label).toBe('TIME PURCHASE');
+  });
+
+  it('blocks cross-venue transaction receipt access with 403', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/receipt.js');
+    mockSingleTxRow = { id: 'tx-other', venue_id: 999, type: 'buy_in', amount: 100 };
+    const res = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { transaction_id: 'tx-other' } }, res);
+    expect(res.statusCode).toBe(403);
+    expect(res.body?.error?.code).toBe('WRONG_VENUE');
+  });
+});
+
+describe('pages/api/cashier/session-totals.js: PIN-terminal compatible, venue-scoped, void-excluding', () => {
+  beforeEach(() => {
+    mockStaff = { id: 'pin-staff-1', venue_id: 101, role: 'cashier' };
+    mockSessionRow = { id: 'sess-1', venue_id: 101 };
+    mockTxRows = [];
+    mockActiveSessions = [];
+  });
+
+  it('excludes voided transactions and chip fills from session totals on PIN terminals', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+    mockTxRows = [
+      { type: 'buy_in', amount: 300, voided_at: null },
+      { type: 'buy_in', amount: 200, voided_at: '2026-12-01T18:15:00Z' },
+      { type: 'cash_out', amount: 450, voided_at: null },
+      { type: 'cash_out', amount: 1000, voided_at: null, notes: '[CHIP FILL] Table #1' },
+    ];
+    const res = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { session_id: 'sess-1' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.body?.data?.total_bought).toBe(300);
+    expect(res.body?.data?.total_cashed).toBe(450);
+  });
+
+  it('rejects cross-venue session_id and table_number queries with 403', async () => {
+    const { default: handler } = await import('../../pages/api/cashier/session-totals.js');
+
+    mockSessionRow = { id: 'sess-foreign', venue_id: 999 };
+    const resSess = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { session_id: 'sess-foreign' } }, resSess);
+    expect(resSess.statusCode).toBe(403);
+
+    const resTable = makeRes();
+    await handler({ method: 'GET', headers: {}, query: { table_number: '3', venue_id: '999' } }, resTable);
+    expect(resTable.statusCode).toBe(403);
+  });
+});
+
+// ─── 3. Source Law & Regression Guards on pages/commander/cashier.js ───
+
+describe('pages/commander/cashier.js P0 & P1 structural invariants', () => {
+  const src = read('pages/commander/cashier.js');
+  const printModalSrc = read('src/components/commander/cashier/PrintMemberCardModal.jsx');
+
+  it('C-P0-1: Print New Card never encodes m.id UUID', () => {
+    expect(src).not.toMatch(/encodeURIComponent\(\s*m\.id\s*\)/);
+    expect(printModalSrc).not.toMatch(/encodeURIComponent\(\s*m\.id\s*\)/);
+    expect(printModalSrc).toMatch(/getMemberCardQrPayload/);
+  });
+
+  it('C-P0-2: uses extractErrorMessage and readJson instead of raw json.error rendering', () => {
+    expect(src).toMatch(/extractErrorMessage\(/);
+    expect(src).toMatch(/readJson\(/);
+    expect(src).not.toMatch(/text:\s*json\.error\b/);
+  });
+
+  it('C-P0-3: executeVoid calls PATCH before POST and uses requestConfirm instead of confirm()', () => {
+    const voidBlock = src.slice(src.indexOf('const executeVoid ='), src.indexOf('const playSuccessSound ='));
+    const patchPos = voidBlock.indexOf("method: 'PATCH'");
+    const postPos = voidBlock.indexOf("method: 'POST'");
+    expect(patchPos).toBeGreaterThan(-1);
+    expect(postPos).toBeGreaterThan(patchPos);
+    expect(voidBlock).toMatch(/await requestConfirm\(/);
+    expect(voidBlock).not.toMatch(/\bconfirm\(/);
+  });
+
+  it('C-P0-4: blocks time sales when time rate fails to load and exposes Retry Pricing', () => {
+    expect(src).toMatch(/timePricingUnavailable/);
+    expect(src).toMatch(/Time Rate Unavailable/);
+    expect(src).toMatch(/Retry Pricing/);
+  });
+
+  it('C-P0-6, C-P0-7, C-P0-8: auth redirect, LoadError, PIN JSON before !ok, wrapped sync with settings, immutable sort', () => {
+    expect(src).toMatch(/router\.replace\(['"]\/commander\/login/);
+    expect(src).toMatch(/<LoadError\b[^>]*onRetry=\{fetchData\}/);
+    const pinBlock = src.slice(src.indexOf('const verifyPinAndExecute ='), src.indexOf('const executeAction ='));
+    expect(pinBlock.indexOf('readJson(pinRes)')).toBeLessThan(pinBlock.indexOf('!pinRes.ok'));
+    expect(src).toMatch(/useCommanderSync\(\s*venueId,\s*\(\)\s*=>/);
+    expect(src).toMatch(/entities:\s*\[[^\]]*'settings'/);
+    expect(src).toMatch(/\[\.\.\.membershipPlans\]\s*\.sort\(/);
+  });
+
+  it('P1: lazy-loads all heavy cage components via next/dynamic with ssr: false', () => {
+    for (const comp of [
+      'CageReconciliationBar',
+      'CageOperationModal',
+      'ThermalReceiptModal',
+      'PrintMemberCardModal',
+      'PlayerHistoryModal',
+    ]) {
+      expect(src).toMatch(new RegExp(`const ${comp} = dynamic\\([\\s\\S]*?ssr:\\s*false`));
+    }
+  });
+});
