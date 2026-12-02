@@ -1,0 +1,332 @@
+/**
+ * Satellite Seat Ticket / Voucher Issuance API
+ * GET  /api/commander/tournaments/[id]/satellite-tickets - List issued satellite vouchers
+ * POST /api/commander/tournaments/[id]/satellite-tickets - Issue tracked SAT-XXXXXX voucher (+ optional auto-register)
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardStaff, guardManager } from '../../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const VOUCHER_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateUniqueVoucherCode(existingCodes) {
+  for (let attempt = 0; attempt < 25; attempt++) {
+    let suffix = '';
+    for (let i = 0; i < 6; i++) {
+      suffix += VOUCHER_ALPHABET[crypto.randomInt(0, VOUCHER_ALPHABET.length)];
+    }
+    const code = `SAT-${suffix}`;
+    if (!existingCodes.has(code)) return code;
+  }
+  return `SAT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (req.method === 'POST') {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (!applyRateLimit(req, res, LIMITS.read)) {
+      return;
+    }
+
+    const staff = req.method === 'POST'
+      ? await guardManager(req, res)
+      : await guardStaff(req, res);
+    if (!staff) return;
+
+    const { id: tournamentId } = req.query;
+    if (!tournamentId || typeof tournamentId !== 'string') {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required' },
+      });
+    }
+
+    const supabase = getSupabase();
+
+    // Load satellite tournament and verify venue scope
+    const { data: tournament, error: tErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, venue_id, name, buyin_amount, buyin_fee, settings')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) {
+      console.error('[satellite-tickets] tournament read failed', {
+        tournamentId,
+        code: tErr.code,
+        message: tErr.message,
+      });
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Load Tournament' },
+      });
+    }
+
+    if (!tournament) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Tournament Not Found' },
+      });
+    }
+
+    if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
+
+    const existingSettings =
+      tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings)
+        ? tournament.settings
+        : {};
+    const existingTickets = Array.isArray(existingSettings.satellite_tickets)
+      ? existingSettings.satellite_tickets
+      : [];
+
+    if (req.method === 'GET') {
+      return res.status(200).json({
+        success: true,
+        data: {
+          tickets: existingTickets,
+        },
+      });
+    }
+
+    // POST: Issue a new satellite voucher
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const playerName = typeof body.player_name === 'string' ? body.player_name.trim() : '';
+    if (!playerName) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Player Name Is Required' },
+      });
+    }
+
+    const playerId = typeof body.player_id === 'string' && body.player_id.trim()
+      ? body.player_id.trim()
+      : null;
+    const targetTournamentId =
+      typeof body.target_tournament_id === 'string' && body.target_tournament_id.trim()
+        ? body.target_tournament_id.trim()
+        : null;
+    const autoRegister = body.auto_register === true;
+
+    let targetTournament = null;
+    if (targetTournamentId) {
+      const { data: targetRow, error: targetErr } = await supabase
+        .from('commander_tournaments')
+        .select('id, venue_id, name, buyin_amount, buyin_fee, starting_chips, status')
+        .eq('id', targetTournamentId)
+        .maybeSingle();
+
+      if (targetErr) {
+        console.error('[satellite-tickets] target tournament read failed', {
+          tournamentId,
+          targetTournamentId,
+          code: targetErr.code,
+          message: targetErr.message,
+        });
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Load Target Tournament' },
+        });
+      }
+
+      if (!targetRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'TARGET_NOT_FOUND', message: 'Target Tournament Not Found' },
+        });
+      }
+
+      if (denyCrossVenue(res, staff, targetRow, 'Target Tournament')) return;
+      if (String(targetRow.venue_id) !== String(tournament.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_VENUE', message: 'Target Tournament Belongs To A Different Venue' },
+        });
+      }
+
+      targetTournament = targetRow;
+    }
+
+    const targetTournamentName =
+      targetTournament?.name ||
+      (typeof body.target_tournament_name === 'string' && body.target_tournament_name.trim()) ||
+      'Main Event';
+
+    const rawValue = body.buyin_value;
+    const parsedValue = rawValue !== undefined && rawValue !== null && rawValue !== '' ? Number(rawValue) : NaN;
+    const buyinValue = Number.isFinite(parsedValue) && parsedValue >= 0
+      ? parsedValue
+      : Number(targetTournament?.buyin_amount) || Number(existingSettings.seat_value) || Number(tournament.buyin_amount) || 0;
+
+    const existingCodes = new Set(existingTickets.map((t) => t?.voucher_code).filter(Boolean));
+    const voucherCode = generateUniqueVoucherCode(existingCodes);
+    const nowIso = new Date().toISOString();
+    const issuedBy = staff.display_name || staff.email || staff.id || 'Manager';
+
+    let autoRegistered = false;
+    let targetEntryId = null;
+
+    if (autoRegister && targetTournament) {
+      // Idempotently check if player is already registered in target tournament
+      const { data: targetEntries } = await supabase
+        .from('commander_tournament_entries')
+        .select('id, player_id, player_name, status')
+        .eq('tournament_id', targetTournament.id)
+        .neq('status', 'cancelled')
+        .limit(5000);
+
+      const existingMatch = (Array.isArray(targetEntries) ? targetEntries : []).find((e) => {
+        if (playerId && e.player_id && String(e.player_id) === String(playerId)) return true;
+        return String(e.player_name || '').trim().toLowerCase() === playerName.toLowerCase();
+      });
+
+      if (existingMatch) {
+        autoRegistered = true;
+        targetEntryId = existingMatch.id || null;
+      } else {
+        const { data: createdEntry, error: regErr } = await supabase
+          .from('commander_tournament_entries')
+          .insert({
+            tournament_id: targetTournament.id,
+            player_id: playerId,
+            player_name: playerName,
+            registration_method: 'app',
+            status: 'registered',
+            current_chips: Number(targetTournament.starting_chips) || 0,
+            metadata: {
+              satellite_voucher_code: voucherCode,
+              satellite_source_tournament_id: tournamentId,
+              satellite_source_tournament_name: tournament.name || 'Satellite',
+              issued_at: nowIso,
+              issued_by: staff.id || null,
+            },
+          })
+          .select('id')
+          .maybeSingle();
+
+        if (regErr) {
+          console.error('[satellite-tickets] target auto-register insert failed', {
+            tournamentId,
+            targetTournamentId: targetTournament.id,
+            code: regErr.code,
+            message: regErr.message,
+          });
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DB_ERROR', message: 'Failed To Auto-Register Player In Target Event' },
+          });
+        }
+
+        autoRegistered = true;
+        targetEntryId = createdEntry?.id || null;
+      }
+    }
+
+    const ticket = {
+      id: crypto.randomUUID(),
+      voucher_code: voucherCode,
+      player_name: playerName,
+      player_id: playerId,
+      target_tournament_id: targetTournament?.id || targetTournamentId || null,
+      target_tournament_name: targetTournamentName,
+      buyin_value: buyinValue,
+      issued_at: nowIso,
+      issued_by: issuedBy,
+      status: autoRegistered ? 'redeemed' : 'issued',
+      ...(targetEntryId ? { target_entry_id: targetEntryId } : {}),
+    };
+
+    const nextTickets = [...existingTickets, ticket];
+    const nextSettings = {
+      ...existingSettings,
+      satellite_tickets: nextTickets,
+    };
+
+    const { error: updateErr } = await supabase
+      .from('commander_tournaments')
+      .update({ settings: nextSettings })
+      .eq('id', tournamentId);
+
+    if (updateErr) {
+      console.error('[satellite-tickets] tournament settings update failed', {
+        tournamentId,
+        code: updateErr.code,
+        message: updateErr.message,
+      });
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Save Satellite Voucher' },
+      });
+    }
+
+    // Best-effort audit entry in commander_activity_log
+    try {
+      await supabase.from('commander_activity_log').insert({
+        venue_id: tournament.venue_id,
+        event_type: 'satellite_ticket_issued',
+        message: `Satellite Voucher ${voucherCode} Issued To ${playerName} For ${targetTournamentName}`,
+        detail: `Value: $${buyinValue.toLocaleString()} | Status: ${ticket.status === 'redeemed' ? 'Redeemed (Auto-Registered)' : 'Issued'}`,
+        actor_id: staff.id || null,
+        actor_name: issuedBy,
+        metadata: {
+          source_tournament_id: tournamentId,
+          ticket_id: ticket.id,
+          voucher_code: voucherCode,
+          player_id: playerId,
+          player_name: playerName,
+          target_tournament_id: ticket.target_tournament_id,
+          target_tournament_name: targetTournamentName,
+          buyin_value: buyinValue,
+          auto_registered: autoRegistered,
+          target_entry_id: targetEntryId,
+        },
+      });
+    } catch (logErr) {
+      console.warn('[satellite-tickets] activity log warning:', logErr?.message || logErr);
+    }
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        ticket,
+        auto_registered: autoRegistered,
+      },
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+    }
+    console.warn('[satellite-tickets] unexpected error:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
+      });
+    }
+  }
+}

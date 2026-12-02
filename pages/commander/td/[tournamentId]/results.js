@@ -500,6 +500,37 @@ export default function TDResults() {
         }
     };
 
+    const exportHendonMobCSV = async () => {
+        if (!tournamentId) return;
+        setExportOpen(false);
+        setBusy(true);
+        try {
+            const res = await commanderFetch(
+                `/api/commander/exports/hendon-mob?tournament_id=${encodeURIComponent(tournamentId)}`
+            );
+            if (!res.ok) {
+                const json = await readJson(res);
+                setToast({ type: 'error', text: extractError(json, 'Failed To Export Hendon Mob CSV.') });
+                return;
+            }
+            const blob = await res.blob();
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `hendon_mob_${tournamentId}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+            setToast({ type: 'success', text: 'Hendon Mob CSV Downloaded.' });
+        } catch (err) {
+            console.warn('Hendon Mob export error:', err);
+            setToast({ type: 'error', text: 'Failed To Export Hendon Mob CSV.' });
+        } finally {
+            setBusy(false);
+        }
+    };
+
     const downloadPacket = async (format, filename) => {
         if (!tournamentId) return;
         setExportOpen(false);
@@ -651,11 +682,12 @@ export default function TDResults() {
                     {/* Quick Hendon Mob + CSV Export & Publish Bar (P1-23) */}
                     <div className="grid grid-cols-2 gap-2 no-print">
                         <button
-                            onClick={() => downloadPacket('hendon_csv', `hendon_mob_${tournamentId}.csv`)}
+                            type="button"
+                            onClick={exportHendonMobCSV}
                             disabled={busy}
                             className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
                         >
-                            <Scale className="w-4 h-4 text-[#86DAFF]" /> Hendon Mob CSV
+                            <Scale className="w-4 h-4 text-[#86DAFF]" /> Export Hendon Mob CSV
                         </button>
                         <button
                             onClick={() => downloadPacket('csv', `results_${tournamentId}.csv`)}
@@ -959,9 +991,9 @@ export default function TDResults() {
                             />
                             <ExportOption
                                 icon={Scale}
-                                title="Hendon Mob, CSV"
-                                subtitle="Tournament Database Import Format"
-                                onClick={() => downloadPacket('hendon_csv', `hendon_mob_${tournamentId}.csv`)}
+                                title="Export Hendon Mob CSV"
+                                subtitle="Official Hendon Mob Tournament Database Import Format"
+                                onClick={exportHendonMobCSV}
                                 disabled={busy}
                             />
                             <ExportOption
