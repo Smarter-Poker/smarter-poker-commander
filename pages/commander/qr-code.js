@@ -8,7 +8,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck } from 'lucide-react';
+import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monitor, UserCheck, Code2, ExternalLink } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -31,6 +31,11 @@ const QR_STEPS = [
   {
     title: 'Where To Place It',
     body: 'Mount On A Tablet Near The Entrance, Or Print The Lobby Standee For The Front Desk.',
+  },
+  {
+    title: 'Embed On Your Website',
+    body: 'Toggle Compact Mode And Copy The Live Iframe Snippet To Display Running Games On Your Room Website.',
+    target: '[data-tour="embed-generator"]',
   },
 ];
 
@@ -78,6 +83,20 @@ function buildQrImageUrl(targetUrl, size = 300) {
   return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(targetUrl)}&bgcolor=ffffff&color=040D18&margin=8`;
 }
 
+export function buildEmbedUrl(venueId, { compact = false } = {}) {
+  if (!venueId) return '';
+  const theme = compact ? 'compact' : 'dark';
+  return `https://commander.smarter.poker/commander/displays/embed?venue_id=${encodeURIComponent(String(venueId))}&theme=${theme}`;
+}
+
+export function buildEmbedIframeSnippet(venueId, { compact = false, title = 'Live Poker Room Board' } = {}) {
+  const url = buildEmbedUrl(venueId, { compact });
+  if (!url) return '';
+  const height = compact ? 440 : 680;
+  const safeTitle = escapeXml(title || 'Live Poker Room Board');
+  return `<iframe src="${url}" title="${safeTitle}" width="100%" height="${height}" style="border:0;border-radius:12px;overflow:hidden;" loading="lazy"></iframe>`;
+}
+
 export default function VenueQRCodePage() {
   useEffect(() => { busEmit.sessionStart('commander-qr-code'); }, []);
   const router = useRouter();
@@ -90,6 +109,9 @@ export default function VenueQRCodePage() {
   const [fullscreen, setFullscreen] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [embedCompact, setEmbedCompact] = useState(false);
+  const [embedUrlCopied, setEmbedUrlCopied] = useState(false);
+  const [embedCodeCopied, setEmbedCodeCopied] = useState(false);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -130,6 +152,21 @@ export default function VenueQRCodePage() {
   }, [venueId, activeMode]);
 
   const displayName = clubName || venue?.name || 'Poker Room';
+
+  const embedUrl = useMemo(
+    () => buildEmbedUrl(venueId, { compact: embedCompact }),
+    [venueId, embedCompact]
+  );
+
+  const embedPreviewHref = useMemo(() => {
+    if (!venueId) return '';
+    return `/commander/displays/embed?venue_id=${encodeURIComponent(String(venueId))}&theme=${embedCompact ? 'compact' : 'dark'}`;
+  }, [venueId, embedCompact]);
+
+  const embedSnippet = useMemo(
+    () => buildEmbedIframeSnippet(venueId, { compact: embedCompact, title: `${displayName} Live Poker Room Board` }),
+    [venueId, embedCompact, displayName]
+  );
 
   // Reliable cross-origin PNG download via Blob / ObjectURL (never navigates tab away)
   async function handleDownload() {
@@ -185,6 +222,38 @@ export default function VenueQRCodePage() {
       throw new Error('Clipboard Unavailable');
     } catch {
       setToast({ type: 'error', text: 'Clipboard Unavailable - Copy URL From Box' });
+    }
+  }
+
+  async function handleCopyEmbedUrl() {
+    if (!embedUrl) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(embedUrl);
+        setEmbedUrlCopied(true);
+        setToast({ type: 'success', text: 'Embed URL Copied To Clipboard' });
+        setTimeout(() => setEmbedUrlCopied(false), 2000);
+        return;
+      }
+      throw new Error('Clipboard Unavailable');
+    } catch {
+      setToast({ type: 'error', text: 'Clipboard Unavailable - Copy Embed URL From Box' });
+    }
+  }
+
+  async function handleCopyEmbedSnippet() {
+    if (!embedSnippet) return;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(embedSnippet);
+        setEmbedCodeCopied(true);
+        setToast({ type: 'success', text: 'Embed Code Copied To Clipboard' });
+        setTimeout(() => setEmbedCodeCopied(false), 2000);
+        return;
+      }
+      throw new Error('Clipboard Unavailable');
+    } catch {
+      setToast({ type: 'error', text: 'Clipboard Unavailable - Copy Code From Box' });
     }
   }
 
@@ -411,6 +480,109 @@ export default function VenueQRCodePage() {
                 </button>
               </div>
             </div>
+
+            {/* Live Website Embed Generator Card */}
+            <section
+              aria-label="Live Website Embed Generator"
+              data-tour="embed-generator"
+              className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 space-y-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-[#132240] border border-[#1981EC]/50 flex items-center justify-center shrink-0">
+                    <Code2 className="w-5 h-5 text-[#22D3EE]" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-extrabold text-[#F2F7FF]">
+                      Live Website Embed Generator
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#A9BDD1] mt-0.5">
+                      Display Live Cash Games, Waitlist Counts, Tournaments, And Promos On Your Website.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Compact Mode Toggle */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={embedCompact}
+                  aria-label="Toggle Compact Mode"
+                  onClick={() => setEmbedCompact((prev) => !prev)}
+                  className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-2.5 transition-colors ${
+                    embedCompact
+                      ? 'bg-[#132240] border-[#22D3EE] text-[#22D3EE]'
+                      : 'bg-[#0D192E] border-[#445E77] text-[#A9BDD1]'
+                  }`}
+                >
+                  <span>Compact Mode</span>
+                  <span
+                    className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors ${
+                      embedCompact ? 'bg-[#1981EC] justify-end' : 'bg-[#1E3A5F] justify-start'
+                    }`}
+                  >
+                    <span className="w-4 h-4 rounded-full bg-[#F2F7FF] block" />
+                  </span>
+                </button>
+              </div>
+
+              {/* Embed URL Preview */}
+              <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-bold text-[#86DAFF] mb-0.5">
+                    {embedCompact ? 'Compact Embed URL' : 'Standard Dark Embed URL'}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[#F2F7FF] font-mono break-all">
+                    {embedUrl}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyEmbedUrl}
+                    disabled={!embedUrl}
+                    aria-label="Copy Embed URL"
+                    className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {embedUrlCopied ? <CheckCircle2 className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4 text-[#86DAFF]" />}
+                    {embedUrlCopied ? 'Copied' : 'Copy URL'}
+                  </button>
+                  {embedPreviewHref && (
+                    <a
+                      href={embedPreviewHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[38px] px-3 rounded-lg bg-[#132240] border border-[#1981EC]/60 text-xs font-bold text-[#86DAFF] flex items-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Preview
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Ready-To-Paste Iframe Snippet */}
+              <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-[#86DAFF]">
+                    Ready-To-Paste Embed Code
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyEmbedSnippet}
+                    disabled={!embedSnippet}
+                    aria-label="Copy Embed Code"
+                    className="min-h-[36px] px-3.5 rounded-lg bg-[#1981EC] text-xs font-bold text-white flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {embedCodeCopied ? <CheckCircle2 className="w-4 h-4 text-[#F2F7FF]" /> : <Copy className="w-4 h-4 text-[#F2F7FF]" />}
+                    {embedCodeCopied ? 'Copied Snippet' : 'Copy Embed Code'}
+                  </button>
+                </div>
+                <pre className="bg-[#0A1829] border border-[#1E3A5F] rounded-lg p-3 overflow-x-auto text-xs font-mono text-[#A9BDD1] whitespace-pre-wrap break-all">
+                  <code>{embedSnippet}</code>
+                </pre>
+              </div>
+            </section>
           </main>
 
           {/* Dedicated 8.5x11" High-Contrast Printable Lobby Standee Poster (hidden on screen, shown on @media print) */}

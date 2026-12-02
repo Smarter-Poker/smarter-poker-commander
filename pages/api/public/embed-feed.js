@@ -1,0 +1,348 @@
+/**
+ * Public Live Room Embed Feed API
+ * GET /api/public/embed-feed?venue_id=<id>
+ * (Also reachable via /api/commander/public/embed-feed?venue_id=<id>)
+ *
+ * Read-only public feed powering the <iframe> website embed widget.
+ * Strictly zero PII — only aggregated counts, stakes, open seats,
+ * tournament schedules/buy-ins, and active promotions.
+ */
+// Auth: PUBLIC — read-only live poker room widget feed (strictly zero PII).
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function normalizeStakesKey(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+function normalizeGameType(gameType) {
+  const raw = String(gameType || 'NLH').trim();
+  return raw ? raw.toUpperCase() : 'NLH';
+}
+
+function safeNonNegativeInt(val, fallback = 0) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return fallback;
+  return Math.floor(n);
+}
+
+function safeNullableNumber(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Pure serializer that strips every non-allowlisted field so zero PII can ever
+ * leak to public embed widgets (never exposes phone, email, player_name,
+ * member_number, dob, address, staff IDs, or private notes).
+ */
+export function sanitizePublicEmbedPayload({
+  venue = null,
+  games = [],
+  waitlist = [],
+  tournaments = [],
+  promotions = [],
+  updatedAt = null,
+} = {}) {
+  const safeVenue = venue && typeof venue === 'object'
+    ? {
+        id: venue.id ?? null,
+        name: String(venue.name || 'Poker Room'),
+        city: venue.city ? String(venue.city) : null,
+        state: venue.state ? String(venue.state) : null,
+        logo_url: venue.logo_url ? String(venue.logo_url) : null,
+        timezone: venue.timezone ? String(venue.timezone) : null,
+      }
+    : null;
+
+  const rawWaitlist = Array.isArray(waitlist) ? waitlist : [];
+  const waitingRows = rawWaitlist.filter(
+    (w) => w && typeof w === 'object' && (!w.status || w.status === 'waiting')
+  );
+
+  // Aggregate waitlist counts by normalized (game_type, stakes) — zero player fields kept.
+  const waitlistByKey = new Map();
+  for (const w of waitingRows) {
+    const gameType = normalizeGameType(w.game_type);
+    const stakes = String(w.stakes || '').trim();
+    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const existing = waitlistByKey.get(key) || {
+      game_type: gameType,
+      stakes,
+      waiting_count: 0,
+      estimated_wait_minutes: null,
+    };
+    existing.waiting_count += 1;
+    const est = safeNullableNumber(w.estimated_wait_minutes);
+    if (est !== null && est >= 0) {
+      existing.estimated_wait_minutes =
+        existing.estimated_wait_minutes === null
+          ? est
+          : Math.min(existing.estimated_wait_minutes, est);
+    }
+    waitlistByKey.set(key, existing);
+  }
+
+  const rawGames = Array.isArray(games) ? games : [];
+  const activeGames = rawGames.filter(
+    (g) => g && typeof g === 'object' && ['running', 'waiting'].includes(String(g.status || 'running').toLowerCase())
+  );
+
+  const sanitizedGames = activeGames.map((g) => {
+    const gameType = normalizeGameType(g.game_type);
+    const stakes = String(g.stakes || '').trim();
+    const maxPlayers = Math.max(2, safeNonNegativeInt(g.max_players, 9));
+    const currentPlayers = Math.min(maxPlayers, safeNonNegativeInt(g.current_players, 0));
+    const openSeats = Math.max(0, maxPlayers - currentPlayers);
+    const key = `${gameType}::${normalizeStakesKey(stakes)}`;
+    const wl = waitlistByKey.get(key);
+
+    return {
+      id: g.id ?? null,
+      game_type: gameType,
+      stakes,
+      status: String(g.status || 'running').toLowerCase(),
+      current_players: currentPlayers,
+      max_players: maxPlayers,
+      open_seats: openSeats,
+      min_buyin: safeNullableNumber(g.min_buyin),
+      max_buyin: safeNullableNumber(g.max_buyin),
+      is_must_move: Boolean(g.is_must_move),
+      waitlist_count: wl ? wl.waiting_count : 0,
+    };
+  });
+
+  // Group cash games by (game_type, stakes) including interest-only waitlists.
+  const groupedMap = new Map();
+  for (const g of sanitizedGames) {
+    const key = `${g.game_type}::${normalizeStakesKey(g.stakes)}`;
+    const group = groupedMap.get(key) || {
+      game_type: g.game_type,
+      stakes: g.stakes,
+      tables_running: 0,
+      tables_forming: 0,
+      open_seats: 0,
+      current_players: 0,
+      max_players: 0,
+      min_buyin: g.min_buyin,
+      max_buyin: g.max_buyin,
+      waitlist_count: g.waitlist_count,
+    };
+    if (g.status === 'running') {
+      group.tables_running += 1;
+      group.open_seats += g.open_seats;
+      group.current_players += g.current_players;
+      group.max_players += g.max_players;
+    } else {
+      group.tables_forming += 1;
+    }
+    groupedMap.set(key, group);
+  }
+
+  for (const [key, wl] of waitlistByKey.entries()) {
+    if (!groupedMap.has(key)) {
+      groupedMap.set(key, {
+        game_type: wl.game_type,
+        stakes: wl.stakes,
+        tables_running: 0,
+        tables_forming: 0,
+        open_seats: 0,
+        current_players: 0,
+        max_players: 0,
+        min_buyin: null,
+        max_buyin: null,
+        waitlist_count: wl.waiting_count,
+      });
+    }
+  }
+
+  const cashGames = Array.from(groupedMap.values()).sort((a, b) => {
+    if (b.tables_running !== a.tables_running) return b.tables_running - a.tables_running;
+    if (b.waitlist_count !== a.waitlist_count) return b.waitlist_count - a.waitlist_count;
+    return `${a.stakes} ${a.game_type}`.localeCompare(`${b.stakes} ${b.game_type}`);
+  });
+
+  const waitlistSummary = Array.from(waitlistByKey.values()).sort(
+    (a, b) => b.waiting_count - a.waiting_count
+  );
+
+  const rawTournaments = Array.isArray(tournaments) ? tournaments : [];
+  const sanitizedTournaments = rawTournaments
+    .filter((t) => t && typeof t === 'object')
+    .map((t) => ({
+      id: t.id ?? null,
+      name: String(t.name || 'Tournament'),
+      tournament_type: t.tournament_type ? String(t.tournament_type) : null,
+      variant: t.variant ? String(t.variant) : null,
+      status: String(t.status || 'scheduled').toLowerCase(),
+      buyin_amount: safeNonNegativeInt(t.buyin_amount, 0),
+      buyin_fee: safeNonNegativeInt(t.buyin_fee, 0),
+      guaranteed_pool: safeNonNegativeInt(t.guaranteed_pool, 0),
+      starting_chips: safeNonNegativeInt(t.starting_chips, 0),
+      scheduled_start: t.scheduled_start ? String(t.scheduled_start) : null,
+      current_entries: safeNonNegativeInt(t.current_entries, 0),
+      players_remaining: safeNonNegativeInt(t.players_remaining, 0),
+      late_reg_open: Boolean(t.late_reg_open),
+    }));
+
+  const rawPromotions = Array.isArray(promotions) ? promotions : [];
+  const sanitizedPromotions = rawPromotions
+    .filter((p) => p && typeof p === 'object' && (!p.status || p.status === 'active'))
+    .map((p) => ({
+      id: p.id ?? null,
+      name: String(p.name || 'Room Promotion'),
+      description: p.description ? String(p.description) : null,
+      promotion_type: p.promotion_type ? String(p.promotion_type) : 'promotion',
+      prize_type: p.prize_type ? String(p.prize_type) : null,
+      prize_value: safeNullableNumber(p.prize_value),
+      prize_description: p.prize_description ? String(p.prize_description) : null,
+      start_time: p.start_time ? String(p.start_time) : null,
+      end_time: p.end_time ? String(p.end_time) : null,
+      days_of_week: Array.isArray(p.days_of_week) ? p.days_of_week.map(String) : null,
+      is_featured: Boolean(p.is_featured),
+      status: 'active',
+    }));
+
+  const runningGames = sanitizedGames.filter((g) => g.status === 'running');
+  const tablesRunning = runningGames.length;
+  const openSeatsTotal = runningGames.reduce((sum, g) => sum + g.open_seats, 0);
+  const totalWaiting = waitingRows.length;
+
+  return {
+    venue: safeVenue,
+    summary: {
+      tables_running: tablesRunning,
+      open_seats: openSeatsTotal,
+      total_waiting: totalWaiting,
+      active_tournaments: sanitizedTournaments.length,
+      active_promotions: sanitizedPromotions.length,
+    },
+    games: sanitizedGames,
+    cash_games: cashGames,
+    waitlist_summary: waitlistSummary,
+    tournaments: sanitizedTournaments,
+    promotions: sanitizedPromotions,
+    updated_at: updatedAt || new Date().toISOString(),
+  };
+}
+
+export default async function handler(req, res) {
+  try {
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET']);
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    const rawVenueId = Array.isArray(req.query.venue_id) ? req.query.venue_id[0] : req.query.venue_id;
+    const venueId = String(rawVenueId || '').trim();
+
+    if (!venueId || !/^[0-9a-zA-Z_-]{1,64}$/.test(venueId)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Venue ID Required' },
+      });
+    }
+
+    const supabase = getSupabase();
+    const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes] = await Promise.all([
+      supabase
+        .from('poker_venues')
+        .select('id, name, city, state, logo_url, timezone')
+        .eq('id', venueId)
+        .maybeSingle(),
+      supabase
+        .from('commander_games')
+        .select('id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
+        .eq('venue_id', venueId)
+        .in('status', ['waiting', 'running'])
+        .order('created_at', { ascending: false })
+        .limit(100),
+      supabase
+        .from('commander_waitlist')
+        .select('id, game_type, stakes, status, estimated_wait_minutes')
+        .eq('venue_id', venueId)
+        .eq('status', 'waiting')
+        .limit(500),
+      supabase
+        .from('commander_tournaments')
+        .select('id, name, tournament_type, variant, status, buyin_amount, buyin_fee, guaranteed_pool, starting_chips, scheduled_start, current_entries, players_remaining, late_reg_open')
+        .eq('venue_id', venueId)
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
+        .gte('scheduled_start', lookbackIso)
+        .order('scheduled_start', { ascending: true })
+        .limit(25),
+      supabase
+        .from('commander_promotions')
+        .select('id, name, description, promotion_type, prize_type, prize_value, prize_description, start_time, end_time, days_of_week, is_featured, status')
+        .eq('venue_id', venueId)
+        .eq('status', 'active')
+        .order('is_featured', { ascending: false })
+        .limit(25),
+    ]);
+
+    const { data: venue, error: venueError } = venueRes;
+    const { data: games, error: gamesError } = gamesRes;
+    const { data: waitlist, error: waitlistError } = waitlistRes;
+    const { data: tournaments, error: tournamentsError } = tournamentsRes;
+    const { data: promotions, error: promotionsError } = promotionsRes;
+
+    const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
+    if (sendLookupFailure(res, outcome)) return;
+
+    if (gamesError) {
+      console.warn('[public/embed-feed] Games query warning:', gamesError?.message || gamesError);
+    }
+    if (waitlistError) {
+      console.warn('[public/embed-feed] Waitlist query warning:', waitlistError?.message || waitlistError);
+    }
+    if (tournamentsError) {
+      console.warn('[public/embed-feed] Tournaments query warning:', tournamentsError?.message || tournamentsError);
+    }
+    if (promotionsError) {
+      console.warn('[public/embed-feed] Promotions query warning:', promotionsError?.message || promotionsError);
+    }
+
+    const payload = sanitizePublicEmbedPayload({
+      venue,
+      games: games || [],
+      waitlist: waitlist || [],
+      tournaments: tournaments || [],
+      promotions: promotions || [],
+    });
+
+    res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
+    return res.status(200).json({
+      success: true,
+      data: payload,
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[public/embed-feed] API error:', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
+      });
+    }
+  }
+}

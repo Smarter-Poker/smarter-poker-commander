@@ -18,6 +18,7 @@ import { useRouter } from 'next/router';
 import {
   Building2, Settings, Download, Shield, Key, X, Plus, Trash2, Copy,
   Eye, EyeOff, Loader2, Check, Lock, Users, Target, ArrowRightLeft, RefreshCw,
+  Activity, ShieldCheck,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import MultiVenueDashboard from '../../../src/components/commander/admin/MultiVenueDashboard';
@@ -622,6 +623,8 @@ export default function AdminDashboard() {
   const [showVenueSettingsModal, setShowVenueSettingsModal] = useState(false);
   const [settingsVenue, setSettingsVenue] = useState(null);
   const [activeStaffVenueId, setActiveStaffVenueId] = useState(null);
+  const [telemetry, setTelemetry] = useState(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
 
   const auditFiltersRef = useRef(auditFilters);
   useEffect(() => { auditFiltersRef.current = auditFilters; }, [auditFilters]);
@@ -678,14 +681,37 @@ export default function AdminDashboard() {
     }
   }, [router, selectedVenue?.id]);
 
+  const loadTelemetry = useCallback(async (signal) => {
+    setTelemetryLoading(true);
+    try {
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch('/api/commander/admin/telemetry', fetchOpts);
+      if (!res.ok) {
+        if (res.status === 403) setTelemetry(null);
+        return;
+      }
+      const json = await res.json().catch(() => ({}));
+      if (json?.success) {
+        setTelemetry(asObject(apiData(json)));
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Telemetry load warning:', err?.message || err);
+      }
+    } finally {
+      setTelemetryLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const ctrl = new AbortController();
     loadAdminData(ctrl.signal);
+    loadTelemetry(ctrl.signal);
     return () => ctrl.abort();
-  }, [loadAdminData]);
+  }, [loadAdminData, loadTelemetry]);
 
   // Real-time cross-tab sync
-  useCommanderSync(activeStaffVenueId, () => loadAdminData(), { entities: ['admin', 'venues', 'exports'] });
+  useCommanderSync(activeStaffVenueId, () => { loadAdminData(); loadTelemetry(); }, { entities: ['admin', 'venues', 'exports'] });
 
   const loadAuditLogs = useCallback(async (nextFilters = null, { page = 1, append = false } = {}) => {
     const activeFilters = nextFilters !== null ? nextFilters : auditFiltersRef.current;
@@ -1008,13 +1034,117 @@ export default function AdminDashboard() {
               )}
 
               {activeTab === 'overview' && (
-                <MultiVenueDashboard
-                  venues={venues}
-                  summary={summary}
-                  isLoading={isLoading}
-                  onVenueSelect={handleVenueSelect}
-                  onViewDetails={(venue) => setDetailVenue(venue)}
-                />
+                <div className="space-y-6">
+                  {/* First-Party Live Ops Telemetry Card */}
+                  {telemetry && (
+                    <section
+                      aria-label="First-Party Live Ops Telemetry"
+                      className="rounded-xl bg-[#0A1829] border border-[#445E77] p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-lg bg-[#132240] border border-[#1E3A5F] flex items-center justify-center">
+                            <Activity className="w-5 h-5 text-[#22D3EE]" />
+                          </div>
+                          <div>
+                            <h2 className="text-base font-bold text-white">First-Party Live Ops Telemetry</h2>
+                            <p className="text-xs text-[#9FB3C8]">
+                              Direct PostgreSQL Fleet, Room, And Audit Health ({Number(telemetry.window_hours || 24)}H Window)
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+                            <ShieldCheck className="w-3.5 h-3.5" />
+                            Zero-External-SDK Compliance
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => loadTelemetry()}
+                            disabled={telemetryLoading}
+                            className="px-3 py-1.5 rounded-lg bg-[#132240] hover:bg-[#1E3A5F] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3.5 h-3.5 ${telemetryLoading ? 'animate-spin' : ''}`} />
+                            Refresh Telemetry
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
+                          <p className="text-xs font-semibold text-[#9FB3C8]">System Health Score</p>
+                          <div className="flex items-baseline justify-between mt-1.5">
+                            <span
+                              className="text-2xl font-bold"
+                              style={{
+                                color: Number(telemetry.system_health_score ?? 100) >= 85
+                                  ? '#10B981'
+                                  : Number(telemetry.system_health_score ?? 100) >= 60
+                                    ? '#22D3EE'
+                                    : '#EF4444',
+                              }}
+                            >
+                              {Number(telemetry.system_health_score ?? 100)} / 100
+                            </span>
+                            <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132240] text-[#86DAFF]">
+                              {telemetry.health_status || 'Healthy'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
+                          <p className="text-xs font-semibold text-[#9FB3C8]">Active Rooms</p>
+                          <div className="flex items-baseline justify-between mt-1.5">
+                            <span className="text-2xl font-bold text-[#86DAFF]">
+                              {Number(telemetry.open_rooms || 0)} / {Number(telemetry.active_venues || 0)}
+                            </span>
+                            <span className="text-xs font-semibold text-[#22D3EE]">
+                              {Number(telemetry.fleet_uptime_pct ?? 100)}% Fleet Uptime
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
+                          <p className="text-xs font-semibold text-[#9FB3C8]">Audit Throughput</p>
+                          <div className="flex items-baseline justify-between mt-1.5">
+                            <span className="text-2xl font-bold text-white">
+                              {Number(telemetry.audit_event_count || 0).toLocaleString()}
+                            </span>
+                            <span className="text-xs font-semibold text-[#A9BDD1]">
+                              Events Logged
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-[#0D192E] border border-[#1E3A5F]">
+                          <p className="text-xs font-semibold text-[#9FB3C8]">Errors & Security Events</p>
+                          <div className="flex items-baseline justify-between mt-1.5">
+                            <span
+                              className="text-2xl font-bold"
+                              style={{
+                                color: Number(telemetry.error_event_count || 0) > 0 ? '#EF4444' : '#31A24C',
+                              }}
+                            >
+                              {Number(telemetry.error_event_count || 0)}
+                            </span>
+                            <span className="text-xs font-semibold text-[#A9BDD1]">
+                              {Number(telemetry.security_event_count || 0)} Security Alerts
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+                  )}
+
+                  <MultiVenueDashboard
+                    venues={venues}
+                    summary={summary}
+                    isLoading={isLoading}
+                    onVenueSelect={handleVenueSelect}
+                    onViewDetails={(venue) => setDetailVenue(venue)}
+                  />
+                </div>
               )}
 
               {activeTab === 'exports' && (
