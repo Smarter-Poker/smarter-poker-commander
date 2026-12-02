@@ -14,6 +14,8 @@ import {
   Users,
   Shuffle,
   Check,
+  Upload,
+  Globe,
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray, extractErrorMessage, readJson } from '../../../lib/commander/apiShape';
@@ -59,6 +61,163 @@ function formatIssuedTime(ts) {
   });
 }
 
+function splitCsvLine(line) {
+  const cells = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseOnlineQualifierText(rawText) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return { rows: [], parseError: '' };
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return { rows: parsed, parseError: '' };
+      if (Array.isArray(parsed?.online_qualifiers)) return { rows: parsed.online_qualifiers, parseError: '' };
+      if (Array.isArray(parsed?.qualifiers)) return { rows: parsed.qualifiers, parseError: '' };
+      return { rows: [], parseError: 'JSON Must Be An Array Of Qualifier Objects.' };
+    } catch {
+      return { rows: [], parseError: 'Invalid JSON Format. Check Brackets And Quotes.' };
+    }
+  }
+
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return { rows: [], parseError: '' };
+
+  const firstCells = splitCsvLine(lines[0]).map((c) => c.toLowerCase().replace(/[\s-]+/g, '_'));
+  const hasHeader = firstCells.some((c) =>
+    ['player_name', 'name', 'chip_count', 'chips', 'stack', 'club_arena_player_id', 'flight_label', 'flight'].includes(c)
+  );
+
+  const headers = hasHeader
+    ? firstCells
+    : ['player_name', 'chip_count', 'club_arena_player_id', 'flight_label', 'email'];
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+
+  const rows = dataLines.map((line) => {
+    const cells = splitCsvLine(line);
+    const obj = {};
+    headers.forEach((h, idx) => {
+      const val = cells[idx] ?? '';
+      if (h === 'name') obj.player_name = val;
+      else if (h === 'chips' || h === 'stack' || h === 'current_chips') obj.chip_count = val;
+      else if (h === 'ca_player_id' || h === 'player_id' || h === 'online_player_id') obj.club_arena_player_id = val;
+      else if (h === 'flight') obj.flight_label = val;
+      else obj[h] = val;
+    });
+    return obj;
+  });
+
+  return { rows, parseError: '' };
+}
+
+function previewOnlineQualifiers(rows = [], mode = 'best_stack_forward') {
+  const safeMode = mode === 'cumulative' ? 'cumulative' : 'best_stack_forward';
+  const errors = [];
+  const validRows = [];
+
+  rows.forEach((raw, idx) => {
+    const rowNum = idx + 1;
+    if (!raw || typeof raw !== 'object') {
+      errors.push({ row: rowNum, message: `Row ${rowNum}: Invalid Qualifier Record` });
+      return;
+    }
+    const playerName = String(raw.player_name ?? raw.name ?? '').trim();
+    if (!playerName) {
+      errors.push({ row: rowNum, message: `Row ${rowNum}: Player Name Is Required` });
+      return;
+    }
+    const chipRaw = raw.chip_count ?? raw.current_chips ?? raw.chips ?? raw.stack;
+    const chips = Number(typeof chipRaw === 'string' ? chipRaw.replace(/,/g, '').trim() : chipRaw);
+    if (!Number.isFinite(chips) || chips <= 0) {
+      errors.push({ row: rowNum, message: `Row ${rowNum} (${playerName}): Chip Count Must Be Positive` });
+      return;
+    }
+    const caId = String(raw.club_arena_player_id ?? raw.ca_player_id ?? '').trim();
+    const flightLabel = String(raw.flight_label ?? raw.flight ?? 'Online Day 1').trim() || 'Online Day 1';
+    const email = String(raw.email ?? '').trim().toLowerCase();
+    const matchKey = caId
+      ? `ca:${caId.toLowerCase()}`
+      : email
+        ? `email:${email}`
+        : `name:${playerName.toLowerCase()}`;
+
+    validRows.push({
+      match_key: matchKey,
+      player_name: playerName,
+      chip_count: Math.round(chips),
+      club_arena_player_id: caId || null,
+      flight_label: flightLabel,
+      email: email || null,
+    });
+  });
+
+  const grouped = new Map();
+  for (const row of validRows) {
+    if (!grouped.has(row.match_key)) grouped.set(row.match_key, []);
+    grouped.get(row.match_key).push(row);
+  }
+
+  const qualifiers = [];
+  let forfeitedBags = 0;
+  for (const [matchKey, bags] of grouped.entries()) {
+    const sorted = [...bags].sort((a, b) => b.chip_count - a.chip_count);
+    const best = sorted[0];
+    const playerForfeited = safeMode === 'best_stack_forward' ? Math.max(0, sorted.length - 1) : 0;
+    forfeitedBags += playerForfeited;
+    const finalChips = safeMode === 'cumulative'
+      ? sorted.reduce((sum, b) => sum + b.chip_count, 0)
+      : best.chip_count;
+    qualifiers.push({
+      match_key: matchKey,
+      player_name: best.player_name,
+      chip_count: finalChips,
+      club_arena_player_id: best.club_arena_player_id || sorted.find((b) => b.club_arena_player_id)?.club_arena_player_id || null,
+      flight_labels: [...new Set(sorted.map((b) => b.flight_label).filter(Boolean))],
+      bags_count: sorted.length,
+      forfeited_bags: playerForfeited,
+    });
+  }
+
+  qualifiers.sort((a, b) => b.chip_count - a.chip_count || a.player_name.localeCompare(b.player_name));
+
+  return {
+    qualifiers,
+    errors,
+    validCount: validRows.length,
+    deduplicatedCount: Math.max(0, validRows.length - qualifiers.length),
+    forfeitedBags,
+    totalChips: qualifiers.reduce((sum, q) => sum + q.chip_count, 0),
+  };
+}
+
 export default function FlightMergeModal({
   isOpen,
   onClose,
@@ -69,7 +228,7 @@ export default function FlightMergeModal({
   onMerged,
   onToast,
 }) {
-  const [activeTab, setActiveTab] = useState('merge'); // 'merge' | 'satellites'
+  const [activeTab, setActiveTab] = useState('merge'); // 'merge' | 'online' | 'satellites'
   const [venueTournaments, setVenueTournaments] = useState([]);
   const [loadingTournaments, setLoadingTournaments] = useState(false);
 
@@ -81,6 +240,14 @@ export default function FlightMergeModal({
   const [merging, setMerging] = useState(false);
   const [mergeResult, setMergeResult] = useState(null);
   const [mergeError, setMergeError] = useState('');
+
+  // ── Tab 2: Import Club Arena Online Flight ──
+  const [onlineRawInput, setOnlineRawInput] = useState('');
+  const [onlineFileName, setOnlineFileName] = useState('');
+  const [onlineMode, setOnlineMode] = useState('best_stack_forward'); // 'best_stack_forward' | 'cumulative'
+  const [importingOnline, setImportingOnline] = useState(false);
+  const [onlineResult, setOnlineResult] = useState(null);
+  const [onlineError, setOnlineError] = useState('');
 
   // ── Tab 2: Satellite Ticket Issuance ──
   const [tickets, setTickets] = useState([]);
@@ -353,6 +520,124 @@ export default function FlightMergeModal({
     }
   };
 
+  const parsedOnlineInput = useMemo(
+    () => parseOnlineQualifierText(onlineRawInput),
+    [onlineRawInput]
+  );
+  const onlinePreview = useMemo(
+    () => previewOnlineQualifiers(parsedOnlineInput.rows, onlineMode),
+    [parsedOnlineInput.rows, onlineMode]
+  );
+
+  const handleOnlineFileUpload = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOnlineFileName(file.name);
+    setOnlineError('');
+    setOnlineResult(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      setOnlineRawInput(typeof reader.result === 'string' ? reader.result : '');
+    };
+    reader.onerror = () => {
+      setOnlineError('Could Not Read Selected File.');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleImportOnlineFlight = async () => {
+    if (parsedOnlineInput.parseError) {
+      setOnlineError(parsedOnlineInput.parseError);
+      return;
+    }
+    if (parsedOnlineInput.rows.length === 0) {
+      setOnlineError('Paste Or Upload Club Arena Day 1 Qualifier CSV Or JSON First.');
+      return;
+    }
+    if (onlinePreview.errors.length > 0) {
+      setOnlineError(onlinePreview.errors[0].message);
+      return;
+    }
+    setOnlineError('');
+    setImportingOnline(true);
+    try {
+      const parsedTables = tableNumbersInput
+        .split(/[,\s]+/)
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/merge-flights`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'import_online_flight',
+          mode: onlineMode,
+          online_qualifiers: parsedOnlineInput.rows,
+          seats_per_table: Number(seatsPerTable) || 9,
+          table_numbers: parsedTables,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        const msg = extractErrorMessage(json, 'Online Flight Import Failed. Please Try Again.');
+        setOnlineError(msg);
+        onToast?.({ type: 'error', text: msg });
+        return;
+      }
+
+      const data = apiData(json);
+      setOnlineResult(data);
+      onToast?.({
+        type: 'success',
+        text: `Imported ${data.imported_count || 0} Online Qualifiers (${Number(data.total_chips_imported || 0).toLocaleString()} Chips).`,
+      });
+      if (onMerged) {
+        await onMerged();
+      }
+    } catch (err) {
+      console.warn('[FlightMergeModal] online flight import error:', err);
+      const msg = 'Online Flight Import Failed. Check Your Connection And Try Again.';
+      setOnlineError(msg);
+      onToast?.({ type: 'error', text: msg });
+    } finally {
+      setImportingOnline(false);
+    }
+  };
+
+  const handlePrintOnlineAssignments = () => {
+    const importedAssignments = asArray(onlineResult?.assignments);
+    if (importedAssignments.length === 0) return;
+    const printed = openPrintReport({
+      title: `Club Arena Online Qualifiers Day 2 Seating — ${tournament?.name || 'Tournament'}`,
+      subtitle: `${onlineMode === 'cumulative' ? 'Cumulative Stacks' : 'Best Stack Forward'} | ${importedAssignments.length} Online Qualifiers Seated`,
+      venueName,
+      summaryPairs: [
+        { label: 'Imported Qualifiers', value: String(onlineResult?.imported_count || importedAssignments.length) },
+        { label: 'Forfeited Bags', value: String(onlineResult?.forfeited_bags || 0) },
+        { label: 'Total Chips Imported', value: Number(onlineResult?.total_chips_imported || 0).toLocaleString() },
+        { label: 'Tables Used', value: asArray(onlineResult?.tables_used).join(', ') || '--' },
+      ],
+      sections: [
+        {
+          title: 'Day 2 Hybrid Online-To-Live Seat Assignments',
+          headers: ['Table', 'Seat', 'Player Name', 'Day 2 Chips', 'Online Flight'],
+          rows: importedAssignments.map((a) => [
+            `Table ${a.table_number}`,
+            `Seat ${a.seat_number}`,
+            a.player_name || 'Player',
+            Number(a.current_chips || 0).toLocaleString(),
+            asArray(a.flight_labels).join(', ') || a.flight_label || 'Online Day 1',
+          ]),
+        },
+      ],
+      notice: 'Hybrid Online-To-Live Club Arena Day 2 Redraw Sheet. Verify Photo ID At Check-In.',
+    });
+    if (!printed) {
+      onToast?.({ type: 'error', text: 'Popup Blocked. Allow Popups To Print Seat Assignments.' });
+    }
+  };
+
   if (!isOpen) return null;
 
   const assignments = asArray(mergeResult?.assignments);
@@ -391,28 +676,39 @@ export default function FlightMergeModal({
         </div>
 
         {/* Tabs */}
-        <div className="px-5 pt-3 pb-2 border-b border-[#2A4560] bg-[#040D18] flex gap-2">
+        <div className="px-5 pt-3 pb-2 border-b border-[#2A4560] bg-[#040D18] flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('merge')}
-            className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
+            className={`flex-1 min-w-[160px] min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
               activeTab === 'merge'
                 ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
                 : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] active:bg-[#132A42]'
             }`}
           >
-            <GitMerge className="w-4 h-4" /> Day 2 Flight Merge &amp; Redraw
+            <GitMerge className="w-4 h-4" /> Day 2 Flight Merge
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('online')}
+            className={`flex-1 min-w-[180px] min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
+              activeTab === 'online'
+                ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
+                : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] active:bg-[#132A42]'
+            }`}
+          >
+            <Globe className="w-4 h-4" /> Import Club Arena Online Flight
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('satellites')}
-            className={`flex-1 min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
+            className={`flex-1 min-w-[160px] min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 border transition-colors ${
               activeTab === 'satellites'
                 ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
                 : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2] active:bg-[#132A42]'
             }`}
           >
-            <Ticket className="w-4 h-4" /> Satellite Ticket Issuance
+            <Ticket className="w-4 h-4" /> Satellite Tickets
             {tickets.length > 0 && (
               <span className="px-1.5 py-0.5 rounded-md bg-[#22D3EE]/20 text-[#22D3EE] text-xs font-bold">
                 {tickets.length}
@@ -655,6 +951,280 @@ export default function FlightMergeModal({
                       All Selected Survivors Are Already Seated In This Event.
                     </p>
                   )}
+                </div>
+              )}
+            </>
+          ) : activeTab === 'online' ? (
+            <>
+              {/* Hybrid Online-To-Live Club Arena Flight Import */}
+              <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#F2F7FF]">
+                      Import Club Arena Online Day 1 Qualifiers
+                    </h3>
+                    <p className="text-xs text-[#9FB3C8] mt-0.5">
+                      Paste Or Upload Club Arena Day 1 Qualifier CSV Or JSON To Deduplicate Stacks And Seat Players Into Live Day 2.
+                    </p>
+                  </div>
+                  <label className="min-h-[40px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] hover:border-[#38BDF8] text-[#86DAFF] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                    <Upload className="w-4 h-4" />
+                    Upload CSV / JSON
+                    <input
+                      type="file"
+                      accept=".csv,.json,text/csv,application/json"
+                      onChange={handleOnlineFileUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {onlineFileName && (
+                  <p className="text-xs text-[#22D3EE] font-semibold">
+                    Loaded File: {onlineFileName}
+                  </p>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#BDD0E2] mb-1.5">
+                    Club Arena Qualifier CSV Or JSON Data
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={onlineRawInput}
+                    onChange={(e) => {
+                      setOnlineRawInput(e.target.value);
+                      setOnlineError('');
+                      setOnlineResult(null);
+                    }}
+                    placeholder={'player_name,chip_count,club_arena_player_id,flight_label,email\nAlex Rivera,185000,CA-1042,Online Day 1A,alex@example.com\nAlex Rivera,240000,CA-1042,Online Day 1B,alex@example.com'}
+                    aria-label="Club Arena Online Qualifier Data"
+                    className="w-full p-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-xs font-mono text-[#F2F7FF] placeholder-[#7F97B0] focus:border-[#22D3EE] focus:outline-none"
+                  />
+                </div>
+
+                {/* Multi-Flight Rule Toggle */}
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-[#BDD0E2] mb-2">
+                    Multi-Flight Stack Rule
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setOnlineMode('best_stack_forward')}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        onlineMode === 'best_stack_forward'
+                          ? 'bg-[#0C55C0]/25 border-[#22D3EE] text-[#F2F7FF]'
+                          : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2]'
+                      }`}
+                    >
+                      <p className="text-sm font-bold text-[#F2F7FF]">Best Stack Forward</p>
+                      <p className="text-xs text-[#9FB3C8] mt-0.5">
+                        Keeps Largest Online Bag And Marks Smaller Bags Forfeited
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOnlineMode('cumulative')}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        onlineMode === 'cumulative'
+                          ? 'bg-[#0C55C0]/25 border-[#22D3EE] text-[#F2F7FF]'
+                          : 'bg-[#0A1829] border-[#2A4560] text-[#BDD0E2]'
+                      }`}
+                    >
+                      <p className="text-sm font-bold text-[#F2F7FF]">Cumulative Stacks</p>
+                      <p className="text-xs text-[#9FB3C8] mt-0.5">
+                        Combines All Qualified Club Arena Day 1 Bags Together
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Day 2 Table Config */}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-[#BDD0E2] mb-1.5">
+                      Seats Per Table
+                    </label>
+                    <select
+                      value={seatsPerTable}
+                      onChange={(e) => setSeatsPerTable(Number(e.target.value))}
+                      aria-label="Online Import Seats Per Table"
+                      className="w-full h-11 px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] focus:border-[#22D3EE] focus:outline-none"
+                    >
+                      {[6, 7, 8, 9, 10].map((n) => (
+                        <option key={n} value={n}>
+                          {n}-Handed
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-[#BDD0E2] mb-1.5">
+                      Table Numbers (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={tableNumbersInput}
+                      onChange={(e) => setTableNumbersInput(e.target.value)}
+                      placeholder="Auto (1, 2, 3...)"
+                      aria-label="Online Import Table Numbers"
+                      className="w-full h-11 px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Parse / Validation Errors */}
+              {(parsedOnlineInput.parseError || onlinePreview.errors.length > 0 || onlineError) && (
+                <div className="p-3 rounded-xl bg-[#2A0A0A] border border-[#DC2626]/60 space-y-1 text-xs text-[#F2F7FF]">
+                  <div className="flex items-center gap-2 font-bold text-[#F2F7FF]">
+                    <AlertTriangle className="w-4 h-4 text-[#DC2626] flex-shrink-0" />
+                    <span>
+                      {onlineError || parsedOnlineInput.parseError || `${onlinePreview.errors.length} Row Validation Error(s)`}
+                    </span>
+                  </div>
+                  {onlinePreview.errors.slice(0, 4).map((err) => (
+                    <p key={`${err.row}-${err.message}`} className="text-[#BDD0E2] pl-6">
+                      {err.message}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+              {/* Live Deduplicated Preview */}
+              {onlinePreview.qualifiers.length > 0 && (
+                <div className="rounded-xl border border-[#1981EC]/50 bg-[#040D18] overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      Deduplicated Day 2 Preview
+                    </span>
+                    <span className="text-xs font-semibold text-[#22D3EE]">
+                      {onlinePreview.qualifiers.length} Players · {onlinePreview.totalChips.toLocaleString()} Total Chips
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 p-3 border-b border-[#2A4560] text-center">
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Qualifiers</p>
+                      <p className="text-sm font-bold text-[#22D3EE]">{onlinePreview.qualifiers.length}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Deduplicated</p>
+                      <p className="text-sm font-bold text-[#86DAFF]">{onlinePreview.deduplicatedCount}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Forfeited Bags</p>
+                      <p className="text-sm font-bold text-[#F2F7FF]">{onlinePreview.forfeitedBags}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Total Chips</p>
+                      <p className="text-sm font-bold text-[#31A24C]">
+                        {onlinePreview.totalChips.toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="max-h-48 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-[#132A42] text-[#BDD0E2] sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Player Name</th>
+                          <th className="px-3 py-2 text-left">Online Flight(s)</th>
+                          <th className="px-3 py-2 text-center">Bags</th>
+                          <th className="px-3 py-2 text-right">Day 2 Stack</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#2A4560]">
+                        {onlinePreview.qualifiers.map((q) => (
+                          <tr key={q.match_key}>
+                            <td className="px-3 py-2 font-semibold text-[#F2F7FF]">
+                              {q.player_name}
+                              {q.club_arena_player_id ? (
+                                <span className="ml-1.5 text-[10px] font-mono text-[#9FB3C8]">
+                                  ({q.club_arena_player_id})
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="px-3 py-2 text-[#BDD0E2]">
+                              {q.flight_labels.join(', ')}
+                            </td>
+                            <td className="px-3 py-2 text-center font-mono text-[#86DAFF]">
+                              {q.bags_count}
+                              {q.forfeited_bags > 0 ? ` (-${q.forfeited_bags})` : ''}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-bold text-[#31A24C]">
+                              {q.chip_count.toLocaleString()}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleImportOnlineFlight}
+                disabled={
+                  importingOnline ||
+                  onlinePreview.qualifiers.length === 0 ||
+                  onlinePreview.errors.length > 0 ||
+                  Boolean(parsedOnlineInput.parseError)
+                }
+                className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#0C55C0] border border-[#1981EC] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#1981EC] disabled:opacity-50"
+              >
+                {importingOnline ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Importing Online Qualifiers Into Day 2...
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-4 h-4 text-[#22D3EE]" /> Import Online Flight Into Day 2
+                  </>
+                )}
+              </button>
+
+              {/* Import Result Summary */}
+              {onlineResult && (
+                <div className="rounded-xl border border-[#31A24C]/60 bg-[#040D18] overflow-hidden">
+                  <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+                      <span className="text-sm font-bold text-[#F2F7FF]">
+                        Online Flight Imported ({onlineResult.imported_count || 0} Seated)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handlePrintOnlineAssignments}
+                      disabled={asArray(onlineResult.assignments).length === 0}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                    >
+                      <Printer className="w-4 h-4" /> Print Seat Assignments
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2 p-3 text-center">
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Imported</p>
+                      <p className="text-sm font-bold text-[#31A24C]">{onlineResult.imported_count || 0}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Deduplicated</p>
+                      <p className="text-sm font-bold text-[#22D3EE]">{onlineResult.deduplicated_count || 0}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Forfeited Bags</p>
+                      <p className="text-sm font-bold text-[#F2F7FF]">{onlineResult.forfeited_bags || 0}</p>
+                    </div>
+                    <div className="p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                      <p className="text-[11px] text-[#9FB3C8]">Chips Imported</p>
+                      <p className="text-sm font-bold text-[#86DAFF]">
+                        {Number(onlineResult.total_chips_imported || 0).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
                 </div>
               )}
             </>

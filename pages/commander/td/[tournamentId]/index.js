@@ -20,13 +20,69 @@ import {
   LayoutGrid, UserPlus, Monitor,
   Star, Volume2, X, FileText, Coins, Layers,
   Package, Play, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings,
-  Bell, Coffee, Hand, Megaphone, Send
+  Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+
+function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
+  if (!Array.isArray(structure) || structure.length === 0) return 0;
+  const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
+  if (targetPlayLevels <= 0) return 0;
+  let playCount = 0;
+  let cutoff = structure.length - 1;
+  for (let i = 0; i < structure.length; i++) {
+    if (!structure[i]?.is_break) {
+      playCount += 1;
+      if (playCount === targetPlayLevels) {
+        cutoff = i;
+        break;
+      }
+    }
+  }
+  const idx = Math.max(0, Number(currentIndex) || 0);
+  if (idx > cutoff) return 0;
+  let secs = Math.max(0, Number(remainingSeconds) || 0);
+  for (let i = idx + 1; i <= cutoff; i++) {
+    const mins = Number(structure[i]?.duration ?? structure[i]?.duration_minutes ?? 0);
+    if (Number.isFinite(mins) && mins > 0) secs += mins * 60;
+  }
+  return Math.round(secs / 60);
+}
+
+function getOverlayRadarBadge(status, overlayAmount) {
+  const key = String(status || '').toLowerCase().trim();
+  if (key === 'covered' || key === 'met' || overlayAmount <= 0) {
+    return {
+      label: 'Guarantee Covered',
+      badgeClass: 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]',
+      barColor: '#31A24C'
+    };
+  }
+  if (key.includes('pace') || key.includes('track') || key === 'projected_covered' || key === 'healthy') {
+    return {
+      label: 'On Pace To Cover',
+      badgeClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]',
+      barColor: '#22D3EE'
+    };
+  }
+  if (key.includes('locked') || key.includes('closed') || key.includes('confirmed')) {
+    return {
+      label: 'Overlay Locked',
+      badgeClass: 'bg-[#DC2626]/15 border-[#DC2626]/40 text-[#F2F7FF]',
+      barColor: '#DC2626'
+    };
+  }
+  return {
+    label: 'Overlay Risk',
+    badgeClass: 'bg-[#DC2626]/15 border-[#DC2626]/40 text-[#F2F7FF]',
+    barColor: '#DC2626'
+  };
+}
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -202,6 +258,10 @@ export default function TDControlCenter() {
   const targetEndServerMsRef = useRef(null);
   const clockTimerRef = useRef(null);
 
+  // ── Synchronized Hand-For-Hand Table Tracker state ──
+  const [h4hState, setH4hState] = useState(null);
+  const [h4hBusy, setH4hBusy] = useState('');
+
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
@@ -274,6 +334,18 @@ export default function TDControlCenter() {
     }
   }, [tournamentId]);
 
+  const fetchHandForHand = useCallback(async (signal) => {
+    if (!tournamentId) return;
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, { ...(signal ? { signal } : {}) });
+      if (!res.ok) return;
+      const json = await readJson(res);
+      if (!apiFailed(res, json)) setH4hState(apiData(json));
+    } catch (err) {
+      if (err.name !== 'AbortError') console.warn('Hand-for-hand state fetch failed:', err);
+    }
+  }, [tournamentId]);
+
   // Keep the TD Overview clock display live and drift-free while running
   useEffect(() => {
     if (clockTimerRef.current) clearInterval(clockTimerRef.current);
@@ -292,7 +364,10 @@ export default function TDControlCenter() {
   // The Control Center is the one screen that genuinely reads every section
   // (the activity log walks the whole entry list), so it deliberately does
   // NOT pass ?include and keeps the full payload.
-  const conn = useTournamentRealtime(tournamentId, () => fetchFloor(), {
+  const conn = useTournamentRealtime(tournamentId, () => {
+    fetchFloor();
+    fetchHandForHand();
+  }, {
     poll: true,
     fastMs: 300000,
     slowMs: 300000
@@ -301,8 +376,20 @@ export default function TDControlCenter() {
     const _c = new AbortController();
     fetchFloor(_c.signal);
     fetchTables(_c.signal);
+    fetchHandForHand(_c.signal);
     return () => { _c.abort(); };
-  }, [fetchFloor, fetchTables]);
+  }, [fetchFloor, fetchTables, fetchHandForHand]);
+
+  // Fast 5-second synchronization poll while Hand-For-Hand mode is active
+  const isH4hActiveNow = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
+  useEffect(() => {
+    if (!tournamentId || !isH4hActiveNow) return;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchHandForHand();
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [tournamentId, isH4hActiveNow, fetchHandForHand]);
 
   const handleAssignTables = async () => {
     const count = parseInt(assignCount, 10);
@@ -458,13 +545,13 @@ export default function TDControlCenter() {
   };
 
   const handleHandForHand = async () => {
-    const isActive = floor?.alerts?.hand_for_hand;
+    const isActive = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
     setFloorControlBusy('h4h');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: !isActive })
+        body: JSON.stringify({ active: !isActive, action: !isActive ? 'start' : 'stop' })
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
@@ -474,6 +561,7 @@ export default function TDControlCenter() {
         });
         return;
       }
+      setH4hState(apiData(json));
       setToast({
         type: 'success',
         text: !isActive ? 'Hand-For-Hand Enabled.' : 'Hand-For-Hand Ended.'
@@ -485,6 +573,66 @@ export default function TDControlCenter() {
       setToast({ type: 'error', text: 'Hand-For-Hand Toggle Failed.' });
     } finally {
       setFloorControlBusy(null);
+    }
+  };
+
+  const handleH4HTableToggle = async (tableNum, currentlyComplete) => {
+    setH4hBusy(`table-${tableNum}`);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: currentlyComplete ? 'table_in_progress' : 'table_complete',
+          table_number: tableNum
+        })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Update Table Status.')
+        });
+        return;
+      }
+      setH4hState(apiData(json));
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('H4H table toggle failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Table Status.' });
+    } finally {
+      setH4hBusy('');
+    }
+  };
+
+  const handleH4HNextHand = async () => {
+    setH4hBusy('next_hand');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'next_hand' })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Start Next Hand.')
+        });
+        return;
+      }
+      const nextData = apiData(json);
+      setH4hState(nextData);
+      setToast({
+        type: 'success',
+        text: `Round #${nextData.round_number || 1} Active — Deal Next Hand.`
+      });
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('H4H next hand failed:', err);
+      setToast({ type: 'error', text: 'Failed To Start Next Hand.' });
+    } finally {
+      setH4hBusy('');
     }
   };
 
@@ -683,6 +831,45 @@ export default function TDControlCenter() {
     ? clockMeta.next_color_up
     : findNextColorUpLocal(blindStructure, currentLevelIdx, liveClockSeconds ?? 0);
 
+  const guaranteedPoolAmount = Number(tournament.guaranteed_pool) || 0;
+  const lateRegRemainingMinutes = stats.late_reg_open
+    ? computeLateRegRemainingMinutes(
+        blindStructure,
+        currentLevelIdx,
+        liveClockSeconds ?? 0,
+        tournament.late_registration_levels
+      )
+    : 0;
+  const elapsedMinutes = tournament.actual_start
+    ? Math.max(0, Math.round((Date.now() - new Date(tournament.actual_start).getTime()) / 60000))
+    : 0;
+  const overlayRadar = guaranteedPoolAmount > 0
+    ? calculateOverlayRadar({
+        guaranteedPool: guaranteedPoolAmount,
+        buyinAmount: Number(tournament.buyin_amount) || 0,
+        entriesCount: Number(stats.total_entries) || 0,
+        reentriesCount: Number(stats.total_rebuys) || 0,
+        lateRegRemainingMinutes,
+        elapsedMinutes
+      })
+    : null;
+  const overlayBadge = overlayRadar
+    ? getOverlayRadarBadge(overlayRadar.status, overlayRadar.overlayAmount)
+    : null;
+
+  const h4hActive = Boolean(alerts.hand_for_hand || h4hState?.active);
+  const h4hActiveTables = asArray(h4hState?.active_tables).length > 0
+    ? asArray(h4hState.active_tables)
+    : tables.map((t) => Number(t.table_number)).filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+  const h4hCompletedTables = asArray(h4hState?.completed_tables);
+  const h4hCompletedSet = new Set(h4hCompletedTables.map((t) => Number(t)));
+  const h4hCompletedCount = h4hState?.completed_count ?? h4hActiveTables.filter((t) => h4hCompletedSet.has(t)).length;
+  const h4hTotalTables = h4hState?.total_tables ?? h4hActiveTables.length;
+  const h4hAllComplete = Boolean(
+    h4hState?.all_tables_complete ?? (h4hTotalTables > 0 && h4hCompletedCount >= h4hTotalTables)
+  );
+  const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
+
   const handleAnnounceBlinds = () => {
     const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
     const spoken = announceCustom(msg, { force: true });
@@ -842,6 +1029,152 @@ export default function TDControlCenter() {
                   Push Alert
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== GUARANTEE OVERLAY RADAR STRIP ===== */}
+        {overlayRadar && overlayBadge && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <TrendingUp className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                  <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">
+                    Guarantee Overlay Radar
+                  </span>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${overlayBadge.badgeClass}`}>
+                  {overlayBadge.label}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-[#132A42] overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.max(0, Number(overlayRadar.coveragePercent) || 0))}%`,
+                    backgroundColor: overlayBadge.barColor
+                  }}
+                />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Coverage</p>
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
+                    {Math.round(Number(overlayRadar.coveragePercent) || 0)}% Of {formatMoney(guaranteedPoolAmount)}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Current Overlay</p>
+                  <p className={`font-bold tabular-nums ${overlayRadar.overlayAmount > 0 ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                    {overlayRadar.overlayAmount > 0 ? formatMoney(overlayRadar.overlayAmount) : 'Covered'}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Entries Needed</p>
+                  <p className="font-bold text-[#F2F7FF] tabular-nums">
+                    {overlayRadar.entriesNeededToCover > 0
+                      ? `${Number(overlayRadar.entriesNeededToCover).toLocaleString()} More`
+                      : '0 Needed'}
+                  </p>
+                </div>
+                <div className="bg-[#040D18] rounded-lg px-2.5 py-1.5 border border-[#132A42]">
+                  <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider">Projected Pool</p>
+                  <p className="font-bold text-[#86DAFF] tabular-nums">
+                    {formatMoney(Math.round(Number(overlayRadar.projectedFinalPrizePool) || 0))}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== SYNCHRONIZED HAND-FOR-HAND TABLE TRACKER ===== */}
+        {h4hActive && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0A1829] border-2 border-[#22D3EE]/50 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Hand className="w-5 h-5 text-[#22D3EE]" />
+                  <div>
+                    <p className="text-sm font-bold text-[#F2F7FF]">Hand-For-Hand Table Tracker</p>
+                    <p className="text-xs text-[#86DAFF] font-semibold">
+                      Round #{h4hRoundNumber} · {h4hCompletedCount} Of {h4hTotalTables} Tables Complete
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchHandForHand()}
+                  disabled={!!h4hBusy}
+                  aria-label="Refresh Hand-For-Hand Tracker"
+                  className="min-h-[36px] px-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold flex items-center gap-1.5 active:bg-[#1B3753]"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Sync
+                </button>
+              </div>
+
+              {h4hAllComplete && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/50 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+                  <span className="text-sm font-bold text-[#31A24C]">
+                    All Tables Complete — Ready To Deal Next Hand
+                  </span>
+                </div>
+              )}
+
+              {h4hActiveTables.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {h4hActiveTables.map((tableNum) => {
+                    const isComplete = h4hCompletedSet.has(Number(tableNum));
+                    const isBusy = h4hBusy === `table-${tableNum}`;
+                    return (
+                      <button
+                        key={tableNum}
+                        type="button"
+                        disabled={!!h4hBusy}
+                        onClick={() => handleH4HTableToggle(tableNum, isComplete)}
+                        className={`min-h-[48px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 active:scale-[0.98] transition-all disabled:opacity-50 ${
+                          isComplete
+                            ? 'bg-[#31A24C]/15 border-[#31A24C] text-[#F2F7FF]'
+                            : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="block text-sm font-bold text-[#F2F7FF]">Table {tableNum}</span>
+                          <span className={`block text-[11px] font-semibold ${isComplete ? 'text-[#31A24C]' : 'text-[#86DAFF]'}`}>
+                            {isComplete ? 'Complete' : 'In Progress'}
+                          </span>
+                        </div>
+                        {isBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF] flex-shrink-0" />
+                        ) : isComplete ? (
+                          <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+                        ) : (
+                          <Hand className="w-4 h-4 text-[#86DAFF] flex-shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-xs text-[#BDD0E2]">No Active Seated Tables Found For Hand-For-Hand Tracking.</p>
+              )}
+
+              <button
+                type="button"
+                disabled={!!h4hBusy}
+                onClick={handleH4HNextHand}
+                className={`w-full min-h-[48px] px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50 ${
+                  h4hAllComplete
+                    ? 'bg-[#31A24C] text-white'
+                    : 'bg-[#0C55C0] text-white border border-[#86DAFF]/40'
+                }`}
+              >
+                {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                Deal Next Hand
+              </button>
             </div>
           </div>
         )}

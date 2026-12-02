@@ -1,0 +1,614 @@
+/**
+ * Transparent OBS / vMix Tournament Stream Overlay
+ * /commander/displays/stream-overlay?tournamentId=...&venueId=...&bg=transparent|chroma&position=bottom|top
+ *
+ * 16:9 broadcast browser source with #SMARTERDESIGN lower-third ticker and
+ * top-right compact prize-pool / chip-leader bug. Strictly zero sensitive PII
+ * (chip leader shown as First Name + Last Initial only).
+ */
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/router';
+import {
+  Radio,
+  Clock,
+  Users,
+  Trophy,
+  Crown,
+  PauseCircle,
+  Coffee,
+  AlertTriangle,
+  Layers,
+} from 'lucide-react';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { apiData, asArray, asObject, asNumber } from '../../../src/lib/commander/apiShape';
+
+const POLL_FAST_MS = 5000;
+const POLL_SLOW_MS = 15000;
+
+/**
+ * Privacy-safe broadcast alias: First Name + Last Initial only.
+ * Strips email/phone artifacts so zero sensitive PII ever renders on stream.
+ */
+export function formatPublicPlayerAlias(rawName) {
+  const cleaned = String(rawName || '')
+    .replace(/\S+@\S+\.\S+/g, '')
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Player';
+  const parts = cleaned.split(' ').filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  const first = parts[0];
+  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  return lastInitial ? `${first} ${lastInitial}.` : first;
+}
+
+/** Format countdown clock MM:SS (or H:MM:SS for levels >= 60m). */
+export function formatOverlayClock(totalSeconds) {
+  if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(Number(totalSeconds))) {
+    return '--:--';
+  }
+  const safe = Math.max(0, Math.floor(Number(totalSeconds)));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/** Format chip counts compactly when large, or exact with commas. */
+export function formatChips(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return n.toLocaleString('en-US');
+}
+
+export function formatCurrency(value) {
+  const n = Math.max(0, Math.round(Number(value) || 0));
+  return `$${n.toLocaleString('en-US')}`;
+}
+
+export function formatBlindsLine(currentBlind, isBba) {
+  if (!currentBlind) return '-- / --';
+  if (currentBlind.isBreak || currentBlind.is_break) {
+    return currentBlind.label ? String(currentBlind.label) : 'Scheduled Break';
+  }
+  const sb = asNumber(currentBlind.smallBlind ?? currentBlind.small_blind, 0);
+  const bb = asNumber(currentBlind.bigBlind ?? currentBlind.big_blind, 0);
+  const ante = asNumber(currentBlind.ante, 0);
+  const base = `${formatChips(sb)} / ${formatChips(bb)}`;
+  if (ante <= 0) return base;
+  const bbaFlag = Boolean(isBba) || (bb > 0 && ante === bb);
+  return bbaFlag ? `${base} (${formatChips(ante)} BBA)` : `${base} (${formatChips(ante)} Ante)`;
+}
+
+export function formatAvgStackDisplay(avgChips, bigBlind) {
+  const chips = Math.max(0, Math.round(Number(avgChips) || 0));
+  const bb = Number(bigBlind) || 0;
+  const chipsLabel = formatChips(chips);
+  if (chips <= 0 || bb <= 0) {
+    return { chipsLabel, bbLabel: '-- BB' };
+  }
+  const bbVal = (chips / bb).toFixed(1);
+  return { chipsLabel, bbLabel: `${bbVal} BB` };
+}
+
+export function computeNextBreakInfo(blindStructure, currentLevelIdx, remainingSeconds) {
+  const rows = Array.isArray(blindStructure) ? blindStructure : [];
+  if (rows.length === 0) {
+    return { onBreak: false, minutesUntil: null, label: 'None Scheduled' };
+  }
+  const idx = Math.max(0, Math.min(rows.length - 1, Number(currentLevelIdx) || 0));
+  const currentRow = rows[idx];
+  if (currentRow?.isBreak || currentRow?.is_break) {
+    const minsLeft = Math.max(0, Math.ceil((Number(remainingSeconds) || 0) / 60));
+    return { onBreak: true, minutesUntil: 0, label: minsLeft > 0 ? `On Break (${minsLeft}m)` : 'On Break' };
+  }
+
+  let secs = Math.max(0, Number(remainingSeconds) || 0);
+  for (let i = idx + 1; i < rows.length; i += 1) {
+    const row = rows[i];
+    if (row?.isBreak || row?.is_break) {
+      const mins = Math.max(1, Math.ceil(secs / 60));
+      if (mins >= 60) {
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return { onBreak: false, minutesUntil: mins, label: m > 0 ? `${h}h ${m}m` : `${h}h` };
+      }
+      return { onBreak: false, minutesUntil: mins, label: `${mins}m` };
+    }
+    const dur = Number(row?.duration ?? row?.duration_minutes ?? 0);
+    if (Number.isFinite(dur) && dur > 0) {
+      secs += dur * 60;
+    }
+  }
+  return { onBreak: false, minutesUntil: null, label: 'None Scheduled' };
+}
+
+function firstQueryValue(val) {
+  if (Array.isArray(val)) return val[0] ? String(val[0]).trim() : '';
+  return val ? String(val).trim() : '';
+}
+
+function formatStatusLabel(status, isRunning, isPaused, onBreak) {
+  if (onBreak || status === 'break') return 'Break';
+  if (isPaused || status === 'paused') return 'Paused';
+  if (status === 'final_table') return 'Final Table';
+  if (isRunning || status === 'running') return 'Live';
+  if (status === 'registering' || status === 'registration') return 'Registration Open';
+  if (status === 'completed') return 'Completed';
+  return 'Scheduled';
+}
+
+export default function TournamentStreamOverlay() {
+  const router = useRouter();
+  const queryTournamentId = firstQueryValue(router.query.tournamentId || router.query.tournament_id);
+  const queryVenueId = firstQueryValue(router.query.venueId || router.query.venue_id);
+  const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
+  const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
+
+  const [resolvedTournamentId, setResolvedTournamentId] = useState('');
+  const [resolvedVenueId, setResolvedVenueId] = useState('');
+  const [overlayData, setOverlayData] = useState(null);
+  const [remainingSeconds, setRemainingSeconds] = useState(null);
+  const [loadError, setLoadError] = useState('');
+
+  const serverOffsetRef = useRef(0);
+  const clockAnchorRef = useRef(null);
+  const isRunningRef = useRef(false);
+  const timerRef = useRef(null);
+
+  // Resolve tournamentId directly or auto-discover active/upcoming tournament for venueId
+  useEffect(() => {
+    if (!router.isReady) return;
+    if (queryTournamentId) {
+      setResolvedTournamentId(queryTournamentId);
+      if (queryVenueId) setResolvedVenueId(queryVenueId);
+      return;
+    }
+    if (!queryVenueId) {
+      setResolvedTournamentId('');
+      return;
+    }
+
+    setResolvedVenueId(queryVenueId);
+    const controller = new AbortController();
+    fetch(`/api/commander/public/embed-feed?venue_id=${encodeURIComponent(queryVenueId)}`, {
+      signal: controller.signal,
+    })
+      .then((r) => r.json().catch(() => null))
+      .then((json) => {
+        if (controller.signal.aborted) return;
+        const payload = apiData(json);
+        const list = asArray(payload.tournaments);
+        const active =
+          list.find((t) => ['running', 'final_table', 'paused', 'break'].includes(String(t.status || '').toLowerCase())) ||
+          list.find((t) => ['registering', 'registration', 'scheduled'].includes(String(t.status || '').toLowerCase())) ||
+          list[0];
+        if (active?.id) {
+          setResolvedTournamentId(String(active.id));
+          setLoadError('');
+        } else {
+          setLoadError('No Active Tournament Found For Venue');
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setLoadError('Unable To Resolve Active Tournament');
+        }
+      });
+
+    return () => controller.abort();
+  }, [router.isReady, queryTournamentId, queryVenueId]);
+
+  const fetchOverlayState = useCallback(async (signal) => {
+    if (!resolvedTournamentId) return;
+    const reqStartMs = Date.now();
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+    try {
+      const [clockRes, tourneyRes] = await Promise.all([
+        fetch(
+          `/api/commander/tournaments/${encodeURIComponent(resolvedTournamentId)}/clock?include=chips,payouts`,
+          fetchOpts
+        ),
+        fetch(
+          `/api/commander/tournaments/${encodeURIComponent(resolvedTournamentId)}`,
+          fetchOpts
+        ).catch(() => null),
+      ]);
+
+      const [clockJson, tourneyJson] = await Promise.all([
+        clockRes.json().catch(() => null),
+        tourneyRes ? tourneyRes.json().catch(() => null) : Promise.resolve(null),
+      ]);
+      const reqEndMs = Date.now();
+
+      if (signal?.aborted) return;
+      if (!clockRes.ok || !clockJson?.success) {
+        setLoadError('Waiting For Tournament Feed');
+        return;
+      }
+
+      const cData = apiData(clockJson);
+      const tData = tourneyJson?.success ? apiData(tourneyJson) : {};
+      const tFull = asObject(tData.tournament);
+      const cTourney = asObject(cData.tournament);
+      const mergedTournament = { ...tFull, ...cTourney };
+
+      const clockInfo = asObject(cData.clock);
+      const settingsObj = asObject(tFull.settings);
+      const savedClockState = asObject(settingsObj.clock_state);
+      const handForHand = Boolean(savedClockState.hand_for_hand || mergedTournament.hand_for_hand);
+
+      const payoutsInfo = asObject(cData.payouts);
+      const chipsInfo = asObject(cData.chips);
+      const chipPlayers = asArray(chipsInfo.players);
+      const leaderRaw = chipPlayers.length > 0 ? chipPlayers[0] : null;
+
+      if (mergedTournament.venue_id) {
+        setResolvedVenueId(String(mergedTournament.venue_id));
+      }
+
+      // Compute drift-corrected countdown anchor
+      const rawServerNow = Number(cData.server_now_ms);
+      let oneWaySec = 0;
+      if (Number.isFinite(rawServerNow) && rawServerNow > 0) {
+        const clientMid = Math.round((reqStartMs + reqEndMs) / 2);
+        serverOffsetRef.current = rawServerNow - clientMid;
+        oneWaySec = Math.max(0, (reqEndMs - clientMid) / 1000);
+      }
+
+      const running = Boolean(clockInfo.isRunning);
+      const rawRemaining = asNumber(clockInfo.timeRemaining, 0);
+      const adjustedSec = running ? Math.max(0, Math.round(rawRemaining - oneWaySec)) : rawRemaining;
+
+      isRunningRef.current = running;
+      if (running) {
+        clockAnchorRef.current = {
+          remainingSeconds: adjustedSec,
+          syncedServerMs: reqEndMs + serverOffsetRef.current,
+        };
+      } else {
+        clockAnchorRef.current = null;
+      }
+      setRemainingSeconds(adjustedSec);
+
+      setOverlayData({
+        tournament: mergedTournament,
+        clock: clockInfo,
+        isBba: Boolean(cData.is_bba),
+        currentBlind: cData.currentBlind || null,
+        nextBlind: cData.nextBlind || null,
+        blindStructure: asArray(cData.blindStructure),
+        handForHand,
+        prizePool: asNumber(payoutsInfo.prize_pool ?? mergedTournament.actual_prizepool, 0),
+        guaranteedPool: asNumber(payoutsInfo.guaranteed_pool ?? mergedTournament.guaranteed_pool, 0),
+        chipLeader: leaderRaw
+          ? {
+              alias: formatPublicPlayerAlias(leaderRaw.player_name),
+              chips: asNumber(leaderRaw.chips, 0),
+            }
+          : null,
+      });
+      setLoadError('');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        setLoadError('Reconnecting To Live Feed');
+      }
+    }
+  }, [resolvedTournamentId]);
+
+  // Initial fetch with AbortController cleanup
+  useEffect(() => {
+    if (!router.isReady || !resolvedTournamentId) return undefined;
+    const controller = new AbortController();
+    fetchOverlayState(controller.signal);
+    return () => controller.abort();
+  }, [router.isReady, resolvedTournamentId, fetchOverlayState]);
+
+  // Supabase broadcast sync + adaptive polling fallback (automatically cleaned up on unmount)
+  useCommanderSync(resolvedVenueId || '', () => fetchOverlayState(), {
+    entities: ['tournaments'],
+    poll: { fastMs: POLL_FAST_MS, slowMs: POLL_SLOW_MS },
+  });
+
+  // Drift-corrected 250ms timer tick with cleanup on unmount
+  useEffect(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    const running = Boolean(overlayData?.clock?.isRunning);
+    isRunningRef.current = running;
+    if (running) {
+      timerRef.current = setInterval(() => {
+        if (!isRunningRef.current) return;
+        const anchor = clockAnchorRef.current;
+        if (anchor && Number.isFinite(anchor.syncedServerMs)) {
+          const estServerNow = Date.now() + serverOffsetRef.current;
+          const elapsedSec = Math.max(0, Math.floor((estServerNow - anchor.syncedServerMs) / 1000));
+          const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
+          setRemainingSeconds((prev) => (prev !== computed ? computed : prev));
+        } else {
+          setRemainingSeconds((prev) => (prev != null && prev > 0 ? prev - 1 : 0));
+        }
+      }, 250);
+    }
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [overlayData?.clock?.isRunning]);
+
+  const tournament = overlayData?.tournament || {};
+  const currentBlind = overlayData?.currentBlind || null;
+  const isRunning = Boolean(overlayData?.clock?.isRunning);
+  const isPaused = Boolean(overlayData?.clock?.isPaused);
+  const onBreak = Boolean(currentBlind?.isBreak || tournament.status === 'break');
+  const handForHand = Boolean(overlayData?.handForHand);
+
+  const totalEntries = asNumber(tournament.current_entries, 0);
+  const playersRemaining = asNumber(tournament.players_remaining, 0);
+  const totalChips = asNumber(tournament.total_chips_in_play, 0);
+  const computedAvgStack = useMemo(() => {
+    const stored = asNumber(tournament.average_stack, 0);
+    if (stored > 0) return stored;
+    if (totalChips > 0 && playersRemaining > 0) return Math.round(totalChips / playersRemaining);
+    return 0;
+  }, [tournament.average_stack, totalChips, playersRemaining]);
+
+  const bigBlindVal = asNumber(currentBlind?.bigBlind, 0);
+  const avgDisplay = useMemo(
+    () => formatAvgStackDisplay(computedAvgStack, bigBlindVal),
+    [computedAvgStack, bigBlindVal]
+  );
+
+  const nextBreak = useMemo(
+    () => computeNextBreakInfo(overlayData?.blindStructure, tournament.current_level, remainingSeconds),
+    [overlayData?.blindStructure, tournament.current_level, remainingSeconds]
+  );
+
+  const blindsLine = useMemo(
+    () => formatBlindsLine(currentBlind, overlayData?.isBba),
+    [currentBlind, overlayData?.isBba]
+  );
+
+  const levelDisplay = onBreak
+    ? 'Break'
+    : `Level ${asNumber(currentBlind?.level, asNumber(tournament.current_level, 0) + 1)}`;
+
+  const statusLabel = formatStatusLabel(tournament.status, isRunning, isPaused, onBreak);
+  const isChroma = bgMode === 'chroma';
+  const isTopBar = positionMode === 'top';
+
+  const globalCss = `
+    html, body, #__next {
+      background: ${isChroma ? 'lime' : 'transparent'} !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      overflow: hidden !important;
+      width: 100vw;
+      height: 100vh;
+    }
+  `;
+
+  return (
+    <>
+      <SEOHead
+        title="Commander - Broadcast Stream Overlay"
+        description="Transparent 16:9 OBS And vMix Poker Tournament Broadcast Overlay."
+        noindex={true}
+      />
+      <InlineStyle css={globalCss} />
+
+      <div
+        className="relative w-screen h-screen overflow-hidden select-none font-['Inter']"
+        style={{ background: isChroma ? 'lime' : 'transparent' }}
+      >
+        {/* Top-Right Compact Broadcast Bug (or Bottom-Right when ticker is pinned Top) */}
+        <aside
+          aria-label="Broadcast Prize Pool And Chip Leader"
+          className={`fixed right-6 z-20 w-[300px] rounded-xl border border-[#1981EC]/70 bg-[#040D18]/92 shadow-2xl backdrop-blur-md overflow-hidden ${
+            isTopBar ? 'bottom-6' : 'top-6'
+          }`}
+        >
+          <div className="px-3.5 py-2 bg-gradient-to-r from-[#0C55C0] via-[#1981EC] to-[#0A1829] flex items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF] flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-[#86DAFF]" />
+              Live Broadcast
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide ${
+                onBreak
+                  ? 'bg-[#22D3EE]/20 text-[#86DAFF]'
+                  : isPaused
+                    ? 'bg-[#445E77]/60 text-[#F2F7FF]'
+                    : 'bg-[#31A24C]/25 text-[#F2F7FF]'
+              }`}
+            >
+              {statusLabel}
+            </span>
+          </div>
+
+          <div className="p-3.5 space-y-2.5">
+            {/* Prize Pool & Guarantee */}
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#2A4560]">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#1981EC]/40 flex items-center justify-center shrink-0">
+                  <Trophy className="w-4 h-4 text-[#86DAFF]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                    Prize Pool
+                  </p>
+                  <p className="text-base font-extrabold text-[#FFFFFF] tabular-nums leading-tight">
+                    {formatCurrency(overlayData?.prizePool || 0)}
+                  </p>
+                </div>
+              </div>
+              {asNumber(overlayData?.guaranteedPool, 0) > 0 && (
+                <div className="text-right shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                    Guarantee
+                  </p>
+                  <p className="text-xs font-bold text-[#22D3EE] tabular-nums">
+                    {formatCurrency(overlayData.guaranteedPool)} GTD
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Chip Leader (First Name + Last Initial Only — Zero PII) */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#38BDF8]/40 flex items-center justify-center shrink-0">
+                  <Crown className="w-4 h-4 text-[#38BDF8]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8]">
+                    Chip Leader
+                  </p>
+                  <p className="text-sm font-bold text-[#F2F7FF] truncate">
+                    {overlayData?.chipLeader ? overlayData.chipLeader.alias : 'TBD'}
+                  </p>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-sm font-extrabold text-[#86DAFF] tabular-nums">
+                  {overlayData?.chipLeader ? formatChips(overlayData.chipLeader.chips) : '--'}
+                </p>
+                {overlayData?.chipLeader && bigBlindVal > 0 && (
+                  <p className="text-[10px] font-semibold text-[#BDD0E2] tabular-nums">
+                    {(overlayData.chipLeader.chips / bigBlindVal).toFixed(1)} BB
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Lower-Third (or Top Bar) Broadcast Ticker */}
+        <section
+          aria-label="Tournament Broadcast Lower Third"
+          className={`fixed left-6 right-6 z-20 ${isTopBar ? 'top-6' : 'bottom-6'}`}
+        >
+          <div className="rounded-xl border border-[#1981EC]/80 bg-[#040D18]/94 shadow-2xl backdrop-blur-md overflow-hidden">
+            {/* Top Accent Hairline */}
+            <div className="h-1 w-full bg-gradient-to-r from-[#0C55C0] via-[#22D3EE] to-[#1981EC]" />
+
+            {!resolvedTournamentId && router.isReady ? (
+              <div className="px-6 py-4 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
+                  <div>
+                    <p className="text-sm font-bold text-[#FFFFFF]">
+                      Tournament Stream Overlay Ready
+                    </p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      {loadError || 'Pass Tournament ID Or Venue ID In The Browser Source URL.'}
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                  16:9 Broadcast Source
+                </span>
+              </div>
+            ) : (
+              <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4">
+                {/* Identity + Hand-For-Hand Badge */}
+                <div className="min-w-[210px] max-w-[340px] flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2 py-0.5 rounded bg-[#0C55C0] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF]">
+                      {levelDisplay}
+                    </span>
+                    {handForHand && (
+                      <span className="px-2.5 py-0.5 rounded bg-[#DC2626] text-[11px] font-extrabold uppercase tracking-wider text-[#FFFFFF] animate-pulse">
+                        Hand-For-Hand
+                      </span>
+                    )}
+                    {isPaused && !onBreak && (
+                      <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#38BDF8]/50 text-[11px] font-bold uppercase tracking-wider text-[#86DAFF] inline-flex items-center gap-1">
+                        <PauseCircle className="w-3 h-3" />
+                        Clock Paused
+                      </span>
+                    )}
+                    {loadError && (
+                      <span className="px-2 py-0.5 rounded bg-[#2A0A0A] border border-[#DC2626]/60 text-[10px] font-bold text-[#F2F7FF]">
+                        {loadError}
+                      </span>
+                    )}
+                  </div>
+                  <h1 className="text-lg font-extrabold text-[#FFFFFF] truncate mt-1 leading-tight">
+                    {tournament.name || 'Tournament Broadcast'}
+                  </h1>
+                </div>
+
+                {/* Live Countdown Clock */}
+                <div className="px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#1981EC]/70 flex items-center gap-2.5 shrink-0">
+                  <Clock className="w-5 h-5 text-[#22D3EE]" />
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                      {onBreak ? 'Break Timer' : 'Level Clock'}
+                    </p>
+                    <p className="text-2xl font-black text-[#FFFFFF] tabular-nums tracking-tight leading-tight mt-0.5">
+                      {formatOverlayClock(remainingSeconds)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Blinds & Big Blind Ante */}
+                <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none">
+                    Blinds &amp; Ante
+                  </p>
+                  <p className="text-base font-extrabold text-[#86DAFF] tabular-nums mt-1 leading-tight">
+                    {blindsLine}
+                  </p>
+                </div>
+
+                {/* Players Remaining / Entries */}
+                <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
+                    <Users className="w-3 h-3 text-[#38BDF8]" />
+                    Players
+                  </p>
+                  <p className="text-base font-extrabold text-[#FFFFFF] tabular-nums mt-1 leading-tight">
+                    {playersRemaining} <span className="text-[#9FB3C8] font-semibold">/ {totalEntries}</span>
+                  </p>
+                </div>
+
+                {/* Average Stack (Chips + BB) */}
+                <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
+                    <Layers className="w-3 h-3 text-[#38BDF8]" />
+                    Avg Stack
+                  </p>
+                  <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
+                    {avgDisplay.chipsLabel}{' '}
+                    <span className="text-xs font-bold text-[#22D3EE]">({avgDisplay.bbLabel})</span>
+                  </p>
+                </div>
+
+                {/* Next Break */}
+                <div className="px-3.5 py-1.5 rounded-lg bg-[#0A1829]/80 border border-[#2A4560] shrink-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] leading-none flex items-center gap-1">
+                    <Coffee className="w-3 h-3 text-[#38BDF8]" />
+                    Next Break
+                  </p>
+                  <p className="text-base font-extrabold text-[#F2F7FF] tabular-nums mt-1 leading-tight">
+                    {nextBreak.label}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}

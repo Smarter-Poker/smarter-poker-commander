@@ -12,14 +12,54 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 import { playLevelEnd, playClockWarning, playTone } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { calculateOverlayRadar } from '../../../../src/lib/commander/tournamentMath';
+
+function computeLateRegRemainingMinutes(structure, currentIndex, remainingSeconds, lateRegLevels) {
+  if (!Array.isArray(structure) || structure.length === 0) return 0;
+  const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
+  if (targetPlayLevels <= 0) return 0;
+  let playCount = 0;
+  let cutoff = structure.length - 1;
+  for (let i = 0; i < structure.length; i++) {
+    if (!structure[i]?.is_break) {
+      playCount += 1;
+      if (playCount === targetPlayLevels) {
+        cutoff = i;
+        break;
+      }
+    }
+  }
+  const idx = Math.max(0, Number(currentIndex) || 0);
+  if (idx > cutoff) return 0;
+  let secs = Math.max(0, Number(remainingSeconds) || 0);
+  for (let i = idx + 1; i <= cutoff; i++) {
+    const mins = Number(structure[i]?.duration ?? structure[i]?.duration_minutes ?? 0);
+    if (Number.isFinite(mins) && mins > 0) secs += mins * 60;
+  }
+  return Math.round(secs / 60);
+}
+
+function formatOverlayRadarLabel(status, overlayAmount) {
+  const key = String(status || '').toLowerCase().trim();
+  if (key === 'covered' || key === 'met' || overlayAmount <= 0) {
+    return { label: 'Guarantee Covered', colorClass: 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]' };
+  }
+  if (key.includes('pace') || key.includes('track') || key === 'projected_covered' || key === 'healthy') {
+    return { label: 'On Pace To Cover', colorClass: 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]' };
+  }
+  if (key.includes('locked') || key.includes('closed') || key.includes('confirmed')) {
+    return { label: 'Overlay Locked', colorClass: 'bg-[#DC2626]/15 border-[#DC2626]/40 text-[#F2F7FF]' };
+  }
+  return { label: 'Overlay Risk', colorClass: 'bg-[#DC2626]/15 border-[#DC2626]/40 text-[#F2F7FF]' };
+}
 
 const TD_CLOCK_PA_KEY = 'commander_td_clock_pa';
 
@@ -189,6 +229,10 @@ export default function TDClock() {
   // Voice PA Announcements toggle (persisted in localStorage)
   const [paEnabled, setPaEnabled] = useState(false);
 
+  // Synchronized Hand-For-Hand Table Tracker state
+  const [h4hState, setH4hState] = useState(null);
+  const [h4hBusy, setH4hBusy] = useState('');
+
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
@@ -301,10 +345,43 @@ export default function TDClock() {
     finally { setLoading(false); }
   }, [router.isReady, tournamentId]);
 
+  const fetchHandForHand = useCallback(async (signal) => {
+    if (!router.isReady || !tournamentId) return;
+    const isAbortSignal = signal && typeof signal === 'object' && 'aborted' in signal;
+    const fetchOpts = isAbortSignal ? { signal } : {};
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, fetchOpts);
+      if (!res.ok) return;
+      const json = await readJson(res);
+      if (json?.success) setH4hState(apiData(json));
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('Clock H4H fetch error:', err);
+    }
+  }, [router.isReady, tournamentId]);
+
   // Realtime first: 30s fallback while the channel is unproven, 5 minutes
   // once it has delivered. The countdown ticks locally in between either way.
-  useTournamentRealtime(tournamentId, () => fetchFloor(), { poll: true });
-  useEffect(() => { const controller = new AbortController(); fetchFloor(controller.signal); return () => { controller.abort(); }; }, [fetchFloor]);
+  useTournamentRealtime(tournamentId, () => {
+    fetchFloor();
+    fetchHandForHand();
+  }, { poll: true });
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchFloor(controller.signal);
+    fetchHandForHand(controller.signal);
+    return () => { controller.abort(); };
+  }, [fetchFloor, fetchHandForHand]);
+
+  // Fast 5-second synchronization poll while Hand-For-Hand mode is active
+  const isH4hActiveClock = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
+  useEffect(() => {
+    if (!tournamentId || !isH4hActiveClock) return;
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchHandForHand();
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [tournamentId, isH4hActiveClock, fetchHandForHand]);
 
   // Server-drift-corrected countdown anchored to serverOffsetRef
   useEffect(() => {
@@ -537,15 +614,17 @@ export default function TDClock() {
   }, [floor, showMessage, showEndConfirm, actionLoading, clockAction]);
 
   const toggleH4H = async () => {
-    const isActive = floor?.alerts?.hand_for_hand;
+    const isActive = Boolean(floor?.alerts?.hand_for_hand || h4hState?.active);
+    setH4hBusy('toggle');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active: !isActive })
+        body: JSON.stringify({ active: !isActive, action: !isActive ? 'start' : 'stop' })
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
+        setH4hState(apiData(json));
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
@@ -555,6 +634,67 @@ export default function TDClock() {
         });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Hand-For-Hand Toggle Failed.' }); }
+    finally { setH4hBusy(''); }
+  };
+
+  const handleH4HTableToggle = async (tableNum, currentlyComplete) => {
+    setH4hBusy(`table-${tableNum}`);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: currentlyComplete ? 'table_in_progress' : 'table_complete',
+          table_number: tableNum
+        })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Update Table Status.')
+        });
+        return;
+      }
+      setH4hState(apiData(json));
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Update Table Status.' });
+    } finally {
+      setH4hBusy('');
+    }
+  };
+
+  const handleH4HNextHand = async () => {
+    setH4hBusy('next_hand');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'next_hand' })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Deal Next Hand.')
+        });
+        return;
+      }
+      const nextData = apiData(json);
+      setH4hState(nextData);
+      setToast({
+        type: 'success',
+        text: `Round #${nextData.round_number || 1} Active — Deal Next Hand.`
+      });
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Deal Next Hand.' });
+    } finally {
+      setH4hBusy('');
+    }
   };
 
   const triggerFinalTable = async () => {
@@ -735,6 +875,43 @@ export default function TDClock() {
     ? clockMeta.next_color_up
     : findNextColorUpLocal(blindStructure, currentLevelIdx, breakSecondsLeft ?? 0);
 
+  const guaranteedPoolAmount = Number(tournament.guaranteed_pool) || 0;
+  const lateRegRemainingMinutes = stats.late_reg_open
+    ? computeLateRegRemainingMinutes(
+        blindStructure,
+        currentLevelIdx,
+        breakSecondsLeft ?? 0,
+        tournament.late_registration_levels
+      )
+    : 0;
+  const elapsedMinutes = tournament.actual_start
+    ? Math.max(0, Math.round((Date.now() - new Date(tournament.actual_start).getTime()) / 60000))
+    : 0;
+  const overlayRadar = guaranteedPoolAmount > 0
+    ? calculateOverlayRadar({
+        guaranteedPool: guaranteedPoolAmount,
+        buyinAmount: Number(tournament.buyin_amount) || 0,
+        entriesCount: Number(stats.total_entries) || 0,
+        reentriesCount: Number(stats.total_rebuys) || 0,
+        lateRegRemainingMinutes,
+        elapsedMinutes
+      })
+    : null;
+  const overlayBadge = overlayRadar
+    ? formatOverlayRadarLabel(overlayRadar.status, overlayRadar.overlayAmount)
+    : null;
+
+  const h4hActive = Boolean(alerts.hand_for_hand || h4hState?.active);
+  const h4hActiveTables = asArray(h4hState?.active_tables);
+  const h4hCompletedTables = asArray(h4hState?.completed_tables);
+  const h4hCompletedSet = new Set(h4hCompletedTables.map((t) => Number(t)));
+  const h4hCompletedCount = h4hState?.completed_count ?? h4hActiveTables.filter((t) => h4hCompletedSet.has(Number(t))).length;
+  const h4hTotalTables = h4hState?.total_tables ?? h4hActiveTables.length;
+  const h4hAllComplete = Boolean(
+    h4hState?.all_tables_complete ?? (h4hTotalTables > 0 && h4hCompletedCount >= h4hTotalTables)
+  );
+  const h4hRoundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
+
   return (
     <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
       <SEOHead
@@ -796,6 +973,15 @@ export default function TDClock() {
                 {isBba && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
                     BBA
+                  </span>
+                )}
+                {overlayRadar && overlayBadge && (
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border flex items-center gap-1 ${overlayBadge.colorClass}`}>
+                    <TrendingUp className="w-3 h-3" />
+                    <span>{overlayBadge.label}</span>
+                    {overlayRadar.overlayAmount > 0 && (
+                      <span>· ${Number(overlayRadar.overlayAmount).toLocaleString()}</span>
+                    )}
                   </span>
                 )}
               </div>
@@ -1034,8 +1220,8 @@ export default function TDClock() {
               <ActionChip icon={Coffee} label={manualBreak ? 'End Break' : 'Start Break'}
                 onClick={() => clockAction(manualBreak ? 'end_break' : 'start_break')}
                 active={manualBreak} activeColor="#22D3EE" disabled={!!actionLoading || isNotStarted} />
-              <ActionChip icon={Hand} label={alerts.hand_for_hand ? 'End H4H' : 'H4H'}
-                onClick={toggleH4H} active={alerts.hand_for_hand} activeColor="#EF4444" />
+              <ActionChip icon={Hand} label={h4hActive ? 'End H4H' : 'H4H'}
+                onClick={toggleH4H} active={h4hActive} activeColor="#DC2626" disabled={h4hBusy === 'toggle'} />
               <ActionChip icon={Star} label="Final" onClick={triggerFinalTable}
                 active={floor?.tournament?.status === 'final_table'} activeColor="#1981EC"
                 disabled={stats.players_remaining > 10} />
@@ -1046,6 +1232,76 @@ export default function TDClock() {
               <ActionChip icon={Square} label="End Event" onClick={() => setShowEndConfirm(true)}
                 active={true} activeColor="#EF4444" disabled={!!actionLoading} />
             </div>
+
+            {/* Live Hand-For-Hand Table Tracker Readout */}
+            {h4hActive && (
+              <div className="w-full max-w-lg mt-4 p-4 rounded-2xl bg-[#0A1829] border-2 border-[#22D3EE]/50 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Hand className="w-5 h-5 text-[#22D3EE]" />
+                    <div>
+                      <h3 className="text-sm font-bold text-[#F2F7FF]">Hand-For-Hand Table Tracker</h3>
+                      <p className="text-xs font-semibold text-[#86DAFF]">
+                        Round #{h4hRoundNumber} · {h4hCompletedCount} Of {h4hTotalTables} Tables Complete
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!!h4hBusy}
+                    onClick={handleH4HNextHand}
+                    className={`min-h-[44px] px-4 rounded-xl text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
+                      h4hAllComplete
+                        ? 'bg-[#31A24C] text-white'
+                        : 'bg-[#0C55C0] text-white border border-[#86DAFF]/40'
+                    }`}
+                  >
+                    {h4hBusy === 'next_hand' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                    Deal Next Hand
+                  </button>
+                </div>
+
+                {h4hAllComplete && (
+                  <div className="px-3 py-2 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/50 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+                    <span className="text-xs font-bold text-[#31A24C]">
+                      All Tables Complete — Ready To Deal Next Hand
+                    </span>
+                  </div>
+                )}
+
+                {h4hActiveTables.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {h4hActiveTables.map((tableNum) => {
+                      const isComplete = h4hCompletedSet.has(Number(tableNum));
+                      const isBusy = h4hBusy === `table-${tableNum}`;
+                      return (
+                        <button
+                          key={tableNum}
+                          type="button"
+                          disabled={!!h4hBusy}
+                          onClick={() => handleH4HTableToggle(tableNum, isComplete)}
+                          className={`min-h-[44px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${
+                            isComplete
+                              ? 'bg-[#31A24C]/15 border-[#31A24C] text-[#31A24C]'
+                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                          }`}
+                        >
+                          {isBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isComplete ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <Hand className="w-3.5 h-3.5 text-[#86DAFF]" />
+                          )}
+                          <span>Table {tableNum}: {isComplete ? 'Complete' : 'In Progress'}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Optional Shot Clock Widget */}
             {shotClockOpen && (

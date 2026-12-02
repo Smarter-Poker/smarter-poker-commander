@@ -20,9 +20,9 @@ function getSupabase() {
 // Auth: PLAYER - verified Bearer user (own profile only)
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    const rateTier = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? LIMITS.write : LIMITS.read;
+    if (!applyRateLimit(req, res, rateTier)) return;
     const authHeader = req.headers.authorization;
     if (!authHeader) {
       return res.status(401).json({

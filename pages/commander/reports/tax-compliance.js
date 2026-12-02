@@ -93,6 +93,7 @@ export default function TaxCompliance() {
   });
 
   const [toast, setToast] = useState(null);
+  const [exportingPacketFormat, setExportingPacketFormat] = useState(null);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -401,6 +402,74 @@ export default function TaxCompliance() {
     });
   };
 
+  const handleDownloadTaxPacket = async (format) => {
+    if (!staff?.venue_id || exportingPacketFormat) return;
+    const targetYear = year || currentYear;
+    const safeFormat = format === 'json' ? 'json' : 'csv';
+    setExportingPacketFormat(safeFormat);
+    try {
+      const params = new URLSearchParams({
+        year: String(targetYear),
+        venue_id: String(staff.venue_id),
+        format: safeFormat,
+      });
+      const res = await commanderFetch(`/api/commander/reports/tax-packet?${params.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Failed To Download Tax Packet (${res.status})`),
+        });
+        return;
+      }
+
+      if (safeFormat === 'csv') {
+        const csvText = await res.text();
+        const blob = new Blob([`\uFEFF${csvText}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `irs-w2g-tax-packet-${targetYear}.csv`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }, 1000);
+        setToast({ type: 'success', msg: `Tax Packet CSV Downloaded For ${targetYear}` });
+      } else {
+        const json = await readJson(res);
+        if (!json?.success) {
+          setToast({
+            type: 'error',
+            msg: extractErrorMessage(json, 'Failed To Export Tax Packet JSON'),
+          });
+          return;
+        }
+        const blob = new Blob([JSON.stringify(json.data || json, null, 2)], {
+          type: 'application/json;charset=utf-8;',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `irs-w2g-tax-packet-${targetYear}.json`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }, 1000);
+        setToast({ type: 'success', msg: `Tax Packet JSON Downloaded For ${targetYear}` });
+      }
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Download Tax Packet. Please Try Again.' });
+    } finally {
+      setExportingPacketFormat(null);
+    }
+  };
+
   const handlePrintLedger = () => {
     openPrintReport({
       title: `Annual W-2G / 1096 Tax Ledger - ${year}`,
@@ -595,6 +664,47 @@ export default function TaxCompliance() {
               ))}
             </div>
           )}
+
+          {/* 1-Click IRS W-2G & Annual Win/Loss Tax Packet Export Bar */}
+          <div className="bg-[#0A1829] border border-[#1981EC]/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-[#FFFFFF] flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#22D3EE]" />
+                1-Click IRS W-2G &amp; Annual Win/Loss Tax Packet
+              </h2>
+              <p className="text-xs text-[#BDD0E2] mt-0.5">
+                Export Tax Year {year || currentYear} Reportable W-2G Wins And Per-Player Annual Win/Loss Statements For CPA Filing.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={Boolean(exportingPacketFormat)}
+                onClick={() => handleDownloadTaxPacket('csv')}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                {exportingPacketFormat === 'csv' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 text-[#86DAFF]" />
+                )}
+                Download Tax Packet CSV
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(exportingPacketFormat)}
+                onClick={() => handleDownloadTaxPacket('json')}
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+              >
+                {exportingPacketFormat === 'json' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 text-[#22D3EE]" />
+                )}
+                Download Tax Packet JSON
+              </button>
+            </div>
+          </div>
 
           {/* IRS Notice (Dark #SmarterDesign High Contrast) */}
           <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-3.5 text-xs text-[#BDD0E2] leading-relaxed">

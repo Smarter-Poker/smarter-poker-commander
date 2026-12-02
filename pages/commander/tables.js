@@ -9,9 +9,8 @@ import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Trash2, Table2, Users, Loader2, Play, Square, X, ExternalLink, Bell, Search, Lock } from 'lucide-react';
+import { Plus, Table2, Loader2, Bell, Search, Lock } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import Pagination from '../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
@@ -22,9 +21,11 @@ import useClientNow from '../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
+const Pagination = dynamic(() => import('../../src/components/commander/shared/Pagination'), { ssr: false });
 const SeatActionDrawer = dynamic(() => import('../../src/components/commander/tables/SeatActionDrawer'), { ssr: false });
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
+const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -958,86 +959,23 @@ export default function CommanderTablesPage() {
                               </div>
                             </div>
 
-                            {/* ── Action Panel (if selected) ── */}
+                            {/* ── Action Panel (if selected, Lazy-Loaded) ── */}
                             {isSelected && (
-                              <div style={{
-                                background: '#0A1829', border: '2px solid #1981EC', borderTop: 'none',
-                                borderRadius: '0 0 12px 12px', padding: '16px',
-                                animation: 'fadeIn 0.2s',
-                              }}>
-                                <div style={{
-                                  background: 'rgba(25, 129, 236,0.1)', border: '1px solid #1981EC40',
-                                  borderRadius: '8px', padding: '12px', marginBottom: '12px',
-                                  display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10,
-                                }}>
-                                  <div>
-                                    <div style={{ color: '#86DAFF', fontWeight: 700, fontSize: '15px' }}>
-                                      {(game.game_type || table.game_type || '').toUpperCase()} {game.stakes || table.stakes || ''}
-                                    </div>
-                                    <div style={{ color: '#BDD0E2', fontSize: '13px', marginTop: '2px' }}>
-                                      <Users size={13} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '4px' }} />
-                                      {occupiedCount} / {maxSeats} Players
-                                      {game.started_at && nowMs ? ` - Running ${formatDuration(game.started_at, nowMs)}` : ''}
-                                    </div>
-                                  </div>
-                                  <button
-                                    onClick={(e) => { e.stopPropagation(); handleCloseGame(game.id); }}
-                                    disabled={actionLoading}
-                                    style={{
-                                      display: 'flex', alignItems: 'center', gap: '6px', minHeight: 40,
-                                      padding: '8px 16px', background: 'rgba(239,68,68,0.15)', color: '#EF4444',
-                                      fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #EF444440',
-                                      cursor: 'pointer', opacity: actionLoading ? 0.5 : 1,
-                                    }}
-                                  >
-                                    <Square size={14} /> Close Game
-                                  </button>
-                                </div>
-
-                                {/* Quick Navigation & Valid Active-Table Actions */}
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); router.push(`/commander/table/${table.id}`); }}
-                                    style={{
-                                      minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
-                                      borderRadius: '8px', cursor: 'pointer',
-                                      background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
-                                      display: 'flex', alignItems: 'center', gap: 6,
-                                    }}
-                                  >
-                                    <ExternalLink size={14} /> Table Detail
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); router.push(`/commander/dealer/${tNum}`); }}
-                                    style={{
-                                      minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
-                                      borderRadius: '8px', cursor: 'pointer',
-                                      background: '#132A42', color: '#86DAFF', border: '1px solid #2A4560',
-                                      display: 'flex', alignItems: 'center', gap: 6,
-                                    }}
-                                  >
-                                    <ExternalLink size={14} /> Dealer Tablet
-                                  </button>
-                                  {table.status !== 'reserved' && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => { e.stopPropagation(); handleSetStatus('reserved'); }}
-                                      disabled={actionLoading}
-                                      style={{
-                                        minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 600,
-                                        borderRadius: '8px', cursor: 'pointer',
-                                        background: STATUS_COLORS.reserved.bg, color: STATUS_COLORS.reserved.text,
-                                        border: `1px solid ${STATUS_COLORS.reserved.border}40`,
-                                        opacity: actionLoading ? 0.4 : 1,
-                                      }}
-                                    >
-                                      Set Reserved
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
+                              <TablesSecondaryModals
+                                section="activePanel"
+                                table={table}
+                                game={game}
+                                tNum={tNum}
+                                occupiedCount={occupiedCount}
+                                maxSeats={maxSeats}
+                                nowMs={nowMs}
+                                actionLoading={actionLoading}
+                                statusColors={STATUS_COLORS}
+                                onCloseGame={handleCloseGame}
+                                onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
+                                onNavigateDealerTablet={(num) => router.push(`/commander/dealer/${num}`)}
+                                onSetStatus={handleSetStatus}
+                              />
                             )}
                           </div>
                         );
@@ -1108,159 +1046,31 @@ export default function CommanderTablesPage() {
                       })}
                     </div>
 
-                    {/* Action Panel for Idle Tables */}
+                    {/* Action Panel for Idle Tables (Lazy-Loaded) */}
                     {selectedTable && !selectedGame && (
-                      <div style={{
-                        background: '#0A1829', border: '2px solid #1981EC', borderRadius: '12px',
-                        padding: '20px', marginTop: '16px', animation: 'fadeIn 0.2s',
-                      }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                          <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#fff' }}>
-                            Table {selectedTable.table_number}
-                            {selectedTable.table_name && <span style={{ color: '#BDD0E2', fontWeight: 400, marginLeft: '8px', fontSize: '14px' }}>({selectedTable.table_name})</span>}
-                          </h3>
-                          <button onClick={() => { setSelectedTableId(null); setShowStartGame(false); }} aria-label="Close Table Panel" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px' }}>
-                            <X size={20} color="#BDD0E2" />
-                          </button>
-                        </div>
-
-                        {/* Start Game */}
-                        {selectedTable.status !== 'in_use' && (
-                          <>
-                            {!showStartGame ? (
-                              <button
-                                onClick={() => setShowStartGame(true)}
-                                style={{
-                                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                                  minHeight: 44, padding: '12px', background: 'rgba(49,162,76,0.15)', color: '#31A24C',
-                                  fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #31A24C40',
-                                  cursor: 'pointer', marginBottom: '16px',
-                                }}
-                              >
-                                <Play size={16} /> Start Game On Table {selectedTable.table_number}
-                              </button>
-                            ) : (
-                              <div style={{
-                                background: '#040D18', borderRadius: '10px', padding: '16px',
-                                marginBottom: '16px', border: '1px solid #2A4560',
-                              }}>
-                                <h4 style={{ color: '#fff', fontWeight: 600, fontSize: '15px', marginBottom: '12px' }}>Start New Game</h4>
-
-                                <div style={{ marginBottom: '12px' }}>
-                                  <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Game Type</label>
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                    {gameTypeOptions.map((gt) => (
-                                      <button key={gt} onClick={() => setNewGameType(gt)}
-                                        style={{
-                                          minHeight: 38, padding: '6px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                                          background: newGameType === gt ? '#1981EC' : '#132A42', color: newGameType === gt ? '#fff' : '#BDD0E2',
-                                        }}
-                                      >{gt}</button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div style={{ marginBottom: '12px' }}>
-                                  <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Stakes</label>
-                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                    {stakesOptions.map((s) => (
-                                      <button key={s} onClick={() => setNewStakes(s)}
-                                        style={{
-                                          minHeight: 38, padding: '6px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                                          background: newStakes === s ? '#1981EC' : '#132A42', color: newStakes === s ? '#fff' : '#BDD0E2',
-                                        }}
-                                      >{s}</button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div style={{ marginBottom: '16px' }}>
-                                  <label style={{ display: 'block', color: '#BDD0E2', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textTransform: 'uppercase' }}>Max Players</label>
-                                  <div style={{ display: 'flex', gap: '6px' }}>
-                                    {[6, 8, 9, 10].map((n) => (
-                                      <button key={n} onClick={() => setNewMaxPlayers(n)}
-                                        style={{
-                                          minHeight: 38, padding: '6px 16px', fontSize: '13px', fontWeight: 600, borderRadius: '6px', border: 'none', cursor: 'pointer',
-                                          background: newMaxPlayers === n ? '#1981EC' : '#132A42', color: newMaxPlayers === n ? '#fff' : '#BDD0E2',
-                                        }}
-                                      >{n}</button>
-                                    ))}
-                                  </div>
-                                </div>
-
-                                <div style={{ display: 'flex', gap: '10px' }}>
-                                  <button onClick={() => setShowStartGame(false)}
-                                    style={{ flex: 1, minHeight: 44, padding: '10px', background: '#132A42', color: '#BDD0E2', fontWeight: 600, fontSize: '14px', borderRadius: '8px', border: '1px solid #2A4560', cursor: 'pointer' }}
-                                  >Cancel</button>
-                                  <button onClick={handleStartGame} disabled={actionLoading}
-                                    style={{
-                                      flex: 2, minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
-                                      padding: '10px', background: '#31A24C', color: '#fff', fontWeight: 700, fontSize: '14px', borderRadius: '8px', border: 'none', cursor: 'pointer',
-                                      opacity: actionLoading ? 0.5 : 1,
-                                    }}
-                                  ><Play size={16} /> Start {newGameType} {newStakes}</button>
-                                </div>
-                              </div>
-                            )}
-                          </>
-                        )}
-
-                        {/* Table Purpose Toggle */}
-                        <div style={{ marginBottom: 12, display: 'flex', gap: 8 }}>
-                          {Object.entries(PURPOSE_COLORS).map(([key, pc]) => {
-                            const tableMode = selectedTable.mode || selectedTable.table_purpose || 'cash';
-                            const mappedPurpose = tableMode === 'tournament' ? 'tournament' : 'cash_game';
-                            const isActive = mappedPurpose === key;
-                            return (
-                              <button key={key} onClick={() => handleSetPurpose(key)} disabled={actionLoading}
-                                style={{
-                                  flex: 1, minHeight: 44, padding: '10px 14px', fontSize: '14px', fontWeight: 700,
-                                  borderRadius: '8px', cursor: 'pointer',
-                                  background: isActive ? pc.bg : '#132A42',
-                                  color: isActive ? pc.text : '#BDD0E2',
-                                  border: `2px solid ${isActive ? pc.border : '#2A4560'}`,
-                                  opacity: actionLoading ? 0.5 : 1,
-                                }}
-                              >{pc.label}</button>
-                            );
-                          })}
-                        </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                          <button
-                            type="button"
-                            onClick={() => router.push(`/commander/table/${selectedTable.id}`)}
-                            style={{
-                              minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 700,
-                              borderRadius: '8px', cursor: 'pointer',
-                              background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
-                              display: 'flex', alignItems: 'center', gap: 6,
-                            }}
-                          >
-                            <ExternalLink size={14} /> Table Detail
-                          </button>
-                          {['available', 'reserved', 'maintenance'].filter((s) => s !== selectedTable.status).map((status) => {
-                            const sc = STATUS_COLORS[status];
-                            return (
-                              <button key={status} onClick={() => handleSetStatus(status)} disabled={actionLoading}
-                                style={{
-                                  minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '8px', cursor: 'pointer',
-                                  background: sc.bg, color: sc.text, border: `1px solid ${sc.border}40`,
-                                  opacity: actionLoading ? 0.4 : 1,
-                                }}
-                              >Set {sc.label}</button>
-                            );
-                          })}
-                          <button onClick={handleDeleteTable} disabled={actionLoading || selectedTable.status === 'in_use'}
-                            style={{
-                              minHeight: 40, padding: '8px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '8px', cursor: 'pointer', marginLeft: 'auto',
-                              background: 'rgba(239,68,68,0.1)', color: '#EF4444', border: '1px solid #EF444430',
-                              opacity: (actionLoading || selectedTable.status === 'in_use') ? 0.4 : 1,
-                            }}
-                          >
-                            <Trash2 size={14} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '4px' }} /> Delete
-                          </button>
-                        </div>
-                      </div>
+                      <TablesSecondaryModals
+                        section="idlePanel"
+                        selectedTable={selectedTable}
+                        showStartGame={showStartGame}
+                        setShowStartGame={setShowStartGame}
+                        newGameType={newGameType}
+                        setNewGameType={setNewGameType}
+                        newStakes={newStakes}
+                        setNewStakes={setNewStakes}
+                        newMaxPlayers={newMaxPlayers}
+                        setNewMaxPlayers={setNewMaxPlayers}
+                        gameTypeOptions={gameTypeOptions}
+                        stakesOptions={stakesOptions}
+                        purposeColors={PURPOSE_COLORS}
+                        statusColors={STATUS_COLORS}
+                        actionLoading={actionLoading}
+                        onClose={() => { setSelectedTableId(null); setShowStartGame(false); }}
+                        onStartGame={handleStartGame}
+                        onSetPurpose={handleSetPurpose}
+                        onNavigateTableDetail={(id) => router.push(`/commander/table/${id}`)}
+                        onSetStatus={handleSetStatus}
+                        onDeleteTable={handleDeleteTable}
+                      />
                     )}
                   </div>
                 )}
@@ -1304,23 +1114,25 @@ export default function CommanderTablesPage() {
         )}
 
         {/* Lazy-Loaded Interactive Seat Action Drawer */}
-        <SeatActionDrawer
-          open={Boolean(seatDrawer && drawerTable)}
-          onClose={() => setSeatDrawer(null)}
-          table={drawerTable}
-          game={drawerGame}
-          seatNumber={seatDrawer?.seatNumber}
-          session={drawerSeatSession}
-          heldInfo={seatDrawer ? drawerHeldMap[String(seatDrawer.seatNumber)] || null : null}
-          occupiedSeatNumbers={drawerOccupiedNums}
-          venueId={venueId}
-          requestConfirm={requestConfirm}
-          onActionComplete={(msg) => {
-            setToast({ type: 'success', text: msg });
-            fetchTables();
-          }}
-          onError={(msg) => setToast({ type: 'error', text: msg })}
-        />
+        {Boolean(seatDrawer && drawerTable) && (
+          <SeatActionDrawer
+            open={true}
+            onClose={() => setSeatDrawer(null)}
+            table={drawerTable}
+            game={drawerGame}
+            seatNumber={seatDrawer?.seatNumber}
+            session={drawerSeatSession}
+            heldInfo={seatDrawer ? drawerHeldMap[String(seatDrawer.seatNumber)] || null : null}
+            occupiedSeatNumbers={drawerOccupiedNums}
+            venueId={venueId}
+            requestConfirm={requestConfirm}
+            onActionComplete={(msg) => {
+              setToast({ type: 'success', text: msg });
+              fetchTables();
+            }}
+            onError={(msg) => setToast({ type: 'error', text: msg })}
+          />
+        )}
 
         <InlineStyle css={`
           @keyframes fadeIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
@@ -1349,13 +1161,4 @@ export default function CommanderTablesPage() {
       <ConfirmDialog />
     </CommanderLayout>
   );
-}
-
-function formatDuration(startTime, nowMs) {
-  const start = new Date(startTime).getTime();
-  const minutes = Math.max(0, Math.floor((nowMs - start) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return `${hours}h ${mins}m`;
 }

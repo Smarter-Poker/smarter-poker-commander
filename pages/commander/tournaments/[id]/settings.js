@@ -9,11 +9,12 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../../src/components/commander/shared/ConfirmModal';
-import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus } from 'lucide-react';
+import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus, Vault } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
 import BlindStructureEditor from '../../../../src/components/commander/tournaments/BlindStructureEditor';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
@@ -22,6 +23,11 @@ import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+
+const TournamentProMathDrawer = dynamic(
+  () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
+  { ssr: false }
+);
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -373,6 +379,8 @@ export default function TournamentSettings() {
 
   const [ackedWarnings, setAckedWarnings] = useState('');
   const [toast, setToast] = useState(null);
+  const [showMathDrawer, setShowMathDrawer] = useState(false);
+  const [mathDrawerTab, setMathDrawerTab] = useState('inventory');
 
   useEffect(() => {
     if (!toast) return;
@@ -1230,6 +1238,32 @@ export default function TournamentSettings() {
                     Apply Breaks
                   </button>
                 </div>
+
+                {/* Chip Vault Inventory Planner Launcher */}
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Vault className="w-4 h-4 text-[#86DAFF] flex-shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                        Chip Vault Inventory Planner
+                      </p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Preview Exact Chip Racks And Color-Up Reserve For {Number(startingChips || 0).toLocaleString()} Starting Chips.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMathDrawerTab('inventory');
+                      setShowMathDrawer(true);
+                    }}
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] border border-[#1981EC] text-[#FFFFFF] text-xs font-bold inline-flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+                  >
+                    <Vault className="w-3.5 h-3.5" />
+                    Chip Vault Inventory Planner
+                  </button>
+                </div>
               </div>
 
               {/* Visual Blind Structure Editor (Structure Analytics Bar + Apply BBA + +5 Auto-Extend + Duration Scaler + Color-Up Tags) */}
@@ -1443,6 +1477,18 @@ export default function TournamentSettings() {
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMathDrawerTab('inventory');
+                  setShowMathDrawer(true);
+                }}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0A1829] border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42]"
+              >
+                <Vault className="w-4 h-4 text-[#22D3EE]" />
+                Chip Vault Inventory Planner ({Number(startingChips || 0).toLocaleString()} Starting Stack)
+              </button>
 
               {/* Max Entries + Guarantee */}
               <div className="grid grid-cols-2 gap-3">
@@ -1683,6 +1729,24 @@ export default function TournamentSettings() {
           )}
         </div>
       </div>
+
+      {showMathDrawer && (
+        <TournamentProMathDrawer
+          isOpen={showMathDrawer}
+          onClose={() => setShowMathDrawer(false)}
+          initialTab={mathDrawerTab}
+          tournamentName={name || tournament?.name || 'Tournament'}
+          guaranteedPool={guaranteedPool === '' ? 0 : parseInt(guaranteedPool, 10) || 0}
+          buyinAmount={Number(buyinAmount) || 0}
+          entriesCount={Number(estimatedEntries) || 0}
+          reentriesCount={rebuyAllowed ? Math.round((Number(estimatedEntries) || 0) * 0.25) : 0}
+          addonAmount={addonAllowed ? Number(addonCost) || 0 : 0}
+          addonsCount={addonAllowed ? Math.round((Number(estimatedEntries) || 0) * 0.4) : 0}
+          startingChips={Number(startingChips) || 15000}
+          expectedEntries={Number(estimatedEntries) || 50}
+          expectedReentries={rebuyAllowed ? Math.round((Number(estimatedEntries) || 0) * 0.3) : 0}
+        />
+      )}
 
       <ConfirmDialog />
 

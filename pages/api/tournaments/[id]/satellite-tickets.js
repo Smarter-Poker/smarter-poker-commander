@@ -9,6 +9,14 @@ import { guardStaff, guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import {
+  readDedicatedRows,
+  insertDedicatedRow,
+  toCents,
+  fromCents,
+  toUuidOrNull,
+  toVenueIdInt,
+} from '../../../../src/lib/commander/dedicatedLedgerAdapter';
 
 let _supabase = null;
 function getSupabase() {
@@ -32,6 +40,48 @@ function generateUniqueVoucherCode(existingCodes) {
     if (!existingCodes.has(code)) return code;
   }
   return `SAT-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+function mergeDedicatedSatelliteTickets(dedicatedRows, jsonbTickets, tournamentId) {
+  const byId = new Map();
+  for (const item of jsonbTickets) {
+    if (item?.id) byId.set(String(item.id), item);
+  }
+
+  const seenIds = new Set();
+  const merged = [];
+
+  for (const row of dedicatedRows) {
+    if (row.source_tournament_id && String(row.source_tournament_id) !== String(tournamentId)) {
+      continue;
+    }
+    const idStr = String(row.id);
+    const mirror = byId.get(idStr) || null;
+    seenIds.add(idStr);
+    merged.push({
+      ...(mirror || {}),
+      id: idStr,
+      voucher_code:
+        mirror?.voucher_code ||
+        `SAT-${idStr.replace(/-/g, '').slice(0, 6).toUpperCase()}`,
+      player_name: row.holder_name || mirror?.player_name || '',
+      player_id: row.member_id || mirror?.player_id || null,
+      target_tournament_id: row.target_tournament_id || mirror?.target_tournament_id || null,
+      target_tournament_name: mirror?.target_tournament_name || 'Main Event',
+      buyin_value: fromCents(row.ticket_value_cents),
+      issued_at: row.issued_at || mirror?.issued_at || null,
+      issued_by: mirror?.issued_by || 'Manager',
+      status: row.status || mirror?.status || 'issued',
+      ...(row.redeemed_at ? { redeemed_at: row.redeemed_at } : {}),
+    });
+  }
+
+  for (const item of jsonbTickets) {
+    if (item?.id && seenIds.has(String(item.id))) continue;
+    merged.push(item);
+  }
+
+  return merged;
 }
 
 export default async function handler(req, res) {
@@ -99,9 +149,17 @@ export default async function handler(req, res) {
       tournament.settings && typeof tournament.settings === 'object' && !Array.isArray(tournament.settings)
         ? tournament.settings
         : {};
-    const existingTickets = Array.isArray(existingSettings.satellite_tickets)
+    const jsonbTickets = Array.isArray(existingSettings.satellite_tickets)
       ? existingSettings.satellite_tickets
       : [];
+
+    const dedicatedRead = await readDedicatedRows(supabase, 'satellite_tickets', tournament.venue_id, {
+      filters: toUuidOrNull(tournamentId) ? { source_tournament_id: tournamentId } : {},
+    });
+    const existingTickets =
+      dedicatedRead.available && dedicatedRead.rows.length > 0
+        ? mergeDedicatedSatelliteTickets(dedicatedRead.rows, jsonbTickets, tournamentId)
+        : jsonbTickets;
 
     if (req.method === 'GET') {
       return res.status(200).json({
@@ -199,10 +257,15 @@ export default async function handler(req, res) {
         .limit(5000);
 
       if (targetEntriesErr) {
-        console.error('[satellite-tickets] Target entries lookup error:', targetEntriesErr.message || targetEntriesErr);
+        console.error('[satellite-tickets] target entries read failed', {
+          tournamentId,
+          targetTournamentId: targetTournament.id,
+          code: targetEntriesErr.code,
+          message: targetEntriesErr.message,
+        });
         return res.status(500).json({
           success: false,
-          error: { code: 'DB_ERROR', message: 'Database Error' },
+          error: { code: 'DB_ERROR', message: 'Failed To Check Target Tournament Entries' },
         });
       }
 
@@ -267,6 +330,20 @@ export default async function handler(req, res) {
       ...(targetEntryId ? { target_entry_id: targetEntryId } : {}),
     };
 
+    // Dual-write issued voucher to dedicated SQL satellite tickets table when installed
+    await insertDedicatedRow(supabase, 'satellite_tickets', {
+      id: ticket.id,
+      venue_id: toVenueIdInt(tournament.venue_id),
+      source_tournament_id: toUuidOrNull(tournamentId),
+      target_tournament_id: toUuidOrNull(ticket.target_tournament_id),
+      member_id: toUuidOrNull(playerId),
+      holder_name: playerName,
+      ticket_value_cents: toCents(buyinValue),
+      status: ticket.status,
+      issued_at: nowIso,
+      redeemed_at: autoRegistered ? nowIso : null,
+    });
+
     const nextTickets = [...existingTickets, ticket];
     const nextSettings = {
       ...existingSettings,
@@ -292,7 +369,7 @@ export default async function handler(req, res) {
 
     // Best-effort audit entry in commander_activity_log
     try {
-      await supabase.from('commander_activity_log').insert({
+      const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
         venue_id: tournament.venue_id,
         event_type: 'satellite_ticket_issued',
         message: `Satellite Voucher ${voucherCode} Issued To ${playerName} For ${targetTournamentName}`,
@@ -312,6 +389,9 @@ export default async function handler(req, res) {
           target_entry_id: targetEntryId,
         },
       });
+      if (logInsertErr) {
+        console.warn('[satellite-tickets] activity log insert warning:', logInsertErr?.message || logInsertErr);
+      }
     } catch (logErr) {
       console.warn('[satellite-tickets] activity log warning:', logErr?.message || logErr);
     }

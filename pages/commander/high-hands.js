@@ -26,6 +26,9 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+import VisualFiveCardPicker, {
+  evaluateFiveCardHandDetails,
+} from '../../src/components/commander/promotions/VisualFiveCardPicker';
 
 const JackpotPoolLedgerPanel = dynamic(
   () => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'),
@@ -38,10 +41,16 @@ const HAND_RANKS = [
 ];
 
 const RANK_SCORES = {
-  'Royal Flush': 10, 'Straight Flush': 9, 'Four of a Kind': 8,
+  'Royal Flush': 10, 'Straight Flush': 9, 'Four of a Kind': 8, 'Four Of A Kind': 8,
   'Full House': 7, 'Flush': 6, 'Straight': 5,
-  'Three of a Kind': 4, 'Two Pair': 3, 'One Pair': 2
+  'Three of a Kind': 4, 'Three Of A Kind': 4, 'Two Pair': 3, 'One Pair': 2, 'High Card': 1
 };
+
+function toDbHandRank(rankName) {
+  if (rankName === 'Four Of A Kind') return 'Four of a Kind';
+  if (rankName === 'Three Of A Kind') return 'Three of a Kind';
+  return rankName || '';
+}
 
 const CARD_RANKS = [
   { code: 'A', val: 14, name: 'Ace', plural: 'Aces' },
@@ -391,6 +400,9 @@ export default function HighHands() {
   // Visual 52-Card Picker + Form state
   const [fourColorDeck, setFourColorDeck] = useState(true);
   const [requireBothHole, setRequireBothHole] = useState(true);
+  const [pickerMode, setPickerMode] = useState('five_card'); // 'five_card' | 'holdem_7'
+  const [fiveCards, setFiveCards] = useState([]);
+  const [publishingTv, setPublishingTv] = useState(false);
   const [pickTarget, setPickTarget] = useState('hole');
   const [holeCards, setHoleCards] = useState([]);
   const [boardCards, setBoardCards] = useState([]);
@@ -496,18 +508,23 @@ export default function HighHands() {
     return () => clearTimeout(t);
   }, [message]);
 
-  // Evaluated hand from selected cards
-  const evaluatedHand = useMemo(
+  // Evaluated hand from selected cards (either 5-Card Visual Picker or Hold'em 7-Card Picker)
+  const fiveCardEvaluation = useMemo(
+    () => evaluateFiveCardHandDetails(fiveCards),
+    [fiveCards]
+  );
+  const holdemEvaluatedHand = useMemo(
     () => evaluatePokerHand(holeCards, boardCards, requireBothHole),
     [holeCards, boardCards, requireBothHole]
   );
+  const evaluatedHand = pickerMode === 'five_card' ? fiveCardEvaluation : holdemEvaluatedHand;
 
   // Sync evaluated hand into form fields automatically when cards produce a valid 5-card hand
   useEffect(() => {
     if (!evaluatedHand) return;
     setForm(prev => ({
       ...prev,
-      hand_rank: evaluatedHand.rankName,
+      hand_rank: toDbHandRank(evaluatedHand.rankName),
       hand_description: evaluatedHand.description,
     }));
   }, [evaluatedHand]);
@@ -528,6 +545,8 @@ export default function HighHands() {
   );
 
   const openForm = () => {
+    setPickerMode('five_card');
+    setFiveCards([]);
     setHoleCards([]);
     setBoardCards([]);
     setPickTarget('hole');
@@ -544,6 +563,7 @@ export default function HighHands() {
 
   const closeForm = () => {
     setShowForm(false);
+    setFiveCards([]);
     setHoleCards([]);
     setBoardCards([]);
     setForm({
@@ -569,9 +589,32 @@ export default function HighHands() {
     }
   };
 
-  const handleSubmit = async () => {
+  const triggerHighHandTvTakeover = async ({ headline, subtext, amount }) => {
+    const tvRes = await commanderFetch('/api/commander/displays/takeover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        venue_id: venueId,
+        action: 'trigger',
+        kind: 'high_hand',
+        headline: String(headline || 'New High Hand Leader').slice(0, 120),
+        subtext: String(subtext || '').slice(0, 240),
+        amount: amount || '',
+        duration_seconds: 20,
+      }),
+    });
+    const tvJson = await readJson(tvRes);
+    if (!tvRes.ok || !tvJson?.success) {
+      return { ok: false, error: extractError(tvJson, `TV Takeover Failed (${tvRes.status})`) };
+    }
+    broadcastChange('displays');
+    return { ok: true };
+  };
+
+  const submitHighHandEntry = async ({ publishToAllTvs = false } = {}) => {
     if (!form.player_name.trim() || (!form.hand_rank && !evaluatedHand)) return;
     setSubmitting(true);
+    if (publishToAllTvs) setPublishingTv(true);
     try {
       const rankScore = evaluatedHand
         ? evaluatedHand.exactScore
@@ -580,6 +623,14 @@ export default function HighHands() {
         ? `${evaluatedHand.rankName} - ${evaluatedHand.description}`
         : `${form.hand_rank}${form.hand_description.trim() ? `, ${form.hand_description.trim()}` : ''}`;
 
+      const resolvedHandCards = pickerMode === 'five_card'
+        ? (fiveCards.length > 0 ? fiveCards.slice(0, 2) : null)
+        : (holeCards.length > 0 ? holeCards : null);
+      const resolvedBoardCards = pickerMode === 'five_card'
+        ? (fiveCards.length > 2 ? fiveCards.slice(2, 5) : null)
+        : (boardCards.length > 0 ? boardCards : null);
+
+      const parsedPrize = form.prize_amount !== '' ? parseFloat(form.prize_amount) : null;
       const res = await commanderFetch('/api/commander/high-hands', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -589,11 +640,11 @@ export default function HighHands() {
           player_name: form.player_name.trim(),
           hand_description: descriptionText,
           hand_rank: rankScore,
-          hand_cards: holeCards.length > 0 ? holeCards : null,
-          board_cards: boardCards.length > 0 ? boardCards : null,
+          hand_cards: resolvedHandCards,
+          board_cards: resolvedBoardCards,
           table_number: form.table_number ? parseInt(form.table_number, 10) : null,
-          prize_amount: form.prize_amount !== '' ? parseFloat(form.prize_amount) : null,
-          auto_verify: Boolean(form.auto_verify),
+          prize_amount: Number.isFinite(parsedPrize) ? parsedPrize : null,
+          auto_verify: publishToAllTvs ? true : Boolean(form.auto_verify),
         }),
       });
       const json = await readJson(res);
@@ -602,19 +653,76 @@ export default function HighHands() {
         return;
       }
       const created = json?.high_hand || apiData(json).high_hand;
-      if (created) {
-        setMessage({ type: 'success', text: 'High Hand Recorded!' });
-        busEmit.celebration('confetti');
-        closeForm();
-        broadcastChange('settings');
-        fetchData();
-      } else {
+      if (!created) {
         setMessage({ type: 'error', text: extractError(json, 'Failed To Record High Hand') });
+        return;
       }
+
+      if (publishToAllTvs) {
+        const tablePart = form.table_number ? ` · Table ${form.table_number}` : '';
+        const cardsList = pickerMode === 'five_card' ? fiveCards : [...holeCards, ...boardCards];
+        const cardsPart = cardsList.length > 0 ? ` · ${cardsList.join(' ')}` : '';
+        const prizeFormatted = Number.isFinite(parsedPrize) && parsedPrize > 0
+          ? `$${parsedPrize.toLocaleString('en-US')}`
+          : (activePrizePool > 0 ? `$${activePrizePool.toLocaleString('en-US')}` : '');
+
+        const tvResult = await triggerHighHandTvTakeover({
+          headline: `New High Hand: ${descriptionText}`,
+          subtext: `${form.player_name.trim()}${tablePart}${cardsPart}`,
+          amount: prizeFormatted,
+        });
+
+        if (tvResult.ok) {
+          setMessage({ type: 'success', text: 'High Hand Verified And Published To All TVs!' });
+        } else {
+          setMessage({
+            type: 'error',
+            text: `High Hand Saved, But TV Takeover Failed: ${tvResult.error}`,
+          });
+        }
+      } else {
+        setMessage({ type: 'success', text: 'High Hand Recorded!' });
+      }
+
+      busEmit.celebration('confetti');
+      closeForm();
+      broadcastChange('settings');
+      fetchData();
     } catch (err) {
       setMessage({ type: 'error', text: err?.message || 'Network Error' });
     } finally {
       setSubmitting(false);
+      setPublishingTv(false);
+    }
+  };
+
+  const handleSubmit = () => submitHighHandEntry({ publishToAllTvs: false });
+  const handlePublishToAllTvs = () => submitHighHandEntry({ publishToAllTvs: true });
+
+  const handleBlastCurrentHighToTvs = async () => {
+    if (!currentHigh || !venueId || publishingTv) return;
+    setPublishingTv(true);
+    try {
+      const handLabel = currentHigh.hand_description || currentHigh.notes || formatRankBadge(currentHigh.hand_rank) || 'High Hand Leader';
+      const playerLabel = currentHigh.player_name || currentHigh.profiles?.display_name || 'Current Leader';
+      const tablePart = currentHigh.table_number ? ` · Table ${currentHigh.table_number}` : '';
+      const allCards = [...normalizeCardsList(currentHigh.hand_cards || currentHigh.cards), ...normalizeCardsList(currentHigh.board_cards)];
+      const cardsPart = allCards.length > 0 ? ` · ${allCards.join(' ')}` : '';
+      const prizeVal = Number(currentHigh.prize_amount || activePrizePool || 0);
+      const tvResult = await triggerHighHandTvTakeover({
+        headline: `High Hand Leader: ${handLabel}`,
+        subtext: `${playerLabel}${tablePart}${cardsPart}`,
+        amount: prizeVal > 0 ? `$${prizeVal.toLocaleString('en-US')}` : '',
+      });
+      if (tvResult.ok) {
+        setMessage({ type: 'success', text: 'Current High Hand Published To All Room TVs!' });
+      } else {
+        setMessage({ type: 'error', text: tvResult.error });
+      }
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Failed To Publish To Room TVs' });
+    } finally {
+      setPublishingTv(false);
     }
   };
 
@@ -1109,6 +1217,17 @@ export default function HighHands() {
                       W-2G Tax Reporting Required ($600+)
                     </div>
                   )}
+                  <div className="mt-3 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={handleBlastCurrentHighToTvs}
+                      disabled={publishingTv}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0C55C0] border border-[#22D3EE]/50 text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 hover:bg-[#0A4AA8] disabled:opacity-50"
+                    >
+                      {publishingTv ? <Loader2 className="w-4 h-4 animate-spin" /> : <Tv className="w-4 h-4 text-[#22D3EE]" />}
+                      1-Tap Publish To All TVs
+                    </button>
+                  </div>
                 </>
               ) : (
                 <p className="text-lg text-[#93A9C0]">No Qualifying Hands Today</p>
@@ -1268,7 +1387,41 @@ export default function HighHands() {
                   </div>
                 </div>
 
-                {/* P1-2: Visual 52-Card Picker + Automatic Poker Hand Evaluator */}
+                {/* Picker Mode Switcher: 5-Card Visual Verify vs Hold'em 7-Card */}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPickerMode('five_card')}
+                    className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                      pickerMode === 'five_card'
+                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    5-Card Quick Verification
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickerMode('holdem_7')}
+                    className={`flex-1 min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                      pickerMode === 'holdem_7'
+                        ? 'bg-[#0C55C0] border-[#22D3EE] text-[#F2F7FF]'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    Hold&apos;em Hole + Board (7 Cards)
+                  </button>
+                </div>
+
+                {pickerMode === 'five_card' ? (
+                  <VisualFiveCardPicker
+                    value={fiveCards}
+                    onChange={(nextCards) => setFiveCards(nextCards)}
+                    fourColor={fourColorDeck}
+                    onToggleFourColor={setFourColorDeck}
+                    disabled={submitting}
+                  />
+                ) : (
                 <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -1400,6 +1553,7 @@ export default function HighHands() {
                     })}
                   </div>
                 </div>
+                )}
 
                 {/* Manual Hand Rank Selector (Preserves DB Allowlist Strings) */}
                 <div>
@@ -1449,15 +1603,26 @@ export default function HighHands() {
                   </div>
                 </label>
 
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
-                  className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-base flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
-                >
-                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
-                  Record High Hand
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] font-bold text-sm flex items-center justify-center gap-2 hover:border-[#22D3EE] disabled:opacity-50"
+                  >
+                    {submitting && !publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5 text-[#22D3EE]" />}
+                    Record High Hand
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePublishToAllTvs}
+                    disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                    className="w-full min-h-[48px] py-3.5 px-4 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                  >
+                    {publishingTv ? <Loader2 className="w-5 h-5 animate-spin" /> : <Tv className="w-5 h-5" />}
+                    1-Tap Publish To All TVs
+                  </button>
+                </div>
               </div>
             </div>
           </div>

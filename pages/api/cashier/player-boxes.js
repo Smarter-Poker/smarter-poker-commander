@@ -12,6 +12,15 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  readDedicatedRows,
+  insertDedicatedRow,
+  updateDedicatedRow,
+  toCents,
+  fromCents,
+  toUuidOrNull,
+  toVenueIdInt,
+} from '../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const VALID_ACTIONS = ['deposit', 'withdraw', 'close'];
 const MIN_BOX_AMOUNT = 0.01;
@@ -49,6 +58,51 @@ function computeTotalVaultBalance(boxes) {
   return roundMoney(
     (Array.isArray(boxes) ? boxes : []).reduce((sum, b) => sum + (Number(b?.balance) || 0), 0)
   );
+}
+
+function mergeDedicatedPlayerBoxes(dedicatedRows, jsonbBoxes) {
+  const byId = new Map();
+  const byNumber = new Map();
+  for (const box of jsonbBoxes) {
+    if (box?.id) byId.set(String(box.id), box);
+    const numKey = String(box?.box_number || '').trim().toLowerCase();
+    if (numKey) byNumber.set(numKey, box);
+  }
+
+  const matchedIds = new Set();
+  const matchedNumbers = new Set();
+  const merged = dedicatedRows.map((row) => {
+    const idStr = String(row.id);
+    const numKey = String(row.box_number || '').trim().toLowerCase();
+    const mirror = byId.get(idStr) || byNumber.get(numKey) || null;
+    matchedIds.add(idStr);
+    if (numKey) matchedNumbers.add(numKey);
+    if (mirror?.id) matchedIds.add(String(mirror.id));
+
+    return {
+      ...(mirror || {}),
+      id: idStr,
+      box_number: String(row.box_number || mirror?.box_number || ''),
+      player_name: row.holder_name || mirror?.player_name || '',
+      member_id: row.member_id || mirror?.member_id || null,
+      balance: roundMoney(fromCents(row.deposit_balance_cents)),
+      status: row.status || mirror?.status || 'active',
+      opened_at: row.opened_at || mirror?.opened_at || null,
+      updated_at: row.updated_at || mirror?.updated_at || null,
+      history: Array.isArray(mirror?.history) ? [...mirror.history] : [],
+    };
+  });
+
+  for (const box of jsonbBoxes) {
+    const idStr = box?.id ? String(box.id) : '';
+    const numKey = String(box?.box_number || '').trim().toLowerCase();
+    if ((idStr && matchedIds.has(idStr)) || (numKey && matchedNumbers.has(numKey))) {
+      continue;
+    }
+    merged.push(box);
+  }
+
+  return merged;
 }
 
 // Auth: STAFF - requires valid staff session (Owner JWT or PIN terminal)
@@ -96,12 +150,18 @@ export default async function handler(req, res) {
       currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
         ? { ...currentDesk.tc_config }
         : {};
-    const currentBoxes = Array.isArray(currentTcConfig.player_boxes)
+    const jsonbBoxes = Array.isArray(currentTcConfig.player_boxes)
       ? currentTcConfig.player_boxes.map((b) => ({
           ...b,
           history: Array.isArray(b?.history) ? [...b.history] : [],
         }))
       : [];
+
+    const dedicatedRead = await readDedicatedRows(supabase, 'player_boxes', venue_id);
+    const currentBoxes =
+      dedicatedRead.available && dedicatedRead.rows.length > 0
+        ? mergeDedicatedPlayerBoxes(dedicatedRead.rows, jsonbBoxes)
+        : jsonbBoxes;
 
     if (req.method === 'GET') {
       return res.status(200).json({
@@ -272,6 +332,44 @@ export default async function handler(req, res) {
       nextBoxes[matchIndex] = updatedBox;
     }
 
+    // Dual-write to dedicated indexed SQL table when installed (fallback-safe)
+    const dedicatedBoxPayload = {
+      id: toUuidOrNull(updatedBox.id) || crypto.randomUUID(),
+      venue_id: toVenueIdInt(venue_id),
+      member_id: toUuidOrNull(updatedBox.member_id),
+      box_number: updatedBox.box_number,
+      holder_name: updatedBox.player_name,
+      deposit_balance_cents: toCents(updatedBox.balance),
+      status: updatedBox.status || 'active',
+      opened_at: updatedBox.opened_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    if (matchIndex >= 0) {
+      const updRes = await updateDedicatedRow(
+        supabase,
+        'player_boxes',
+        updatedBox.id,
+        venue_id,
+        {
+          member_id: dedicatedBoxPayload.member_id,
+          holder_name: dedicatedBoxPayload.holder_name,
+          deposit_balance_cents: dedicatedBoxPayload.deposit_balance_cents,
+          status: dedicatedBoxPayload.status,
+          updated_at: nowIso,
+        }
+      );
+      if (updRes.available && !updRes.matched) {
+        await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
+          onConflict: 'venue_id,box_number',
+        });
+      }
+    } else {
+      await insertDedicatedRow(supabase, 'player_boxes', dedicatedBoxPayload, {
+        onConflict: 'venue_id,box_number',
+      });
+    }
+
     const nextDesk = {
       ...currentDesk,
       tc_config: {
@@ -300,7 +398,7 @@ export default async function handler(req, res) {
     // Best-effort activity audit log
     try {
       const actionTitle = action === 'deposit' ? 'Deposit' : action === 'withdraw' ? 'Withdrawal' : 'Close';
-      await supabase.from('commander_activity_log').insert({
+      const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
         venue_id,
         event_type: `player_box_${action}`,
         message: `Player Chip Vault ${actionTitle}: Box #${updatedBox.box_number} (${updatedBox.player_name}) - $${loggedAmount.toFixed(2)}`,
@@ -316,6 +414,9 @@ export default async function handler(req, res) {
           balance_after: updatedBox.balance,
         },
       });
+      if (logInsertErr) {
+        console.warn('Player boxes activity log insert warning:', logInsertErr?.message || logInsertErr);
+      }
     } catch (logErr) {
       console.warn('Player boxes activity log warning:', logErr?.message || logErr);
     }

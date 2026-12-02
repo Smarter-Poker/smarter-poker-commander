@@ -17,7 +17,7 @@ import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
     Save, RefreshCw, Loader2, FileText,
     ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink,
-    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw
+    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw, Download
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
@@ -84,6 +84,7 @@ export default function TDPayouts() {
     const [dealPanelOpen, setDealPanelOpen] = useState(false);
     const [denomination, setDenomination] = useState(null);
     const [savingDenom, setSavingDenom] = useState(false);
+    const [downloadingTaxPacket, setDownloadingTaxPacket] = useState(false);
 
     const [toast, setToast] = useState(null);
     useEffect(() => {
@@ -255,6 +256,43 @@ export default function TDPayouts() {
 
     const navigateTo = (path) => {
         router.push(`/commander/td/${tournamentId}${path}`);
+    };
+
+    const handleDownloadTournamentTaxPacket = async () => {
+        if (!tournamentId || downloadingTaxPacket) return;
+        setDownloadingTaxPacket(true);
+        try {
+            const res = await commanderFetch(
+                `/api/commander/reports/tax-packet?tournamentId=${encodeURIComponent(tournamentId)}&format=csv`
+            );
+            if (!res.ok) {
+                const errJson = await readJson(res);
+                setToast({
+                    type: 'error',
+                    text: extractError(errJson, `Failed To Download W-2G Tax Packet (${res.status})`)
+                });
+                return;
+            }
+            const csvText = await res.text();
+            const blob = new Blob([`\uFEFF${csvText}`], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `irs-w2g-tax-packet-tournament-${String(tournamentId).replace(/[^a-zA-Z0-9_-]/g, '')}.csv`;
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => {
+                try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+            }, 1000);
+            setToast({ type: 'success', text: 'Tournament W-2G Tax Packet Downloaded.' });
+        } catch (err) {
+            console.warn('Download tournament tax packet error:', err);
+            setToast({ type: 'error', text: 'Could Not Download W-2G Tax Packet. Please Try Again.' });
+        } finally {
+            setDownloadingTaxPacket(false);
+        }
     };
 
     const entryById = useMemo(() => {
@@ -651,12 +689,28 @@ export default function TDPayouts() {
                                         W-2G Required (Net Over {formatMoney(W2G_NET_THRESHOLD)})
                                     </h3>
                                 </div>
-                                <button
-                                    onClick={() => router.push('/commander/reports/tax-compliance')}
-                                    className="min-h-[36px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
-                                >
-                                    <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
-                                </button>
+                                <div className="flex items-center gap-2 flex-wrap justify-end">
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadTournamentTaxPacket}
+                                        disabled={downloadingTaxPacket}
+                                        className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0 disabled:opacity-50"
+                                    >
+                                        {downloadingTaxPacket ? (
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                            <Download className="w-3.5 h-3.5 text-[#86DAFF]" />
+                                        )}
+                                        Download Tournament W-2G Tax Packet
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => router.push('/commander/reports/tax-compliance')}
+                                        className="min-h-[36px] px-3 rounded-lg bg-[#DC2626] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 flex-shrink-0"
+                                    >
+                                        <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
+                                    </button>
+                                </div>
                             </div>
                             <div className="divide-y divide-[#EF4444]/20">
                                 {w2gAlerts.map(item => (
@@ -689,6 +743,29 @@ export default function TDPayouts() {
                         setToast={setToast}
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
+
+                    {/* IRS W-2G & Annual Win/Loss Tax Packet Export */}
+                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div className="min-w-0">
+                            <p className="text-sm font-bold text-[#F2F7FF]">IRS W-2G &amp; Tournament Tax Packet</p>
+                            <p className="text-xs text-[#BDD0E2]">
+                                Export W-2G Reportable Wins And Buy-In / Payout Statements For This Event.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={handleDownloadTournamentTaxPacket}
+                            disabled={downloadingTaxPacket}
+                            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-2 active:scale-95 disabled:opacity-50"
+                        >
+                            {downloadingTaxPacket ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                                <Download className="w-4 h-4 text-[#86DAFF]" />
+                            )}
+                            Download Tournament W-2G Tax Packet
+                        </button>
+                    </div>
 
                     {/* Collapsible ICM & Chip-Chop Deal Calculator */}
                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">

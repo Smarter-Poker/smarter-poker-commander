@@ -14,7 +14,8 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
-  AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard
+  AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard,
+  Nfc, Printer
 } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
@@ -25,6 +26,15 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
+import { isWebNfcSupported, startNfcScan, parseCardPayload } from '../../src/lib/commander/nfcReader';
+import {
+  buildEscPosReceipt,
+  isDirectPrintSupported,
+  isThermalPrinterConnected,
+  connectThermalPrinter,
+  disconnectThermalPrinter,
+  printEscPosReceipt,
+} from '../../src/lib/commander/escposPrinter';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -44,13 +54,16 @@ function liveFormatPhone(value) {
 }
 
 function normalizeScanToken(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return '';
-  const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
-  if (match && match[1]) {
-    try { return decodeURIComponent(match[1]).trim(); } catch { return match[1].trim(); }
-  }
-  return trimmed;
+  return parseCardPayload(raw);
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function formatStakesLabel(stakes) {
@@ -254,6 +267,15 @@ export default function MembershipKiosk() {
   const streamRef = useRef(null);
   const scanIntervalRef = useRef(null);
 
+  // Web NFC Card Tap-In & ESC/POS Direct Thermal Printer Hardware state
+  const [nfcSupported, setNfcSupported] = useState(false);
+  const [nfcListening, setNfcListening] = useState(false);
+  const stopNfcRef = useRef(null);
+  const [directPrintSupported, setDirectPrintSupported] = useState(false);
+  const [thermalConnected, setThermalConnected] = useState(false);
+  const [thermalBusy, setThermalBusy] = useState(false);
+  const [printingReceipt, setPrintingReceipt] = useState(false);
+
   // Toast notification state
   const [toast, setToast] = useState(null);
 
@@ -268,6 +290,15 @@ export default function MembershipKiosk() {
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
     setLang(getCommanderLang());
+    setNfcSupported(isWebNfcSupported());
+    setDirectPrintSupported(isDirectPrintSupported());
+    setThermalConnected(isThermalPrinterConnected());
+    return () => {
+      if (stopNfcRef.current) {
+        try { stopNfcRef.current(); } catch { /* ignore */ }
+        stopNfcRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -313,8 +344,17 @@ export default function MembershipKiosk() {
     return () => stopCamera();
   }, [stopCamera]);
 
+  const stopNfc = useCallback(() => {
+    if (stopNfcRef.current) {
+      try { stopNfcRef.current(); } catch { /* ignore */ }
+      stopNfcRef.current = null;
+    }
+    setNfcListening(false);
+  }, []);
+
   const reset = useCallback(() => {
     stopCamera();
+    stopNfc();
     setMode('home');
     setSuccessMsg('');
     setSuccessMeta(null);
@@ -333,7 +373,7 @@ export default function MembershipKiosk() {
     setIdQuickFillOpen(false);
     setIdRawInput('');
     setIdDob('');
-  }, [stopCamera]);
+  }, [stopCamera, stopNfc]);
 
   // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
   useEffect(() => {
@@ -506,6 +546,161 @@ export default function MembershipKiosk() {
     return { ok: true, data: apiData(json) };
   };
 
+  // Start 1-tap Web NFC reader scan (Android Chrome / supported NFC terminals)
+  const startNfcTap = (onDetected) => {
+    setScanError('');
+    if (!isWebNfcSupported()) {
+      setScanError('NFC Card Reading Is Not Supported On This Device. Use QR Scanner Or Enter Card Number.');
+      return;
+    }
+    stopCamera();
+    stopNfc();
+    setNfcListening(true);
+    stopNfcRef.current = startNfcScan(
+      (code) => {
+        stopNfc();
+        const normalized = parseCardPayload(code);
+        if (normalized) {
+          setScanQR(normalized);
+          onDetected(normalized);
+        }
+      },
+      (err) => {
+        setNfcListening(false);
+        const errMsg = err?.message || 'NFC Scan Failed. Hold Card Steady And Try Again.';
+        setScanError(errMsg);
+        setToast({ type: 'error', text: errMsg });
+      }
+    );
+  };
+
+  // Connect / Disconnect ESC/POS WebSerial Thermal Printer
+  const handleToggleThermalPrinter = async () => {
+    if (thermalBusy) return;
+    if (thermalConnected) {
+      setThermalBusy(true);
+      try {
+        await disconnectThermalPrinter();
+        setThermalConnected(false);
+        setToast({ type: 'success', text: 'Thermal Printer Disconnected' });
+      } finally {
+        setThermalBusy(false);
+      }
+      return;
+    }
+    setThermalBusy(true);
+    try {
+      const result = await connectThermalPrinter();
+      if (result.connected) {
+        setThermalConnected(true);
+        setToast({ type: 'success', text: `Thermal Printer Connected (${result.baudRate || 9600} Baud)` });
+      } else {
+        setThermalConnected(false);
+        setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
+      }
+    } finally {
+      setThermalBusy(false);
+    }
+  };
+
+  const openBrowserReceiptPrint = (receiptPayload) => {
+    if (typeof window === 'undefined') return false;
+    const rowsHtml = (receiptPayload.lines || [])
+      .map((item) => {
+        if (typeof item === 'object' && item !== null) {
+          return `<div class="row"><span>${escapeHtml(item.label || '')}</span><strong>${escapeHtml(item.value || '')}</strong></div>`;
+        }
+        return `<div class="line">${escapeHtml(item)}</div>`;
+      })
+      .join('');
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <title>${escapeHtml(receiptPayload.title || 'Kiosk Receipt')}</title>
+  <style>
+    body { font-family: 'Courier New', Courier, monospace; width: 300px; margin: 12px auto; color: #111; font-size: 13px; }
+    h1 { font-size: 16px; text-align: center; margin: 0 0 4px; }
+    h2 { font-size: 13px; text-align: center; margin: 0 0 10px; border-bottom: 2px solid #111; padding-bottom: 6px; }
+    .row { display: flex; justify-content: space-between; margin: 4px 0; }
+    .line { margin: 4px 0; }
+    .total { border-top: 1px dashed #111; margin-top: 8px; padding-top: 6px; font-weight: 700; display: flex; justify-content: space-between; font-size: 14px; }
+    .footer { text-align: center; margin-top: 12px; border-top: 1px dashed #111; padding-top: 8px; font-size: 11px; }
+    @media print { body { margin: 0; } }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(receiptPayload.venueName || 'Club Commander Poker Room')}</h1>
+  <h2>${escapeHtml(receiptPayload.title || 'Kiosk Receipt')}</h2>
+  ${rowsHtml}
+  ${receiptPayload.total ? `<div class="total"><span>TOTAL</span><span>${escapeHtml(receiptPayload.total)}</span></div>` : ''}
+  <div class="footer">${escapeHtml(receiptPayload.footer || 'Thank You For Playing')}</div>
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=360,height=560');
+    if (!win) return false;
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 200);
+    return true;
+  };
+
+  const handlePrintKioskReceipt = async () => {
+    if (printingReceipt) return;
+    setPrintingReceipt(true);
+    try {
+      const stamp = new Date();
+      const venueTitle = venueName || (clubName && clubName !== 'Poker Room' ? clubName : 'Club Commander Poker Room');
+      const receiptTitle = successMeta?.receiptTitle || (
+        successMeta?.timeReceipt ? 'Time Purchase Receipt' : (successMeta?.position ? 'Waitlist Ticket' : 'Member Check-In Receipt')
+      );
+      const lines = [
+        { label: 'Player', value: successMeta?.playerName || 'Player' },
+        { label: 'Date', value: stamp.toLocaleDateString('en-US') },
+        { label: 'Time', value: stamp.toLocaleTimeString('en-US') },
+      ];
+      if (successMeta?.gamesLabel) {
+        lines.push({ label: 'Games', value: successMeta.gamesLabel });
+      }
+      if (successMeta?.position) {
+        lines.push({ label: 'Queue Position', value: `#${successMeta.position}` });
+      }
+      if (successMeta?.estimatedWait) {
+        lines.push({ label: 'Est Wait', value: `~${successMeta.estimatedWait} Min` });
+      }
+      if (successMeta?.timeReceipt) {
+        lines.push({ label: 'Minutes Added', value: `+${successMeta.timeReceipt.minutesAdded} Min` });
+        lines.push({ label: 'New Balance', value: `${successMeta.timeReceipt.newBalance} Min` });
+      }
+      const receiptPayload = {
+        venueName: venueTitle,
+        title: receiptTitle,
+        lines,
+        total: successMeta?.amountPaid ? `$${Number(successMeta.amountPaid).toFixed(2)}` : '',
+        footer: 'Smarter.Poker Club Commander Kiosk',
+      };
+
+      if (isThermalPrinterConnected()) {
+        const escBytes = buildEscPosReceipt(receiptPayload);
+        const result = await printEscPosReceipt(escBytes);
+        if (result.printed) {
+          setToast({ type: 'success', text: 'Thermal Receipt Printed' });
+          return;
+        }
+        setThermalConnected(false);
+      }
+
+      const opened = openBrowserReceiptPrint(receiptPayload);
+      if (opened) {
+        setToast({ type: 'success', text: 'Opened Browser Print Receipt' });
+      } else {
+        setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Receipt.' });
+      }
+    } finally {
+      setPrintingReceipt(false);
+    }
+  };
+
   // Start optional camera QR scanner for scan modes
   const startCameraScan = async (onDetected) => {
     setScanError('');
@@ -578,7 +773,11 @@ export default function MembershipKiosk() {
       const checkedGames = await checkInMatchingWaitlist(fullName, member.phone);
 
       setCheckinIsWaitlisted(true);
-      setSuccessMeta(null);
+      setSuccessMeta({
+        receiptTitle: 'Member Check-In Receipt',
+        playerName: titleCase(member.first_name || fullName || 'Player'),
+        gamesLabel: checkedGames.join(', '),
+      });
       setSuccessMsg(
         checkedGames.length > 0
           ? `${titleCase(member.first_name || fullName || 'Player')} Checked In!\n${checkedGames.join(', ')}`
@@ -668,7 +867,11 @@ export default function MembershipKiosk() {
           ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
           : (wlMatches[0]?.player_name || q);
         setCheckinIsWaitlisted(memberCheckedIn || wlCheckedGames.length > 0);
-        setSuccessMeta(null);
+        setSuccessMeta({
+          receiptTitle: 'Member Check-In Receipt',
+          playerName: titleCase(displayName),
+          gamesLabel: wlCheckedGames.join(', '),
+        });
         setSuccessMsg(
           wlCheckedGames.length > 0
             ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
@@ -762,7 +965,11 @@ export default function MembershipKiosk() {
           ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
           : (wlMatches[0]?.player_name || formatPhone(checkinPhone));
         setCheckinIsWaitlisted(true);
-        setSuccessMeta(null);
+        setSuccessMeta({
+          receiptTitle: 'Member Check-In Receipt',
+          playerName: titleCase(displayName),
+          gamesLabel: wlCheckedGames.join(', '),
+        });
         setSuccessMsg(
           wlCheckedGames.length > 0
             ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
@@ -858,6 +1065,9 @@ export default function MembershipKiosk() {
         const gameList = selectedGames.map(g => g.label).join(', ');
         setCheckinIsWaitlisted(true);
         setSuccessMeta({
+          receiptTitle: 'Waitlist Ticket',
+          playerName: titleCase(joinName.trim()),
+          gamesLabel: gameList,
           position: firstCreated?.position || null,
           estimatedWait: firstCreated?.estimatedWait || null,
           statusId: firstCreated?.id || null,
@@ -968,6 +1178,9 @@ export default function MembershipKiosk() {
       broadcastChange('tables');
       setCheckinIsWaitlisted(true);
       setSuccessMeta({
+        receiptTitle: 'Time Purchase Receipt',
+        playerName: titleCase(displayName),
+        amountPaid: useMemberCredit ? 0 : buyTimeCalculatedAmount,
         timeReceipt: {
           minutesAdded: receipt.minutes_added || selectedMinutes,
           newBalance: receipt.new_balance ?? ((buyTimeMember.time_balance_minutes || 0) + selectedMinutes),
@@ -1053,33 +1266,70 @@ export default function MembershipKiosk() {
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
 
-        {/* Top-Right EN / ES Language Toggle */}
+        {/* Top-Right Hardware Controls (NFC + Thermal Printer) & EN / ES Language Toggle */}
         <div
-          role="group"
-          aria-label="Language Selector"
           style={{
             position: 'fixed', top: '20px', right: '20px', zIndex: 60,
-            display: 'flex', alignItems: 'center', gap: '4px',
-            background: '#0A1829', border: '1px solid #445E77',
-            borderRadius: '12px', padding: '4px'
+            display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end',
           }}
         >
-          {['en', 'es'].map(code => (
-            <button
-              key={code}
-              type="button"
-              onClick={() => handleLangChange(code)}
-              aria-pressed={lang === code}
-              style={{
-                padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-                cursor: 'pointer', border: lang === code ? '1px solid #86DAFF' : '1px solid transparent',
-                background: lang === code ? '#0C55C0' : 'transparent',
-                color: lang === code ? '#F2F7FF' : '#9FB3C8',
-              }}
+          {nfcSupported && (
+            <span
+              className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 ${
+                nfcListening
+                  ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                  : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+              }`}
             >
-              {code.toUpperCase()}
+              <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
+              {nfcListening ? 'NFC Listening...' : 'NFC Ready'}
+            </span>
+          )}
+
+          {directPrintSupported && (
+            <button
+              type="button"
+              onClick={handleToggleThermalPrinter}
+              disabled={thermalBusy}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 disabled:opacity-50 ${
+                thermalConnected
+                  ? 'bg-[#31A24C]/15 border-[#31A24C]/60 text-[#31A24C]'
+                  : 'bg-[#0A1829] border-[#445E77] text-[#86DAFF]'
+              }`}
+            >
+              {thermalBusy
+                ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                : <Printer className="w-3.5 h-3.5" aria-hidden="true" />}
+              {thermalConnected ? 'Thermal Printer Ready' : 'Thermal Printer'}
             </button>
-          ))}
+          )}
+
+          <div
+            role="group"
+            aria-label="Language Selector"
+            style={{
+              display: 'flex', alignItems: 'center', gap: '4px',
+              background: '#0A1829', border: '1px solid #445E77',
+              borderRadius: '12px', padding: '4px'
+            }}
+          >
+            {['en', 'es'].map(code => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => handleLangChange(code)}
+                aria-pressed={lang === code}
+                style={{
+                  padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
+                  cursor: 'pointer', border: lang === code ? '1px solid #86DAFF' : '1px solid transparent',
+                  background: lang === code ? '#0C55C0' : 'transparent',
+                  color: lang === code ? '#F2F7FF' : '#9FB3C8',
+                }}
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* ===== HOME ATTRACT SCREEN ===== */}
@@ -1114,6 +1364,29 @@ export default function MembershipKiosk() {
                   <Plus size={28} aria-hidden="true" /> {t(lang, 'newMember', 'New Member')}
                 </button>
               </div>
+              {nfcSupported && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptic();
+                      if (nfcListening) {
+                        stopNfc();
+                      } else {
+                        startNfcTap((val) => handleScanCheckIn(val));
+                      }
+                    }}
+                    className={`w-full py-3.5 px-4 rounded-xl text-sm font-bold border inline-flex items-center justify-center gap-2 transition-colors ${
+                      nfcListening
+                        ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                        : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                    }`}
+                  >
+                    <Nfc className="w-5 h-5" aria-hidden="true" />
+                    {nfcListening ? 'Hold NFC Member Card Near Reader — Tap To Cancel' : '1-Tap NFC Member Check-In'}
+                  </button>
+                </div>
+              )}
             </section>
           </div>
         )}
@@ -1262,13 +1535,33 @@ export default function MembershipKiosk() {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
-                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
-                  >
-                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                  </button>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                    >
+                      <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                    </button>
+                    {nfcSupported && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic();
+                          if (nfcListening) stopNfc();
+                          else startNfcTap((val) => handleScanCheckIn(val));
+                        }}
+                        className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
+                          nfcListening
+                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                        }`}
+                      >
+                        <Nfc className="w-4 h-4" />
+                        {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <input
@@ -1299,7 +1592,7 @@ export default function MembershipKiosk() {
 
                 <button
                   type="button"
-                  onClick={() => { stopCamera(); setMode('checkin_pick'); }}
+                  onClick={() => { stopCamera(); stopNfc(); setMode('checkin_pick'); }}
                   className="w-full py-4 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
                 >
                   Other Check-In Options
@@ -1533,13 +1826,33 @@ export default function MembershipKiosk() {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
-                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
-                  >
-                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                  </button>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                    >
+                      <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                    </button>
+                    {nfcSupported && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic();
+                          if (nfcListening) stopNfc();
+                          else startNfcTap((val) => handleScanBuyTime(val));
+                        }}
+                        className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
+                          nfcListening
+                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                        }`}
+                      >
+                        <Nfc className="w-4 h-4" />
+                        {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <input
@@ -1688,13 +2001,33 @@ export default function MembershipKiosk() {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
-                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
-                  >
-                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
-                  </button>
+                  <div className="grid grid-cols-1 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
+                      className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                    >
+                      <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                    </button>
+                    {nfcSupported && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic();
+                          if (nfcListening) stopNfc();
+                          else startNfcTap((val) => handleScanJoinWaitlist(val));
+                        }}
+                        className={`w-full py-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42] ${
+                          nfcListening
+                            ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                            : 'bg-[#0A1829] border-[#31A24C]/60 text-[#31A24C]'
+                        }`}
+                      >
+                        <Nfc className="w-4 h-4" />
+                        {nfcListening ? 'Listening For NFC Card... (Tap To Stop)' : 'Tap NFC Member Card'}
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <input
@@ -1726,7 +2059,7 @@ export default function MembershipKiosk() {
                 <div className="text-center pt-1">
                   <button
                     type="button"
-                    onClick={() => { stopCamera(); fetchGames(); setMode('join_name'); }}
+                    onClick={() => { stopCamera(); stopNfc(); fetchGames(); setMode('join_name'); }}
                     className="text-[#86DAFF] text-sm font-semibold underline"
                   >
                     Enter Name Manually Instead
@@ -2011,13 +2344,24 @@ export default function MembershipKiosk() {
                 )}
 
                 <p className="text-[#BDD0E2] text-sm">{t(lang, 'autoResetNotice', 'This Screen Will Reset Automatically')}</p>
-                <button
-                  type="button"
-                  onClick={reset}
-                  className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
-                >
-                  {t(lang, 'done', 'Done')}
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={handlePrintKioskReceipt}
+                    disabled={printingReceipt}
+                    className="px-6 py-4 rounded-xl bg-[#0C55C0] border border-[#22D3EE]/50 text-[#F2F7FF] text-base font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2 disabled:opacity-50"
+                  >
+                    {printingReceipt ? <Loader2 className="w-5 h-5 animate-spin" /> : <Printer className="w-5 h-5" />}
+                    {thermalConnected ? 'Print Thermal Receipt' : 'Print Receipt'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={reset}
+                    className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
+                  >
+                    {t(lang, 'done', 'Done')}
+                  </button>
+                </div>
               </div>
             )}
 

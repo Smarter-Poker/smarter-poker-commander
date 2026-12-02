@@ -31,6 +31,22 @@ const TvTakeoverOverlay = dynamic(
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
 
+const HOUSE_RULE_LABELS = {
+  mississippi_straddle: 'Mississippi Straddle',
+  double_board_bomb_pot: 'Double-Board Bomb Pot',
+  seven_two_game: '7-2 Bounty Game',
+  ante_rock: 'Button Ante Or Rock',
+};
+
+function getTableHouseRuleLabels(rulesByTable, tableNumber) {
+  if (!rulesByTable || typeof rulesByTable !== 'object' || tableNumber == null) return [];
+  const raw = rulesByTable[String(tableNumber)] || rulesByTable[tableNumber];
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((key) => HOUSE_RULE_LABELS[String(key || '').trim().toLowerCase()])
+    .filter(Boolean);
+}
+
 function extractError(json, fallback) {
   if (typeof json?.error === 'string' && json.error.trim()) return json.error;
   if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
@@ -124,6 +140,7 @@ export default function TablesDisplay() {
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
   const [vibesMap, setVibesMap] = useState({});
+  const [houseRulesByTable, setHouseRulesByTable] = useState({});
   const [showVibes, setShowVibes] = useState(false);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useClientNow();
@@ -183,12 +200,15 @@ export default function TablesDisplay() {
     } catch { /* ignore */ }
   }, [router.query.venue_id, router.query.venue, router.query.vibes, isOverlay]);
 
-  // Read persisted room-wide display settings (including show_vibe_badges & club_logo_url) from Postgres
+  // Read persisted room-wide display settings (including show_vibe_badges, club_logo_url & per-table house rules) from Postgres
   const fetchDisplaySettings = useCallback(async (signal) => {
     if (!venueId) return;
     try {
       const opts = signal ? { signal } : {};
-      const sj = await commanderFetchJSON(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null);
+      const [sj, hrj] = await Promise.all([
+        commanderFetchJSON(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/tables/house-rules?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null),
+      ]);
       if (sj?.success) {
         const sd = apiData(sj);
         if (router.query.vibes === '1') {
@@ -201,6 +221,12 @@ export default function TablesDisplay() {
         }
         if (sd.venue_name && !venueName) {
           setVenueName(sd.venue_name);
+        }
+      }
+      if (hrj?.success) {
+        const hrd = apiData(hrj);
+        if (hrd.rules_by_table && typeof hrd.rules_by_table === 'object') {
+          setHouseRulesByTable(hrd.rules_by_table);
         }
       }
     } catch { /* non-fatal */ }
@@ -778,6 +804,7 @@ export default function TablesDisplay() {
     const seatedPlayers = asArray(targetTable?.seats).filter(s => s && s.status === 'occupied');
     const maxSeats = targetTable?.max_seats || 9;
     const dealerName = dealerMap[tNum] || activeGame?.dealer_name || '';
+    const overlayRuleLabels = getTableHouseRuleLabels(houseRulesByTable, tNum);
 
     return (
       <>
@@ -832,6 +859,22 @@ export default function TablesDisplay() {
                   </span>
                   {dealerName && (
                     <span style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Dealer: {dealerName}</span>
+                  )}
+                  {overlayRuleLabels.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {overlayRuleLabels.map((ruleLabel) => (
+                        <span
+                          key={ruleLabel}
+                          style={{
+                            padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
+                            background: 'rgba(34, 211, 238, 0.18)', border: '1px solid rgba(34, 211, 238, 0.55)',
+                            color: '#22D3EE',
+                          }}
+                        >
+                          {ruleLabel}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}
@@ -947,6 +990,7 @@ export default function TablesDisplay() {
       }
     }
     const occupiedCount = seatArr.filter(s => s.player).length;
+    const lockedRuleLabels = getTableHouseRuleLabels(houseRulesByTable, lockedTableNum);
 
     return wrapIfPreview(
       <>
@@ -1056,6 +1100,24 @@ export default function TablesDisplay() {
                       <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.6)', marginTop: 4, fontWeight: 700 }}>
                         {isTournament ? (game?.buy_in ? `$${game.buy_in} Buy-In` : '') : stakes}
                       </div>
+                      {lockedRuleLabels.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginTop: 8 }}>
+                          {lockedRuleLabels.map((ruleLabel) => (
+                            <span
+                              key={ruleLabel}
+                              style={{
+                                padding: '3px 10px', borderRadius: 999,
+                                fontSize: sp(12, 9), fontWeight: 800,
+                                background: 'rgba(34, 211, 238, 0.18)',
+                                border: '1px solid rgba(34, 211, 238, 0.55)',
+                                color: '#22D3EE',
+                              }}
+                            >
+                              {ruleLabel}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       {!isActive && (
                         <div style={{ fontSize: sp(14, 9), color: '#1981EC', fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
                           Table Open
@@ -1453,6 +1515,7 @@ export default function TablesDisplay() {
                 const waitingForGame = waitlistCountByKey[waitKey] || 0;
                 const isPulsingOpen = Boolean(newlyOpenedTables[tNum] && isActive && open > 0);
                 const vibeLabel = showVibes ? vibesMap[tNum] : null;
+                const tableRuleLabels = getTableHouseRuleLabels(houseRulesByTable, tNum);
 
                 return (
                   <div
@@ -1504,6 +1567,20 @@ export default function TablesDisplay() {
                       <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
                         <Sparkles className="w-3 h-3" /> {vibeLabel}
                       </span>
+                    )}
+
+                    {/* Active Per-Table House Rules Pills */}
+                    {tableRuleLabels.length > 0 && (
+                      <div className="mt-1 flex items-center justify-center gap-1 flex-wrap max-w-full" aria-label="Active Table House Rules">
+                        {tableRuleLabels.map((ruleLabel) => (
+                          <span
+                            key={ruleLabel}
+                            className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/45 truncate max-w-full"
+                          >
+                            {ruleLabel}
+                          </span>
+                        ))}
+                      </div>
                     )}
 
                     {/* Seat count + Waitlist */}

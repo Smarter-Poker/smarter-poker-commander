@@ -79,6 +79,7 @@ export default function PublicEmbedDisplayPage() {
         venue: data.venue || null,
         summary: data.summary || {},
         cash_games: asArray(data.cash_games),
+        table_house_rules: data.table_house_rules && typeof data.table_house_rules === 'object' ? data.table_house_rules : {},
         tournaments: asArray(data.tournaments),
         promotions: asArray(data.promotions),
         updated_at: data.updated_at || null,
@@ -321,7 +322,9 @@ export default function PublicEmbedDisplayPage() {
                   </div>
                 ) : (
                   <div className="divide-y divide-[#1E3A5F]">
-                    {cashGames.map((g, idx) => (
+                    {cashGames.map((g, idx) => {
+                      const ruleLabels = asArray(g.house_rule_labels);
+                      return (
                       <div
                         key={`${g.game_type}-${g.stakes}-${idx}`}
                         className={`${isCompact ? 'px-3.5 py-2' : 'px-4 py-3'} flex items-center justify-between gap-3`}
@@ -337,6 +340,18 @@ export default function PublicEmbedDisplayPage() {
                             {g.min_buyin ? ` · Min $${asNumber(g.min_buyin).toLocaleString()}` : ''}
                             {g.max_buyin ? ` / Max $${asNumber(g.max_buyin).toLocaleString()}` : ''}
                           </p>
+                          {ruleLabels.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5" aria-label="Active Table House Rules">
+                              {ruleLabels.map((label) => (
+                                <span
+                                  key={label}
+                                  className="px-2 py-0.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[11px] font-bold text-[#22D3EE]"
+                                >
+                                  {label}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
@@ -350,7 +365,8 @@ export default function PublicEmbedDisplayPage() {
                           </span>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

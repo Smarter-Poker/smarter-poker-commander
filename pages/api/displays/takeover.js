@@ -13,6 +13,12 @@ import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  readDedicatedRows,
+  insertDedicatedRow,
+  updateDedicatedRow,
+  toVenueIdInt,
+} from '../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
@@ -25,6 +31,60 @@ const KIND_LABELS = {
   break: 'Tournament Break',
   announcement: 'Room Announcement',
 };
+
+const KIND_TO_PRIORITY = {
+  bbj: 'urgent',
+  high_hand: 'high',
+  break: 'medium',
+  announcement: 'normal',
+};
+
+const PRIORITY_TO_KIND = {
+  urgent: 'bbj',
+  high: 'high_hand',
+  medium: 'break',
+  normal: 'announcement',
+};
+
+function resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce) {
+  if (dedicatedRead?.available && dedicatedRead.rows.length > 0) {
+    const latest = dedicatedRead.rows[0];
+    const expiresMs = latest?.expires_at ? new Date(latest.expires_at).getTime() : NaN;
+    if (!Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      if (rawTakeover?.id && String(rawTakeover.id) === String(latest.id)) {
+        return null;
+      }
+      return getUnexpiredTakeover(rawTakeover);
+    }
+
+    const sameMirror =
+      rawTakeover && String(rawTakeover.id) === String(latest.id) ? rawTakeover : null;
+    const createdMs = latest.created_at ? new Date(latest.created_at).getTime() : NaN;
+    const computedDuration = Number.isFinite(createdMs)
+      ? Math.max(1, Math.round((expiresMs - createdMs) / 1000))
+      : DEFAULT_DURATION_SECONDS;
+
+    return {
+      id: String(latest.id),
+      kind:
+        sameMirror && VALID_KINDS.includes(sameMirror.kind)
+          ? sameMirror.kind
+          : PRIORITY_TO_KIND[latest.priority] || 'announcement',
+      headline: latest.title || sameMirror?.headline || '',
+      subtext: sameMirror ? sameMirror.subtext || '' : latest.message || '',
+      amount:
+        sameMirror?.amount !== undefined && sameMirror?.amount !== null
+          ? String(sameMirror.amount)
+          : '',
+      duration_seconds: Number(sameMirror?.duration_seconds) || computedDuration,
+      expires_at: latest.expires_at,
+      triggered_at: latest.created_at || sameMirror?.triggered_at || null,
+      reload_nonce: prevReloadNonce,
+    };
+  }
+
+  return getUnexpiredTakeover(rawTakeover);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -120,10 +180,13 @@ export default async function handler(req, res) {
       : [];
 
     if (req.method === 'GET') {
+      const dedicatedRead = await readDedicatedRows(supabase, 'display_takeovers', venue_id, {
+        limit: 1,
+      });
       return res.status(200).json({
         success: true,
         data: {
-          active_takeover: getUnexpiredTakeover(rawTakeover),
+          active_takeover: resolveActiveTakeover(dedicatedRead, rawTakeover, prevReloadNonce),
           reload_nonce: prevReloadNonce,
           sponsor_slides: sponsorSlides,
         },
@@ -189,6 +252,18 @@ export default async function handler(req, res) {
         reload_nonce: prevReloadNonce,
       };
 
+      // Dual-write active takeover to dedicated SQL table when installed
+      await insertDedicatedRow(supabase, 'display_takeovers', {
+        id: activeTakeover.id,
+        venue_id: toVenueIdInt(venue_id),
+        title: cleanHeadline,
+        message: cleanSubtext || cleanAmount || KIND_LABELS[kind] || cleanHeadline,
+        priority: KIND_TO_PRIORITY[kind] || 'normal',
+        expires_at: expiresAt,
+        created_by: actor,
+        created_at: nowIso,
+      });
+
       const nextDesk = {
         ...currentDesk,
         tc_config: {
@@ -216,7 +291,7 @@ export default async function handler(req, res) {
 
       try {
         const kindLabel = KIND_LABELS[kind] || kind;
-        await supabase.from('commander_activity_log').insert({
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
           venue_id,
           event_type: 'tv_takeover_trigger',
           message: `TV Takeover Triggered: ${kindLabel} - ${cleanHeadline}`,
@@ -233,6 +308,9 @@ export default async function handler(req, res) {
             expires_at: expiresAt,
           },
         });
+        if (logInsertErr) {
+          console.warn('TV takeover activity log insert warning:', logInsertErr?.message || logInsertErr);
+        }
       } catch (logErr) {
         console.warn('TV takeover activity log warning:', logErr?.message || logErr);
       }
@@ -247,6 +325,20 @@ export default async function handler(req, res) {
     }
 
     if (action === 'clear') {
+      // Expire active takeover in dedicated SQL table when installed
+      let takeoverIdToExpire = rawTakeover?.id || null;
+      if (!takeoverIdToExpire) {
+        const latestSql = await readDedicatedRows(supabase, 'display_takeovers', venue_id, { limit: 1 });
+        if (latestSql.available && latestSql.rows.length > 0) {
+          takeoverIdToExpire = latestSql.rows[0]?.id || null;
+        }
+      }
+      if (takeoverIdToExpire) {
+        await updateDedicatedRow(supabase, 'display_takeovers', takeoverIdToExpire, venue_id, {
+          expires_at: nowIso,
+        });
+      }
+
       const clearedTakeover = {
         id: null,
         kind: null,
@@ -285,7 +377,7 @@ export default async function handler(req, res) {
       }
 
       try {
-        await supabase.from('commander_activity_log').insert({
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
           venue_id,
           event_type: 'tv_takeover_clear',
           message: 'TV Takeover Cleared',
@@ -294,6 +386,9 @@ export default async function handler(req, res) {
           actor_name: actor,
           metadata: { cleared_at: nowIso },
         });
+        if (logInsertErr) {
+          console.warn('TV takeover clear activity log insert warning:', logInsertErr?.message || logInsertErr);
+        }
       } catch (logErr) {
         console.warn('TV takeover clear activity log warning:', logErr?.message || logErr);
       }
@@ -350,7 +445,7 @@ export default async function handler(req, res) {
       }
 
       try {
-        await supabase.from('commander_activity_log').insert({
+        const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
           venue_id,
           event_type: 'tv_fleet_reload',
           message: 'Remote Reload Sent To All Room Displays',
@@ -359,6 +454,9 @@ export default async function handler(req, res) {
           actor_name: actor,
           metadata: { reload_nonce: nextNonce, triggered_at: nowIso },
         });
+        if (logInsertErr) {
+          console.warn('TV fleet reload activity log insert warning:', logInsertErr?.message || logInsertErr);
+        }
       } catch (logErr) {
         console.warn('TV fleet reload activity log warning:', logErr?.message || logErr);
       }

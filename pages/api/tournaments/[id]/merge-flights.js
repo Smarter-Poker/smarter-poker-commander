@@ -25,7 +25,141 @@ function getSupabase() {
 }
 
 const SURVIVOR_STATUSES = ['active', 'seated', 'bagged'];
-const VALID_MODES = ['best_stack', 'cumulative'];
+const VALID_MODES = ['best_stack', 'best_stack_forward', 'cumulative'];
+
+function normalizeOnlineMode(rawMode) {
+  const m = String(rawMode || 'best_stack_forward').trim().toLowerCase();
+  if (m === 'cumulative') return 'cumulative';
+  return 'best_stack_forward';
+}
+
+function parsePositiveChips(raw) {
+  if (raw === null || raw === undefined || raw === '') return NaN;
+  const cleaned = typeof raw === 'string' ? raw.replace(/,/g, '').trim() : raw;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Pure parser, validator, and deduplicator for Club Arena Day 1 online qualifiers.
+ *
+ * Accepts rows with { player_name, chip_count, club_arena_player_id, flight_label, email? }.
+ * Rejects blank player_name or non-positive chip_count with row-level errors.
+ * Deduplicates multi-flight bags using 'best_stack_forward' (default) or 'cumulative'.
+ */
+export function normalizeOnlineFlightQualifiers(rows = [], { mode = 'best_stack_forward' } = {}) {
+  const safeMode = normalizeOnlineMode(mode);
+  const inputRows = Array.isArray(rows) ? rows : [];
+  const errors = [];
+  const validRows = [];
+
+  inputRows.forEach((raw, idx) => {
+    const rowNum = idx + 1;
+    if (!raw || typeof raw !== 'object') {
+      errors.push({ row: rowNum, field: 'row', message: `Row ${rowNum}: Invalid Qualifier Record` });
+      return;
+    }
+
+    const playerName = String(raw.player_name ?? raw.name ?? '').trim();
+    if (!playerName) {
+      errors.push({ row: rowNum, field: 'player_name', message: `Row ${rowNum}: Player Name Is Required` });
+      return;
+    }
+
+    const chipCount = parsePositiveChips(raw.chip_count ?? raw.current_chips ?? raw.chips ?? raw.stack);
+    if (!Number.isFinite(chipCount) || chipCount <= 0) {
+      errors.push({
+        row: rowNum,
+        field: 'chip_count',
+        message: `Row ${rowNum} (${playerName}): Chip Count Must Be A Positive Number`,
+      });
+      return;
+    }
+
+    const clubArenaPlayerId = String(
+      raw.club_arena_player_id ?? raw.ca_player_id ?? raw.online_player_id ?? ''
+    ).trim();
+    const flightLabel = String(raw.flight_label ?? raw.flight ?? 'Online Day 1').trim() || 'Online Day 1';
+    const email = String(raw.email ?? '').trim().toLowerCase();
+
+    const matchKey = clubArenaPlayerId
+      ? `ca:${clubArenaPlayerId.toLowerCase()}`
+      : email
+        ? `email:${email}`
+        : `name:${playerName.toLowerCase()}`;
+
+    validRows.push({
+      row: rowNum,
+      match_key: matchKey,
+      player_name: playerName,
+      chip_count: Math.round(chipCount),
+      club_arena_player_id: clubArenaPlayerId || null,
+      flight_label: flightLabel,
+      email: email || null,
+    });
+  });
+
+  const grouped = new Map();
+  for (const row of validRows) {
+    if (!grouped.has(row.match_key)) {
+      grouped.set(row.match_key, []);
+    }
+    grouped.get(row.match_key).push(row);
+  }
+
+  const qualifiers = [];
+  let forfeitedBags = 0;
+  let forfeitedChips = 0;
+
+  for (const [matchKey, bags] of grouped.entries()) {
+    const sorted = [...bags].sort((a, b) => b.chip_count - a.chip_count);
+    const best = sorted[0];
+    const bagsCount = sorted.length;
+    const playerForfeitedBags = safeMode === 'best_stack_forward' ? Math.max(0, bagsCount - 1) : 0;
+    const playerForfeitedChips = safeMode === 'best_stack_forward'
+      ? sorted.slice(1).reduce((sum, b) => sum + b.chip_count, 0)
+      : 0;
+
+    forfeitedBags += playerForfeitedBags;
+    forfeitedChips += playerForfeitedChips;
+
+    const finalChips = safeMode === 'cumulative'
+      ? sorted.reduce((sum, b) => sum + b.chip_count, 0)
+      : best.chip_count;
+
+    const flightLabels = [...new Set(sorted.map((b) => b.flight_label).filter(Boolean))];
+
+    qualifiers.push({
+      match_key: matchKey,
+      player_name: best.player_name,
+      chip_count: finalChips,
+      club_arena_player_id: best.club_arena_player_id || sorted.find((b) => b.club_arena_player_id)?.club_arena_player_id || null,
+      flight_label: best.flight_label,
+      flight_labels: flightLabels,
+      email: best.email || sorted.find((b) => b.email)?.email || null,
+      bags_count: bagsCount,
+      forfeited_bags: playerForfeitedBags,
+      forfeited_chips: playerForfeitedChips,
+    });
+  }
+
+  qualifiers.sort((a, b) => b.chip_count - a.chip_count || a.player_name.localeCompare(b.player_name));
+
+  const deduplicatedCount = Math.max(0, validRows.length - qualifiers.length);
+  const totalChips = qualifiers.reduce((sum, q) => sum + q.chip_count, 0);
+
+  return {
+    mode: safeMode,
+    qualifiers,
+    errors,
+    raw_count: inputRows.length,
+    valid_count: validRows.length,
+    deduplicated_count: deduplicatedCount,
+    forfeited_bags: forfeitedBags,
+    forfeited_chips: forfeitedChips,
+    total_chips: totalChips,
+  };
+}
 
 function cryptoShuffle(items) {
   const arr = [...items];
@@ -76,29 +210,18 @@ export default async function handler(req, res) {
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const rawSourceIds = Array.isArray(body.source_tournament_ids) ? body.source_tournament_ids : [];
-    const sourceIds = [
-      ...new Set(
-        rawSourceIds
-          .map((v) => (typeof v === 'string' ? v.trim() : ''))
-          .filter((v) => v.length > 0 && v !== tournamentId)
-      ),
-    ];
+    const isOnlineImport =
+      body.action === 'import_online_flight' ||
+      (Array.isArray(body.online_qualifiers) && (!Array.isArray(body.source_tournament_ids) || body.source_tournament_ids.length === 0));
 
-    if (sourceIds.length === 0) {
+    const modeRaw = body.mode ? String(body.mode).trim() : (isOnlineImport ? 'best_stack_forward' : 'best_stack');
+    if (!VALID_MODES.includes(modeRaw)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Select At Least One Source Flight To Merge' },
+        error: { code: 'VALIDATION_ERROR', message: 'Merge Mode Must Be Best Stack Forward Or Cumulative' },
       });
     }
-
-    const mode = body.mode ? String(body.mode).trim() : 'best_stack';
-    if (!VALID_MODES.includes(mode)) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Merge Mode Must Be Best Stack Or Cumulative' },
-      });
-    }
+    const mode = modeRaw === 'cumulative' ? 'cumulative' : 'best_stack';
 
     const rawSeats = body.seats_per_table == null ? 9 : Number(body.seats_per_table);
     const seatsPerTable = Number.isInteger(rawSeats) && rawSeats >= 2 && rawSeats <= 10 ? rawSeats : 9;
@@ -141,6 +264,36 @@ export default async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, targetTournament, 'Target Tournament')) return;
+
+    // ── Hybrid Online-To-Live Club Arena Flight Import Path ──
+    if (isOnlineImport) {
+      return handleOnlineFlightImport({
+        res,
+        supabase,
+        staff,
+        tournamentId,
+        targetTournament,
+        body,
+        seatsPerTable,
+        customTables,
+      });
+    }
+
+    const rawSourceIds = Array.isArray(body.source_tournament_ids) ? body.source_tournament_ids : [];
+    const sourceIds = [
+      ...new Set(
+        rawSourceIds
+          .map((v) => (typeof v === 'string' ? v.trim() : ''))
+          .filter((v) => v.length > 0 && v !== tournamentId)
+      ),
+    ];
+
+    if (sourceIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Select At Least One Source Flight To Merge' },
+      });
+    }
 
     // 2. Load ALL source tournaments and verify EVERY source belongs to the same venue
     const { data: sourceTournaments, error: srcErr } = await supabase
@@ -435,7 +588,7 @@ export default async function handler(req, res) {
     // 8. Best-effort audit entry in commander_activity_log
     try {
       const actorName = staff.display_name || staff.email || 'Manager';
-      await supabase.from('commander_activity_log').insert({
+      const { error: activityErr } = await supabase.from('commander_activity_log').insert({
         venue_id: targetTournament.venue_id,
         event_type: 'tournament_flights_merged',
         message: `Day 2 Flight Merge: ${assignments.length} Players Seated Into ${targetTournament.name || 'Tournament'}`,
@@ -453,6 +606,9 @@ export default async function handler(req, res) {
           skipped_existing: skippedExisting,
         },
       });
+      if (activityErr) {
+        console.error('[merge-flights] activity log insert error:', activityErr);
+      }
     } catch (logErr) {
       console.warn('[merge-flights] activity log warning:', logErr?.message || logErr);
     }
@@ -481,4 +637,287 @@ export default async function handler(req, res) {
       });
     }
   }
+}
+
+async function handleOnlineFlightImport({
+  res,
+  supabase,
+  staff,
+  tournamentId,
+  targetTournament,
+  body,
+  seatsPerTable,
+  customTables,
+}) {
+  const rawQualifiers = Array.isArray(body.online_qualifiers)
+    ? body.online_qualifiers
+    : Array.isArray(body.qualifiers)
+      ? body.qualifiers
+      : [];
+
+  if (rawQualifiers.length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Provide At Least One Online Qualifier To Import' },
+    });
+  }
+
+  const onlineMode = normalizeOnlineMode(body.mode);
+  const normalized = normalizeOnlineFlightQualifiers(rawQualifiers, { mode: onlineMode });
+
+  if (normalized.errors.length > 0 && normalized.qualifiers.length === 0) {
+    return res.status(400).json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: normalized.errors[0]?.message || 'Online Qualifier Rows Failed Validation',
+        details: normalized.errors,
+      },
+    });
+  }
+
+  if (normalized.errors.length > 0) {
+    return res.status(400).json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: `${normalized.errors.length} Qualifier Row(s) Have Validation Errors`,
+        details: normalized.errors,
+      },
+    });
+  }
+
+  // Load existing target entries for idempotency and occupied seats
+  const { data: existingTargetEntries, error: existingErr } = await supabase
+    .from('commander_tournament_entries')
+    .select('id, player_id, player_name, status, table_number, seat_number, metadata')
+    .eq('tournament_id', tournamentId)
+    .neq('status', 'cancelled')
+    .limit(5000);
+
+  if (existingErr) {
+    console.error('[merge-flights] online import target entries read failed', {
+      tournamentId,
+      code: existingErr.code,
+      message: existingErr.message,
+    });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Failed To Check Existing Target Entries' },
+    });
+  }
+
+  const existingRows = Array.isArray(existingTargetEntries) ? existingTargetEntries : [];
+  const existingCaIds = new Set();
+  const existingNames = new Set();
+  const occupiedSeats = new Set();
+  const occupiedByTable = new Map();
+
+  for (const row of existingRows) {
+    const caId = row.metadata?.club_arena_player_id
+      ? String(row.metadata.club_arena_player_id).trim().toLowerCase()
+      : '';
+    if (caId) existingCaIds.add(caId);
+    const pname = String(row.player_name || '').trim().toLowerCase();
+    if (pname) existingNames.add(pname);
+    if (row.table_number && row.seat_number && row.status !== 'eliminated') {
+      occupiedSeats.add(`${row.table_number}:${row.seat_number}`);
+      occupiedByTable.set(row.table_number, (occupiedByTable.get(row.table_number) || 0) + 1);
+    }
+  }
+
+  const qualifiersToSeat = normalized.qualifiers.filter((q) => {
+    if (q.club_arena_player_id && existingCaIds.has(q.club_arena_player_id.toLowerCase())) {
+      return false;
+    }
+    if (!q.club_arena_player_id && existingNames.has(q.player_name.toLowerCase())) {
+      return false;
+    }
+    return true;
+  });
+
+  const skippedExisting = normalized.qualifiers.length - qualifiersToSeat.length;
+
+  if (qualifiersToSeat.length === 0) {
+    return res.status(200).json({
+      success: true,
+      data: {
+        imported_count: 0,
+        deduplicated_count: normalized.deduplicated_count,
+        forfeited_bags: normalized.forfeited_bags,
+        total_chips_imported: 0,
+        skipped_existing: skippedExisting,
+        tables_used: [],
+        assignments: [],
+        mode: onlineMode,
+      },
+    });
+  }
+
+  // Balanced Day 2 seat draw using cryptoShuffle
+  const shuffled = cryptoShuffle(qualifiersToSeat);
+  const tablePool = customTables.length > 0 ? [...customTables] : [];
+  const openSeatsCount = (tblNum) => {
+    let open = 0;
+    for (let s = 1; s <= seatsPerTable; s += 1) {
+      if (!occupiedSeats.has(`${tblNum}:${s}`)) open += 1;
+    }
+    return open;
+  };
+
+  let capacity = tablePool.reduce((sum, tn) => sum + openSeatsCount(tn), 0);
+  let nextAutoTable = tablePool.length > 0 ? Math.max(...tablePool) + 1 : 1;
+  while (capacity < shuffled.length) {
+    while (tablePool.includes(nextAutoTable)) nextAutoTable += 1;
+    tablePool.push(nextAutoTable);
+    capacity += openSeatsCount(nextAutoTable);
+    nextAutoTable += 1;
+  }
+
+  const minTablesNeeded = Math.max(1, Math.ceil(shuffled.length / seatsPerTable));
+  const activeTableNums = [];
+  let activeCap = 0;
+  for (const tn of tablePool) {
+    activeTableNums.push(tn);
+    activeCap += openSeatsCount(tn);
+    if (activeTableNums.length >= minTablesNeeded && activeCap >= shuffled.length) {
+      break;
+    }
+  }
+
+  const tableStates = activeTableNums.map((tn) => {
+    const openSeats = [];
+    for (let s = 1; s <= seatsPerTable; s += 1) {
+      if (!occupiedSeats.has(`${tn}:${s}`)) openSeats.push(s);
+    }
+    return {
+      table_number: tn,
+      count: occupiedByTable.get(tn) || 0,
+      openSeats: cryptoShuffle(openSeats),
+    };
+  });
+
+  const nowIso = new Date().toISOString();
+  const planned = [];
+
+  for (const qualifier of shuffled) {
+    tableStates.sort((a, b) => a.count - b.count || a.table_number - b.table_number);
+    const chosenTable = tableStates.find((t) => t.openSeats.length > 0);
+    if (!chosenTable) break;
+    const seatNumber = chosenTable.openSeats.shift();
+    chosenTable.count += 1;
+    planned.push({
+      qualifier,
+      table_number: chosenTable.table_number,
+      seat_number: seatNumber,
+    });
+  }
+
+  const insertRows = planned.map(({ qualifier, table_number, seat_number }) => ({
+    tournament_id: tournamentId,
+    player_id: null,
+    player_name: qualifier.player_name,
+    registration_method: 'app',
+    status: 'seated',
+    table_number,
+    seat_number,
+    current_chips: qualifier.chip_count,
+    metadata: {
+      source: 'club_arena_online_flight',
+      club_arena_player_id: qualifier.club_arena_player_id,
+      flight_label: qualifier.flight_label,
+      flight_labels: qualifier.flight_labels,
+      email: qualifier.email,
+      merge_mode: onlineMode,
+      bags_count: qualifier.bags_count,
+      forfeited_bags: qualifier.forfeited_bags,
+      forfeited_chips: qualifier.forfeited_chips,
+      imported_at: nowIso,
+      imported_by: staff.id || null,
+    },
+  }));
+
+  const { data: insertedRows, error: insertErr } = await supabase
+    .from('commander_tournament_entries')
+    .insert(insertRows)
+    .select('id, player_name, table_number, seat_number, current_chips');
+
+  if (insertErr) {
+    console.error('[merge-flights] online qualifiers insert failed', {
+      tournamentId,
+      count: insertRows.length,
+      code: insertErr.code,
+      message: insertErr.message,
+    });
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DB_ERROR', message: 'Failed To Import Online Qualifiers Into Day 2' },
+    });
+  }
+
+  const insertedList = Array.isArray(insertedRows) ? insertedRows : [];
+  const assignments = planned.map((item, idx) => {
+    const inserted = insertedList[idx] || {};
+    return {
+      entry_id: inserted.id || null,
+      player_name: item.qualifier.player_name,
+      club_arena_player_id: item.qualifier.club_arena_player_id,
+      flight_label: item.qualifier.flight_label,
+      flight_labels: item.qualifier.flight_labels,
+      table_number: item.table_number,
+      seat_number: item.seat_number,
+      current_chips: item.qualifier.chip_count,
+      bags_count: item.qualifier.bags_count,
+      forfeited_bags: item.qualifier.forfeited_bags,
+    };
+  });
+
+  assignments.sort((a, b) => a.table_number - b.table_number || a.seat_number - b.seat_number);
+  const tablesUsed = [...new Set(assignments.map((a) => a.table_number))].sort((a, b) => a - b);
+  const totalChipsImported = assignments.reduce((sum, a) => sum + (Number(a.current_chips) || 0), 0);
+
+  // Audit log entry in commander_audit_logs (live schema verified)
+  try {
+    const actorName = staff.display_name || staff.email || 'Manager';
+    const { error: auditErr } = await supabase.from('commander_audit_logs').insert({
+      venue_id: targetTournament.venue_id,
+      staff_id: staff.id || null,
+      actor_type: 'staff',
+      actor_name: actorName,
+      action: 'tournament_online_flight_imported',
+      action_category: 'tournament',
+      target_type: 'tournament',
+      target_id: tournamentId,
+      target_name: targetTournament.name || 'Tournament',
+      status: 'success',
+      metadata: {
+        mode: onlineMode,
+        imported_count: assignments.length,
+        deduplicated_count: normalized.deduplicated_count,
+        forfeited_bags: normalized.forfeited_bags,
+        total_chips_imported: totalChipsImported,
+        skipped_existing: skippedExisting,
+        tables_used: tablesUsed,
+      },
+    });
+    if (auditErr) {
+      console.error('[merge-flights] audit log insert error:', auditErr);
+    }
+  } catch (logErr) {
+    console.warn('[merge-flights] audit log warning:', logErr?.message || logErr);
+  }
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      imported_count: assignments.length,
+      deduplicated_count: normalized.deduplicated_count,
+      forfeited_bags: normalized.forfeited_bags,
+      total_chips_imported: totalChipsImported,
+      skipped_existing: skippedExisting,
+      tables_used: tablesUsed,
+      assignments,
+      mode: onlineMode,
+    },
+  });
 }

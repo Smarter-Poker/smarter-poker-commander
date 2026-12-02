@@ -16,7 +16,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -30,6 +30,20 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
+
+const SEAT_TIMER_PRESETS = [
+  { kind: 'tmw', label: 'Away / TMW (15m)', shortLabel: 'TMW', durationSec: 900 },
+  { kind: 'meal_45', label: 'Meal Lock (45m)', shortLabel: 'Meal 45m', durationSec: 2700 },
+  { kind: 'meal_60', label: 'Meal Lock (60m)', shortLabel: 'Meal 60m', durationSec: 3600 },
+];
+
+const TABLE_HOUSE_RULE_CHIPS = [
+  { key: 'straddle', label: 'Straddle' },
+  { key: 'bomb_pots', label: 'Bomb Pots' },
+  { key: 'run_it_twice', label: 'Run It Twice' },
+  { key: 'kill_pot', label: 'Kill Pot' },
+  { key: 'no_chop', label: 'No Chop' },
+];
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -127,6 +141,13 @@ export default function DealerTablet() {
   const [screenLocked, setScreenLocked] = useState(false);
   const [dealerScanMode, setDealerScanMode] = useState(false); // true when scanning for dealer (not player)
   const dealerLongPressRef = useRef(null);
+  const [seatTimers, setSeatTimers] = useState({});
+  const [timerNowMs, setTimerNowMs] = useState(null);
+  const [houseRules, setHouseRules] = useState({});
+  const [houseRuleSaving, setHouseRuleSaving] = useState('');
+  const [pickupCallSeat, setPickupCallSeat] = useState(null);
+  const [h4hState, setH4hState] = useState(null);
+  const [h4hBusy, setH4hBusy] = useState(false);
 
   // Staff session token for write operations (x-staff-session header)
 
@@ -184,10 +205,18 @@ export default function DealerTablet() {
               total_entries: tData?.stats?.total_entries || 0,
               average_stack: tData?.stats?.average_stack || 0,
               on_break: tData?.alerts?.on_break === true,
+              hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
               tables: asArray(tData?.tables),
               alternates: asArray(tData?.alternates)
             });
+            try {
+              const h4hRes = await commanderFetch(`/api/commander/tournaments/${tbl.tournament_id}/hand-for-hand`, fetchOpts);
+              if (h4hRes.ok) {
+                const h4hJson = await readJson(h4hRes);
+                if (h4hJson?.success) setH4hState(apiData(h4hJson));
+              }
+            } catch { /* non-fatal H4H sync */ }
             const remainingSeconds = tData?.clock?.clock_state?.remaining_seconds;
             clockAnchorRef.current = {
               remaining: typeof remainingSeconds === 'number' ? remainingSeconds : null,
@@ -213,6 +242,7 @@ export default function DealerTablet() {
       } else {
         // CASH MODE or INACTIVE - ALWAYS pass &venue_id= to /api/commander/dealer/sessions
         setTournamentMode(null);
+        setH4hState(null);
         clockAnchorRef.current = { remaining: null, at: 0, running: false };
         setLevelRemaining(null);
         if (resolvedVenueId) {
@@ -246,10 +276,78 @@ export default function DealerTablet() {
   const [venueId] = useState(() => getVenueId());
   const effectiveVenueId = table?.venue_id || venueId || '';
 
-  useCommanderSync(effectiveVenueId, () => fetchTable(), {
-    entities: ['tables', 'games', 'dealers', 'tournaments'],
-    poll: { fastMs: 30000, slowMs: 180000 }
-  });
+  const seatTimerStorageKey = tableNumber
+    ? `commander_seat_timers_${effectiveVenueId || 'default'}_t${tableNumber}`
+    : '';
+  const houseRulesStorageKey = tableNumber
+    ? `commander_table_house_rules_${effectiveVenueId || 'default'}_t${tableNumber}`
+    : '';
+
+  const reloadLocalSeatTimers = useCallback(() => {
+    if (typeof window === 'undefined' || !seatTimerStorageKey) return;
+    try {
+      const raw = window.localStorage.getItem(seatTimerStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      setSeatTimers(parsed && typeof parsed === 'object' ? parsed : {});
+    } catch {
+      setSeatTimers({});
+    }
+  }, [seatTimerStorageKey]);
+
+  const reloadLocalHouseRules = useCallback(() => {
+    if (typeof window === 'undefined' || !houseRulesStorageKey) return;
+    try {
+      const raw = window.localStorage.getItem(houseRulesStorageKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed === 'object') {
+        setHouseRules((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      /* ignore localStorage read errors */
+    }
+  }, [houseRulesStorageKey]);
+
+  useEffect(() => {
+    reloadLocalSeatTimers();
+    reloadLocalHouseRules();
+    if (typeof window === 'undefined') return;
+    const onStorage = (ev) => {
+      if (ev.key === seatTimerStorageKey) reloadLocalSeatTimers();
+      if (ev.key === houseRulesStorageKey) reloadLocalHouseRules();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [seatTimerStorageKey, houseRulesStorageKey, reloadLocalSeatTimers, reloadLocalHouseRules]);
+
+  useEffect(() => {
+    if (table?.house_rules && typeof table.house_rules === 'object' && !Array.isArray(table.house_rules)) {
+      setHouseRules((prev) => ({ ...prev, ...table.house_rules }));
+    }
+  }, [table?.house_rules]);
+
+  useEffect(() => {
+    setTimerNowMs(Date.now());
+    const tick = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setTimerNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(tick);
+  }, []);
+
+  useCommanderSync(
+    effectiveVenueId,
+    () => {
+      fetchTable();
+      reloadLocalSeatTimers();
+      reloadLocalHouseRules();
+    },
+    {
+      entities: ['tables', 'games', 'dealers', 'tournaments'],
+      poll: { fastMs: 30000, slowMs: 180000 }
+    }
+  );
 
   // Keep screen awake - this is a dealer tablet mounted at the table
   useWakeLock();
@@ -314,6 +412,59 @@ export default function DealerTablet() {
     }, 1000);
     return () => clearInterval(i);
   }, [tournamentMode]);
+
+  // Live 5s Hand-For-Hand synchronization poll for tournament tables
+  const activeTournamentId = tournamentMode?.tournament_id || null;
+  const isDealerH4hActive = Boolean(tournamentMode && (tournamentMode.hand_for_hand || h4hState?.active));
+  useEffect(() => {
+    if (!activeTournamentId || !isDealerH4hActive) return;
+    const poll = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`);
+        if (!res.ok) return;
+        const json = await readJson(res);
+        if (json?.success) setH4hState(apiData(json));
+      } catch { /* non-fatal */ }
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [activeTournamentId, isDealerH4hActive]);
+
+  const toggleDealerHandForHand = async () => {
+    if (!activeTournamentId || h4hBusy) return;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
+    const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
+    const isCurrentlyComplete = completedList.includes(parsedTableNum);
+    const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
+    setH4hBusy(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiMessage(json, 'Failed To Update Hand-For-Hand Status.') });
+        return;
+      }
+      const nextData = apiData(json);
+      setH4hState(nextData);
+      broadcastChange('tournaments');
+      setToast({
+        type: 'success',
+        text: nextAction === 'table_complete'
+          ? `Table ${parsedTableNum} Marked Hand Complete`
+          : `Table ${parsedTableNum} Reverted To Hand In Progress`
+      });
+    } catch (err) {
+      console.warn('Dealer H4H toggle failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Hand-For-Hand Status.' });
+    } finally {
+      setH4hBusy(false);
+    }
+  };
 
   useEffect(() => {
     setNfcSupported(isWebNfcSupported());
@@ -1041,11 +1192,131 @@ export default function DealerTablet() {
     }
   };
 
+  const startSeatTimer = (seatNum, preset, playerName) => {
+    const key = String(seatNum);
+    const nowMs = Date.now();
+    const entry = {
+      kind: preset.kind,
+      label: preset.label,
+      shortLabel: preset.shortLabel,
+      durationSec: preset.durationSec,
+      startedAt: nowMs,
+      expiresAt: nowMs + preset.durationSec * 1000,
+      playerName: playerName || `Seat ${seatNum}`,
+    };
+    setSeatTimers((prev) => {
+      const next = { ...prev, [key]: entry };
+      if (typeof window !== 'undefined' && seatTimerStorageKey) {
+        try {
+          window.localStorage.setItem(seatTimerStorageKey, JSON.stringify(next));
+        } catch { /* ignore */ }
+      }
+      return next;
+    });
+    setTimerNowMs(nowMs);
+    broadcastChange('tables');
+    setToast({ type: 'success', text: `Seat ${seatNum} ${preset.label} Started` });
+  };
+
+  const clearSeatTimer = (seatNum) => {
+    const key = String(seatNum);
+    setSeatTimers((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      if (typeof window !== 'undefined' && seatTimerStorageKey) {
+        try {
+          window.localStorage.setItem(seatTimerStorageKey, JSON.stringify(next));
+        } catch { /* ignore */ }
+      }
+      return next;
+    });
+    broadcastChange('tables');
+    setToast({ type: 'success', text: `Seat ${seatNum} Timer Cleared` });
+  };
+
+  const callFloorToPickUp = async (seatNum, timerInfo) => {
+    setPickupCallSeat(seatNum);
+    try {
+      const vid = resolveVenueId();
+      const res = await commanderFetch('/api/commander/floor-calls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: vid,
+          table_number: parseInt(tableNumber, 10),
+          reason: 'player_issue',
+          priority: 'urgent',
+          description: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 — Call Floor To Pick Up Chips`,
+          called_by: 'dealer',
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success !== false) {
+        broadcastChange('floor_calls');
+        broadcastChange('tables');
+        setToast({ type: 'success', text: `Floor Called To Pick Up Seat ${seatNum}` });
+      } else {
+        setToast({ type: 'error', text: apiMessage(json, 'Floor Pick Up Call Failed') });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error — Try Again' });
+    } finally {
+      setPickupCallSeat(null);
+    }
+  };
+
+  const toggleHouseRule = async (ruleKey, ruleLabel) => {
+    if (houseRuleSaving) return;
+    const nextValue = !houseRules[ruleKey];
+    const nextRules = { ...houseRules, [ruleKey]: nextValue };
+    setHouseRules(nextRules);
+    if (typeof window !== 'undefined' && houseRulesStorageKey) {
+      try {
+        window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
+      } catch { /* ignore */ }
+    }
+    setHouseRuleSaving(ruleKey);
+    try {
+      const vid = resolveVenueId();
+      const res = await commanderFetch('/api/commander/tables/house-rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: vid,
+          table_id: table?.id || undefined,
+          table_number: parseInt(tableNumber, 10),
+          house_rules: nextRules,
+          rules: nextRules,
+        }),
+      });
+      const json = await readJson(res);
+      broadcastChange('tables');
+      if (res.ok && json?.success !== false) {
+        setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
+      } else {
+        setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+      }
+    } catch {
+      broadcastChange('tables');
+      setToast({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+    } finally {
+      setHouseRuleSaving('');
+    }
+  };
+
   if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>;
 
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
   const lowTimePlayers = displayPlayers.filter(p => p.time_remaining !== null && p.time_remaining > 0 && p.time_remaining <= 900);
+  const expiredSeatTimers = Object.entries(seatTimers)
+    .map(([seatKey, info]) => {
+      const remSec = timerNowMs && info?.expiresAt
+        ? Math.max(0, Math.ceil((info.expiresAt - timerNowMs) / 1000))
+        : (info?.durationSec ?? 0);
+      return { seatNum: parseInt(seatKey, 10), info, remSec };
+    })
+    .filter((item) => Number.isFinite(item.seatNum) && timerNowMs !== null && item.remSec <= 0);
 
   return (
     <>
@@ -1127,6 +1398,40 @@ export default function DealerTablet() {
           </div>
         )}
 
+        {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
+        {expiredSeatTimers.length > 0 && (
+          <div role="alert" className="bg-[#EF4444]/15 border-b-2 border-[#EF4444] px-4 py-2.5 space-y-2 flex-shrink-0">
+            {expiredSeatTimers.map(({ seatNum, info }) => (
+              <div key={seatNum} className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 time-warn" />
+                  <span className="text-xs font-extrabold text-[#F2F7FF]">
+                    Seat {seatNum} ({info.playerName}) · {info.label} Expired 0:00
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={pickupCallSeat === seatNum}
+                    onClick={() => callFloorToPickUp(seatNum, info)}
+                    className="px-3 py-1.5 rounded-lg bg-[#EF4444] text-white text-xs font-extrabold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {pickupCallSeat === seatNum ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+                    Call Floor To Pick Up
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => clearSeatTimer(seatNum)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* TOURNAMENT HEADER - level, blinds, level clock, field size */}
         {tournamentMode && (() => {
           const cb = tournamentMode.clock?.current_blinds || {};
@@ -1176,6 +1481,65 @@ export default function DealerTablet() {
               {nextText && !isBreak && (
                 <p className="text-[10px] text-[#BDD0E2] mt-1.5 text-center">{nextText}</p>
               )}
+            </div>
+          );
+        })()}
+
+        {/* SYNCHRONIZED HAND-FOR-HAND GIANT DEALER TAP CONTROL */}
+        {isDealerH4hActive && (() => {
+          const parsedTableNum = parseInt(tableNumber, 10);
+          const completedTables = asArray(h4hState?.completed_tables).map((t) => Number(t));
+          const activeTables = asArray(h4hState?.active_tables);
+          const isThisTableComplete = completedTables.includes(parsedTableNum);
+          const completedCount = h4hState?.completed_count ?? completedTables.length;
+          const totalTables = h4hState?.total_tables ?? (activeTables.length || tournamentMode?.tables?.length || 0);
+          const allTablesComplete = Boolean(h4hState?.all_tables_complete);
+          const roundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
+          return (
+            <div className="bg-[#0A1829] border-b-2 border-[#22D3EE]/50 px-4 py-3 flex-shrink-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Hand className="w-5 h-5 text-[#22D3EE]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#22D3EE]">
+                    Hand-For-Hand · Round #{roundNumber}
+                  </span>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${
+                  allTablesComplete
+                    ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                }`}>
+                  {completedCount} Of {totalTables} Tables Complete
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={h4hBusy}
+                onClick={toggleDealerHandForHand}
+                className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
+                  isThisTableComplete
+                    ? 'bg-[#31A24C] border-[#F2F7FF] text-white'
+                    : 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                }`}
+              >
+                {h4hBusy ? (
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                ) : isThisTableComplete ? (
+                  <CheckCircle2 className="w-6 h-6" />
+                ) : (
+                  <Hand className="w-6 h-6" />
+                )}
+                <div className="text-left">
+                  <span className="block leading-tight">
+                    {isThisTableComplete ? 'Hand Complete' : 'Hand In Progress'}
+                  </span>
+                  <span className="block text-xs font-semibold text-[#F2F7FF]/90">
+                    {isThisTableComplete
+                      ? (allTablesComplete ? 'All Tables Complete — Wait For Floor' : 'Tap To Revert To Hand In Progress')
+                      : 'Tap When Hand Is Complete'}
+                  </span>
+                </div>
+              </button>
             </div>
           );
         })()}
@@ -1277,6 +1641,11 @@ export default function DealerTablet() {
               const isCritical = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 300 && t > 0;
               const isExpired = !isPaused && !isMealBreak && t !== null && t !== undefined && t <= 0;
               const missedBlinds = Number(player?.missed_blinds) || 0;
+              const activeSeatTimer = seatTimers[String(pos.seat)] || null;
+              const seatTimerRem = activeSeatTimer && timerNowMs !== null
+                ? Math.max(0, Math.ceil((activeSeatTimer.expiresAt - timerNowMs) / 1000))
+                : null;
+              const seatTimerExpired = Boolean(activeSeatTimer && timerNowMs !== null && seatTimerRem <= 0);
               return (
                 <div key={pos.seat} className="absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
@@ -1335,6 +1704,15 @@ export default function DealerTablet() {
                   {!tournamentMode && player && (isPaused || isMealBreak) && (
                     <span className="text-[10px] font-bold text-[#22D3EE] uppercase">
                       {isMealBreak ? 'Meal' : 'Paused'}
+                    </span>
+                  )}
+                  {activeSeatTimer && seatTimerRem !== null && (
+                    <span className={`text-[10px] font-mono font-extrabold px-1.5 py-0.5 rounded-full mt-0.5 ${
+                      seatTimerExpired
+                        ? 'bg-[#EF4444] text-white time-warn'
+                        : 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40'
+                    }`}>
+                      {seatTimerExpired ? 'PICK UP 0:00' : `${activeSeatTimer.shortLabel} ${formatCountdown(seatTimerRem)}`}
                     </span>
                   )}
                   {/* Cash mode: time remaining */}
@@ -1439,6 +1817,32 @@ export default function DealerTablet() {
               <p className="text-xs text-[#93A9C0]">Table Not Assigned, Ask Floor Manager To Assign Via Table Assignments</p>
             </div>
           )}
+
+          {/* Compact Table House Rules Toggle Chips */}
+          <div className="flex items-center gap-1.5 flex-wrap pb-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#9FB3C8] mr-1">
+              Table House Rules:
+            </span>
+            {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
+              const active = Boolean(houseRules[rule.key]);
+              return (
+                <button
+                  key={rule.key}
+                  type="button"
+                  disabled={houseRuleSaving === rule.key}
+                  onClick={() => toggleHouseRule(rule.key, rule.label)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                    active
+                      ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                      : 'bg-[#040D18] border-[#2A4560] text-[#9FB3C8]'
+                  }`}
+                >
+                  {rule.label}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="grid grid-cols-3 gap-2">
             <button onClick={async () => {
@@ -1730,6 +2134,70 @@ export default function DealerTablet() {
                     <ArrowRightLeft className="w-4 h-4" /> Move Seat
                   </button>
                 </div>
+
+                {/* Away / TMW (15m) & Meal Lock (45m / 60m) Seat Timers */}
+                {(() => {
+                  const modalTimer = seatTimers[String(addTimePlayer.seat_number)] || null;
+                  const modalRem = modalTimer && timerNowMs !== null
+                    ? Math.max(0, Math.ceil((modalTimer.expiresAt - timerNowMs) / 1000))
+                    : null;
+                  const modalExpired = Boolean(modalTimer && modalRem !== null && modalRem <= 0);
+                  return (
+                    <div className="border-t border-[#445E77]/60 pt-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">
+                          Away / TMW &amp; Meal Lock Timers
+                        </p>
+                        {modalTimer && modalRem !== null && (
+                          <span className={`text-xs font-mono font-extrabold px-2 py-0.5 rounded-full ${
+                            modalExpired
+                              ? 'bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/50'
+                              : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+                          }`}>
+                            {modalTimer.shortLabel} · {formatCountdown(modalRem)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        {SEAT_TIMER_PRESETS.map((preset) => (
+                          <button
+                            key={preset.kind}
+                            type="button"
+                            onClick={() => startSeatTimer(addTimePlayer.seat_number, preset, addTimePlayer.player_name)}
+                            className={`py-2.5 px-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 ${
+                              modalTimer?.kind === preset.kind
+                                ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF]'
+                            }`}
+                          >
+                            <Timer className="w-3.5 h-3.5 shrink-0" />
+                            <span>{preset.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                      {modalTimer && (
+                        <div className="flex gap-2">
+                          {modalExpired && (
+                            <button
+                              type="button"
+                              onClick={() => callFloorToPickUp(addTimePlayer.seat_number, modalTimer)}
+                              className="flex-1 py-2.5 rounded-xl bg-[#EF4444] text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+                            >
+                              <Bell className="w-4 h-4" /> Call Floor To Pick Up
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => clearSeatTimer(addTimePlayer.seat_number)}
+                            className="flex-1 py-2.5 rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold"
+                          >
+                            Clear Seat Timer
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Add Time Controls */}
                 <div className="border-t border-[#445E77]/60 pt-3 space-y-2.5">

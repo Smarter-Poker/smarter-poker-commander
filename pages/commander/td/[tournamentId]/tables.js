@@ -5,7 +5,7 @@
  * Seat dots: filled (occupied) / empty, color-coded by balance status
  * Tap table -> detail modal with player list, chip counts, break button
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
@@ -13,7 +13,7 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge, Radar, UserPlus } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -22,6 +22,7 @@ import { useConfirmAction } from "../../../../src/components/commander/shared/Co
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
+import { calculateOverlayRadar, pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
@@ -107,6 +108,8 @@ export default function TDTablesMap() {
   const [breakOrderBusy, setBreakOrderBusy] = useState(false);
   const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
   const [flightModalOpen, setFlightModalOpen] = useState(false);
+  const [floorFetchedAtMs, setFloorFetchedAtMs] = useState(0);
+  const [seatingAlternate, setSeatingAlternate] = useState(false);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -136,6 +139,7 @@ export default function TDTablesMap() {
         setLoadError(apiError(floorRes, json, 'Table Map'));
       } else {
         setFloor(apiData(json));
+        setFloorFetchedAtMs(Date.now());
         setLoadError(null);
       }
       if (breakRes) {
@@ -739,6 +743,95 @@ export default function TDTablesMap() {
     router.push(path ? `${base}${path}` : base);
   };
 
+  const overlayRadar = useMemo(() => {
+    const t = floor?.tournament;
+    const stats = floor?.stats;
+    if (!t) return calculateOverlayRadar();
+    const startedRaw = t.started_at || t.actual_start;
+    const startedMs = startedRaw ? new Date(startedRaw).getTime() : NaN;
+    const elapsedMinutes =
+      Number.isFinite(startedMs) && floorFetchedAtMs > startedMs
+        ? Math.floor((floorFetchedAtMs - startedMs) / 60000)
+        : 0;
+    const levelsLeft = Math.max(0, Number(stats?.levels_until_late_reg_closes) || 0);
+    const structure = Array.isArray(t.blind_structure) ? t.blind_structure : [];
+    const playingDurations = structure
+      .filter((lvl) => lvl && !lvl.is_break)
+      .map((lvl) => Number(lvl.duration ?? lvl.duration_minutes) || 20);
+    const avgDuration =
+      playingDurations.length > 0
+        ? playingDurations.reduce((a, b) => a + b, 0) / playingDurations.length
+        : 20;
+    const lateRegRemainingMinutes = Math.round(levelsLeft * avgDuration);
+
+    return calculateOverlayRadar({
+      guaranteedPool: Number(t.guaranteed_pool) || 0,
+      buyinAmount: Number(t.buyin_amount) || 0,
+      entriesCount: Number(stats?.total_entries) || 0,
+      reentriesCount: Number(stats?.total_rebuys) || 0,
+      addonAmount: Number(t.addon_cost) || 0,
+      addonsCount: Number(stats?.total_addons) || 0,
+      lateRegRemainingMinutes,
+      elapsedMinutes,
+    });
+  }, [floor, floorFetchedAtMs]);
+
+  const nextAlternate = useMemo(
+    () => pickNextAlternateToSeat(floor?.entries || []),
+    [floor?.entries]
+  );
+
+  const waitingAlternatesCount = useMemo(() => {
+    const statCount = Number(floor?.stats?.players_alternate) || 0;
+    if (statCount > 0) return statCount;
+    return (floor?.entries || []).filter(
+      (e) => e?.status === 'alternate' || e?.status === 'waitlist'
+    ).length;
+  }, [floor?.stats?.players_alternate, floor?.entries]);
+
+  const handleQuickSeatNextAlternate = async () => {
+    if (!nextAlternate?.id || seatingAlternate) return;
+    setSeatingAlternate(true);
+    try {
+      const isCashWaitlist = nextAlternate.status === 'waitlist';
+      const url = isCashWaitlist
+        ? `/api/commander/tournaments/${tournamentId}/convert-waitlist`
+        : `/api/commander/tournaments/${tournamentId}/entries/${nextAlternate.id}/promote`;
+      const body = isCashWaitlist
+        ? { waitlist_ids: [nextAlternate.id] }
+        : {};
+      const res = await commanderFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        const seatedEntry = d.entry || asArray(d.converted)[0] || null;
+        const seatText = seatedEntry?.table_number && seatedEntry?.seat_number
+          ? ` At Table ${seatedEntry.table_number}, Seat ${seatedEntry.seat_number}`
+          : '';
+        setToast({
+          type: 'success',
+          text: d.message || `${nextAlternate.player_name} Seated${seatText}.`,
+        });
+        await fetchFloor();
+        broadcastChange('tournaments');
+      } else {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Seat Next Alternate.'),
+        });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Seat Next Alternate. Check Console.' });
+    } finally {
+      setSeatingAlternate(false);
+    }
+  };
+
   if (loading) {
     return (
       <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
@@ -828,6 +921,78 @@ export default function TDTablesMap() {
             </button>
           </div>
         </PageBar>
+
+        {/* Live Guarantee Overlay Radar & Alternates Waiting Summary Bar */}
+        {(overlayRadar.status !== 'no_guarantee' || waitingAlternatesCount > 0) && (
+          <div className="mx-4 mt-3 flex flex-wrap items-center gap-2.5">
+            {overlayRadar.status !== 'no_guarantee' && (() => {
+              const pillTheme =
+                overlayRadar.status === 'covered'
+                  ? {
+                      wrap: 'bg-[#31A24C]/15 border-[#31A24C]/45 text-[#31A24C]',
+                      label: 'Guarantee Covered',
+                    }
+                  : overlayRadar.status === 'on_track'
+                    ? {
+                        wrap: 'bg-[#0C55C0]/20 border-[#1981EC]/50 text-[#86DAFF]',
+                        label: 'On Track',
+                      }
+                    : overlayRadar.status === 'at_risk'
+                      ? {
+                          wrap: 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]',
+                          label: 'At Risk',
+                        }
+                      : {
+                          wrap: 'bg-[#EF4444]/15 border-[#EF4444]/50 text-[#EF4444]',
+                          label: 'Overlay Alert',
+                        };
+              return (
+                <div
+                  className={`flex-1 min-w-[240px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${pillTheme.wrap}`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Radar className="w-4 h-4 flex-shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold uppercase tracking-wider truncate">
+                        {pillTheme.label} · {overlayRadar.coveragePercent}%
+                      </p>
+                      <p className="text-xs text-[#F2F7FF] truncate">
+                        ${overlayRadar.currentPrizePool.toLocaleString()} / ${overlayRadar.guaranteedPool.toLocaleString()} GTD
+                        {overlayRadar.overlayAmount > 0
+                          ? ` · $${overlayRadar.overlayAmount.toLocaleString()} Overlay (${overlayRadar.entriesNeededToCover} Needed)`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {waitingAlternatesCount > 0 && nextAlternate && (
+              <div className="flex-1 min-w-[240px] px-3.5 py-2 rounded-xl bg-[#0A1829] border border-[#22D3EE]/50 flex items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider truncate">
+                    {waitingAlternatesCount} Alternate{waitingAlternatesCount === 1 ? '' : 's'} Waiting
+                  </p>
+                  <p className="text-xs text-[#F2F7FF] truncate">
+                    #{nextAlternate.position} Next: {nextAlternate.player_name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleQuickSeatNextAlternate}
+                  disabled={seatingAlternate}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+                >
+                  {seatingAlternate
+                    ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    : <UserPlus className="w-3.5 h-3.5" />}
+                  Seat Next Alternate
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Auto-Break Alert */}
         {autoBreak?.should_break && (
