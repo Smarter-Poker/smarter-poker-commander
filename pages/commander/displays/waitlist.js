@@ -6,6 +6,7 @@
  * Burn-In Pixel Shift, and Scan-To-Join Mobile Waitlist QR corner badge.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
@@ -26,6 +27,11 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
 
 const GAMES_PER_PAGE = 4;
 const ROTATE_INTERVAL = 10000;
@@ -668,6 +674,8 @@ export default function WaitlistDisplay() {
           showBorder={true}
         />
       </div>
+
+      <TvTakeoverOverlay venueId={venueId} />
 
       <InlineStyle css={`
         @keyframes tickerScroll {

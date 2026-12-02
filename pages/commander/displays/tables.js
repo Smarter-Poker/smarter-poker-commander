@@ -8,6 +8,7 @@
  * optional Table Vibe badges, and PIN-protected locked table kiosk mode.
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
@@ -21,6 +22,11 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
 
 const sp = seatScale(1100);
 const TABLES_PER_PAGE = 20;
@@ -1354,6 +1360,7 @@ export default function TablesDisplay() {
             </div>
           )}
         </div>
+        <TvTakeoverOverlay venueId={venueId} />
       </>
     );
   }
@@ -1551,6 +1558,7 @@ export default function TablesDisplay() {
           <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      <TvTakeoverOverlay venueId={venueId} />
     </>
   );
 }

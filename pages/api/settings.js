@@ -76,6 +76,8 @@ const EXTENDED_CONFIG_KEYS = [
   'player_boxes',
   'jackpot_pools',
   'eod_digest_recipients',
+  'tv_takeover',
+  'sponsor_slides',
 ];
 
 export const VENUE_PROFILE_SELECT =
@@ -223,6 +225,8 @@ function hydrateExtendedSettings(row) {
     player_boxes: Array.isArray(ext.player_boxes) ? ext.player_boxes : [],
     jackpot_pools: ext.jackpot_pools && typeof ext.jackpot_pools === 'object' ? ext.jackpot_pools : null,
     eod_digest_recipients: Array.isArray(ext.eod_digest_recipients) ? ext.eod_digest_recipients : [],
+    tv_takeover: ext.tv_takeover && typeof ext.tv_takeover === 'object' ? ext.tv_takeover : null,
+    sponsor_slides: Array.isArray(ext.sponsor_slides) ? ext.sponsor_slides : [],
     twilio_configured: isTwilioConfigured(),
   };
 }

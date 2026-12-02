@@ -11,11 +11,12 @@
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
+import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
 import {
   Printer, RefreshCw, Check, X, RotateCcw, AlertTriangle,
   Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
-  FileText, CreditCard, Armchair, TestTube2
+  FileText, CreditCard, Armchair, TestTube2, Usb, Monitor
 } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -25,6 +26,14 @@ import { playToneSequence } from '../../src/lib/commander/soundEngine';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
 import { buildJobHtml, printHtml, escapeHtml } from '../../src/lib/commander/receiptTemplates';
+import {
+  buildEscPosReceipt,
+  isDirectPrintSupported,
+  isSilentAutoPrintEnabled,
+  setSilentAutoPrintEnabled,
+  connectThermalPrinter,
+  printEscPosReceipt,
+} from '../../src/lib/commander/escposPrinter';
 import { busEmit } from '../../src/engine/EventBus';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
@@ -325,6 +334,10 @@ export default function PrintStation() {
   const [flash, setFlash] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [nowTick, setNowTick] = useClientNow({ asNumber: true });
+  const [directPrintSupported, setDirectPrintSupported] = useState(false);
+  const [thermalConnected, setThermalConnected] = useState(false);
+  const [silentAutoPrint, setSilentAutoPrint] = useState(false);
+  const [thermalBusy, setThermalBusy] = useState(false);
 
   // Quick-Print Table Captain Suite modals
   const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g'
@@ -343,11 +356,15 @@ export default function PrintStation() {
   const popupBlockedRef = useRef(false);
   const mountedRef = useRef(true);
   const stationRef = useRef(DEFAULT_STATION);
+  const silentAutoPrintRef = useRef(false);
+  const thermalConnectedRef = useRef(false);
 
   useEffect(() => { stationRef.current = station; }, [station]);
   useEffect(() => { autoPrintRef.current = autoPrint; }, [autoPrint]);
   useEffect(() => { chimeOnRef.current = chimeOn; }, [chimeOn]);
   useEffect(() => { popupBlockedRef.current = popupBlocked; }, [popupBlocked]);
+  useEffect(() => { silentAutoPrintRef.current = silentAutoPrint; }, [silentAutoPrint]);
+  useEffect(() => { thermalConnectedRef.current = thermalConnected; }, [thermalConnected]);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -355,6 +372,8 @@ export default function PrintStation() {
 
   // Mount: venue + preferences + station config
   useEffect(() => {
+    setDirectPrintSupported(isDirectPrintSupported());
+    setSilentAutoPrint(isSilentAutoPrintEnabled());
     try {
       const s = getStaffData();
       setVenueId(s?.venue_id || getVenueId());
@@ -606,7 +625,32 @@ export default function PrintStation() {
       status = 'printing';
     }
 
-    const printed = printHtml(html, { title: titleFor(job) });
+    let printed = false;
+    if (silentAutoPrintRef.current && thermalConnectedRef.current) {
+      const receipts = asArray(job?.payload?.receipts);
+      const firstReceipt = receipts[0] || {};
+      const escBytes = buildEscPosReceipt({
+        venueName: firstReceipt.venue_name || venueName || 'Club Commander Poker Room',
+        title: titleFor(job),
+        lines: [
+          ...(firstReceipt.player_name ? [{ label: 'Player', value: firstReceipt.player_name }] : []),
+          ...(job.table_number !== null && job.table_number !== undefined ? [{ label: 'Table', value: String(job.table_number) }] : []),
+          ...(firstReceipt.seat_number ? [{ label: 'Seat', value: String(firstReceipt.seat_number) }] : []),
+          { label: 'Receipts', value: String(Number(job.receipt_count) || receipts.length || 1) },
+        ],
+        footer: 'Club Commander Print Station',
+      });
+      const directResult = await printEscPosReceipt(escBytes);
+      if (directResult?.printed) {
+        printed = true;
+      } else if (directResult?.error) {
+        setThermalConnected(false);
+      }
+    }
+
+    if (!printed) {
+      printed = printHtml(html, { title: titleFor(job) });
+    }
     if (!printed) {
       setPopupBlocked(true);
       await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station' });
@@ -622,7 +666,7 @@ export default function PrintStation() {
 
     await fetchJobs();
     return true;
-  }, [act, fetchJobs, withReceipts]);
+  }, [act, fetchJobs, withReceipts, venueName]);
 
   // Auto Print
   useEffect(() => {
@@ -706,6 +750,62 @@ export default function PrintStation() {
   };
 
   /* ─── Quick Print Suite Actions ────────────────────────────── */
+
+  const handleConnectThermalPrinter = async () => {
+    setThermalBusy(true);
+    try {
+      const result = await connectThermalPrinter();
+      if (result.connected) {
+        setThermalConnected(true);
+        setToast({ type: 'success', text: `Thermal Printer Connected (${result.baudRate || 9600} Baud).` });
+      } else {
+        setThermalConnected(false);
+        setToast({ type: 'error', text: result.error || 'Could Not Connect To Thermal Printer.' });
+      }
+    } finally {
+      setThermalBusy(false);
+    }
+  };
+
+  const handleToggleSilentAutoPrint = () => {
+    const next = !silentAutoPrint;
+    setSilentAutoPrint(next);
+    setSilentAutoPrintEnabled(next);
+    setToast({
+      type: 'success',
+      text: next ? 'Silent Auto-Print Enabled.' : 'Silent Auto-Print Disabled.',
+    });
+  };
+
+  const handleTestEscPosPrint = async () => {
+    setThermalBusy(true);
+    try {
+      const stamp = new Date();
+      const escBytes = buildEscPosReceipt({
+        venueName: venueName || 'Club Commander Poker Room',
+        title: 'ESC/POS Thermal Test Receipt',
+        lines: [
+          { label: 'Station', value: station.name || 'Primary Print Station' },
+          { label: 'Tables', value: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables' },
+          { label: 'Date', value: stamp.toLocaleDateString('en-US') },
+          { label: 'Time', value: stamp.toLocaleTimeString('en-US') },
+          'ESC/POS Direct Print Check OK',
+        ],
+        total: '$0.00',
+        footer: 'Smarter.Poker Print Station',
+      });
+      const result = await printEscPosReceipt(escBytes);
+      if (result.printed) {
+        setToast({ type: 'success', text: `ESC/POS Test Printed (${result.bytesWritten || escBytes.length} Bytes).` });
+      } else {
+        setThermalConnected(false);
+        handlePrintTestSlip();
+        setToast({ type: 'success', text: 'No Direct USB Printer Connected. Opened Browser Print Fallback.' });
+      }
+    } finally {
+      setThermalBusy(false);
+    }
+  };
 
   const handlePrintTestSlip = () => {
     const html = buildTestReceiptHtml({
@@ -1126,6 +1226,65 @@ export default function PrintStation() {
                 >
                   <FileText className="w-4 h-4 shrink-0" /> IRS Form W-2G
                 </button>
+              </div>
+            </div>
+
+            {/* Direct Thermal Printer (ESC/POS) Bar */}
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <p className="text-sm font-bold text-white">Direct Thermal Printer (ESC/POS)</p>
+                  <p className="text-xs text-[#BDD0E2]">
+                    USB / Serial Direct Receipt Bridge And Customer Cage Monitor
+                  </p>
+                </div>
+                <span
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                    thermalConnected
+                      ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                  }`}
+                >
+                  {thermalConnected ? 'USB / Serial Connected' : (directPrintSupported ? 'Not Connected' : 'Browser Fallback')}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  onClick={handleConnectThermalPrinter}
+                  disabled={thermalBusy}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0] text-white text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                >
+                  <Usb className="w-4 h-4 shrink-0" /> Connect USB / Serial Printer
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleSilentAutoPrint}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] ${
+                    silentAutoPrint
+                      ? 'bg-[#31A24C]/20 border-[#31A24C]/50 text-[#31A24C]'
+                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                  }`}
+                >
+                  {silentAutoPrint ? <Zap className="w-4 h-4 shrink-0" /> : <ZapOff className="w-4 h-4 shrink-0" />}
+                  {silentAutoPrint ? 'Silent Auto-Print: On' : 'Silent Auto-Print: Off'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestEscPosPrint}
+                  disabled={thermalBusy}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-50"
+                >
+                  <Printer className="w-4 h-4 shrink-0" /> Test ESC/POS Print
+                </button>
+                <Link
+                  href="/commander/displays/cashier-customer"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <Monitor className="w-4 h-4 shrink-0" /> Open Customer Display
+                </Link>
               </div>
             </div>
 

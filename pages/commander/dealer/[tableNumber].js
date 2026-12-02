@@ -16,8 +16,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
+import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -91,10 +92,13 @@ export default function DealerTablet() {
   const [scannedMember, setScannedMember] = useState(null);
   const [scanLoading, setScanLoading] = useState(false);
   const [manualCode, setManualCode] = useState('');
+  const [nfcSupported, setNfcSupported] = useState(false);
+  const [nfcListening, setNfcListening] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const animFrameRef = useRef(null);
   const detectorRef = useRef(null);
+  const stopNfcRef = useRef(null);
   const longPressRef = useRef(null);
   const [addTimePlayer, setAddTimePlayer] = useState(null);
   const [addTimeMinutes, setAddTimeMinutes] = useState('60');
@@ -311,11 +315,62 @@ export default function DealerTablet() {
     return () => clearInterval(i);
   }, [tournamentMode]);
 
+  useEffect(() => {
+    setNfcSupported(isWebNfcSupported());
+    return () => {
+      if (stopNfcRef.current) {
+        try { stopNfcRef.current(); } catch { /* ignore */ }
+        stopNfcRef.current = null;
+      }
+    };
+  }, []);
+
+  const stopNfc = () => {
+    if (stopNfcRef.current) {
+      try { stopNfcRef.current(); } catch { /* ignore */ }
+      stopNfcRef.current = null;
+    }
+    setNfcListening(false);
+  };
+
   const openScanner = (seatNum) => {
     setTargetSeat(seatNum); setScannerOpen(true); setScanError(''); setScannedMember(null); setManualCode('');
   };
   const closeScanner = () => {
-    stopCamera(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false);
+    stopCamera(); stopNfc(); setScannerOpen(false); setTargetSeat(null); setScannedMember(null); setScanError(''); setManualCode(''); setDealerScanMode(false);
+  };
+
+  const submitScannedPayload = (raw) => {
+    const normalized = parseCardPayload(raw);
+    if (!normalized) return;
+    setManualCode(normalized);
+    if (dealerScanMode) {
+      dealerScanIn(normalized);
+    } else {
+      lookupMember(normalized);
+    }
+  };
+
+  const startNfcTap = () => {
+    if (!isWebNfcSupported()) {
+      setScanError('NFC Card Reading Is Not Supported On This Device.');
+      return;
+    }
+    stopCamera();
+    stopNfc();
+    setScanError('');
+    setScannedMember(null);
+    setNfcListening(true);
+    stopNfcRef.current = startNfcScan(
+      (code) => {
+        stopNfc();
+        submitScannedPayload(code);
+      },
+      (err) => {
+        setNfcListening(false);
+        setScanError(err?.message || 'NFC Scan Failed. Try Again Or Enter Code Manually.');
+      }
+    );
   };
 
   const startCamera = async () => {
@@ -353,13 +408,11 @@ export default function DealerTablet() {
     detectorRef.current.detect(videoRef.current).then(barcodes => {
       if (barcodes.length > 0) {
         const code = barcodes[0].rawValue;
-        if (code && (code.startsWith('CMD-') || code.includes('/check-in/'))) {
+        const normalized = parseCardPayload(code);
+        if (normalized && (normalized.startsWith('CMD-') || code.includes('/check-in/'))) {
           stopCamera();
-          if (dealerScanMode) {
-            dealerScanIn(code);
-          } else {
-            lookupMember(code);
-          }
+          stopNfc();
+          submitScannedPayload(normalized);
           return;
         }
       }
@@ -1594,13 +1647,32 @@ export default function DealerTablet() {
                         <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                       </button>
                     )}
+                    {nfcSupported && (
+                      nfcListening ? (
+                        <button
+                          type="button"
+                          onClick={stopNfc}
+                          className="w-full py-3.5 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-2 animate-pulse"
+                        >
+                          <Nfc className="w-5 h-5" /> Hold NFC Card Near Reader (Tap To Cancel)
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={startNfcTap}
+                          className="w-full py-3.5 rounded-xl bg-[#132A42] border border-[#22D3EE]/40 text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#1B3753]"
+                        >
+                          <Nfc className="w-5 h-5 text-[#22D3EE]" /> Tap NFC Card
+                        </button>
+                      )
+                    )}
                     <div className="border-t border-[#445E77] pt-4">
-                      <p className="text-xs text-[#BDD0E2] mb-2">Or Enter Code Manually:</p>
+                      <p className="text-xs text-[#BDD0E2] mb-2">Or Enter Code / RFID Card:</p>
                       <div className="flex gap-2">
-                        <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Code" : "CMD-1996-abc12345"}
+                        <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} placeholder={dealerScanMode ? "Employee QR Or RFID Card" : "CMD-1996-abc12345 Or RFID"}
                           className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none"
-                          onKeyDown={e => e.key === 'Enter' && (dealerScanMode ? dealerScanIn(manualCode.trim()) : lookupMember(manualCode.trim()))} />
-                        <button onClick={() => dealerScanMode ? dealerScanIn(manualCode.trim()) : lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</button>
+                          onKeyDown={e => e.key === 'Enter' && submitScannedPayload(manualCode)} />
+                        <button onClick={() => submitScannedPayload(manualCode)} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium active:bg-[#0A4AA8]">{dealerScanMode ? 'Scan In' : 'Look Up'}</button>
                       </div>
                     </div>
                   </>

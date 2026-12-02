@@ -8,10 +8,10 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
   Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
-  LayoutGrid, Sparkles, Sliders
+  LayoutGrid, Sparkles, Sliders, Radio, XCircle, RotateCw
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
@@ -78,6 +78,17 @@ export default function DisplayManagement() {
   const [toast, setToast] = useState(null);
   const [selectedTournamentId, setSelectedTournamentId] = useState('');
 
+  // Room-wide TV takeover & remote fleet reload state
+  const [activeTakeover, setActiveTakeover] = useState(null);
+  const [takeoverBusy, setTakeoverBusy] = useState(null);
+  const [showCustomAlert, setShowCustomAlert] = useState(false);
+  const [customAlert, setCustomAlert] = useState({
+    headline: '',
+    amount: '',
+    subtext: '',
+    duration_seconds: 15,
+  });
+
   // Pair new TV device state
   const [showPairForm, setShowPairForm] = useState(false);
   const [pairSubmitting, setPairSubmitting] = useState(false);
@@ -113,12 +124,18 @@ export default function DisplayManagement() {
     }
     const opts = signal ? { signal } : {};
     try {
-      const [tournJson, tablesJson, displaysJson, statusJson] = await Promise.all([
+      const [tournJson, tablesJson, displaysJson, statusJson, takeoverJson] = await Promise.all([
         commanderFetchJSON(`/api/commander/tournaments?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays?venue_id=${vid}`, opts).catch(() => null),
         commanderFetchJSON(`/api/commander/displays/status?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/displays/takeover?venue_id=${vid}`, opts).catch(() => null),
       ]);
+
+      if (takeoverJson?.success) {
+        const td = apiData(takeoverJson);
+        setActiveTakeover(td.active_takeover || null);
+      }
 
       if (tournJson?.success) {
         const d = apiData(tournJson);
@@ -166,7 +183,7 @@ export default function DisplayManagement() {
     return () => { _c.abort(); clearInterval(poll); };
   }, [venueId, fetchData]);
 
-  useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'settings'] });
+  useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'displays', 'settings'] });
 
   const activeTournaments = tournaments.filter(t =>
     ['running', 'paused', 'break', 'final_table', 'registration', 'registering'].includes(t.status)
@@ -200,6 +217,104 @@ export default function DisplayManagement() {
 
   const openDisplay = (path) => {
     window.open(path, '_blank', 'noopener');
+  };
+
+  const handleTakeoverBlast = async ({ kind, headline, subtext = '', amount = '', duration_seconds = 15 }) => {
+    if (!venueId) return;
+    setTakeoverBusy(kind);
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'trigger',
+          kind,
+          headline,
+          subtext,
+          amount,
+          duration_seconds,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Launch TV Takeover') });
+      } else {
+        const td = apiData(json);
+        setActiveTakeover(td.active_takeover || null);
+        broadcastChange('displays');
+        setToast({ type: 'success', text: `Room-Wide Takeover Sent: ${headline}` });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Sending TV Takeover' });
+    } finally {
+      setTakeoverBusy(null);
+    }
+  };
+
+  const handleCustomAlertSubmit = async (e) => {
+    e.preventDefault();
+    const cleanHeadline = customAlert.headline.trim();
+    if (!cleanHeadline) {
+      setToast({ type: 'error', text: 'Enter A Headline For The Custom Alert' });
+      return;
+    }
+    await handleTakeoverBlast({
+      kind: 'announcement',
+      headline: cleanHeadline,
+      amount: customAlert.amount.trim(),
+      subtext: customAlert.subtext.trim(),
+      duration_seconds: Number(customAlert.duration_seconds) || 15,
+    });
+    setShowCustomAlert(false);
+    setCustomAlert({ headline: '', amount: '', subtext: '', duration_seconds: 15 });
+  };
+
+  const handleClearTakeover = async () => {
+    if (!venueId) return;
+    setTakeoverBusy('clear');
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'clear' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Clear Active Takeover') });
+      } else {
+        setActiveTakeover(null);
+        broadcastChange('displays');
+        setToast({ type: 'success', text: 'Active TV Takeover Cleared' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Clearing TV Takeover' });
+    } finally {
+      setTakeoverBusy(null);
+    }
+  };
+
+  const handleRemoteReloadAll = async () => {
+    if (!venueId) return;
+    setTakeoverBusy('reload_all');
+    try {
+      const res = await commanderFetch('/api/commander/displays/takeover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'reload_all' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Reload Displays') });
+      } else {
+        broadcastChange('displays');
+        setToast({ type: 'success', text: 'Remote Reload Signal Sent To All Displays' });
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Sending Remote Reload' });
+    } finally {
+      setTakeoverBusy(null);
+    }
   };
 
   const handlePairDevice = async (e) => {
@@ -336,6 +451,196 @@ export default function DisplayManagement() {
             </div>
           </div>
         )}
+
+        {/* Room-Wide TV Takeover & Fleet Control */}
+        <div className="px-4 pb-4">
+          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
+                  <Radio className="w-4 h-4 text-[#22D3EE]" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[#F2F7FF]">
+                    Room-Wide TV Takeover &amp; Fleet Control
+                  </h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Instant 1-Tap Takeover Blasts And Remote Reload Across All Live Room TVs
+                  </p>
+                </div>
+              </div>
+              {activeTakeover?.id && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 text-xs font-bold text-[#22D3EE]">
+                  Live: {activeTakeover.headline}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={() => handleTakeoverBlast({
+                  kind: 'high_hand',
+                  headline: 'High Hand Winner!',
+                  subtext: 'Congratulations To Our New Live High Hand Leader',
+                  duration_seconds: 15,
+                })}
+                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+              >
+                <Trophy className="w-4 h-4 shrink-0" />
+                {takeoverBusy === 'high_hand' ? 'Sending...' : 'High Hand Winner'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={() => handleTakeoverBlast({
+                  kind: 'bbj',
+                  headline: 'Bad Beat Jackpot Hit!',
+                  subtext: 'All Qualifying Tables Hold Action For Floor Verification',
+                  duration_seconds: 25,
+                })}
+                className="px-3 py-2.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/50 text-[#EF4444] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#EF4444]/25 disabled:opacity-50"
+              >
+                <Sparkles className="w-4 h-4 shrink-0" />
+                {takeoverBusy === 'bbj' ? 'Sending...' : 'Bad Beat Jackpot'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={() => handleTakeoverBlast({
+                  kind: 'break',
+                  headline: 'Tournament Break',
+                  subtext: 'Please Return To Your Seats When Play Resumes',
+                  duration_seconds: 15,
+                })}
+                className="px-3 py-2.5 rounded-lg bg-[#132A42] border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-[#193554] disabled:opacity-50"
+              >
+                <Clock className="w-4 h-4 shrink-0" />
+                {takeoverBusy === 'break' ? 'Sending...' : 'Tournament Break'}
+              </button>
+
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={() => setShowCustomAlert(v => !v)}
+                className={`px-3 py-2.5 rounded-lg border text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50 ${
+                  showCustomAlert
+                    ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                    : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:bg-[#193554]'
+                }`}
+              >
+                <Megaphone className="w-4 h-4 shrink-0" />
+                Custom Alert
+              </button>
+            </div>
+
+            {showCustomAlert && (
+              <form
+                onSubmit={handleCustomAlertSubmit}
+                className="bg-[#040D18] rounded-xl border border-[#2A4560] p-3 space-y-2.5"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Alert Headline
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={120}
+                      value={customAlert.headline}
+                      onChange={e => setCustomAlert(p => ({ ...p, headline: e.target.value }))}
+                      placeholder="Seat Open On Table 4"
+                      className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Amount Badge (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={customAlert.amount}
+                      onChange={e => setCustomAlert(p => ({ ...p, amount: e.target.value }))}
+                      placeholder="$500"
+                      className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Subtext (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={customAlert.subtext}
+                      onChange={e => setCustomAlert(p => ({ ...p, subtext: e.target.value }))}
+                      placeholder="Please Check In At The Brush Desk"
+                      className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Duration
+                    </label>
+                    <select
+                      value={customAlert.duration_seconds}
+                      onChange={e => setCustomAlert(p => ({ ...p, duration_seconds: Number(e.target.value) }))}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF]"
+                    >
+                      <option value={10}>10 Seconds</option>
+                      <option value={15}>15 Seconds</option>
+                      <option value={30}>30 Seconds</option>
+                      <option value={60}>60 Seconds</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomAlert(false)}
+                    className="px-3 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={Boolean(takeoverBusy)}
+                    className="px-4 py-1.5 rounded-lg bg-[#1981EC] text-white text-xs font-bold disabled:opacity-50"
+                  >
+                    {takeoverBusy === 'announcement' ? 'Launching...' : 'Broadcast Custom Alert'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#445E77]/40">
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={handleClearTakeover}
+                className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 hover:text-white disabled:opacity-50"
+              >
+                <XCircle className="w-4 h-4 text-[#EF4444]" />
+                {takeoverBusy === 'clear' ? 'Clearing...' : 'Clear Active Takeover'}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(takeoverBusy) || !venueId}
+                onClick={handleRemoteReloadAll}
+                className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RotateCw className={`w-4 h-4 ${takeoverBusy === 'reload_all' ? 'animate-spin' : ''}`} />
+                {takeoverBusy === 'reload_all' ? 'Reloading Displays...' : 'Remote Reload All Displays'}
+              </button>
+            </div>
+          </div>
+        </div>
 
         {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
         <div className="px-4 pb-4">

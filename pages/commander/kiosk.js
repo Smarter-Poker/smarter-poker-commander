@@ -14,7 +14,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
-  AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare
+  AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare, CreditCard
 } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
@@ -24,6 +24,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -78,6 +79,81 @@ function checkMemberRestricted(member) {
   if (st === 'banned') return 'Member Is Banned From This Venue. Please See Staff.';
   if (st === 'suspended') return 'Member Account Is Suspended. Please See Staff.';
   return null;
+}
+
+function formatAamvaDob(rawDob) {
+  const digits = String(rawDob || '').replace(/\D/g, '');
+  if (digits.length !== 8) return '';
+  const firstFour = parseInt(digits.slice(0, 4), 10);
+  if (firstFour >= 1900 && firstFour <= 2099) {
+    // YYYYMMDD
+    return `${digits.slice(4, 6)}/${digits.slice(6, 8)}/${digits.slice(0, 4)}`;
+  }
+  // MMDDYYYY
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
+}
+
+function parseAamva(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+
+  const normalized = text.replace(/\r\n/g, '\n').replace(/[\r\x1e\x1d]/g, '\n');
+  const lines = normalized.split('\n').map(l => l.trim()).filter(Boolean);
+
+  const fields = {};
+  const extractLine = (line) => {
+    const match = line.match(/(?:^|DL|ID)(DCS|DAC|DCT|DAD|DBB|DAA)([^\n]*)/);
+    if (match) {
+      const code = match[1];
+      const val = match[2].trim();
+      if (val && !fields[code]) fields[code] = val;
+    }
+  };
+
+  for (const line of lines) {
+    extractLine(line);
+  }
+
+  // Fallback for single-line USB wedge scans where newlines were stripped
+  if (!fields.DCS && !fields.DAC && !fields.DAA) {
+    const knownCodes = '(?:DCS|DAC|DCT|DAD|DBB|DBA|DBC|DAG|DAI|DAJ|DAK|DAQ|DCF|DCG|DDE|DDF|DDG|DAA|Z[A-Z]{2})';
+    for (const targetCode of ['DCS', 'DAC', 'DCT', 'DBB', 'DAA']) {
+      const re = new RegExp(`${targetCode}([^\\r\\n]*?)(?=${knownCodes}|$)`);
+      const m = text.match(re);
+      if (m && m[1] && m[1].trim()) {
+        fields[targetCode] = m[1].trim();
+      }
+    }
+  }
+
+  let lastName = (fields.DCS || '').replace(/,+$/, '').trim();
+  let firstName = (fields.DAC || fields.DCT || '').replace(/,+$/, '').trim();
+  if (firstName && firstName.includes(',')) {
+    firstName = firstName.split(',')[0].trim();
+  }
+
+  // Legacy AAMVA v1 DAA field ("LAST,FIRST,MIDDLE" or "FIRST MIDDLE LAST")
+  if ((!firstName || !lastName) && fields.DAA) {
+    const parts = fields.DAA.split(',').map(p => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      if (!lastName) lastName = parts[0];
+      if (!firstName) firstName = parts[1];
+    } else {
+      const ws = fields.DAA.split(/\s+/).filter(Boolean);
+      if (ws.length >= 2) {
+        if (!firstName) firstName = ws[0];
+        if (!lastName) lastName = ws[ws.length - 1];
+      }
+    }
+  }
+
+  const cleanFirst = firstName ? titleCase(firstName.toLowerCase()) : '';
+  const cleanLast = lastName ? titleCase(lastName.toLowerCase()) : '';
+  const fullName = `${cleanFirst} ${cleanLast}`.trim();
+  const dob = formatAamvaDob(fields.DBB || '');
+
+  if (!fullName) return null;
+  return { firstName: cleanFirst, lastName: cleanLast, fullName, dob };
 }
 
 function NumericKeypad({ value, onChange, maxDigits = 10 }) {
@@ -181,8 +257,17 @@ export default function MembershipKiosk() {
   // Toast notification state
   const [toast, setToast] = useState(null);
 
+  // Language (EN / ES) state hydrated after mount for SSR safety
+  const [lang, setLang] = useState('en');
+
+  // Driver's License / ID Quick-Fill (AAMVA PDF417) state
+  const [idQuickFillOpen, setIdQuickFillOpen] = useState(false);
+  const [idRawInput, setIdRawInput] = useState('');
+  const [idDob, setIdDob] = useState('');
+
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
+    setLang(getCommanderLang());
   }, []);
 
   useEffect(() => {
@@ -245,6 +330,9 @@ export default function MembershipKiosk() {
     setCheckinPhone('');
     setBuyTimeMember(null);
     setSelectedMinutes(60);
+    setIdQuickFillOpen(false);
+    setIdRawInput('');
+    setIdDob('');
   }, [stopCamera]);
 
   // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
@@ -904,6 +992,34 @@ export default function MembershipKiosk() {
     try { if (navigator.vibrate) navigator.vibrate(15); } catch { /* ignore */ }
   };
 
+  const handleLangChange = (nextLang) => {
+    haptic();
+    setLang(setCommanderLang(nextLang));
+  };
+
+  const handleApplyAamva = (rawVal, targetField) => {
+    const parsed = parseAamva(rawVal !== undefined ? rawVal : idRawInput);
+    if (!parsed) {
+      setToast({ type: 'error', text: t(lang, 'idParseError', 'Could Not Read ID Barcode. Please Enter Manually.') });
+      return false;
+    }
+    if (targetField === 'checkin') {
+      setCheckinName(parsed.fullName);
+    } else {
+      setJoinName(parsed.fullName);
+    }
+    setIdDob(parsed.dob || '');
+    setIdRawInput('');
+    setIdQuickFillOpen(false);
+    setToast({
+      type: 'success',
+      text: parsed.dob
+        ? `${t(lang, 'idFilledSuccess', 'ID Details Applied')}: ${parsed.fullName} (${parsed.dob})`
+        : `${t(lang, 'idFilledSuccess', 'ID Details Applied')}: ${parsed.fullName}`
+    });
+    return true;
+  };
+
   if (staffMissing) return (
     <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <AlertTriangle style={{ width: 44, height: 44, color: '#22D3EE' }} />
@@ -937,6 +1053,35 @@ export default function MembershipKiosk() {
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
 
+        {/* Top-Right EN / ES Language Toggle */}
+        <div
+          role="group"
+          aria-label="Language Selector"
+          style={{
+            position: 'fixed', top: '20px', right: '20px', zIndex: 60,
+            display: 'flex', alignItems: 'center', gap: '4px',
+            background: '#0A1829', border: '1px solid #445E77',
+            borderRadius: '12px', padding: '4px'
+          }}
+        >
+          {['en', 'es'].map(code => (
+            <button
+              key={code}
+              type="button"
+              onClick={() => handleLangChange(code)}
+              aria-pressed={lang === code}
+              style={{
+                padding: '6px 12px', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
+                cursor: 'pointer', border: lang === code ? '1px solid #86DAFF' : '1px solid transparent',
+                background: lang === code ? '#0C55C0' : 'transparent',
+                color: lang === code ? '#F2F7FF' : '#9FB3C8',
+              }}
+            >
+              {code.toUpperCase()}
+            </button>
+          ))}
+        </div>
+
         {/* ===== HOME ATTRACT SCREEN ===== */}
         {mode === 'home' && (
           <div className="cmd-kiosk-home">
@@ -953,20 +1098,20 @@ export default function MembershipKiosk() {
                   {displayVenueName}
                 </p>
               )}
-              <h1 id="kiosk-welcome-title" className="cmd-kiosk-welcome__title">Welcome</h1>
-              <p className="cmd-kiosk-welcome__sub">Tap An Option To Get Started</p>
+              <h1 id="kiosk-welcome-title" className="cmd-kiosk-welcome__title">{t(lang, 'welcome', 'Welcome')}</h1>
+              <p className="cmd-kiosk-welcome__sub">{t(lang, 'tapToStart', 'Tap An Option To Get Started')}</p>
               <div className="cmd-kiosk-welcome__actions">
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }}>
-                  <UserCheck size={28} aria-hidden="true" /> Check In
+                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setIdQuickFillOpen(false); setMode('checkin_pick'); }}>
+                  <UserCheck size={28} aria-hidden="true" /> {t(lang, 'checkIn', 'Check In')}
                 </button>
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }}>
-                  <Users size={28} aria-hidden="true" /> Join Waitlist
+                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); fetchGames(); setScanError(''); setIdQuickFillOpen(false); setMode('join_name'); }}>
+                  <Users size={28} aria-hidden="true" /> {t(lang, 'joinWaitlist', 'Join Waitlist')}
                 </button>
                 <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanQR(''); setScanError(''); setBuyTimeMember(null); setMode('buy_time_scan'); }}>
-                  <Timer size={28} aria-hidden="true" /> Add Time / Buy Hours
+                  <Timer size={28} aria-hidden="true" /> {t(lang, 'buyTime', 'Add Time / Buy Hours')}
                 </button>
                 <button type="button" className="sd-button cmd-kiosk-action" onClick={() => { haptic(); setShowNewMemberPopup(true); }}>
-                  <Plus size={28} aria-hidden="true" /> New Member
+                  <Plus size={28} aria-hidden="true" /> {t(lang, 'newMember', 'New Member')}
                 </button>
               </div>
             </section>
@@ -1049,7 +1194,7 @@ export default function MembershipKiosk() {
                 gap: '8px', zIndex: 50
               }}
             >
-              <ArrowLeft className="w-4 h-4" /> Home
+              <ArrowLeft className="w-4 h-4" /> {t(lang, 'home', 'Home')}
             </button>
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
@@ -1059,8 +1204,8 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
                     <UserCheck className="w-10 h-10 text-[#86DAFF]" />
                   </div>
-                  <h2 className="text-3xl font-bold text-white mb-2">Check In</h2>
-                  <p className="text-[#BDD0E2] text-base">Choose How You Would Like To Check In</p>
+                  <h2 className="text-3xl font-bold text-white mb-2">{t(lang, 'checkIn', 'Check In')}</h2>
+                  <p className="text-[#BDD0E2] text-base">{t(lang, 'chooseCheckIn', 'Choose How You Would Like To Check In')}</p>
                 </div>
 
                 <button
@@ -1069,16 +1214,16 @@ export default function MembershipKiosk() {
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <QrCode className="w-7 h-7 text-[#86DAFF]" />
-                  Scan Player Card
+                  {t(lang, 'scanPlayerCard', 'Scan Player Card')}
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => { haptic(); setCheckinName(''); setScanError(''); setNoMatchPrompt(null); setMode('checkin_name'); }}
+                  onClick={() => { haptic(); setCheckinName(''); setScanError(''); setNoMatchPrompt(null); setIdQuickFillOpen(false); setMode('checkin_name'); }}
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <Search className="w-7 h-7 text-[#86DAFF]" />
-                  Search By Name
+                  {t(lang, 'searchByName', 'Search By Name')}
                 </button>
 
                 <button
@@ -1087,7 +1232,7 @@ export default function MembershipKiosk() {
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
                   <Phone className="w-7 h-7 text-[#86DAFF]" />
-                  Search By Phone
+                  {t(lang, 'searchByPhone', 'Search By Phone')}
                 </button>
               </div>
             )}
@@ -1169,9 +1314,69 @@ export default function MembershipKiosk() {
                   <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
                     <Search className="w-10 h-10 text-[#86DAFF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-1">Check In By Name</h2>
+                  <h2 className="text-2xl font-bold text-white mb-1">{t(lang, 'checkInByName', 'Check In By Name')}</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter Your First And Last Name</p>
                 </div>
+
+                {/* Driver's License / ID Quick-Fill (AAMVA) */}
+                {!idQuickFillOpen ? (
+                  <button
+                    type="button"
+                    onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(true); }}
+                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 text-[#22D3EE] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    {t(lang, 'scanDriversLicense', "Scan Driver's License / ID")}
+                  </button>
+                ) : (
+                  <div className="rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                        {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                        aria-label="Close ID Quick-Fill"
+                        className="text-[#9FB3C8] p-1"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
+                    <textarea
+                      rows={2}
+                      value={idRawInput}
+                      onChange={e => setIdRawInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.shiftKey && (idRawInput.includes('DCS') || idRawInput.includes('DAC') || idRawInput.includes('DAA'))) {
+                          e.preventDefault();
+                          handleApplyAamva(idRawInput, 'checkin');
+                        }
+                      }}
+                      placeholder="Scan Or Paste PDF417 ID Barcode..."
+                      autoFocus
+                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyAamva(idRawInput, 'checkin')}
+                        disabled={!idRawInput.trim()}
+                        className="flex-1 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {t(lang, 'applyId', 'Apply ID')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                        className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                      >
+                        {t(lang, 'cancel', 'Cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <input
                   type="text"
@@ -1179,9 +1384,15 @@ export default function MembershipKiosk() {
                   onChange={e => setCheckinName(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleNameCheckIn(); }}
                   placeholder="First And Last Name"
-                  autoFocus
+                  autoFocus={!idQuickFillOpen}
                   className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
                 />
+
+                {idDob && (
+                  <p className="text-xs text-[#22D3EE] text-center font-semibold">
+                    {t(lang, 'dobLabel', 'DOB')}: {idDob}
+                  </p>
+                )}
 
                 <button
                   type="button"
@@ -1190,7 +1401,7 @@ export default function MembershipKiosk() {
                   className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
-                  Check In
+                  {t(lang, 'checkIn', 'Check In')}
                 </button>
 
                 {scanError && (
@@ -1527,25 +1738,86 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Enter Name & Phone ===== */}
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-1">Join Waitlist</h2>
+                <h2 className="text-2xl font-bold text-white text-center mb-1">{t(lang, 'joinWaitlist', 'Join Waitlist')}</h2>
 
-                <button
-                  type="button"
-                  onClick={() => { setScanQR(''); setScanError(''); setMode('scan_join'); }}
-                  className="w-full py-4 rounded-2xl bg-[#0A1829] border-2 border-[#31A24C] text-[#F2F7FF] text-lg font-semibold active:bg-[#132A42] flex items-center justify-center gap-3"
-                >
-                  <QrCode className="w-6 h-6 text-[#31A24C]" />
-                  Scan Player Card
-                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => { setScanQR(''); setScanError(''); setIdQuickFillOpen(false); setMode('scan_join'); }}
+                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#31A24C] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                  >
+                    <QrCode className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+                    <span>{t(lang, 'scanPlayerCard', 'Scan Player Card')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { haptic(); setIdRawInput(''); setIdQuickFillOpen(v => !v); }}
+                    className="py-3.5 px-3 rounded-2xl bg-[#0A1829] border-2 border-[#22D3EE] text-[#F2F7FF] text-sm font-semibold active:bg-[#132A42] flex items-center justify-center gap-2"
+                  >
+                    <CreditCard className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                    <span>{t(lang, 'scanId', 'Scan ID')}</span>
+                  </button>
+                </div>
+
+                {/* Driver's License / ID Quick-Fill (AAMVA) Panel */}
+                {idQuickFillOpen && (
+                  <div className="rounded-xl bg-[#0A1829] border border-[#22D3EE]/60 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                        {t(lang, 'idQuickFillTitle', 'ID Barcode Quick-Fill')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                        aria-label="Close ID Quick-Fill"
+                        className="text-[#9FB3C8] p-1"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-[#BDD0E2]">{t(lang, 'idQuickFillHint', 'Scan Back Of ID With USB Scanner Or Paste Barcode')}</p>
+                    <textarea
+                      rows={2}
+                      value={idRawInput}
+                      onChange={e => setIdRawInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.shiftKey && (idRawInput.includes('DCS') || idRawInput.includes('DAC') || idRawInput.includes('DAA'))) {
+                          e.preventDefault();
+                          handleApplyAamva(idRawInput, 'join');
+                        }
+                      }}
+                      placeholder="Scan Or Paste PDF417 ID Barcode..."
+                      autoFocus
+                      className="w-full bg-[#040D18] border border-[#445E77] rounded-lg px-3 py-2 text-white text-xs font-mono placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyAamva(idRawInput, 'join')}
+                        disabled={!idRawInput.trim()}
+                        className="flex-1 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        {t(lang, 'applyId', 'Apply ID')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setIdQuickFillOpen(false); setIdRawInput(''); }}
+                        className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                      >
+                        {t(lang, 'cancel', 'Cancel')}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-3">
                   <div className="flex-1 h-px bg-[#445E77]/60" />
-                  <span className="text-xs text-[#BDD0E2]">Or Enter Manually</span>
+                  <span className="text-xs text-[#BDD0E2]">{t(lang, 'orEnterManually', 'Or Enter Manually')}</span>
                   <div className="flex-1 h-px bg-[#445E77]/60" />
                 </div>
 
                 <div>
-                  <label className="text-sm text-[#BDD0E2] mb-1 block">Your Name *</label>
+                  <label className="text-sm text-[#BDD0E2] mb-1 block">{t(lang, 'yourName', 'Your Name *')}</label>
                   <input
                     type="text"
                     value={joinName}
@@ -1553,10 +1825,15 @@ export default function MembershipKiosk() {
                     placeholder="First And Last Name"
                     className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
                   />
+                  {idDob && (
+                    <p className="text-xs text-[#22D3EE] mt-1.5 text-center font-semibold">
+                      {t(lang, 'dobLabel', 'DOB')}: {idDob}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="text-sm text-[#BDD0E2] mb-1 block">Mobile Phone (For SMS Seat Alert)</label>
+                  <label className="text-sm text-[#BDD0E2] mb-1 block">{t(lang, 'mobilePhone', 'Mobile Phone (For SMS Seat Alert)')}</label>
                   <input
                     type="tel"
                     inputMode="numeric"
@@ -1574,7 +1851,7 @@ export default function MembershipKiosk() {
                   className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <ChevronRight className="w-6 h-6" />
-                  Next — Select Game
+                  {t(lang, 'nextSelectGame', 'Next — Select Game')}
                 </button>
               </div>
             )}
@@ -1582,7 +1859,7 @@ export default function MembershipKiosk() {
             {/* ===== JOIN WAITLIST: Select Game(s) ===== */}
             {mode === 'join_game' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-1">Select Game</h2>
+                <h2 className="text-2xl font-bold text-white text-center mb-1">{t(lang, 'selectGame', 'Select Game')}</h2>
                 <p className="text-center text-[#BDD0E2] text-sm mb-2">
                   Joining As <span className="text-white font-bold">{titleCase(joinName)}</span>
                 </p>
@@ -1682,13 +1959,13 @@ export default function MembershipKiosk() {
                       <div className="flex items-center justify-center gap-6">
                         {successMeta.position && (
                           <div>
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Position</p>
+                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'yourPosition', 'Your Position')}</p>
                             <p className="text-3xl font-bold text-[#86DAFF]">#{successMeta.position}</p>
                           </div>
                         )}
                         {successMeta.estimatedWait && (
                           <div>
-                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Est. Wait</p>
+                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'estimatedWait', 'Estimated Wait')}</p>
                             <p className="text-3xl font-bold text-[#22D3EE]">~{successMeta.estimatedWait}m</p>
                           </div>
                         )}
@@ -1733,13 +2010,13 @@ export default function MembershipKiosk() {
                   </div>
                 )}
 
-                <p className="text-[#BDD0E2] text-sm">This Screen Will Reset Automatically</p>
+                <p className="text-[#BDD0E2] text-sm">{t(lang, 'autoResetNotice', 'This Screen Will Reset Automatically')}</p>
                 <button
                   type="button"
                   onClick={reset}
                   className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
                 >
-                  Done
+                  {t(lang, 'done', 'Done')}
                 </button>
               </div>
             )}

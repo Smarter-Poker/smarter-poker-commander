@@ -26,6 +26,7 @@ import useClubBranding from '../../src/lib/commander/useClubBranding';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { getCommanderLang, setCommanderLang, t } from '../../src/lib/commander/i18n';
 
 const GAMES_PER_PAGE = 6;
 
@@ -86,6 +87,7 @@ export default function LobbyDisplay() {
   const [fetchError, setFetchError] = useState(null);
   const [gamePage, setGamePage] = useState(0);
   const [origin, setOrigin] = useState('');
+  const [lang, setLang] = useState('en');
   const [now, setNow] = useClientNow();
   useWakeLock();
 
@@ -93,7 +95,13 @@ export default function LobbyDisplay() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') setOrigin(window.location.origin);
+    setLang(getCommanderLang());
   }, []);
+
+  const handleLangChange = (nextLang, e) => {
+    if (e) e.stopPropagation();
+    setLang(setCommanderLang(nextLang));
+  };
 
   const fetchData = useCallback(async (signal) => {
     if (!venueId) {
@@ -283,17 +291,43 @@ export default function LobbyDisplay() {
             )}
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-white">
-                {clubName && clubName !== 'Poker Room' ? `${clubName} — Now Playing` : 'Now Playing'}
+                {clubName && clubName !== 'Poker Room'
+                  ? `${clubName} — ${t(lang, 'nowPlaying', 'Now Playing')}`
+                  : t(lang, 'liveLobby', 'Live Lobby')}
               </h1>
               <p className="text-sm text-white/85">
-                {activeTables.length} {activeTables.length === 1 ? 'Table' : 'Tables'} Running · {totalWaiting > 0 ? `${totalWaiting} On Waitlist` : 'No Waitlist'}
+                {activeTables.length} {activeTables.length === 1 ? t(lang, 'tableRunning', 'Table Running') : t(lang, 'tablesRunning', 'Tables Running')} · {totalWaiting > 0 ? `${totalWaiting} ${t(lang, 'onWaitlist', 'On Waitlist')}` : t(lang, 'noWaitlist', 'No Waitlist')}
                 {totalPages > 1 ? ` · Page ${gamePage + 1}/${totalPages}` : ''}
               </p>
             </div>
           </div>
-          <p className="text-4xl font-mono font-bold tabular-nums text-white">
-            {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
-          </p>
+          <div className="flex items-center gap-4">
+            <div
+              role="group"
+              aria-label="Language Selector"
+              onClick={e => e.stopPropagation()}
+              className="inline-flex items-center rounded-xl bg-[#040D18]/45 border border-white/25 p-1"
+            >
+              {['en', 'es'].map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={e => handleLangChange(c, e)}
+                  aria-pressed={lang === c}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                    lang === c
+                      ? 'bg-[#040D18] text-[#86DAFF] border border-[#86DAFF]'
+                      : 'text-white/80 border border-transparent'
+                  }`}
+                >
+                  {c.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <p className="text-4xl font-mono font-bold tabular-nums text-white">
+              {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
+            </p>
+          </div>
         </div>
 
         {/* Non-fatal Connection Banner */}
@@ -313,14 +347,14 @@ export default function LobbyDisplay() {
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
                   <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-3" />
-                  <p className="text-lg text-[#BDD0E2]">Loading Live Games...</p>
+                  <p className="text-lg text-[#BDD0E2]">{t(lang, 'loadingLiveGames', 'Loading Live Games...')}</p>
                 </div>
               </div>
             ) : visibleGameGroups.length === 0 ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-4xl font-bold text-white/30 mb-2">No Games Running</p>
-                  <p className="text-lg text-[#BDD0E2]/60">Check Back Soon Or Join The Waitlist At The Kiosk</p>
+                  <p className="text-4xl font-bold text-white/30 mb-2">{t(lang, 'noGamesRunning', 'No Games Running')}</p>
+                  <p className="text-lg text-[#BDD0E2]/60">{t(lang, 'checkBackSoon', 'Check Back Soon Or Join The Waitlist At The Kiosk')}</p>
                 </div>
               </div>
             ) : (
@@ -338,7 +372,7 @@ export default function LobbyDisplay() {
                           <h2 className="text-xl font-bold text-white">{gameName}</h2>
                           {waitingForGame > 0 && (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40">
-                              {waitingForGame} Waiting
+                              {waitingForGame} {t(lang, 'waiting', 'Waiting')}
                             </span>
                           )}
                         </div>
@@ -346,11 +380,11 @@ export default function LobbyDisplay() {
                           <span className="text-sm text-[#BDD0E2]">{group.tables.length} {group.tables.length === 1 ? 'Table' : 'Tables'}</span>
                           {group.openSeats > 0 ? (
                             <span className="px-3 py-1 rounded-full text-sm font-bold" style={{ backgroundColor: `${color}30`, color }}>
-                              {group.openSeats} Open {group.openSeats === 1 ? 'Seat' : 'Seats'}
+                              {group.openSeats} {group.openSeats === 1 ? t(lang, 'openSeat', 'Open Seat') : t(lang, 'openSeats', 'Open Seats')}
                             </span>
                           ) : (
                             <span className="px-3 py-1 rounded-full text-sm font-bold bg-white/10 text-[#BDD0E2]">
-                              Full
+                              {t(lang, 'full', 'Full')}
                             </span>
                           )}
                         </div>
@@ -394,7 +428,7 @@ export default function LobbyDisplay() {
               <div className="p-4 border-b border-[#445E77]/60 bg-[#0C55C0]/15">
                 <div className="flex items-center gap-2 mb-2">
                   <Trophy className="w-4 h-4 text-[#22D3EE]" />
-                  <h3 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">Current High Hand</h3>
+                  <h3 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">{t(lang, 'currentHighHand', 'Current High Hand')}</h3>
                 </div>
                 {highHand ? (
                   <div className="rounded-xl bg-[#040D18] border border-[#22D3EE]/40 p-3">
@@ -411,7 +445,7 @@ export default function LobbyDisplay() {
                     </p>
                   </div>
                 ) : (
-                  <p className="text-xs text-[#BDD0E2]/70">No High Hand Posted Yet Today</p>
+                  <p className="text-xs text-[#BDD0E2]/70">{t(lang, 'noHighHandYet', 'No High Hand Posted Yet Today')}</p>
                 )}
               </div>
 
@@ -419,10 +453,10 @@ export default function LobbyDisplay() {
               <div className="p-4 border-b border-[#445E77]/60">
                 <div className="flex items-center gap-2 mb-3">
                   <Users className="w-4 h-4 text-[#86DAFF]" />
-                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Waitlist</h3>
+                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">{t(lang, 'waitlist', 'Waitlist')}</h3>
                 </div>
                 {Object.keys(waitlists).length === 0 ? (
-                  <p className="text-sm text-[#BDD0E2]/60">No One Waiting</p>
+                  <p className="text-sm text-[#BDD0E2]/60">{t(lang, 'noOneWaiting', 'No One Waiting')}</p>
                 ) : (
                   <div className="space-y-2">
                     {Object.entries(waitlists).map(([game, count]) => (
@@ -433,13 +467,13 @@ export default function LobbyDisplay() {
                     ))}
                   </div>
                 )}
-                <p className="text-xs text-[#BDD0E2]/60 mt-3">Sign Up At The Front Desk Or Kiosk</p>
+                <p className="text-xs text-[#BDD0E2]/60 mt-3">{t(lang, 'signUpAtKiosk', 'Sign Up At The Front Desk Or Kiosk')}</p>
               </div>
 
               {/* Tournaments */}
               {tournaments.length > 0 && (
                 <div className="p-4 border-b border-[#445E77]/60">
-                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Tournaments</h3>
+                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">{t(lang, 'tournaments', 'Tournaments')}</h3>
                   <div className="space-y-2">
                     {tournaments.map(t => {
                       const statusColors = {
@@ -482,10 +516,10 @@ export default function LobbyDisplay() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[#86DAFF] mb-1">
                     <QrCode className="w-4 h-4 flex-shrink-0" />
-                    <span className="text-xs font-bold uppercase tracking-wider">Scan To Join</span>
+                    <span className="text-xs font-bold uppercase tracking-wider">{t(lang, 'scanToJoin', 'Scan To Join')}</span>
                   </div>
                   <p className="text-xs text-[#BDD0E2] leading-snug">
-                    Scan With Your Phone Camera To Check In Or Join The Waitlist
+                    {t(lang, 'scanToJoinHint', 'Scan With Your Phone Camera To Check In Or Join The Waitlist')}
                   </p>
                 </div>
               </div>
@@ -497,7 +531,7 @@ export default function LobbyDisplay() {
         <div className="border-t border-[#445E77]/60 bg-[#0A1829] h-11 flex items-center overflow-hidden flex-shrink-0">
           <div className="px-4 h-full bg-[#0C55C0] flex items-center gap-1.5 flex-shrink-0 z-10">
             <Sparkles className="w-4 h-4 text-white" />
-            <span className="text-xs font-bold uppercase tracking-wider text-white">Room News</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-white">{t(lang, 'roomNews', 'Room News')}</span>
           </div>
           <div className="flex-1 overflow-hidden whitespace-nowrap">
             <div className="inline-flex ticker">

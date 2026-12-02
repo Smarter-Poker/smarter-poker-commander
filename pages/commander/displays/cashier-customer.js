@@ -1,0 +1,394 @@
+/**
+ * Customer-Facing Poker Cage Display Monitor
+ * /commander/displays/cashier-customer
+ *
+ * Full-screen #SMARTERDESIGN dark monitor (#040D18) designed for a second
+ * customer-facing screen at the Cashier Cage. Listens on
+ * BroadcastChannel('commander_cashier_customer_display') with a localStorage
+ * `storage` event fallback for live itemized cage snapshots.
+ */
+import { useState, useEffect, useRef } from 'react';
+import Head from 'next/head';
+import { Receipt, CreditCard, Clock, CheckCircle2, Sparkles, Maximize2 } from 'lucide-react';
+import SEOHead from '../../../src/components/seo/SEOHead';
+import useClubBranding from '../../../src/lib/commander/useClubBranding';
+import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
+import { busEmit } from '../../../src/engine/EventBus';
+import { asArray } from '../../../src/lib/commander/apiShape';
+
+export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
+export const CASHIER_DISPLAY_STORAGE_KEY = 'commander_cashier_customer_snapshot';
+
+function formatCurrency(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'string' && val.trim().startsWith('$')) return val.trim();
+  const num = Number(val);
+  if (!Number.isFinite(num)) return String(val);
+  return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function formatDurationMinutes(minutes) {
+  const mins = Number(minutes);
+  if (!Number.isFinite(mins) || mins < 0) return '';
+  const rounded = Math.round(mins);
+  if (rounded < 60) return `${rounded} Min`;
+  const hrs = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  return rem > 0 ? `${hrs} Hr ${rem} Min` : `${hrs} Hr`;
+}
+
+function normalizeSnapshot(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (payload.clear === true || String(payload.status || '').toLowerCase() === 'idle') {
+    return null;
+  }
+  const items = asArray(payload.items).map((item, idx) => {
+    if (typeof item === 'string') {
+      return { id: String(idx), label: item, amount: '' };
+    }
+    const label = item?.label || item?.description || item?.name || `Item ${idx + 1}`;
+    const qty = Number(item?.qty ?? item?.quantity);
+    const rawAmount = item?.amount ?? item?.total ?? item?.price ?? '';
+    return {
+      id: String(item?.id || idx),
+      label: String(label),
+      qty: Number.isFinite(qty) && qty > 1 ? qty : null,
+      amount: rawAmount !== '' ? formatCurrency(rawAmount) : '',
+    };
+  });
+
+  const hasContent =
+    Boolean(payload.playerName) ||
+    Boolean(payload.title) ||
+    items.length > 0 ||
+    (payload.total !== undefined && payload.total !== null && payload.total !== '') ||
+    (payload.compBalance !== undefined && payload.compBalance !== null && payload.compBalance !== '') ||
+    (payload.timeRemainingMinutes !== undefined && payload.timeRemainingMinutes !== null && payload.timeRemainingMinutes !== '');
+
+  if (!hasContent) return null;
+
+  return {
+    venueName: payload.venueName ? String(payload.venueName) : '',
+    playerName: payload.playerName ? String(payload.playerName) : '',
+    title: payload.title ? String(payload.title) : 'Cage Transaction',
+    items,
+    total: payload.total !== undefined && payload.total !== null && payload.total !== ''
+      ? formatCurrency(payload.total)
+      : '',
+    compBalance: payload.compBalance !== undefined && payload.compBalance !== null && payload.compBalance !== ''
+      ? formatCurrency(payload.compBalance)
+      : '',
+    timeRemainingMinutes:
+      payload.timeRemainingMinutes !== undefined && payload.timeRemainingMinutes !== null && payload.timeRemainingMinutes !== ''
+        ? Number(payload.timeRemainingMinutes)
+        : null,
+    status: payload.status ? String(payload.status).toLowerCase() : 'active',
+  };
+}
+
+const STATUS_STYLES = {
+  completed: { label: 'Transaction Complete', color: '#10B981', bg: 'rgba(16, 185, 129, 0.14)', border: 'rgba(16, 185, 129, 0.4)' },
+  paid: { label: 'Paid', color: '#10B981', bg: 'rgba(16, 185, 129, 0.14)', border: 'rgba(16, 185, 129, 0.4)' },
+  processing: { label: 'Processing', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
+  pending: { label: 'Pending Confirmation', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
+  voided: { label: 'Voided', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
+  cancelled: { label: 'Cancelled', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
+  active: { label: 'Live Cage Summary', color: '#86DAFF', bg: 'rgba(25, 129, 236, 0.16)', border: 'rgba(134, 218, 255, 0.35)' },
+};
+
+export default function CashierCustomerDisplay() {
+  useEffect(() => { busEmit.sessionStart('commander-displays-cashier-customer'); }, []);
+
+  const { clubName } = useClubBranding();
+  const [now] = useClientNow({ intervalMs: 1000 });
+  const [snapshot, setSnapshot] = useState(null);
+  const wakeLockRef = useRef(null);
+
+  // Hydrate initial snapshot + listen on BroadcastChannel and storage fallback
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const applyRaw = (raw) => {
+      if (raw === null || raw === undefined) {
+        setSnapshot(null);
+        return;
+      }
+      if (typeof raw === 'string') {
+        try {
+          setSnapshot(normalizeSnapshot(JSON.parse(raw)));
+        } catch {
+          /* ignore malformed snapshot */
+        }
+        return;
+      }
+      setSnapshot(normalizeSnapshot(raw));
+    };
+
+    // Hydrate from localStorage if a snapshot is already stored
+    try {
+      const saved = window.localStorage.getItem(CASHIER_DISPLAY_STORAGE_KEY);
+      if (saved) applyRaw(saved);
+    } catch {
+      /* ignore storage errors */
+    }
+
+    let channel = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(CASHIER_DISPLAY_CHANNEL);
+        channel.onmessage = (event) => {
+          applyRaw(event?.data);
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const handleStorage = (event) => {
+      if (event.key === CASHIER_DISPLAY_STORAGE_KEY) {
+        applyRaw(event.newValue);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      if (channel) {
+        try { channel.close(); } catch { /* ignore */ }
+      }
+    };
+  }, []);
+
+  // Screen wake lock for dedicated cage monitor
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return undefined;
+    const requestWake = async () => {
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      } catch {
+        /* ignore */
+      }
+    };
+    requestWake();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') requestWake();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      wakeLockRef.current?.release?.().catch?.(() => {});
+    };
+  }, []);
+
+  const toggleFullscreen = () => {
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch?.(() => {});
+      } else {
+        document.documentElement?.requestFullscreen?.().catch?.(() => {});
+      }
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const displayVenue = snapshot?.venueName || clubName || 'Club Commander Poker Room';
+  const statusMeta = STATUS_STYLES[snapshot?.status] || STATUS_STYLES.active;
+
+  return (
+    <>
+      <SEOHead
+        title="Commander - Cashier Customer Display"
+        description="Customer-Facing Poker Cage Transaction Display."
+        noindex={true}
+      />
+      <Head>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+      </Head>
+
+      <div
+        className="min-h-screen h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col overflow-hidden select-none"
+      >
+        {/* Top Header Bar */}
+        <header className="bg-[#0A1829] border-b border-[#2A4560] px-8 py-4 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
+              <Receipt className="w-6 h-6 text-[#22D3EE]" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-widest text-[#86DAFF]">
+                Poker Cage Monitor
+              </p>
+              <h1 className="text-2xl font-extrabold text-[#F2F7FF] truncate">
+                {displayVenue}
+              </h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-5 shrink-0">
+            <div className="text-right">
+              <p className="text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
+                {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+              </p>
+              <p className="text-xs text-[#9FB3C8]">
+                {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              aria-label="Toggle Fullscreen"
+              title="Toggle Fullscreen"
+              className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] flex items-center justify-center active:scale-[0.98]"
+            >
+              <Maximize2 className="w-5 h-5" />
+            </button>
+          </div>
+        </header>
+
+        {/* Main Display Surface */}
+        <main className="flex-1 min-h-0 flex items-center justify-center p-8 overflow-y-auto">
+          {!snapshot ? (
+            /* Idle Welcome State */
+            <div className="w-full max-w-3xl bg-[#0A1829] border border-[#2A4560] rounded-3xl p-12 text-center shadow-2xl">
+              <div className="w-20 h-20 rounded-3xl bg-[#132A42] border border-[#22D3EE]/40 flex items-center justify-center mx-auto mb-6">
+                <Sparkles className="w-10 h-10 text-[#22D3EE]" />
+              </div>
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-[#22D3EE] mb-3">
+                {displayVenue}
+              </p>
+              <h2 className="text-4xl sm:text-5xl font-extrabold text-[#F2F7FF] tracking-tight mb-4">
+                Welcome To The Poker Cage
+              </h2>
+              <p className="text-lg text-[#BDD0E2] max-w-xl mx-auto mb-8">
+                Your Live Buy-In, Chip Cash-Out, Time Purchase, And Comp Balance Summary Will Appear Here Automatically.
+              </p>
+              <div className="inline-flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-[#132A42] border border-[#2A4560] text-sm font-semibold text-[#86DAFF]">
+                <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
+                Cashier Display Ready
+              </div>
+            </div>
+          ) : (
+            /* Live Itemized Cage Snapshot */
+            <div className="w-full max-w-4xl bg-[#0A1829] border border-[#2A4560] rounded-3xl overflow-hidden shadow-2xl flex flex-col">
+              {/* Transaction Header */}
+              <div className="px-8 py-6 bg-[#132A42] border-b border-[#2A4560] flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-[#86DAFF] mb-1">
+                    {snapshot.title}
+                  </p>
+                  {snapshot.playerName && (
+                    <h2 className="text-3xl font-extrabold text-[#F2F7FF]">
+                      {snapshot.playerName}
+                    </h2>
+                  )}
+                </div>
+                <span
+                  className="px-4 py-2 rounded-full text-sm font-bold tracking-wide"
+                  style={{
+                    color: statusMeta.color,
+                    background: statusMeta.bg,
+                    border: `1px solid ${statusMeta.border}`,
+                  }}
+                >
+                  {statusMeta.label}
+                </span>
+              </div>
+
+              {/* Member Balances Strip */}
+              {(snapshot.compBalance || snapshot.timeRemainingMinutes !== null) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-8 pt-6">
+                  {snapshot.compBalance && (
+                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/35 flex items-center justify-center shrink-0">
+                        <CreditCard className="w-6 h-6 text-[#22D3EE]" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
+                          Comp Balance
+                        </p>
+                        <p className="text-2xl font-mono font-extrabold text-[#22D3EE] tabular-nums">
+                          {snapshot.compBalance}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {snapshot.timeRemainingMinutes !== null && (
+                    <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl p-4 flex items-center gap-4">
+                      <div className="w-12 h-12 rounded-xl bg-[#1981EC]/15 border border-[#86DAFF]/35 flex items-center justify-center shrink-0">
+                        <Clock className="w-6 h-6 text-[#86DAFF]" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">
+                          Table Time Remaining
+                        </p>
+                        <p className="text-2xl font-mono font-extrabold text-[#86DAFF] tabular-nums">
+                          {formatDurationMinutes(snapshot.timeRemainingMinutes)}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Itemized Receipt Lines */}
+              <div className="px-8 py-6 space-y-3">
+                {snapshot.items.length > 0 ? (
+                  <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl divide-y divide-[#2A4560]">
+                    {snapshot.items.map((item) => (
+                      <div key={item.id} className="px-6 py-4 flex items-center justify-between gap-4">
+                        <div className="min-w-0 flex items-center gap-3">
+                          <span className="text-lg font-semibold text-[#F2F7FF] truncate">
+                            {item.label}
+                          </span>
+                          {item.qty && (
+                            <span className="px-2.5 py-0.5 rounded-lg bg-[#132A42] text-xs font-bold text-[#86DAFF]">
+                              x{item.qty}
+                            </span>
+                          )}
+                        </div>
+                        {item.amount && (
+                          <span className="text-xl font-mono font-bold text-[#BDD0E2] tabular-nums shrink-0">
+                            {item.amount}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-[#040D18] border border-[#2A4560] rounded-2xl px-6 py-8 text-center">
+                    <p className="text-base font-semibold text-[#BDD0E2]">
+                      Transaction In Progress At The Cashier Counter
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Total Bar */}
+              {snapshot.total && (
+                <div className="px-8 py-6 bg-[#132A42] border-t border-[#2A4560] flex items-center justify-between gap-4">
+                  <span className="text-xl font-bold uppercase tracking-wider text-[#BDD0E2]">
+                    Total Amount
+                  </span>
+                  <span className="text-4xl font-mono font-extrabold text-[#10B981] tabular-nums">
+                    {snapshot.total}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+
+        {/* Footer Bar */}
+        <footer className="bg-[#0A1829] border-t border-[#2A4560] px-8 py-3 flex items-center justify-between shrink-0">
+          <p className="text-sm text-[#9FB3C8]">
+            Please Verify Your Receipt Before Leaving The Cage
+          </p>
+          <p className="text-xs font-semibold tracking-wider text-[#445E77]">
+            Powered By Smarter.Poker
+          </p>
+        </footer>
+      </div>
+    </>
+  );
+}

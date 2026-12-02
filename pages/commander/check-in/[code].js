@@ -20,6 +20,7 @@ import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, Dollar
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { getCommanderLang, setCommanderLang, t as translate } from '../../../src/lib/commander/i18n';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -75,6 +76,15 @@ export default function PlayerCheckIn() {
   const [resolvedVenueId, setResolvedVenueId] = useState(() => getVenueId());
   const [joiningGameId, setJoiningGameId] = useState(null);
   const [joinNotice, setJoinNotice] = useState(null);
+  const [lang, setLang] = useState('en');
+
+  useEffect(() => {
+    setLang(getCommanderLang());
+  }, []);
+
+  const handleLangChange = (nextLang) => {
+    setLang(setCommanderLang(nextLang));
+  };
 
   // Monotonic anchor for drift-free local countdown
   const sessionAnchorRef = useRef({ remaining: null, at: 0, status: 'active' });
@@ -271,7 +281,7 @@ export default function PlayerCheckIn() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 pb-12 max-w-md mx-auto">
 
         {/* Top Venue & Refresh Bar */}
-        <div className="flex items-center justify-between mb-4 pt-1">
+        <div className="flex items-center justify-between gap-2 mb-4 pt-1">
           <div className="min-w-0">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#86DAFF] truncate">
               {venue?.name || 'Poker Room'}
@@ -284,15 +294,38 @@ export default function PlayerCheckIn() {
               <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => fetchMember(undefined, true)}
-            disabled={refreshing}
-            aria-label="Refresh Account"
-            className="w-11 h-11 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
-          >
-            <RefreshCw className={`w-5 h-5 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <div
+              role="group"
+              aria-label="Language Selector"
+              className="inline-flex items-center rounded-xl bg-[#0A1829] border border-[#445E77] p-0.5"
+            >
+              {['en', 'es'].map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => handleLangChange(c)}
+                  aria-pressed={lang === c}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold ${
+                    lang === c
+                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]'
+                      : 'text-[#9FB3C8] border border-transparent'
+                  }`}
+                >
+                  {c.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchMember(undefined, true)}
+              disabled={refreshing}
+              aria-label="Refresh Account"
+              className="w-11 h-11 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
+            >
+              <RefreshCw className={`w-5 h-5 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
         {/* Membership Status */}
@@ -304,10 +337,12 @@ export default function PlayerCheckIn() {
             <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }} />
             <div>
               <p className="text-base font-semibold" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }}>
-                {membershipActive ? 'Membership Active' : 'Membership Inactive'}
+                {membershipActive
+                  ? translate(lang, 'membershipActive', 'Membership Active')
+                  : translate(lang, 'membershipInactive', 'Membership Inactive')}
               </p>
               {!membershipActive && (
-                <p className="text-xs text-[#EF4444]">See Front Desk To Renew</p>
+                <p className="text-xs text-[#EF4444]">{translate(lang, 'seeFrontDeskRenew', 'See Front Desk To Renew')}</p>
               )}
             </div>
           </div>
@@ -321,17 +356,17 @@ export default function PlayerCheckIn() {
             }`}>
             <Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />
             <p className="text-2xl font-bold text-white">{timeBalance} Min</p>
-            <p className="text-xs text-[#BDD0E2]">Time Balance</p>
+            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'timeBalance', 'Time Balance')}</p>
           </div>
           <div className="rounded-2xl p-4 border bg-[#0A1829] border-[#445E77] text-center">
             <DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#31A24C]" />
             <p className="text-2xl font-bold text-white">${compBalance.toFixed(2)}</p>
-            <p className="text-xs text-[#BDD0E2]">Comp Balance</p>
+            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'compBalance', 'Comp Balance')}</p>
           </div>
         </div>
         {timeBalance === 0 && !activeSession && (
           <div className="rounded-xl p-3 mb-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-center">
-            <p className="text-xs text-[#22D3EE] font-medium">Visit The Kiosk Or Front Desk To Add Time</p>
+            <p className="text-xs text-[#22D3EE] font-medium">{translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}</p>
           </div>
         )}
 
@@ -343,15 +378,15 @@ export default function PlayerCheckIn() {
               borderColor: `${sessionColor}40`
             }}>
             <div className="flex items-center justify-center gap-2 mb-1">
-              <p className="text-sm text-[#BDD0E2]">Currently Seated</p>
+              <p className="text-sm text-[#BDD0E2]">{translate(lang, 'currentlySeated', 'Currently Seated')}</p>
               {isPaused && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
-                  <Pause className="w-3 h-3" /> Paused
+                  <Pause className="w-3 h-3" /> {translate(lang, 'paused', 'Paused')}
                 </span>
               )}
               {isMealBreak && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
-                  <UtensilsCrossed className="w-3 h-3" /> Meal Break
+                  <UtensilsCrossed className="w-3 h-3" /> {translate(lang, 'mealBreak', 'Meal Break')}
                 </span>
               )}
             </div>
@@ -362,16 +397,16 @@ export default function PlayerCheckIn() {
               {t !== null && t !== undefined ? formatCountdown(t) : '--:--'}
             </p>
             <p className="text-sm" style={{ color: sessionColor }}>
-              {isMealBreak ? 'Clock Frozen For Meal Break' :
-                isPaused ? 'Clock Paused' :
-                  t <= 0 ? 'Time Expired, Add More Time' :
-                    t <= 300 ? 'Time Is Running Out!' :
-                      t <= 900 ? 'Time Is Getting Low' :
-                        'Time Remaining'}
+              {isMealBreak ? translate(lang, 'clockMealBreak', 'Clock Frozen For Meal Break') :
+                isPaused ? translate(lang, 'clockPaused', 'Clock Paused') :
+                  t <= 0 ? translate(lang, 'timeExpired', 'Time Expired, Add More Time') :
+                    t <= 300 ? translate(lang, 'timeRunningOut', 'Time Is Running Out!') :
+                      t <= 900 ? translate(lang, 'timeGettingLow', 'Time Is Getting Low') :
+                        translate(lang, 'timeRemaining', 'Time Remaining')}
             </p>
             {!isPaused && !isMealBreak && t <= 900 && t > 0 && (
               <p className="text-xs text-[#22D3EE] mt-3">
-                Visit The Kiosk Or Ask A Dealer To Add More Time
+                {translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}
               </p>
             )}
           </div>
@@ -382,7 +417,7 @@ export default function PlayerCheckIn() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 mb-3 space-y-2">
             <div className="flex items-center gap-2 mb-1">
               <Clock className="w-4 h-4 text-[#86DAFF]" />
-              <h2 className="text-sm font-bold text-white">Your Waitlist Entries</h2>
+              <h2 className="text-sm font-bold text-white">{translate(lang, 'yourWaitlistEntries', 'Your Waitlist Entries')}</h2>
             </div>
             {waitlistEntries.map(wl => (
               <button
@@ -394,7 +429,11 @@ export default function PlayerCheckIn() {
                 <div>
                   <p className="text-sm font-bold text-white">{formatGameLabel(wl.game_type, wl.stakes)}</p>
                   <p className="text-xs text-[#BDD0E2]">
-                    {wl.status === 'called' ? 'Seat Ready Now!' : wl.checked_in_at ? 'Checked In · Waiting' : 'Waiting In Queue'}
+                    {wl.status === 'called'
+                      ? translate(lang, 'seatReady', 'Your Seat Is Ready!')
+                      : wl.checked_in_at
+                        ? translate(lang, 'checkedInWaiting', 'Checked In · Waiting')
+                        : translate(lang, 'waitingInQueue', 'Waiting In Queue')}
                   </p>
                 </div>
                 <ChevronRight className="w-5 h-5 text-[#86DAFF]" />
@@ -407,7 +446,7 @@ export default function PlayerCheckIn() {
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <p className="text-lg font-bold text-white">{member?.total_visits || 0}</p>
-            <p className="text-xs text-[#BDD0E2]">Total Visits</p>
+            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'totalVisits', 'Total Visits')}</p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <p className="text-lg font-bold text-white">
@@ -415,7 +454,7 @@ export default function PlayerCheckIn() {
                 ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
                 : '--'}
             </p>
-            <p className="text-xs text-[#BDD0E2]">Last Visit</p>
+            <p className="text-xs text-[#BDD0E2]">{translate(lang, 'lastVisit', 'Last Visit')}</p>
           </div>
         </div>
 
@@ -424,7 +463,7 @@ export default function PlayerCheckIn() {
           <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-4 text-center mb-3">
             <CheckCircle2 className="w-6 h-6 text-[#31A24C] mx-auto mb-2" />
             <p className="text-sm text-[#31A24C] font-medium">
-              Ready To Play! Show This Screen To A Dealer To Be Seated.
+              {translate(lang, 'readyToPlay', 'Ready To Play! Show This Screen To A Dealer To Be Seated.')}
             </p>
           </div>
         )}
@@ -435,9 +474,9 @@ export default function PlayerCheckIn() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#86DAFF]" />
-                <h2 className="text-sm font-bold text-white">Live Games Now Playing</h2>
+                <h2 className="text-sm font-bold text-white">{translate(lang, 'liveGamesNowPlaying', 'Live Games Now Playing')}</h2>
               </div>
-              <span className="text-xs text-[#BDD0E2]">{uniqueGames.length} Running</span>
+              <span className="text-xs text-[#BDD0E2]">{uniqueGames.length} {translate(lang, 'running', 'Running')}</span>
             </div>
 
             {joinNotice && (
@@ -461,7 +500,7 @@ export default function PlayerCheckIn() {
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-white truncate">{formatGameLabel(g.game_type, g.stakes)}</p>
                       <p className="text-xs text-[#BDD0E2]">
-                        {g.current_players || 0}/{g.max_players || 9} Seated
+                        {g.current_players || 0}/{g.max_players || 9} {translate(lang, 'seatedLabel', 'Seated')}
                       </p>
                     </div>
                     <button
@@ -471,7 +510,7 @@ export default function PlayerCheckIn() {
                       className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center gap-1.5 flex-shrink-0"
                     >
                       {isJoining ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                      Join Waitlist
+                      {translate(lang, 'joinWaitlist', 'Join Waitlist')}
                     </button>
                   </div>
                 );

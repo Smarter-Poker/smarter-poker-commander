@@ -5,6 +5,7 @@
  * Bad Beat Jackpot Ticker, interactive slide dots, and next-payout countdown.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
 import { Loader2, Trophy, Sparkles, Clock, AlertTriangle } from 'lucide-react';
@@ -23,6 +24,11 @@ import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+
+const TvTakeoverOverlay = dynamic(
+  () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
+  { ssr: false }
+);
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
@@ -526,6 +532,7 @@ export default function PromotionsDisplay() {
           <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+      <TvTakeoverOverlay venueId={venueId} />
     </>
   );
 
