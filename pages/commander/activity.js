@@ -1,32 +1,36 @@
 /**
  * Activity Feed
  * /commander/activity
- * 
- * Real-time log of everything happening in the poker room.
- * Floor managers use this to track:
- * - Player check-ins / check-outs
- * - Table opens / closes
- * - Waitlist movements
- * - Incidents and floor calls
- * - Time purchases / expirations
- * - Announcements sent
- * 
- * Auto-refreshes, filterable by category.
+ *
+ * Live operational event stream across the poker room:
+ * - Dedicated commander_activity_log events
+ * - Incidents & floor calls
+ * - Player check-ins & seated sessions
+ * - Time billing alerts (low time / expired)
+ * - Waitlist joins & calls
+ * - Cashier transactions (time purchases, buy-ins, cash-outs, voids)
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { RefreshCw, Loader2, UserCheck, LogIn, LogOut, Clock, AlertTriangle, Users, DollarSign, Bell, Play, Pause, Timer, XCircle } from 'lucide-react';
+import {
+  RefreshCw, Loader2, UserCheck, LogIn, LogOut, Clock, AlertTriangle,
+  Users, DollarSign, Bell, Play, Pause, Timer, XCircle, Search, Download, Radio,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
-import PageBar from '../../src/components/commander/shared/PageBar';
+import { getStaffData } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
 import useClientNow from '../../src/hooks/useClientNow';
 
 const EVENT_TYPES = {
-  check_in: { icon: UserCheck, color: '#31A24C', label: 'Check In' },
-  check_out: { icon: LogOut, color: '#BDD0E2', label: 'Check Out' },
+  check_in: { icon: UserCheck, color: '#31A24C', label: 'Check-In' },
+  check_out: { icon: LogOut, color: '#BDD0E2', label: 'Check-Out' },
   seated: { icon: Users, color: '#1981EC', label: 'Seated' },
   removed: { icon: XCircle, color: '#EF4444', label: 'Removed' },
   time_purchased: { icon: DollarSign, color: '#22D3EE', label: 'Time Purchase' },
@@ -34,168 +38,486 @@ const EVENT_TYPES = {
   time_low: { icon: Clock, color: '#22D3EE', label: 'Low Time' },
   table_opened: { icon: Play, color: '#31A24C', label: 'Table Opened' },
   table_closed: { icon: Pause, color: '#BDD0E2', label: 'Table Closed' },
-  waitlist_added: { icon: Clock, color: '#1981EC', label: 'Waitlist' },
-  waitlist_called: { icon: Bell, color: '#31A24C', label: 'Called' },
+  waitlist_added: { icon: Clock, color: '#1981EC', label: 'Waitlist Join' },
+  waitlist_called: { icon: Bell, color: '#31A24C', label: 'Waitlist Call' },
+  buy_in: { icon: DollarSign, color: '#31A24C', label: 'Buy-In' },
+  cash_out: { icon: DollarSign, color: '#86DAFF', label: 'Cash-Out' },
+  cashier_void: { icon: XCircle, color: '#EF4444', label: 'Voided' },
   incident: { icon: AlertTriangle, color: '#EF4444', label: 'Incident' },
   floor_call: { icon: AlertTriangle, color: '#22D3EE', label: 'Floor Call' },
   announcement: { icon: Bell, color: '#1981EC', label: 'Announcement' },
-  clock_in: { icon: LogIn, color: '#31A24C', label: 'Staff In' },
-  clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Staff Out' }
+  win_back_outreach: { icon: Bell, color: '#10B981', label: 'Win-Back' },
+  churn_snoozed: { icon: Clock, color: '#93A9C0', label: 'Snoozed' },
+  clock_in: { icon: LogIn, color: '#31A24C', label: 'Clock-In' },
+  clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Clock-Out' },
 };
 
-function timeAgo(dateStr) {
+const CATEGORY_TABS = [
+  { key: 'all', label: 'All' },
+  { key: 'players', label: 'Players' },
+  { key: 'tables', label: 'Tables' },
+  { key: 'time', label: 'Time' },
+  { key: 'waitlist', label: 'Waitlist' },
+  { key: 'cashier', label: 'Cashier' },
+  { key: 'alerts', label: 'Alerts' },
+];
+
+export function matchesActivityCategory(event, filterKey) {
+  if (filterKey === 'all') return true;
+  if (filterKey === 'players') return ['check_in', 'check_out', 'seated', 'removed', 'win_back_outreach'].includes(event.type);
+  if (filterKey === 'tables') return ['table_opened', 'table_closed', 'seated', 'removed'].includes(event.type);
+  if (filterKey === 'time') return ['time_purchased', 'time_expired', 'time_low'].includes(event.type);
+  if (filterKey === 'waitlist') return ['waitlist_added', 'waitlist_called'].includes(event.type);
+  if (filterKey === 'cashier') return ['time_purchased', 'buy_in', 'cash_out', 'cashier_void'].includes(event.type);
+  if (filterKey === 'alerts') return ['incident', 'floor_call', 'time_expired', 'time_low', 'cashier_void'].includes(event.type);
+  return true;
+}
+
+function extractTableNumber(text, explicitTable) {
+  if (explicitTable !== undefined && explicitTable !== null && explicitTable !== '') {
+    const n = parseInt(explicitTable, 10);
+    if (Number.isFinite(n)) return n;
+  }
+  const m = String(text || '').match(/\[Table\s+(\d+)\]|Table\s+(\d+)/i);
+  if (m) {
+    const n = parseInt(m[1] || m[2], 10);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function formatRelativeTime(dateStr, nowDate) {
   if (!dateStr) return '';
-  const diff = Math.floor((new Date() - new Date(dateStr)) / 1000);
+  const ts = new Date(dateStr);
+  if (Number.isNaN(ts.getTime())) return '';
+  if (!nowDate) return '';
+  const diff = Math.floor((nowDate.getTime() - ts.getTime()) / 1000);
   if (diff < 60) return 'Just Now';
   if (diff < 3600) return `${Math.floor(diff / 60)}m Ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h Ago`;
-  return new Date(dateStr).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return ts.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function csvCell(val) {
+  if (val === null || val === undefined) return '';
+  const str = String(val);
+  let safe = str;
+  if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+/**
+ * Normalize and merge responses from all live activity endpoints using apiShape.
+ * Exported for unit regression testing.
+ */
+export function normalizeActivitySources({
+  activityJson,
+  incidentsJson,
+  membersJson,
+  sessionsJson,
+  waitlistJson,
+  cashierJson,
+}) {
+  const allEvents = [];
+  const seenIds = new Set();
+  const pushEvent = (evt) => {
+    if (!evt || !evt.id || seenIds.has(evt.id)) return;
+    seenIds.add(evt.id);
+    allEvents.push(evt);
+  };
+
+  // 1. Dedicated commander_activity_log events
+  const activityRows = asArray(activityJson?.events).length > 0
+    ? asArray(activityJson?.events)
+    : asArray(activityJson?.data);
+  activityRows.slice(0, 100).forEach(a => {
+    const tNum = extractTableNumber(a.detail || a.message, a.table_number);
+    pushEvent({
+      id: `act-${a.id}`,
+      type: EVENT_TYPES[a.event_type] ? a.event_type : 'announcement',
+      message: a.message || 'Activity Logged',
+      detail: a.detail || (tNum ? `Table ${tNum}` : ''),
+      tableNumber: tNum,
+      timestamp: a.created_at,
+      actor: a.actor_name || null,
+    });
+  });
+
+  // 2. Incidents & floor calls (apiShape: data.incidents OR array fallback)
+  const incidentList = asArray(apiData(incidentsJson).incidents).length > 0
+    ? asArray(apiData(incidentsJson).incidents)
+    : asArray(incidentsJson?.data);
+  incidentList.slice(0, 30).forEach(i => {
+    const sev = String(i.severity || i.priority || '').toLowerCase();
+    const isHigh = sev === 'high' || sev === 'critical' || i.incident_type === 'dispute';
+    const tNum = extractTableNumber(i.description, i.table_number);
+    const labelType = i.incident_type ? String(i.incident_type).replace(/_/g, ' ') : 'Incident Reported';
+    pushEvent({
+      id: `inc-${i.id}`,
+      type: isHigh ? 'incident' : 'floor_call',
+      message: i.description || labelType,
+      detail: [tNum ? `Table ${tNum}` : '', i.incident_status ? `Status: ${i.incident_status}` : ''].filter(Boolean).join(' • '),
+      tableNumber: tNum,
+      timestamp: i.created_at,
+      actor: i.reported_by_name || null,
+    });
+  });
+
+  // 3. Recent Member Check-Ins (apiShape: data.members OR array fallback)
+  const memberList = asArray(apiData(membersJson).members).length > 0
+    ? asArray(apiData(membersJson).members)
+    : asArray(membersJson?.data);
+  memberList.filter(m => m.last_visit).slice(0, 25).forEach(m => {
+    const fullName = [m.first_name, m.last_name].filter(Boolean).join(' ').trim() || 'Member';
+    pushEvent({
+      id: `ci-${m.id}`,
+      type: 'check_in',
+      message: `${fullName} Checked In`,
+      detail: m.membership_tier ? `${m.membership_tier} Member` : '',
+      tableNumber: null,
+      timestamp: m.last_visit,
+      actor: null,
+    });
+  });
+
+  // 4. Time Billing Sessions (seated, low time, expired)
+  const sessionList = asArray(apiData(sessionsJson).sessions).length > 0
+    ? asArray(apiData(sessionsJson).sessions)
+    : asArray(sessionsJson?.data);
+  sessionList.slice(0, 30).forEach(s => {
+    const tNum = extractTableNumber('', s.table_number);
+    const seatDetail = tNum
+      ? `Table ${tNum}${s.seat_number ? ` Seat ${s.seat_number}` : ''}`
+      : '';
+    const remaining = s.time_remaining_minutes != null ? Number(s.time_remaining_minutes) : null;
+
+    if (s.status === 'expired' || (s.status === 'active' && remaining !== null && remaining <= 0)) {
+      pushEvent({
+        id: `texp-${s.id}`,
+        type: 'time_expired',
+        message: `${s.player_name || 'Player'} Time Expired`,
+        detail: seatDetail,
+        tableNumber: tNum,
+        timestamp: s.ended_at || s.updated_at || s.started_at,
+        actor: null,
+      });
+    } else if (s.status === 'active' && remaining !== null && remaining <= 15) {
+      pushEvent({
+        id: `tlow-${s.id}`,
+        type: 'time_low',
+        message: `${s.player_name || 'Player'} Low Time (${remaining}m Left)`,
+        detail: seatDetail,
+        tableNumber: tNum,
+        timestamp: s.updated_at || s.started_at,
+        actor: null,
+      });
+    } else if (s.status === 'active') {
+      pushEvent({
+        id: `sess-${s.id}`,
+        type: 'seated',
+        message: `${s.player_name || 'Player'} Seated`,
+        detail: seatDetail,
+        tableNumber: tNum,
+        timestamp: s.started_at || s.created_at,
+        actor: null,
+      });
+    }
+  });
+
+  // 5. Waitlist entries
+  const waitlistRows = asArray(apiData(waitlistJson).entries).length > 0
+    ? asArray(apiData(waitlistJson).entries)
+    : asArray(waitlistJson?.data);
+  waitlistRows.slice(0, 25).forEach(w => {
+    pushEvent({
+      id: `wl-${w.id}`,
+      type: w.status === 'called' ? 'waitlist_called' : 'waitlist_added',
+      message: `${w.player_name || w.name || 'Player'} ${w.status === 'called' ? 'Called From' : 'Joined'} Waitlist`,
+      detail: [w.game_type, w.stakes].filter(Boolean).join(' '),
+      tableNumber: null,
+      timestamp: w.last_called_at || w.updated_at || w.created_at,
+      actor: null,
+    });
+  });
+
+  // 6. Cashier transactions (time purchases, buy-ins, cash-outs, voids)
+  const cashierRows = asArray(apiData(cashierJson).transactions).length > 0
+    ? asArray(apiData(cashierJson).transactions)
+    : asArray(cashierJson?.transactions);
+  cashierRows.slice(0, 30).forEach(tx => {
+    const amt = parseFloat(tx.amount) || 0;
+    const tNum = extractTableNumber(tx.notes, tx.table_number);
+    const isVoid = Boolean(tx.voided_at) || tx.type === 'void';
+    let type = 'buy_in';
+    let actionLabel = 'Buy-In';
+    if (isVoid) {
+      type = 'cashier_void';
+      actionLabel = 'Voided Transaction';
+    } else if (tx.type === 'time_purchase') {
+      type = 'time_purchased';
+      actionLabel = 'Time Purchase';
+    } else if (tx.type === 'cash_out') {
+      type = 'cash_out';
+      actionLabel = 'Cash-Out';
+    } else if (tx.type === 'membership') {
+      type = 'check_in';
+      actionLabel = 'Membership Payment';
+    }
+    pushEvent({
+      id: `cash-${tx.id}`,
+      type,
+      message: `${tx.player_name || 'Guest'} - ${actionLabel} ($${amt.toLocaleString()})`,
+      detail: [tNum ? `Table ${tNum}` : '', tx.payment_method ? String(tx.payment_method).toUpperCase() : ''].filter(Boolean).join(' • '),
+      tableNumber: tNum,
+      timestamp: tx.voided_at || tx.created_at,
+      actor: tx.processed_by_name || null,
+    });
+  });
+
+  allEvents.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+  return allEvents.slice(0, 120);
 }
 
 export default function ActivityFeed() {
   useEffect(() => { busEmit.sessionStart('commander-activity'); }, []);
   const router = useRouter();
+  const [venueId, setVenueId] = useState(null);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [filter, setFilter] = useState('all');
-  const [now, setNow] = useClientNow();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [tableFilter, setTableFilter] = useState('all');
+  const [paused, setPaused] = useState(false);
+  const [now] = useClientNow({ intervalMs: 30000 });
+
+  useEffect(() => {
+    const s = getStaffData();
+    if (!s || !s.venue_id) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      setLoading(false);
+      return;
+    }
+    setVenueId(s.venue_id);
+  }, [router]);
 
   const fetchEvents = useCallback(async () => {
+    if (!venueId) return;
     try {
-      const staffSession = getStaffSession();
-      if (!staffSession) return;
-      let venueId = '';
-      try { venueId = JSON.parse(staffSession).venue_id || ''; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-      const headers = { 'x-staff-session': staffSession };
-
-      // Aggregate from multiple sources for the activity feed
-      const [incidents, checkins, sessions, waitlist] = await Promise.all([
-        fetch(`/api/commander/incidents?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`/api/commander/members?venue_id=${venueId}&limit=20&sort=last_visit`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=20`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-        fetch(`/api/commander/waitlist?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ data: [] }))
+      const todayKey = businessDateKey(new Date());
+      const responses = await Promise.all([
+        commanderFetch(`/api/commander/activity?venue_id=${venueId}&limit=100`).catch(() => null),
+        commanderFetch(`/api/commander/incidents?venue_id=${venueId}&status=all&limit=30`).catch(() => null),
+        commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=25&sort=visits`).catch(() => null),
+        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=30`).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`).catch(() => null),
+        commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${todayKey}&limit=40`).catch(() => null),
       ]);
 
-      const allEvents = [];
+      const anyOk = responses.some(r => r && r.ok);
+      if (!anyOk) {
+        const firstStatus = responses.find(r => r)?.status;
+        setLoadError(firstStatus ? `Could Not Load Activity Feed (${firstStatus})` : 'Could Not Load Activity Feed');
+        return;
+      }
 
-      // Incidents → events
-      (Array.isArray(incidents.data) ? incidents.data : []).slice(0, 20).forEach(i => {
-        allEvents.push({
-          id: `inc-${i.id}`,
-          type: i.priority === 'high' ? 'incident' : 'floor_call',
-          message: i.description || i.type || 'Incident Reported',
-          detail: i.table_number ? `Table ${i.table_number}` : '',
-          timestamp: i.created_at,
-          actor: i.reported_by
-        });
+      const [activityJson, incidentsJson, membersJson, sessionsJson, waitlistJson, cashierJson] = await Promise.all(
+        responses.map(r => (r && r.ok ? readJson(r) : Promise.resolve(null)))
+      );
+
+      setLoadError('');
+      const merged = normalizeActivitySources({
+        activityJson,
+        incidentsJson,
+        membersJson,
+        sessionsJson,
+        waitlistJson,
+        cashierJson,
       });
+      setEvents(merged);
+    } catch (err) {
+      console.warn(err);
+      setLoadError('Could Not Load Activity Feed');
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId]);
 
-      // Recent check-ins
-      (Array.isArray(checkins.data) ? checkins.data : []).filter(m => m.last_visit).slice(0, 15).forEach(m => {
-        allEvents.push({
-          id: `ci-${m.id}`,
-          type: 'check_in',
-          message: `${m.first_name} ${m.last_name} Checked In`,
-          detail: m.membership_tier ? `${m.membership_tier} Member` : '',
-          timestamp: m.last_visit
-        });
-      });
+  const syncState = useCommanderSync(
+    venueId || '',
+    () => { if (!paused) fetchEvents(); },
+    { entities: ['members', 'tables', 'waitlist', 'incidents'] }
+  );
 
-      // Time billing sessions
-      (Array.isArray(sessions.data) ? sessions.data : []).slice(0, 15).forEach(s => {
-        if (s.status === 'active') {
-          allEvents.push({
-            id: `sess-${s.id}`,
-            type: 'seated',
-            message: `${s.player_name || 'Player'} Seated`,
-            detail: s.table_number ? `Table ${s.table_number} Seat ${s.seat_number}` : '',
-            timestamp: s.started_at || s.created_at
-          });
-        }
-      });
-
-      // Waitlist
-      (Array.isArray(waitlist.data) ? waitlist.data : []).slice(0, 15).forEach(w => {
-        allEvents.push({
-          id: `wl-${w.id}`,
-          type: w.status === 'called' ? 'waitlist_called' : 'waitlist_added',
-          message: `${w.player_name || w.name || 'Player'} ${w.status === 'called' ? 'Called From' : 'Joined'} Waitlist`,
-          detail: w.game_type || '',
-          timestamp: w.updated_at || w.created_at
-        });
-      });
-
-      // Sort by timestamp descending
-      allEvents.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      setEvents(allEvents.slice(0, 50));
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, []);
-
-  // Commander Data Bus - sync activity feed across tabs
-  useCommanderSync(getVenueId(), fetchEvents, { entities: ['members', 'tables', 'waitlist', 'incidents'] });
-
-  // Initial fetch + clock for relative timestamps
   useEffect(() => {
-    fetchEvents();
-    const clock = setInterval(() => setNow(new Date()), 30000);
-    return () => {
-      clearInterval(clock);
-    };
-  }, [fetchEvents]);
+    if (venueId) fetchEvents();
+  }, [venueId, fetchEvents]);
 
-  const filteredEvents = events.filter(e => {
-    if (filter === 'all') return true;
-    if (filter === 'players') return ['check_in', 'check_out', 'seated', 'removed'].includes(e.type);
-    if (filter === 'time') return ['time_purchased', 'time_expired', 'time_low'].includes(e.type);
-    if (filter === 'tables') return ['table_opened', 'table_closed', 'seated', 'removed'].includes(e.type);
-    if (filter === 'alerts') return ['incident', 'floor_call', 'time_expired'].includes(e.type);
-    return true;
-  });
+  const availableTables = useMemo(() => {
+    const nums = new Set();
+    events.forEach(e => {
+      if (e.tableNumber !== null && e.tableNumber !== undefined) nums.add(e.tableNumber);
+    });
+    return [...nums].sort((a, b) => a - b);
+  }, [events]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    for (const tab of CATEGORY_TABS) {
+      counts[tab.key] = events.filter(e => matchesActivityCategory(e, tab.key)).length;
+    }
+    return counts;
+  }, [events]);
+
+  const filteredEvents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return events.filter(e => {
+      if (!matchesActivityCategory(e, filter)) return false;
+      if (tableFilter !== 'all' && String(e.tableNumber) !== String(tableFilter)) return false;
+      if (q) {
+        const hay = `${e.message || ''} ${e.detail || ''} ${e.actor || ''} ${e.type || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [events, filter, searchQuery, tableFilter]);
+
+  const handleExportCSV = () => {
+    const header = ['Timestamp', 'Category', 'Message', 'Detail', 'Table', 'Staff'];
+    const rows = filteredEvents.map(e => [
+      e.timestamp || '',
+      (EVENT_TYPES[e.type]?.label || e.type || ''),
+      e.message || '',
+      e.detail || '',
+      e.tableNumber ?? '',
+      e.actor || '',
+    ].map(csvCell).join(','));
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `activity_feed_${businessDateKey(new Date())}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
-    <CommanderLayout title="Activity" backHref="/commander/dashboard?card=reports">
+    <CommanderLayout title="Activity" backHref="/commander/reports">
       <SEOHead
         title="Commander - Activity Log"
         description="Club Commander Poker Room Management Tool."
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-
-        {/* Header */}
         <PageBar
           title="Activity Feed"
-          summary="Real-Time Room Events. Filter By Type, Newest First, Updating Live."
+          summary="Real-Time Room Events. Filter By Category, Table, Or Search Keyword, Pause Live Updates, Or Export To CSV."
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={fetchEvents} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+          <span
+            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+              paused
+                ? 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]'
+                : syncState?.isLive
+                  ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+                  : 'bg-[#0C55C0]/15 text-[#86DAFF] border border-[#1981EC]/30'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            {paused ? 'Paused' : syncState?.isLive ? 'Live' : 'Synced'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPaused(p => !p)}
+            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+            aria-label={paused ? 'Resume Live Stream' : 'Pause Live Stream'}
+          >
+            {paused ? <Play className="w-3.5 h-3.5 text-[#31A24C]" /> : <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
+            {paused ? 'Resume' : 'Pause'}
+          </button>
+          <button
+            type="button"
+            onClick={handleExportCSV}
+            disabled={filteredEvents.length === 0}
+            className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 disabled:opacity-50"
+            aria-label="Export CSV"
+          >
+            <Download className="w-3.5 h-3.5 text-[#86DAFF]" />
+            CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => fetchEvents()}
+            className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            aria-label="Refresh Activity Feed"
+          >
+            <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
           </button>
         </PageBar>
 
-        {/* Filters */}
+        {/* Search & Table Filter Row */}
+        <div className="px-4 pt-3 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[#93A9C0] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search Player, Event, Or Staff..."
+              aria-label="Search Activity Events"
+              className="w-full pl-9 pr-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#93A9C0] focus:border-[#1981EC] focus:outline-none"
+            />
+          </div>
+          <select
+            value={tableFilter}
+            onChange={e => setTableFilter(e.target.value)}
+            aria-label="Filter By Table"
+            className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+          >
+            <option value="all">All Tables</option>
+            {availableTables.map(num => (
+              <option key={num} value={String(num)}>Table {num}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Category Filter Tabs */}
         <div className="px-4 py-3 flex gap-2 overflow-x-auto">
-          {[
-            { key: 'all', label: 'All' },
-            { key: 'players', label: 'Players' },
-            { key: 'tables', label: 'Tables' },
-            { key: 'alerts', label: 'Alerts' },
-            { key: 'time', label: 'Time' }
-          ].map(f => (
-            <button key={f.key} onClick={() => setFilter(f.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap ${filter === f.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
-                }`}>{f.label}</button>
+          {CATEGORY_TABS.map(f => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setFilter(f.key)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 ${
+                filter === f.key
+                  ? 'bg-[#0C55C0] text-white'
+                  : 'bg-[#132A42] text-[#BDD0E2] hover:text-white'
+              }`}
+            >
+              <span>{f.label}</span>
+              <span className="px-1.5 py-0.5 rounded bg-[#040D18]/40 text-xs">
+                {categoryCounts[f.key] || 0}
+              </span>
+            </button>
           ))}
         </div>
 
-        {/* Events */}
+        {/* Events List */}
         {loading ? (
           <div className="py-20 flex justify-center">
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
+        ) : loadError ? (
+          <div className="px-4 py-6">
+            <LoadError message={loadError} onRetry={() => fetchEvents()} />
+          </div>
         ) : filteredEvents.length === 0 ? (
           <div className="py-20 text-center">
-            <p className="text-[#BDD0E2]">No Activity Yet</p>
+            <p className="text-sm text-[#BDD0E2]">No Matching Activity Events</p>
           </div>
         ) : (
           <div className="px-4 pb-6 space-y-1">
@@ -203,16 +525,35 @@ export default function ActivityFeed() {
               const config = EVENT_TYPES[event.type] || EVENT_TYPES.check_in;
               const Icon = config.icon;
               return (
-                <div key={event.id} className="flex items-start gap-3 py-2.5 border-b border-[#445E77]/50">
-                  <div className="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0"
-                    style={{ backgroundColor: `${config.color}15` }}>
+                <div key={event.id} className="flex items-start gap-3 py-3 border-b border-[#445E77]/50">
+                  <div
+                    className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0"
+                    style={{ backgroundColor: `${config.color}18` }}
+                  >
                     <Icon className="w-4 h-4" style={{ color: config.color }} />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm text-white">{event.message}</p>
-                    {event.detail && <p className="text-xs text-[#BDD0E2]">{event.detail}</p>}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-medium text-white">{event.message}</p>
+                      <span
+                        className="text-xs px-2 py-0.5 rounded-full font-medium"
+                        style={{ backgroundColor: `${config.color}18`, color: config.color }}
+                      >
+                        {config.label}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                      {event.detail && <p className="text-xs text-[#BDD0E2]">{event.detail}</p>}
+                      {event.actor && (
+                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                          By {event.actor}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[10px] text-[#BDD0E2] flex-shrink-0 pt-0.5">{timeAgo(event.timestamp)}</span>
+                  <span className="text-xs text-[#BDD0E2] flex-shrink-0 pt-0.5">
+                    {formatRelativeTime(event.timestamp, now)}
+                  </span>
                 </div>
               );
             })}

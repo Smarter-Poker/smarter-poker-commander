@@ -1,14 +1,27 @@
 /**
  * Troubleshooting Guide
- * Reference: IMPLEMENTATION_PHASES.md - Phase 6, Step 6.4
+ * /commander/docs/troubleshooting
  *
- * Technical troubleshooting for Club Commander issues
+ * Wave 5E fixes & upgrades:
+ *  - Fixed factually wrong session timeout docs (24h Owner / 12h PIN Terminal / 30m Admin PIN)
+ *  - Fixed export formats (CSV & JSON only, removed non-existent Excel XLSX claim)
+ *  - Responsive flex-col md:flex-row layout, backHref="/commander/docs", Clear Search empty state
+ *  - Clickable mailto:support@smarter.poker, https://status.smarter.poker, and Open System Info CTA
+ *  - Inline "Run Quick Self-Check" Diagnostics Bar (Online, System-Info API latency, Staff Session, Realtime)
+ *  - Capitalized severity badges using #SMARTERDESIGN compliant palette (zero amber/yellow)
  */
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { ChevronDown, AlertTriangle, Wifi, Smartphone, Server, Bell, Shield, Clock, Search, CheckCircle, XCircle } from 'lucide-react';
+import {
+  ChevronDown, AlertTriangle, Wifi, Smartphone, Server, Bell, Shield,
+  Clock, Search, CheckCircle, XCircle, Activity, Loader2, ExternalLink,
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { supabase } from '../../../src/lib/supabase';
 
 const TROUBLESHOOTING_SECTIONS = [
   {
@@ -22,79 +35,33 @@ const TROUBLESHOOTING_SECTIONS = [
         symptoms: ['Page Stays Blank', 'Loading Spinner Never Finishes', 'Error Message Displayed'],
         causes: ['Network Connectivity Issue', 'Browser Cache Corruption', 'Server Outage'],
         solutions: [
-          {
-            step: 'Check Internet Connection',
-            details: 'Verify WiFi Is Connected And Has Internet Access. Try Loading Another Website.',
-          },
-          {
-            step: 'Force Refresh The Page',
-            details: 'Press Ctrl+Shift+R (Windows) Or Cmd+Shift+R (Mac) To Bypass Cache.',
-          },
-          {
-            step: 'Clear Browser Cache',
-            details:
-              'Go to browser settings > Privacy > Clear browsing data. Select cached images and files.',
-          },
-          {
-            step: 'Try A Different Browser',
-            details: 'If Using Chrome, Try Firefox Or Edge To Rule Out Browser-Specific Issues.',
-          },
-          {
-            step: 'Check System Status',
-            details: 'Visit status.smarter.poker To Check For Any Service Outages.',
-          },
+          { step: 'Check Internet Connection', details: 'Verify WiFi Is Connected And Has Internet Access. Try Loading Another Website.' },
+          { step: 'Force Refresh The Page', details: 'Press Ctrl+Shift+R (Windows) Or Cmd+Shift+R (Mac) To Bypass Cache.' },
+          { step: 'Clear Browser Cache', details: 'Open Browser Settings > Privacy > Clear Browsing Data For Cached Files.' },
+          { step: 'Check System Status', details: 'Run Quick Self-Check Above Or Visit status.smarter.poker.' },
         ],
       },
       {
         title: 'Real-Time Updates Not Working',
         severity: 'medium',
-        symptoms: [
-          'Waitlist Not Updating Automatically',
-          'Need To Refresh To See Changes',
-          'Tournament Clock Frozen',
-        ],
+        symptoms: ['Waitlist Not Updating Automatically', 'Need To Refresh To See Changes', 'Tournament Clock Frozen'],
         causes: ['WebSocket Connection Lost', 'Firewall Blocking', 'Network Instability'],
         solutions: [
-          {
-            step: 'Refresh The Page',
-            details: 'This Re-Establishes The WebSocket Connection.',
-          },
-          {
-            step: 'Check For Connection Indicator',
-            details: 'Look For Connection Status Icon In The Header. Red = Disconnected.',
-          },
-          {
-            step: 'Disable VPN Or Proxy',
-            details: 'VPNs can interfere with WebSocket connections. Try disabling temporarily.',
-          },
-          {
-            step: 'Check Firewall Settings',
-            details: 'Ensure WebSocket Connections To Supabase.co Are Not Blocked.',
-          },
+          { step: 'Refresh The Page', details: 'Reloading Re-Establishes The Supabase Realtime WebSocket Connection.' },
+          { step: 'Run System Info Probe', details: 'Open /commander/system-info And Check The Supabase Realtime WebSocket Latency.' },
+          { step: 'Disable VPN Or Proxy', details: 'VPNs Can Interfere With WebSocket Connections. Test With VPN Disabled.' },
+          { step: 'Check Firewall Rules', details: 'Allow Outbound WSS Traffic To *.supabase.co On Port 443.' },
         ],
       },
       {
         title: 'Slow Performance',
         severity: 'low',
         symptoms: ['Pages Take Long To Load', 'Actions Feel Sluggish', 'Timeouts Occurring'],
-        causes: ['Poor Network Connection', 'Device Overload', 'Large Data Volume'],
+        causes: ['Poor Network Connection', 'Device Overload', 'Too Many Browser Tabs'],
         solutions: [
-          {
-            step: 'Test Network Speed',
-            details: 'Run A Speed Test. Minimum Recommended: 5 Mbps Download.',
-          },
-          {
-            step: 'Close Unnecessary Browser Tabs',
-            details: 'Too Many Open Tabs Consume Memory And Slow Down Performance.',
-          },
-          {
-            step: 'Restart The Browser',
-            details: 'This Clears Memory And Resets Connections.',
-          },
-          {
-            step: 'Reduce Display Devices',
-            details: 'If Running Multiple Displays, Reduce The Number Of Concurrent Connections.',
-          },
+          { step: 'Test Network Speed', details: 'Run A Speed Test. Minimum Recommended Is 5 Mbps Download.' },
+          { step: 'Close Unnecessary Tabs', details: 'Keep Dedicated Kiosk Or Display Tablets On One Full-Screen PWA Window.' },
+          { step: 'Restart The Browser', details: 'Restarting Clears Memory And Resets Stale Connections.' },
         ],
       },
     ],
@@ -105,88 +72,35 @@ const TROUBLESHOOTING_SECTIONS = [
     icon: Bell,
     issues: [
       {
-        title: 'SMS notifications not being delivered',
+        title: 'SMS Notifications Not Being Delivered',
         severity: 'high',
-        symptoms: [
-          'Players Not Receiving Seat Calls',
-          'Tournament Reminders Not Arriving',
-          'Notification Shows As Sent But Not Received',
-        ],
-        causes: [
-          'Incorrect Phone Number',
-          'Carrier Blocking',
-          'Twilio Configuration Issue',
-          'Player Opted Out',
-        ],
+        symptoms: ['Players Not Receiving Seat Calls', 'Tournament Reminders Not Arriving', 'Sent Status Without Delivery'],
+        causes: ['Incorrect Phone Number', 'Carrier Filtering', 'Twilio Not Configured', 'Player Opted Out'],
         solutions: [
-          {
-            step: 'Verify Phone Number Format',
-            details: 'Ensure Number Includes Country Code And Is In E.164 Format (+1XXXXXXXXXX).',
-          },
-          {
-            step: 'Check Notification History',
-            details:
-              'Go to player profile > Notification History to see delivery status and any errors.',
-          },
-          {
-            step: 'Test With A Different Number',
-            details: 'Send a test notification to your own phone to verify the system is working.',
-          },
-          {
-            step: 'Check Twilio Dashboard',
-            details: 'Log Into Twilio To View Message Logs And Identify Delivery Failures.',
-          },
-          {
-            step: 'Verify Player Preferences',
-            details: "Ensure The Player Hasn't Disabled SMS Notifications In Their Settings.",
-          },
+          { step: 'Verify Phone Number Format', details: 'Ensure The Phone Number Includes Country Code In E.164 Format (+1XXXXXXXXXX).' },
+          { step: 'Send Test SMS From Settings', details: 'Open /commander/settings > Notifications & Twilio SMS And Run "Send Test SMS".' },
+          { step: 'Check Twilio Status Badge', details: 'Confirm Twilio Shows "Twilio Connected" On /commander/settings And /commander/system-info.' },
+          { step: 'Offer Manual Call Backup', details: 'Announce Over PA Or Call The Player Directly If Carrier Delay Persists.' },
         ],
       },
       {
         title: 'Push Notifications Not Appearing',
         severity: 'medium',
         symptoms: ['App Notifications Not Showing', 'Works On Some Devices But Not Others'],
-        causes: ['App Permissions Denied', 'Do Not Disturb Enabled', 'App Not Installed'],
+        causes: ['Device Permissions Denied', 'Do Not Disturb Enabled'],
         solutions: [
-          {
-            step: 'Check App Permissions',
-            details: "Go To Phone Settings > Apps > Smarter.Poker > Notifications. Ensure They're Enabled.",
-          },
-          {
-            step: 'Disable Do Not Disturb',
-            details: 'Check That DND Is Not Blocking Notifications.',
-          },
-          {
-            step: 'Re-Enable Push Subscription',
-            details: 'In The App, Go To Settings > Notifications > Reset Push Notifications.',
-          },
-          {
-            step: 'Reinstall The App',
-            details: 'Uninstall And Reinstall To Reset Notification Permissions.',
-          },
+          { step: 'Check Device Permissions', details: 'Ensure Browser Or Smarter.Poker Notifications Are Allowed In OS Settings.' },
+          { step: 'Disable Do Not Disturb', details: 'Verify Focus Mode Or Do Not Disturb Is Off On The Device.' },
         ],
       },
       {
         title: 'Duplicate Notifications Being Sent',
         severity: 'low',
-        symptoms: [
-          'Players Receiving Multiple Identical Messages',
-          'Same Notification Appearing Twice',
-        ],
-        causes: ['API called multiple times', 'System Retry On Timeout'],
+        symptoms: ['Players Receiving Multiple Identical Messages', 'Same Alert Appearing Twice'],
+        causes: ['Double-Tap On Call Button', 'Low Cooldown Setting'],
         solutions: [
-          {
-            step: 'Check Notification Logs',
-            details: 'Review Audit Logs For Duplicate Send Attempts.',
-          },
-          {
-            step: 'Verify Cooldown Settings',
-            details: 'Ensure Notification Cooldown Is Configured (Default: 5 Minutes).',
-          },
-          {
-            step: 'Contact Support',
-            details: 'If Duplicates Persist, Report To Support With Specific Timestamps.',
-          },
+          { step: 'Verify SMS Cooldown Setting', details: 'Check SMS Cooldown Minutes In /commander/settings (Recommended: 5 Minutes).' },
+          { step: 'Review Audit Logs', details: 'Inspect /commander/admin > Audit Logs For Duplicate Notification Events.' },
         ],
       },
     ],
@@ -200,210 +114,92 @@ const TROUBLESHOOTING_SECTIONS = [
         title: 'Staff Cannot Log In',
         severity: 'high',
         symptoms: ['Login Fails With Error', 'Redirected Back To Login Page'],
-        causes: ['Wrong Credentials', 'Account Deactivated', 'Session Expired'],
+        causes: ['Wrong Credentials', 'Account Deactivated', 'Missing Staff Row'],
         solutions: [
-          {
-            step: 'Verify Email Address',
-            details: 'Ensure The Correct Email Is Being Used. Check For Typos.',
-          },
-          {
-            step: 'Reset PIN',
-            details: 'Manager can reset PIN from Staff page. New PIN sent to staff email.',
-          },
-          {
-            step: 'Check Account Status',
-            details: 'Verify The Staff Account Has Not Been Deactivated.',
-          },
-          {
-            step: 'Clear Browser Cookies',
-            details: 'Clear Cookies For The Site And Try Logging In Again.',
-          },
-          {
-            step: 'Try Password Reset',
-            details: 'Use "Forgot Password" To Reset Account Credentials.',
-          },
+          { step: 'Verify Email & Staff Role', details: 'Confirm The Staff Member Is Active Under /commander/staff.' },
+          { step: 'Use Staff Quick-PIN Login', details: 'On Shared Floor Tablets, Tap "Staff Quick-PIN Login" On /commander/login.' },
+          { step: 'Reset Password', details: 'Tap "Forgot Password" On /commander/login To Send A Password Reset Email.' },
         ],
       },
       {
-        title: 'Session Keeps Expiring',
+        title: 'Session Expired Or Frequent Re-Authentication',
         severity: 'medium',
-        symptoms: ['Frequently Logged Out', 'Need To Re-Authenticate Often'],
-        causes: ['Session Timeout Settings', 'Cookie Issues', 'Multiple Tabs'],
+        symptoms: ['Prompted To Sign In Again', 'Admin PIN Asked Again After 30 Minutes'],
+        causes: ['Standard Security Session TTLs', 'Blocked Local Storage', 'Private Browsing Mode'],
         solutions: [
           {
-            step: 'Check Session Timeout Setting',
-            details: 'Default Is 8 Hours. Manager Can Adjust In Settings > Security.',
+            step: 'Understand Official Session Lifetimes',
+            details: 'Owner Logins Last 24 Hours (Auto-Renewed While Active), PIN Terminals Last 12 Hours, And Admin PIN Sessions Last 30 Minutes.',
           },
-          {
-            step: 'Ensure Cookies Are Enabled',
-            details: 'Browser Must Accept Cookies From smarter.poker Domain.',
-          },
-          {
-            step: 'Use A Single Tab',
-            details: 'Multiple Tabs Can Sometimes Cause Session Conflicts.',
-          },
+          { step: 'Re-Authenticate Cleanly', details: 'Re-Enter Your Staff PIN On Floor Terminals Or Sign In Via Smarter.Poker SSO.' },
+          { step: 'Avoid Private/Incognito Windows', details: 'Private Mode Clears Local Storage Between Reloads, Forcing Re-Login.' },
         ],
       },
       {
-        title: 'Access Denied Errors',
+        title: 'Access Denied (403 Forbidden) Errors',
         severity: 'medium',
-        symptoms: [
-          'FORBIDDEN error when accessing pages',
-          'Features Not Visible That Should Be',
-        ],
-        causes: ['Insufficient Permissions', 'Role Not Assigned Correctly', 'Venue Mismatch'],
+        symptoms: ['Forbidden Error When Accessing Pages', 'Save Button Disabled On Settings'],
+        causes: ['Insufficient Role Permissions', 'Owner-Only Security Gate Setting', 'Cross-Venue Request'],
         solutions: [
-          {
-            step: 'Verify Role Assignment',
-            details:
-              'Check Staff page to confirm correct role is assigned (Owner, Manager, Floor, etc.).',
-          },
-          {
-            step: 'Check Venue Association',
-            details: 'Ensure Staff Is Associated With The Correct Venue.',
-          },
-          {
-            step: 'Review Role Permissions',
-            details:
-              'See Manager Guide for role permission details. Some actions require Manager or Owner role.',
-          },
+          { step: 'Verify Role Assignment', details: 'Confirm Role Under /commander/staff (Settings Requires Owner Or Manager; Security Gate Requires Owner).' },
+          { step: 'Verify Active Venue', details: 'Confirm The Club Switcher In The Top Menu Matches The Intended Venue.' },
         ],
       },
     ],
   },
   {
     id: 'data',
-    title: 'Data Issues',
+    title: 'Data & Export Issues',
     icon: Server,
     issues: [
       {
-        title: 'Waitlist Data Not Saving',
+        title: 'Waitlist Or Table Data Not Updating',
         severity: 'high',
-        symptoms: ['Added Players Disappear', 'Changes Not Persisting', 'Data Reverts To Old State'],
-        causes: ['Network Interruption', 'Concurrent Editing Conflict', 'Database Timeout'],
+        symptoms: ['Added Players Disappear', 'Changes Not Persisting'],
+        causes: ['Network Interruption', 'Expired Staff Session'],
         solutions: [
-          {
-            step: 'Check For Error Messages',
-            details: 'Look For Any Error Toasts Or Console Errors When Saving.',
-          },
-          {
-            step: 'Verify Network Connection',
-            details: 'Ensure Stable Internet Connection During Data Entry.',
-          },
-          {
-            step: 'Refresh And Retry',
-            details: 'Refresh The Page And Try The Operation Again.',
-          },
-          {
-            step: 'Check Audit Log',
-            details: 'Review Audit Log To See If The Action Was Recorded.',
-          },
-        ],
-      },
-      {
-        title: 'Incorrect Player Counts',
-        severity: 'medium',
-        symptoms: [
-          'Table Shows Wrong Player Count',
-          'Waitlist Count Doesn\'t Match Display',
-        ],
-        causes: ['Sync Issue', 'Cache Stale', 'Race Condition'],
-        solutions: [
-          {
-            step: 'Refresh The Page',
-            details: 'Force Refresh With Ctrl+Shift+R To Get Latest Data.',
-          },
-          {
-            step: 'Verify Individual Entries',
-            details: 'Click Into The Table/Waitlist To See Actual Entries.',
-          },
-          {
-            step: 'Check For Stuck Entries',
-            details: 'Look For Entries That Should Have Been Removed But Weren\'t.',
-          },
-          {
-            step: 'Report To Support',
-            details: 'If Count Consistently Wrong, Report With Specific Table/Waitlist ID.',
-          },
+          { step: 'Check For Error Banners', details: 'Look For Red Error Banners Or 401 Session Prompts At The Top Of The Screen.' },
+          { step: 'Verify Network & Refresh', details: 'Run Quick Self-Check Above And Reload The Page.' },
+          { step: 'Check Audit Logs', details: 'Review /commander/admin > Audit Logs To Verify Recorded Mutations.' },
         ],
       },
       {
         title: 'Export Failing Or Incomplete',
         severity: 'low',
-        symptoms: ['Export Times Out', 'Downloaded File Is Empty', 'Missing Data In Export'],
-        causes: ['Large Data Volume', 'Network Timeout', 'Filter Misconfiguration'],
+        symptoms: ['Export Times Out', 'Downloaded File Is Empty'],
+        causes: ['Large Date Range', 'No Matching Records In Selected Range'],
         solutions: [
-          {
-            step: 'Reduce Date Range',
-            details: 'Export Smaller Time Periods If Dealing With Large Amounts Of Data.',
-          },
-          {
-            step: 'Check Filter Settings',
-            details: 'Verify Filters Aren\'t Excluding The Data You Need.',
-          },
-          {
-            step: 'Try A Different Format',
-            details: 'CSV is fastest. Excel (XLSX) may be slower for large datasets.',
-          },
-          {
-            step: 'Wait For Background Processing',
-            details: 'Large Exports Are Processed In Background. Check Export Status Page.',
-          },
+          { step: 'Reduce Date Range', details: 'Export Shorter Date Windows When Pulling High-Volume Session History.' },
+          { step: 'Choose Supported Formats', details: 'Commander Exports Cleanly In CSV (Fastest For Spreadsheets) And JSON.' },
+          { step: 'Verify Active Venue', details: 'Ensure The Correct Venue Is Selected Under /commander/admin > Data Exports.' },
         ],
       },
     ],
   },
   {
     id: 'devices',
-    title: 'Device Issues',
+    title: 'Display & Print Devices',
     icon: Smartphone,
     issues: [
       {
-        title: 'Display Device Showing Wrong Content',
+        title: 'TV Display Showing Offline Or Wrong Content',
         severity: 'medium',
-        symptoms: ['Wrong Venue Displayed', 'Outdated Information Shown', 'Rotation Not Working'],
-        causes: ['Device Misconfigured', 'Cache Issue', 'Configuration Changed'],
+        symptoms: ['Device Shows Offline On System Info', 'Outdated Waitlist Displayed'],
+        causes: ['Lost WiFi', 'Heartbeat Stale (>2 Minutes)', 'Browser Suspended'],
         solutions: [
-          {
-            step: 'Check Device Configuration',
-            details: 'Go To Displays > Select Device > Verify Settings Are Correct.',
-          },
-          {
-            step: 'Force Refresh Display',
-            details: 'Click "Refresh" In Device Management To Push New Configuration.',
-          },
-          {
-            step: 'Restart The Display App',
-            details: 'Close And Reopen The Display App On The Device.',
-          },
-          {
-            step: 'Re-Register Device',
-            details: 'Delete And Re-Add The Device If Issues Persist.',
-          },
+          { step: 'Check Display Fleet Health', details: 'Inspect Live 2-Minute Heartbeats On /commander/system-info And /commander/displays.' },
+          { step: 'Reload Display Browser', details: 'Refresh The Display Screen And Confirm Auto-Sleep Is Disabled On The Device.' },
+          { step: 'Use Standalone PWA Mode', details: 'Follow /commander/install To Launch Tablets In Full-Screen Standalone Mode.' },
         ],
       },
       {
-        title: 'Device Showing Offline',
+        title: 'Print Jobs Stuck Or Failing',
         severity: 'medium',
-        symptoms: ['Device Status Shows Offline', 'Last Seen Timestamp Old'],
-        causes: ['Network Disconnection', 'App Crashed', 'Device Powered Off'],
+        symptoms: ['Pending Print Count Growing', 'Receipts Or Cards Not Printing'],
+        causes: ['Print Station Tab Closed', 'USB/Network Printer Offline'],
         solutions: [
-          {
-            step: 'Check Physical Device',
-            details: 'Verify The Device Is Powered On And Connected To WiFi.',
-          },
-          {
-            step: 'Restart The App',
-            details: 'Force Close And Reopen The Display Application.',
-          },
-          {
-            step: 'Check WiFi Connection',
-            details: 'Verify Device Can Reach The Internet (Try Opening A Webpage).',
-          },
-          {
-            step: 'Restart Device',
-            details: 'Full Device Restart If App Restart Doesn\'t Help.',
-          },
+          { step: 'Open Print Station', details: 'Keep /commander/print-station Open On The Connected Printer Workstation.' },
+          { step: 'Check Print Queue On System Info', details: 'Review Pending And Failed Job Counts On /commander/system-info.' },
         ],
       },
     ],
@@ -416,49 +212,22 @@ const TROUBLESHOOTING_SECTIONS = [
       {
         title: 'Tournament Clock Not Syncing',
         severity: 'high',
-        symptoms: ['Different Devices Show Different Times', 'Clock Jumps Around'],
-        causes: ['Network Latency', 'Server Time Sync Issue', 'Local Time Zone Mismatch'],
+        symptoms: ['Different Displays Show Different Times', 'Clock Pauses Unexpectedly'],
+        causes: ['WebSocket Blocked', 'Device Clock Skew'],
         solutions: [
-          {
-            step: 'Refresh All Displays',
-            details: 'Refresh The Tournament Clock On All Devices Simultaneously.',
-          },
-          {
-            step: 'Use Official Clock Only',
-            details: 'Designate One Device As The Official Clock Source.',
-          },
-          {
-            step: 'Check Network Latency',
-            details: 'High Latency Causes Sync Issues. Ensure Good WiFi Connectivity.',
-          },
-          {
-            step: 'Verify Time Zone',
-            details: 'Ensure All Devices Are Set To The Correct Time Zone.',
-          },
+          { step: 'Refresh Clock Displays', details: 'Reload All Connected TV Clock Displays Simultaneously.' },
+          { step: 'Check Venue Timezone', details: 'Confirm Your IANA Timezone Matches Local Time Under /commander/settings.' },
+          { step: 'Verify Realtime Connectivity', details: 'Run The Live WebSocket Probe On /commander/system-info.' },
         ],
       },
       {
         title: 'Cannot Register Players',
         severity: 'high',
-        symptoms: ['Registration Button Disabled', 'Error When Registering'],
-        causes: ['Registration Closed', 'Tournament Full', 'Player Already Registered'],
+        symptoms: ['Registration Disabled', 'Error When Adding Entry'],
+        causes: ['Late Registration Ended', 'Tournament Full', 'Player Self-Excluded'],
         solutions: [
-          {
-            step: 'Check Tournament Status',
-            details: 'Verify Registration Is Still Open (Check Scheduled Times).',
-          },
-          {
-            step: 'Check Capacity',
-            details: 'Confirm Tournament Hasn\'t Reached Max Entries.',
-          },
-          {
-            step: 'Search For Existing Entry',
-            details: 'Player May Already Be Registered. Search In Entry List.',
-          },
-          {
-            step: 'Check For Exclusion',
-            details: 'Player May Be Self-Excluded From The Venue.',
-          },
+          { step: 'Check Late Registration Level', details: 'Verify Current Blind Level Against Late Registration Cutoff.' },
+          { step: 'Check Responsible Gaming Exclusions', details: 'Self-Excluded Players Are Automatically Blocked From Tournament Entry.' },
         ],
       },
     ],
@@ -471,88 +240,215 @@ export default function TroubleshootingPage() {
   const [expandedIssue, setExpandedIssue] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
 
+  // P1 #1: Inline Quick Self-Check Diagnostics Bar
+  const [diagRunning, setDiagRunning] = useState(false);
+  const [diagResult, setDiagResult] = useState(null);
+
+  async function runQuickSelfCheck() {
+    setDiagRunning(true);
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    const hasStaffSession = Boolean(getStaffSession());
+
+    let apiStatus = 'warning';
+    let apiDetail = 'Not Signed In';
+    if (hasStaffSession) {
+      const t0 = performance.now();
+      try {
+        const res = await commanderFetch('/api/commander/system-info');
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        if (res.ok) {
+          apiStatus = 'healthy';
+          apiDetail = `OK (${ms}ms)`;
+        } else {
+          apiStatus = 'error';
+          apiDetail = `HTTP ${res.status}`;
+        }
+      } catch {
+        apiStatus = 'error';
+        apiDetail = 'Unreachable';
+      }
+    }
+
+    let realtimeStatus = 'warning';
+    let realtimeDetail = 'Skipped';
+    if (typeof window !== 'undefined' && supabase?.channel) {
+      realtimeDetail = await new Promise((resolve) => {
+        const started = performance.now();
+        let done = false;
+        const ch = supabase.channel(`cmd-ts-probe-${Date.now()}`);
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          realtimeStatus = 'error';
+          try { supabase.removeChannel(ch); } catch { /* ignore */ }
+          resolve('Timed Out');
+        }, 5000);
+        ch.subscribe((st) => {
+          if (done) return;
+          if (st === 'SUBSCRIBED') {
+            done = true;
+            clearTimeout(timer);
+            realtimeStatus = 'healthy';
+            const rtt = Math.max(1, Math.round(performance.now() - started));
+            try { supabase.removeChannel(ch); } catch { /* ignore */ }
+            resolve(`Connected (${rtt}ms)`);
+          } else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') {
+            done = true;
+            clearTimeout(timer);
+            realtimeStatus = 'error';
+            try { supabase.removeChannel(ch); } catch { /* ignore */ }
+            resolve(st);
+          }
+        });
+      });
+    }
+
+    setDiagResult({
+      online,
+      hasStaffSession,
+      apiStatus,
+      apiDetail,
+      realtimeStatus,
+      realtimeDetail,
+    });
+    setDiagRunning(false);
+  }
+
+  const query = searchTerm.trim().toLowerCase();
   const currentSection = TROUBLESHOOTING_SECTIONS.find((s) => s.id === activeSection);
 
-  const filteredSections = searchTerm
+  const filteredSections = query
     ? TROUBLESHOOTING_SECTIONS.map((section) => ({
         ...section,
         issues: section.issues.filter(
           (issue) =>
-            issue.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            issue.symptoms.some((s) => s.toLowerCase().includes(searchTerm.toLowerCase())) ||
-            issue.causes.some((c) => c.toLowerCase().includes(searchTerm.toLowerCase()))
+            issue.title.toLowerCase().includes(query) ||
+            issue.symptoms.some((s) => s.toLowerCase().includes(query)) ||
+            issue.causes.some((c) => c.toLowerCase().includes(query))
         ),
       })).filter((section) => section.issues.length > 0)
     : TROUBLESHOOTING_SECTIONS;
 
+  // #SMARTERDESIGN compliant severity colors (crimson, bright cyan, cobalt blue — zero amber/yellow)
   const getSeverityColor = (severity) => {
     switch (severity) {
       case 'high':
-        return 'bg-red-500/10 text-red-400 border-red-500/30';
+        return 'bg-[#EF4444]/15 text-[#FCA5A5] border-[#EF4444]/40';
       case 'medium':
-        return 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30';
+        return 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40';
       case 'low':
-        return 'bg-blue-500/10 text-blue-400 border-blue-500/30';
+        return 'bg-[#0C55C0]/20 text-[#86DAFF] border-[#38BDF8]/40';
       default:
-        return 'bg-gray-500/10 text-gray-400 border-gray-500/30';
+        return 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]';
     }
   };
 
-  return (
-    <CommanderLayout title="Troubleshooting Guide" backHref="/commander/dashboard?card=reports">
-      <SEOHead
-                title="Commander - Troubleshooting"
-                description="Club Commander Poker Room Management Tool."
-                noindex={true}
-            />
+  const totalMatches = filteredSections.reduce((sum, s) => sum + s.issues.length, 0);
 
-      <div className="cmd-page min-h-screen">
-        {/* Header */}
-        <header className="cmd-header-bar sticky top-0 z-20">
-          <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
-            <div className="relative w-64 ml-auto">
+  return (
+    <CommanderLayout title="Troubleshooting Guide" backHref="/commander/docs">
+      <SEOHead
+        title="Commander - Troubleshooting"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
+
+      <div className="cmd-page min-h-screen font-['Inter']">
+        <div className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          {/* P1 #1: Inline Quick Self-Check Diagnostics Bar */}
+          <div className="cmd-panel p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0C55C0]/15 flex items-center justify-center shrink-0">
+                  <Activity className="w-5 h-5 text-[#86DAFF]" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-white">Quick System Self-Check</h2>
+                  <p className="text-xs text-[#BDD0E2]">
+                    Test Network Status, API Latency, Staff Session, And Live Realtime WebSocket
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={runQuickSelfCheck}
+                  disabled={diagRunning}
+                  className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {diagRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Activity className="w-4 h-4" />}
+                  {diagRunning ? 'Checking...' : 'Run Quick Self-Check'}
+                </button>
+                <Link
+                  href="/commander/system-info"
+                  className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                >
+                  Open System Info
+                </Link>
+              </div>
+            </div>
+
+            {diagResult && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#445E77]">
+                <DiagPill label="Browser Network" ok={diagResult.online} text={diagResult.online ? 'Online' : 'Offline'} />
+                <DiagPill label="Staff Session" ok={diagResult.hasStaffSession} text={diagResult.hasStaffSession ? 'Active' : 'Signed Out'} />
+                <DiagPill label="API Health" ok={diagResult.apiStatus === 'healthy'} text={diagResult.apiDetail} />
+                <DiagPill label="Realtime WS" ok={diagResult.realtimeStatus === 'healthy'} text={diagResult.realtimeDetail} />
+              </div>
+            )}
+          </div>
+
+          {/* Inline Search Row */}
+          <div className="flex items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#BDD0E2]" />
               <input
                 type="text"
-                placeholder="Search Issues..."
+                placeholder="Search Issues, Symptoms, Or Causes..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="cmd-input w-full pl-10 h-9 text-sm"
+                className="cmd-input w-full pl-10 h-10 text-sm"
               />
             </div>
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                className="text-xs text-[#86DAFF] hover:underline font-medium"
+              >
+                Clear Search
+              </button>
+            )}
           </div>
-        </header>
 
-        <div className="max-w-6xl mx-auto px-4 py-6">
-          <div className="flex gap-6">
-            {/* Sidebar Navigation */}
-            <nav className="w-56 flex-shrink-0">
-              <div className="cmd-panel p-4 sticky top-24">
-                <h2 className="font-semibold text-white mb-4">Categories</h2>
+          <div className="flex flex-col md:flex-row gap-6">
+            {/* Responsive Sidebar Navigation */}
+            <nav className="w-full md:w-60 flex-shrink-0">
+              <div className="cmd-panel p-4 md:sticky md:top-20">
+                <h2 className="font-semibold text-white mb-3 text-sm">Categories</h2>
                 <ul className="space-y-1">
-                  {filteredSections.map((section) => {
+                  {TROUBLESHOOTING_SECTIONS.map((section) => {
                     const Icon = section.icon;
                     return (
                       <li key={section.id}>
                         <button
+                          type="button"
                           onClick={() => {
                             setActiveSection(section.id);
                             setExpandedIssue(null);
                             setSearchTerm('');
                           }}
                           className={`w-full flex items-center gap-3 px-3 py-2 rounded-lg text-left transition-colors ${
-                            activeSection === section.id && !searchTerm
-                              ? 'bg-[#0C55C0]/10 text-[#86DAFF]'
-                              : 'text-[#BDD0E2] hover:text-white hover:bg-[#374151]'
+                            activeSection === section.id && !query
+                              ? 'bg-[#0C55C0]/20 text-[#86DAFF] font-medium'
+                              : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
                           }`}
                         >
-                          <Icon className="w-4 h-4" />
+                          <Icon className="w-4 h-4 shrink-0" />
                           <span className="text-sm">{section.title}</span>
-                          {section.issues.length > 0 && (
-                            <span className="ml-auto text-xs bg-[#374151] px-2 py-0.5 rounded">
-                              {section.issues.length}
-                            </span>
-                          )}
+                          <span className="ml-auto text-xs bg-[#132A42] px-2 py-0.5 rounded">
+                            {section.issues.length}
+                          </span>
                         </button>
                       </li>
                     );
@@ -563,34 +459,45 @@ export default function TroubleshootingPage() {
 
             {/* Main Content */}
             <main className="flex-1 min-w-0">
-              {searchTerm ? (
-                // Search Results
+              {query ? (
                 <div className="space-y-4">
-                  <p className="text-[#BDD0E2] mb-4">
-                    Found{' '}
-                    {filteredSections.reduce((sum, s) => sum + s.issues.length, 0)} Issues Matching
-                    "{searchTerm}"
-                  </p>
-                  {filteredSections.flatMap((section) =>
-                    section.issues.map((issue, idx) => (
-                      <IssueCard
-                        key={`${section.id}-${idx}`}
-                        issue={issue}
-                        isExpanded={expandedIssue === `${section.id}-${idx}`}
-                        onToggle={() =>
-                          setExpandedIssue(
-                            expandedIssue === `${section.id}-${idx}` ? null : `${section.id}-${idx}`
-                          )
-                        }
-                        getSeverityColor={getSeverityColor}
-                      />
-                    ))
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm text-[#BDD0E2]">
+                      Found {totalMatches} Issues Matching &quot;{searchTerm}&quot;
+                    </p>
+                  </div>
+                  {totalMatches === 0 ? (
+                    <div className="cmd-panel p-8 text-center space-y-3">
+                      <p className="text-[#BDD0E2]">No Troubleshooting Articles Match Your Search.</p>
+                      <button
+                        type="button"
+                        onClick={() => setSearchTerm('')}
+                        className="cmd-btn cmd-btn-primary text-sm"
+                      >
+                        Clear Search
+                      </button>
+                    </div>
+                  ) : (
+                    filteredSections.flatMap((section) =>
+                      section.issues.map((issue, idx) => (
+                        <IssueCard
+                          key={`${section.id}-${idx}`}
+                          issue={issue}
+                          isExpanded={expandedIssue === `${section.id}-${idx}`}
+                          onToggle={() =>
+                            setExpandedIssue(
+                              expandedIssue === `${section.id}-${idx}` ? null : `${section.id}-${idx}`
+                            )
+                          }
+                          getSeverityColor={getSeverityColor}
+                        />
+                      ))
+                    )
                   )}
                 </div>
               ) : currentSection ? (
-                // Category View
                 <div className="space-y-4">
-                  <div className="flex items-center gap-3 mb-6">
+                  <div className="flex items-center gap-3 mb-4">
                     {(() => {
                       const Icon = currentSection.icon;
                       return (
@@ -614,22 +521,37 @@ export default function TroubleshootingPage() {
                 </div>
               ) : null}
 
-              {/* Emergency Contact */}
-              <div className="mt-8 cmd-panel p-6 border-l-4 border-red-500">
+              {/* Emergency Contact (P0 #2: clickable links + Open System Info CTA) */}
+              <div className="mt-8 cmd-panel p-6 border-l-4 border-[#EF4444]">
                 <h3 className="font-semibold text-white mb-2 flex items-center gap-2">
-                  <AlertTriangle className="w-5 h-5 text-red-500" />
+                  <AlertTriangle className="w-5 h-5 text-[#EF4444]" />
                   Emergency Support
                 </h3>
-                <p className="text-[#A9BDD1] mb-4">
-                  For Critical Issues Affecting Active Games Or Tournaments:
+                <p className="text-[#A9BDD1] text-sm mb-4">
+                  For Critical Issues Affecting Active Games Or Tournaments, Copy Your Support Diagnostics From System Info And Contact Us:
                 </p>
-                <div className="space-y-2">
-                  <p className="text-white">
-                    <strong>Email:</strong> support@smarter.poker
-                  </p>
-                  <p className="text-white">
-                    <strong>Status Page:</strong> status.smarter.poker
-                  </p>
+                <div className="flex flex-wrap gap-3">
+                  <a
+                    href="mailto:support@smarter.poker"
+                    className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    Email support@smarter.poker
+                  </a>
+                  <a
+                    href="https://status.smarter.poker"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    Status Page
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                  <Link
+                    href="/commander/system-info"
+                    className="px-4 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-white text-xs font-semibold"
+                  >
+                    Open System Info
+                  </Link>
                 </div>
               </div>
             </main>
@@ -640,16 +562,37 @@ export default function TroubleshootingPage() {
   );
 }
 
+function DiagPill({ label, ok, text }) {
+  return (
+    <div className="p-2.5 rounded-lg bg-[#040D18] border border-[#445E77]/70 flex items-center justify-between gap-2">
+      <div>
+        <p className="text-xs text-[#9FB3C8]">{label}</p>
+        <p className={`text-xs font-semibold ${ok ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`}>{text}</p>
+      </div>
+      {ok ? (
+        <CheckCircle className="w-4 h-4 text-[#31A24C] shrink-0" />
+      ) : (
+        <AlertTriangle className="w-4 h-4 text-[#22D3EE] shrink-0" />
+      )}
+    </div>
+  );
+}
+
 function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
+  const severityLabel = issue.severity
+    ? issue.severity.charAt(0).toUpperCase() + issue.severity.slice(1)
+    : 'Info';
+
   return (
     <div className="cmd-panel overflow-hidden">
       <button
+        type="button"
         onClick={onToggle}
         className="w-full flex items-center justify-between p-4 text-left"
       >
         <div className="flex items-center gap-3">
-          <span className={`px-2 py-0.5 text-xs rounded border ${getSeverityColor(issue.severity)}`}>
-            {issue.severity}
+          <span className={`px-2 py-0.5 text-xs font-semibold rounded border ${getSeverityColor(issue.severity)}`}>
+            {severityLabel}
           </span>
           <span className="font-medium text-white">{issue.title}</span>
         </div>
@@ -661,37 +604,34 @@ function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
       </button>
 
       {isExpanded && (
-        <div className="px-4 pb-4 border-t border-[#374151]">
-          {/* Symptoms */}
+        <div className="px-4 pb-4 border-t border-[#445E77]">
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-2 flex items-center gap-2">
-              <XCircle className="w-4 h-4 text-red-400" />
+              <XCircle className="w-4 h-4 text-[#EF4444]" />
               Symptoms
             </h4>
-            <ul className="list-disc list-inside text-sm text-[#A9BDD1] space-y-1 ml-6">
+            <ul className="list-disc list-inside text-sm text-[#A9BDD1] space-y-1 ml-4">
               {issue.symptoms.map((symptom, idx) => (
                 <li key={idx}>{symptom}</li>
               ))}
             </ul>
           </div>
 
-          {/* Causes */}
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-2 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-cyan-400" />
+              <AlertTriangle className="w-4 h-4 text-[#22D3EE]" />
               Possible Causes
             </h4>
-            <ul className="list-disc list-inside text-sm text-[#A9BDD1] space-y-1 ml-6">
+            <ul className="list-disc list-inside text-sm text-[#A9BDD1] space-y-1 ml-4">
               {issue.causes.map((cause, idx) => (
                 <li key={idx}>{cause}</li>
               ))}
             </ul>
           </div>
 
-          {/* Solutions */}
           <div className="mt-4">
             <h4 className="text-sm font-medium text-white mb-3 flex items-center gap-2">
-              <CheckCircle className="w-4 h-4 text-green-400" />
+              <CheckCircle className="w-4 h-4 text-[#31A24C]" />
               Solutions
             </h4>
             <ol className="space-y-3">
@@ -701,8 +641,8 @@ function IssueCard({ issue, isExpanded, onToggle, getSeverityColor }) {
                     {idx + 1}
                   </span>
                   <div>
-                    <p className="font-medium text-white text-sm">{solution.step}</p>
-                    <p className="text-sm text-[#BDD0E2] mt-1">{solution.details}</p>
+                    <div className="font-medium text-white text-sm">{solution.step}</div>
+                    <div className="text-sm text-[#A9BDD1]">{solution.details}</div>
                   </div>
                 </li>
               ))}

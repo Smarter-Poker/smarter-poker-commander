@@ -1,119 +1,224 @@
 /**
  * System Information API
- * GET /api/commander/system-info - Get system health, version, recent log
+ * GET /api/commander/system-info - Get system health, version, displays, print queue & recent log
+ *
+ * Wave 5E hardening:
+ *  - Enforces guardStaff (supports PIN terminals + multi-club owners using x-staff-session venue_id)
+ *  - Reports live package.json version, commit SHA, real DB/API/Display/Print/Twilio checks
  */
+import pkg from '../../package.json';
 import { createClient } from '../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-const APP_VERSION = '1.0.0';
-const BUILD_DATE = '2026-02-12';
+const APP_VERSION = pkg?.version || '1.0.0';
+const DISPLAY_HEARTBEAT_MS = 2 * 60 * 1000;
 
 export default async function handler(req, res) {
+  const reqStart = Date.now();
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    // SECURITY P0: Use guardStaff so PIN-only tablets work AND multi-venue owners
+    // are strictly scoped to their signed session's venue_id.
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const venueId = staff.venue_id;
+    const supabase = getSupabase();
+
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) return res.status(401).json({ success: false, error: 'Authorization Required' });
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      if (!user) return res.status(401).json({ success: false, error: 'Invalid Token' });
-
-      // 2026-07-25 audit fix: staff rows link via user_id OR linked_user_id -
-      // matching only user_id locked out staff linked the other way.
-      const { data: staff } = await getSupabase()
-        .from('commander_staff')
-        .select('venue_id, role, display_name')
-        .or(`linked_user_id.eq.${user.id},user_id.eq.${user.id}`)
-        .eq('is_active', true)
-        .limit(1)
-        .maybeSingle();
-      if (!staff) return res.status(403).json({ success: false, error: 'Staff Access Required' });
-
-      const venueId = staff.venue_id;
-
-      // Health checks
       const healthChecks = {};
 
-      // 1. Database connectivity
+      // 1. Database connectivity + live latency
       const dbStart = Date.now();
-      const { error: dbErr } = await getSupabase().from('poker_venues').select('id').eq('id', venueId).maybeSingle();
-      healthChecks.database = {
-        status: dbErr ? 'error' : 'healthy',
-        latency_ms: Date.now() - dbStart,
-        error: dbErr?.message || null
-      };
-
-      // 2. Get venue info
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: dbErr } = await supabase
         .from('poker_venues')
-        .select('id, name, created_at')
+        .select('id, name, timezone, state, created_at')
         .eq('id', venueId)
         .maybeSingle();
 
-      // 3. Count active resources
-      const [tablesRes, staffRes, gamesRes, membersRes] = await Promise.all([
-        getSupabase().from('commander_tables').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
-        getSupabase().from('commander_staff').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).eq('is_active', true),
-        getSupabase().from('commander_games').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).in('status', ['waiting', 'running']),
-        getSupabase().from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId)
+      healthChecks.database = {
+        status: dbErr ? 'error' : 'healthy',
+        latency_ms: Date.now() - dbStart,
+        error: dbErr?.message || null,
+      };
+
+      // 2. Resource counts + displays + print queue + recent system log in parallel
+      const [
+        tablesRes,
+        staffRes,
+        gamesRes,
+        membersRes,
+        displaysRes,
+        printJobsRes,
+        recentLogRes,
+      ] = await Promise.all([
+        supabase.from('commander_tables').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
+        supabase.from('commander_staff').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).eq('is_active', true),
+        supabase.from('commander_games').select('id', { count: 'exact', head: true }).eq('venue_id', venueId).in('status', ['waiting', 'running']),
+        supabase.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
+        supabase
+          .from('commander_table_displays')
+          .select('id, device_name, device_type, status, last_heartbeat, table_number')
+          .eq('venue_id', venueId)
+          .order('last_heartbeat', { ascending: false })
+          .limit(50),
+        supabase
+          .from('commander_print_jobs')
+          .select('id, status, created_at, completed_at')
+          .eq('venue_id', venueId)
+          .order('created_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('commander_system_log')
+          .select('*')
+          .eq('venue_id', venueId)
+          .order('created_at', { ascending: false })
+          .limit(20),
       ]);
 
-      // 4. Recent system log
-      const { data: recentLog } = await getSupabase()
-        .from('commander_system_log')
-        .select('*')
-        .eq('venue_id', venueId)
-        .order('created_at', { ascending: false })
-        .limit(20);
+      // Display fleet health (2-minute heartbeat threshold)
+      const nowMs = Date.now();
+      const rawDisplays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
+      const displays = rawDisplays.map((d) => {
+        const hb = d.last_heartbeat ? new Date(d.last_heartbeat).getTime() : 0;
+        const isOnline = Number.isFinite(hb) && hb > 0 && nowMs - hb <= DISPLAY_HEARTBEAT_MS;
+        return {
+          id: d.id,
+          device_name: d.device_name || `Display ${d.table_number || d.id}`,
+          device_type: d.device_type || 'display',
+          table_number: d.table_number || null,
+          online: isOnline,
+          last_heartbeat: d.last_heartbeat || null,
+        };
+      });
+      const onlineDisplays = displays.filter((d) => d.online).length;
+      const offlineDisplays = displays.length - onlineDisplays;
 
-      // 5. API health (self-check)
-      healthChecks.api = { status: 'healthy', latency_ms: 0 };
+      healthChecks.displays = {
+        status: displaysRes.error
+          ? 'warning'
+          : displays.length === 0
+            ? 'healthy'
+            : offlineDisplays === 0
+              ? 'healthy'
+              : 'warning',
+        latency_ms: 0,
+        detail: `${onlineDisplays}/${displays.length} Online`,
+      };
+
+      // Print station queue health
+      const rawPrints = Array.isArray(printJobsRes.data) ? printJobsRes.data : [];
+      const pendingPrints = rawPrints.filter((j) => j.status === 'pending' || j.status === 'printing').length;
+      const failedPrints = rawPrints.filter((j) => j.status === 'failed' || j.status === 'error').length;
+      const lastCompletedPrint = rawPrints.find((j) => j.status === 'completed' || j.completed_at);
+
+      healthChecks.print_queue = {
+        status: printJobsRes.error ? 'warning' : failedPrints > 0 ? 'warning' : 'healthy',
+        latency_ms: 0,
+        detail: `${pendingPrints} Pending, ${failedPrints} Failed`,
+      };
+
+      // Twilio SMS configuration status
+      const twilioConfigured = Boolean(
+        process.env.TWILIO_ACCOUNT_SID &&
+          process.env.TWILIO_AUTH_TOKEN &&
+          (process.env.TWILIO_PHONE_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
+      );
+      healthChecks.sms_provider = {
+        status: twilioConfigured ? 'healthy' : 'warning',
+        latency_ms: 0,
+        detail: twilioConfigured ? 'Twilio Configured' : 'Twilio Not Configured',
+      };
+
+      // Real API handler elapsed latency
+      healthChecks.api = {
+        status: 'healthy',
+        latency_ms: Math.max(1, Date.now() - reqStart),
+      };
+
+      const commitSha =
+        process.env.VERCEL_GIT_COMMIT_SHA ||
+        process.env.GIT_COMMIT_SHA ||
+        process.env.NEXT_PUBLIC_COMMIT_SHA ||
+        null;
+
+      const buildDate =
+        process.env.VERCEL_GIT_COMMIT_DATE ||
+        process.env.BUILD_DATE ||
+        new Date().toISOString();
 
       return res.status(200).json({
         success: true,
         data: {
           version: APP_VERSION,
-          build_date: BUILD_DATE,
-          environment: process.env.NODE_ENV || 'production',
+          commit_sha: commitSha ? String(commitSha).slice(0, 12) : 'Local Build',
+          build_date: buildDate,
+          environment: process.env.VERCEL_ENV || process.env.NODE_ENV || 'production',
           platform: 'Club Commander Cloud',
-          venue: venue ? { id: venue.id, name: venue.name, created_at: venue.created_at } : null,
+          venue: venue
+            ? {
+                id: venue.id,
+                name: venue.name,
+                timezone: venue.timezone || null,
+                state: venue.state || null,
+                created_at: venue.created_at,
+              }
+            : null,
           health: healthChecks,
           counts: {
             tables: tablesRes.count || 0,
             active_staff: staffRes.count || 0,
             active_games: gamesRes.count || 0,
-            total_members: membersRes.count || 0
+            total_members: membersRes.count || 0,
           },
-          recent_log: recentLog || [],
+          displays: {
+            total: displays.length,
+            online: onlineDisplays,
+            offline: offlineDisplays,
+            devices: displays.slice(0, 12),
+          },
+          print_queue: {
+            pending: pendingPrints,
+            failed: failedPrints,
+            last_printed_at: lastCompletedPrint?.completed_at || lastCompletedPrint?.created_at || null,
+          },
+          recent_log: recentLogRes.data || [],
           server_time: new Date().toISOString(),
-          uptime_note: 'Cloud-hosted - 99.9% uptime SLA'
-        }
+          uptime_note: 'Cloud-Hosted - 99.9% Uptime SLA',
+        },
       });
     } catch (err) {
       console.warn('System info error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+    }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

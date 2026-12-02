@@ -1,407 +1,855 @@
 /**
  * Tax Compliance / W-2G
  * /commander/reports/tax-compliance
- * View tournament wins >= $5K, generate and print W-2G forms
+ * Dark #SmarterDesign compliance console:
+ *  - Dynamic hydration-safe tax year dropdown (never hardcoded)
+ *  - Accurate W-2G Pending count (!w2g_generated, not gated on withholding_required)
+ *  - Saved Payer EIN / Legal Business Name / Venue Address passed on Generate & Reprint
+ *  - HTML-escaped W-2G Print sheet without premature win.close()
+ *  - Wires PATCH /api/commander/tax/w2g (Player Acknowledgment, Notes, 24% Backup Withholding)
+ *  - Manual Jackpot / High Hand Tax Event Entry + YTD Per-Player Summary + Annual 1096/W-2G CSV
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { FileText, DollarSign, AlertTriangle, CheckCircle2, Loader2, Printer, ChevronDown, ChevronUp, ArrowLeft } from 'lucide-react';
-import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession } from '../../../src/lib/commander/clientAuth';
-import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import {
+  FileText, DollarSign, AlertTriangle, CheckCircle2, Loader2, Printer,
+  ChevronDown, ChevronUp, Download, Plus, RefreshCw, Search, ShieldCheck, Save, X
+} from 'lucide-react';
+import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import { yearOfKey } from '../../../src/lib/commander/businessDate';
-import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import LoadError from '../../../src/components/commander/shared/LoadError';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
+import { yearOfKey } from '../../../src/lib/commander/businessDate';
+import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { buildW2GPrintHtml, downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const EVENT_TYPE_OPTIONS = [
+  { value: 'tournament_win', label: 'Tournament Win' },
+  { value: 'high_hand', label: 'High Hand Promotion' },
+  { value: 'bad_beat_jackpot', label: 'Bad Beat Jackpot' },
+  { value: 'cash_jackpot', label: 'Cash Game Jackpot' },
+  { value: 'promotion', label: 'Poker Room Promotion' },
+  { value: 'other', label: 'Other Reportable Win' },
+];
+
+function extractErrorMessage(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  return fallback;
+}
+
+function formatMoney(v) {
+  return `$${asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export default function TaxCompliance() {
   useEffect(() => { busEmit.sessionStart('commander-reports-tax-compliance'); }, []);
   const router = useRouter();
+  const today = useBusinessToday();
+
   const [staff, setStaff] = useState(null);
+  const [staffChecked, setStaffChecked] = useState(false);
+
+  const [year, setYear] = useState(0);
+  const [filter, setFilter] = useState('all'); // all | pending | generated
+  const [viewMode, setViewMode] = useState('events'); // events | ytd
+  const [search, setSearch] = useState('');
+
   const [events, setEvents] = useState([]);
+  const [ytdPlayers, setYtdPlayers] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [filter, setFilter] = useState('all'); // all | pending | generated
-  const [expandedId, setExpandedId] = useState(null);
-  const [generating, setGenerating] = useState(null);
-  const [toast, setToast] = useState(null);
   const [loadError, setLoadError] = useState('');
 
-  // ── Toast auto-dismiss ──
+  // Saved Payer EIN & Legal Info
+  const [payerName, setPayerName] = useState('');
+  const [payerEin, setPayerEin] = useState('');
+  const [payerAddress, setPayerAddress] = useState('');
+  const [showPayerConfig, setShowPayerConfig] = useState(false);
+
+  // Per-row actions
+  const [expandedId, setExpandedId] = useState(null);
+  const [generating, setGenerating] = useState(null);
+  const [updatingId, setUpdatingId] = useState(null);
+  const [notesDraft, setNotesDraft] = useState({});
+
+  // Manual Tax Event Modal
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [creatingEvent, setCreatingEvent] = useState(false);
+  const [newEvent, setNewEvent] = useState({
+    player_name: '',
+    event_type: 'high_hand',
+    event_date: '',
+    gross_amount: '',
+    buy_in: '0',
+    withholding_required: false,
+    notes: '',
+  });
+
+  const [toast, setToast] = useState(null);
+
   useEffect(() => {
-    if (!toast) return;
+    if (!toast) return undefined;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => {    const _c = new AbortController();
+  const currentYear = useMemo(() => {
+    const y = yearOfKey(today);
+    return Number.isFinite(y) ? y : 2026;
+  }, [today]);
 
-    const stored = getStaffSession();
-    if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+  const yearOptions = useMemo(
+    () => [currentYear, currentYear - 1, currentYear - 2, currentYear - 3],
+    [currentYear]
+  );
+
+  useEffect(() => {
+    if (today) {
+      const y = yearOfKey(today);
+      if (Number.isFinite(y)) setYear((prev) => prev || y);
+      setNewEvent((prev) => (prev.event_date ? prev : { ...prev, event_date: today }));
+    }
+  }, [today]);
+
+  useEffect(() => {
     try {
-      const s = JSON.parse(stored);
-      if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
-      setStaff(s);
-    } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    return () => _c.abort();
-  }, []);
+      const s = getStaffData();
+      if (s?.venue_id) {
+        setStaff(s);
+      } else {
+        router.push('/commander/login').catch(() => {});
+      }
+    } catch {
+      router.push('/commander/login').catch(() => {});
+    }
+    setStaffChecked(true);
+  }, [router]);
 
-  useEffect(() => {    const _c = new AbortController();
+  const fetchEvents = useCallback(async (signal) => {
+    if (!staffChecked || !year) return;
+    if (!staff?.venue_id) {
+      setLoading(false);
+      setLoadError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
 
-    if (staff?.venue_id) fetchEvents();
-    return () => _c.abort();
-  }, [staff, year, filter]);
-
-  const fetchEvents = async(signal) => {
     setLoading(true);
     try {
-let url = `/api/commander/tax/w2g?venue_id=${staff.venue_id}&year=${year}`;
-      if (filter === 'pending') url += '&w2g_generated=false';
-      if (filter === 'generated') url += '&w2g_generated=true';
-      // commanderFetch attaches the x-staff-session header guardStaff requires
-      const res = await commanderFetch(url, {});
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        year: String(year),
+      });
+      if (filter === 'pending') params.set('w2g_generated', 'false');
+      if (filter === 'generated') params.set('w2g_generated', 'true');
+
+      const res = await commanderFetch(`/api/commander/tax/w2g?${params.toString()}`, { signal });
       const json = await readJson(res);
+      if (signal?.aborted) return;
       if (apiFailed(res, json)) {
         setEvents([]);
         setSummary(null);
+        setYtdPlayers([]);
         setLoadError(apiError(res, json, 'Taxable Events'));
         return;
       }
-      setEvents(asArray(apiData(json).events));
-      setSummary(asObject(apiData(json).summary));
+
+      const payload = apiData(json);
+      const list = asArray(payload.events);
+      const venueInfo = asObject(payload.venue);
+      setEvents(list);
+      setSummary(asObject(payload.summary));
+      setYtdPlayers(asArray(payload.ytd_by_player));
+
+      // Seed payer info from API (with localStorage fallback)
+      let localEin = '';
+      try { localEin = localStorage.getItem(`commander_payer_ein_${staff.venue_id}`) || ''; } catch { /* ignore */ }
+      setPayerName((prev) => prev || venueInfo.name || staff.venue_name || '');
+      setPayerAddress((prev) => prev || venueInfo.address || '');
+      setPayerEin((prev) => prev || venueInfo.payer_ein || localEin || '');
+
+      const drafts = {};
+      list.forEach((evt) => { drafts[evt.id] = evt.notes || ''; });
+      setNotesDraft(drafts);
       setLoadError('');
     } catch (err) {
-      console.warn(err);
+      if (err?.name === 'AbortError') return;
       setLoadError('Could Not Load Taxable Events');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
     }
-    finally { setLoading(false); }
+  }, [staffChecked, staff, year, filter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchEvents(controller.signal);
+    return () => controller.abort();
+  }, [fetchEvents]);
+
+  const printW2G = (w2g) => {
+    const win = window.open('', '_blank', 'width=820,height=1000');
+    if (!win) return;
+    win.document.open();
+    win.document.write(buildW2GPrintHtml(w2g));
+    win.document.close();
+    win.focus();
+    setTimeout(() => {
+      try { win.print(); } catch { /* ignore */ }
+    }, 300);
+  };
+
+  const saveLocalEin = (val) => {
+    setPayerEin(val);
+    if (staff?.venue_id) {
+      try { localStorage.setItem(`commander_payer_ein_${staff.venue_id}`, val); } catch { /* ignore */ }
+    }
   };
 
   const handleGenerate = async (eventId) => {
     setGenerating(eventId);
     try {
-const res = await commanderFetch('/api/commander/tax/w2g', {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tax_event_id: eventId })
+        body: JSON.stringify({
+          tax_event_id: eventId,
+          payer_name: payerName.trim() || undefined,
+          payer_ein: payerEin.trim() || undefined,
+          payer_address: payerAddress.trim() || undefined,
+          save_payer_info: Boolean(payerEin.trim() || payerName.trim() || payerAddress.trim()),
+        }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setToast({ type: 'success', msg: 'W-2G Generated Successfully' });
-        // Print the W-2G
-        printW2G(apiData(json).w2g);
-        fetchEvents();
-      } else {
-        setToast({ type: 'error', msg: json.error?.message || 'Failed To Generate' });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, `Failed To Generate W-2G (${res.status})`) });
+        return;
       }
-    } catch (err) {
-      setLoading(false);
-      setToast({ type: 'error', msg: 'Network Error' });
+      setToast({ type: 'success', msg: 'W-2G Generated Successfully' });
+      printW2G(apiData(json).w2g);
+      fetchEvents();
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Connect To Server' });
+    } finally {
+      setGenerating(null);
     }
-    finally { setGenerating(null); setTimeout(() => setToast(null), 3000); }
   };
 
-  const printW2G = (w2g) => {
-    const win = window.open('', '_blank', 'width=800,height=1000');
-    if (!win) return;
-    win.document.write(`<!DOCTYPE html><html><head><title>W-2G Form</title>
-      <style>
-        @page { size: letter; margin: 0.75in; }
-        body { font-family: 'Courier New', monospace; font-size: 12px; color: #000; margin: 0; padding: 20px; }
-        .form-box { border: 2px solid #000; padding: 16px; max-width: 680px; margin: 0 auto; }
-        .header { text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 12px; }
-        .header h1 { font-size: 16px; margin: 0 0 4px; }
-        .header h2 { font-size: 13px; margin: 0; font-weight: normal; }
-        .row { display: flex; border-bottom: 1px solid #999; }
-        .box { flex: 1; padding: 8px; border-right: 1px solid #999; }
-        .box:last-child { border-right: none; }
-        .box-label { font-size: 9px; color: #444; margin-bottom: 2px; text-transform: uppercase; }
-        .box-value { font-size: 14px; font-weight: bold; }
-        .section-title { background: #eee; padding: 4px 8px; font-weight: bold; font-size: 11px; text-transform: uppercase; border-bottom: 1px solid #999; }
-        .big-amount { font-size: 22px; font-weight: bold; }
-        .footer { margin-top: 16px; text-align: center; font-size: 10px; color: #666; }
-        .irs-notice { margin-top: 12px; padding: 8px; border: 1px solid #ccc; font-size: 10px; line-height: 1.4; }
-        @media print { body { padding: 0; } }
-      </style></head><body>
-      <div class="form-box">
-        <div class="header">
-          <h1>FORM W-2G</h1>
-          <h2>Certain Gambling Winnings</h2>
-          <div style="font-size:10px; margin-top:4px;">Tax Year ${w2g.tax_year} &nbsp; | &nbsp; Department Of The Treasury, Internal Revenue Service</div>
-        </div>
-
-        <div class="section-title">Payer Information</div>
-        <div class="row">
-          <div class="box" style="flex:2">
-            <div class="box-label">Payer's Name</div>
-            <div class="box-value">${w2g.payer_name}</div>
-          </div>
-          <div class="box">
-            <div class="box-label">Payer's Federal ID (EIN)</div>
-            <div class="box-value">${w2g.payer_ein || '___-_______'}</div>
-          </div>
-        </div>
-        <div class="row">
-          <div class="box">
-            <div class="box-label">Payer's Address</div>
-            <div class="box-value" style="font-size:11px">${w2g.payer_address}</div>
-          </div>
-        </div>
-
-        <div class="section-title">Winner Information</div>
-        <div class="row">
-          <div class="box" style="flex:2">
-            <div class="box-label">Winner's Name</div>
-            <div class="box-value">${w2g.winner_name}</div>
-          </div>
-          <div class="box">
-            <div class="box-label">SSN (Last 4)</div>
-            <div class="box-value">XXX-XX-${w2g.winner_ssn_last4 || '____'}</div>
-          </div>
-        </div>
-
-        <div class="section-title">Winnings Detail</div>
-        <div class="row">
-          <div class="box">
-            <div class="box-label">Box 1, Reportable Winnings</div>
-            <div class="big-amount">$${parseFloat(w2g.box1_gross_winnings).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-          </div>
-          <div class="box">
-            <div class="box-label">Box 2, Date Won</div>
-            <div class="box-value">${w2g.box2_date_won}</div>
-          </div>
-        </div>
-        <div class="row">
-          <div class="box">
-            <div class="box-label">Box 3, Type Of Wager</div>
-            <div class="box-value">${w2g.box3_wager_type}</div>
-          </div>
-          <div class="box">
-            <div class="box-label">Box 4, Federal Tax Withheld</div>
-            <div class="box-value" style="color:#c00">$${parseFloat(w2g.box4_federal_withheld).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-          </div>
-        </div>
-        <div class="row">
-          <div class="box">
-            <div class="box-label">Box 5, Transaction</div>
-            <div class="box-value" style="font-size:11px">${w2g.box5_transaction}</div>
-          </div>
-          <div class="box">
-            <div class="box-label">Box 7, Winnings From Identical Wagers</div>
-            <div class="box-value">$${parseFloat(w2g.box7_identical_winnings).toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>
-          </div>
-        </div>
-
-        <div class="irs-notice">
-          <strong>Important:</strong> This Is An Informational Copy. The Payer Must File Copy A With The IRS.
-          Federal Withholding Rate: 24%. Poker Tournament Winnings Of $5,000 Or More (Reduced By Wager/Buy-In)
-          Are Subject To Reporting On Form W-2G Per IRS Regulations.
-        </div>
-
-        <div class="footer">
-          Generated: ${new Date().toLocaleString()} &nbsp; | &nbsp; SMARTER.POKER, Club Commander
-        </div>
-      </div></body></html>`);
-    win.document.close();
-    setTimeout(() => { win.print(); win.close(); }, 600);
+  const handlePatchEvent = async (eventId, patchBody, successMessage) => {
+    setUpdatingId(eventId);
+    try {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tax_event_id: eventId, ...patchBody }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Failed To Update Tax Event') });
+        return;
+      }
+      setToast({ type: 'success', msg: successMessage });
+      fetchEvents();
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Update Tax Event' });
+    } finally {
+      setUpdatingId(null);
+    }
   };
 
-  const reprintW2G = async (evt) => {
-    // Rebuild W-2G data from event for reprint
-    // 2026-08-20: Box 1 of a poker tournament W-2G is the NET (proceeds minus
-    // the wager), which is what the generate route now writes. The reprint used
-    // to put the gross in Box 1, so a reprint disagreed with the original form.
-    const gross = parseFloat(evt.gross_amount || 0) || 0;
-    const wager = parseFloat(evt.buy_in || 0) || 0;
+  const handleCreateManualEvent = async (e) => {
+    e.preventDefault();
+    setCreatingEvent(true);
+    try {
+      const res = await commanderFetch('/api/commander/tax/w2g', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_event',
+          venue_id: staff.venue_id,
+          player_name: newEvent.player_name.trim(),
+          event_type: newEvent.event_type,
+          event_date: newEvent.event_date || today,
+          gross_amount: parseFloat(newEvent.gross_amount),
+          buy_in: parseFloat(newEvent.buy_in || '0'),
+          withholding_required: newEvent.withholding_required,
+          notes: newEvent.notes.trim(),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', msg: extractErrorMessage(json, 'Failed To Record Tax Event') });
+        return;
+      }
+      setToast({ type: 'success', msg: 'Reportable Tax Event Recorded' });
+      setShowAddModal(false);
+      setNewEvent({
+        player_name: '',
+        event_type: 'high_hand',
+        event_date: today || '',
+        gross_amount: '',
+        buy_in: '0',
+        withholding_required: false,
+        notes: '',
+      });
+      fetchEvents();
+    } catch {
+      setToast({ type: 'error', msg: 'Failed To Record Tax Event' });
+    } finally {
+      setCreatingEvent(false);
+    }
+  };
+
+  const reprintW2G = (evt) => {
+    const gross = asNumber(evt.gross_amount, 0);
+    const wager = asNumber(evt.buy_in, 0);
     const net = evt.net_amount === null || evt.net_amount === undefined
       ? gross - wager
-      : (parseFloat(evt.net_amount) || 0);
-    const w2g = {
+      : asNumber(evt.net_amount, 0);
+    const wagerLabel = EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || 'Poker Tournament';
+    printW2G({
       box1_gross_winnings: net,
       box1_reportable_winnings: net,
       box2_date_won: evt.event_date,
-      box3_wager_type: 'Poker Tournament',
-      box4_federal_withheld: evt.withholding_required ? (evt.withholding_amount || 0) : 0,
-      box5_transaction: `Poker Tournament - Proceeds: $${gross.toFixed(2)}, Wager: $${wager.toFixed(2)}`,
-      // Not applicable to a poker tournament.
+      box3_wager_type: wagerLabel,
+      box4_federal_withheld: evt.withholding_required ? asNumber(evt.withholding_amount, 0) : 0,
+      box5_transaction: `${wagerLabel} - Proceeds: $${gross.toFixed(2)}, Wager: $${wager.toFixed(2)}`,
       box7_identical_winnings: 0,
-      payer_name: staff?.venue_name || 'Venue',
-      payer_ein: '',
-      payer_address: '',
-      winner_name: evt.player_name || 'Unknown',
-      winner_ssn_last4: evt.player_ssn_last4 || '',
-      // event_date is a DATE: read its year from the string. As a Date it was
-      // UTC midnight, so a January 1 event printed the PREVIOUS tax year.
-      tax_year: yearOfKey(evt.event_date)
-    };
-    printW2G(w2g);
+      payer_name: payerName || staff?.venue_name || 'Venue',
+      payer_ein: payerEin || '',
+      payer_address: payerAddress || '',
+      winner_name: evt.player_name || 'Unknown Player',
+      tax_year: yearOfKey(evt.event_date),
+    });
   };
 
-  const formatMoney = (v) => `$${parseFloat(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const filteredEvents = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return events;
+    return events.filter((e) =>
+      String(e.player_name || '').toLowerCase().includes(q)
+      || String(e.event_type || '').toLowerCase().includes(q)
+      || String(e.notes || '').toLowerCase().includes(q)
+    );
+  }, [events, search]);
+
+  const filteredYtd = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return ytdPlayers;
+    return ytdPlayers.filter((p) => String(p.player_name || '').toLowerCase().includes(q));
+  }, [ytdPlayers, search]);
+
+  const handleExport1096Csv = () => {
+    downloadCsv({
+      filename: `w2g-1096-summary-${year}.csv`,
+      sections: [
+        {
+          title: `Form 1096 / Annual W-2G Filing Summary - Tax Year ${year}`,
+          headers: ['Payer Name', 'Payer EIN', 'Payer Address', 'Total Events', 'Filed', 'Pending', 'Total Gross', 'Total Net Reportable', 'Total Federal Withheld'],
+          rows: [[
+            payerName || staff?.venue_name || '',
+            payerEin || '',
+            payerAddress || '',
+            asNumber(summary?.total_events),
+            asNumber(summary?.w2g_generated_count),
+            asNumber(summary?.w2g_pending_count),
+            formatMoney(summary?.total_gross),
+            formatMoney(summary?.total_net),
+            formatMoney(summary?.total_withholding),
+          ]],
+        },
+        {
+          title: 'Individual W-2G Events',
+          headers: ['Date Won', 'Winner Name', 'Event Type', 'Gross Proceeds', 'Buy-In / Wager', 'Box 1 Net Reportable', 'Box 4 Federal Withheld', 'W-2G Status', 'Player Acknowledged', 'Notes'],
+          rows: filteredEvents.map((e) => [
+            e.event_date,
+            e.player_name,
+            e.event_type,
+            formatMoney(e.gross_amount),
+            formatMoney(e.buy_in),
+            formatMoney(e.net_amount),
+            formatMoney(e.withholding_amount),
+            e.w2g_generated ? 'Filed' : 'Pending',
+            e.player_acknowledged ? 'Yes' : 'No',
+            e.notes || '',
+          ]),
+        },
+        {
+          title: 'YTD Per-Player Summary',
+          headers: ['Winner Name', 'Events', 'Total Gross', 'Total Buy-In', 'Total Net Reportable', 'Total Withheld', 'Filed', 'Pending'],
+          rows: filteredYtd.map((p) => [
+            p.player_name,
+            p.events_count,
+            formatMoney(p.total_gross),
+            formatMoney(p.total_buyin),
+            formatMoney(p.total_net),
+            formatMoney(p.total_withholding),
+            p.filed_count,
+            p.pending_count,
+          ]),
+        },
+      ],
+    });
+  };
+
+  const handlePrintLedger = () => {
+    openPrintReport({
+      title: `Annual W-2G / 1096 Tax Ledger - ${year}`,
+      subtitle: `Payer EIN: ${payerEin || 'Not Set'}`,
+      venueName: payerName || staff?.venue_name || '',
+      orientation: 'landscape',
+      summaryPairs: [
+        { label: 'Total Events', value: String(asNumber(summary?.total_events)) },
+        { label: 'W-2G Pending', value: String(asNumber(summary?.w2g_pending_count)) },
+        { label: 'Net Reportable', value: formatMoney(summary?.total_net) },
+        { label: 'Total Withheld', value: formatMoney(summary?.total_withholding) },
+      ],
+      sections: [
+        {
+          title: 'Reportable Tax Events',
+          headers: ['Date', 'Winner', 'Type', 'Gross', 'Buy-In', 'Net', 'Withheld', 'Status', 'Ack'],
+          rows: filteredEvents.map((e) => [
+            e.event_date,
+            e.player_name,
+            e.event_type,
+            formatMoney(e.gross_amount),
+            formatMoney(e.buy_in),
+            formatMoney(e.net_amount),
+            formatMoney(e.withholding_amount),
+            e.w2g_generated ? 'Filed' : 'Pending',
+            e.player_acknowledged ? 'Yes' : 'No',
+          ]),
+        },
+      ],
+    });
+  };
 
   return (
-    <>
+    <CommanderLayout title="Tax Compliance / W-2G" backHref="/commander/reports">
       <SEOHead
         title="Commander - Tax Compliance"
-        description="Club Commander Poker Room Management Tool."
+        description="Club Commander IRS Form W-2G And Annual 1096 Compliance Console."
         noindex={true}
       />
-      <div style={{ minHeight: '100vh', background: '#F0F2F5', fontFamily: 'Inter, system-ui, sans-serif' }}>
-        {/* Header */}
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
         <PageBar
           title="Tax Compliance / W-2G"
-          summary="Tournament Wins Reporting And Withholding. Tournament Wins Of 5,000 Or More Are Listed Here. Generate A W-2G For Each One, And It Opens Ready To Print."
-          style={{ background: '#0A1829', borderBottom: '1px solid #2A4560', padding: '6px 16px' }}
+          summary="Manage IRS Form W-2G Events Exceeding $5,000 Net Winnings And Manual Jackpots. Configure Your Payer EIN And Address, Generate Or Reprint Forms, Record Player Acknowledgment, And Export Annual 1096 CSV Reports."
+          status={year ? `Tax Year ${year}` : ''}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={() => router.push('/commander/reports')} aria-label="Back To Reports" style={{ background: 'white', border: 'none', borderRadius: 8, width: 44, height: 44, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}>
-            <ArrowLeft size={20} color="#1981EC" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#31A24C] text-white text-xs font-bold hover:bg-[#27893E] flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> Log Jackpot / Event
+            </button>
+            <button
+              type="button"
+              onClick={handleExport1096Csv}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4 text-[#86DAFF]" /> 1096 / W-2G CSV
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintLedger}
+              className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" /> Print Ledger
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchEvents()}
+              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              aria-label="Refresh Tax Events"
+            >
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </PageBar>
 
-        {/* Toast */}
         {toast && (
-          <div style={{ margin: 12, padding: '10px 14px', borderRadius: 8, background: toast.type === 'success' ? '#DEF7EC' : '#FEE2E2', color: toast.type === 'success' ? '#03543F' : '#991B1B', fontSize: 14, fontWeight: 600 }}>
+          <div
+            role="status"
+            className={`mx-4 mt-3 px-4 py-2.5 rounded-xl border text-xs font-semibold ${
+              toast.type === 'success'
+                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+            }`}
+          >
             {toast.msg}
           </div>
         )}
 
-        <div style={{ padding: 16, maxWidth: 700, margin: '0 auto' }}>
-          {/* Year + Filter */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-            <select value={year} onChange={e => setYear(parseInt(e.target.value))}
-              style={{ padding: '8px 12px', border: '2px solid #CED0D4', borderRadius: 8, fontSize: 14, fontWeight: 600 }}>
-              {[2026, 2025, 2024].map(y => <option key={y} value={y}>{y}</option>)}
-            </select>
-            {['all', 'pending', 'generated'].map(f => (
-              <button key={f} onClick={() => setFilter(f)}
-                style={{ padding: '8px 14px', border: '2px solid', borderColor: filter === f ? '#1981EC' : '#CED0D4', borderRadius: 8, background: filter === f ? '#EBF5FF' : 'white', color: filter === f ? '#1981EC' : '#1C2526', fontSize: 13, fontWeight: 600, cursor: 'pointer', textTransform: 'capitalize' }}>
-                {f}
+        <div className="p-4 space-y-4">
+          {/* Controls Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={year || currentYear}
+                onChange={(e) => setYear(parseInt(e.target.value, 10))}
+                aria-label="Tax Year"
+                className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs font-semibold text-white"
+              >
+                {yearOptions.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+              {['all', 'pending', 'generated'].map((f) => (
+                <button
+                  type="button"
+                  key={f}
+                  onClick={() => setFilter(f)}
+                  className={`px-3 py-2 rounded-lg text-xs font-semibold capitalize ${
+                    filter === f ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setViewMode(viewMode === 'events' ? 'ytd' : 'events')}
+                className={`px-3 py-2 rounded-lg text-xs font-semibold ${
+                  viewMode === 'ytd' ? 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40' : 'bg-[#132A42] text-[#BDD0E2]'
+                }`}
+              >
+                {viewMode === 'ytd' ? 'Viewing: YTD By Player' : 'YTD By Player'}
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setShowPayerConfig(!showPayerConfig)}
+                className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF]"
+              >
+                Payer EIN & Address {payerEin ? `(${payerEin})` : '(Configure)'}
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search Winner..."
+                aria-label="Search Taxable Events"
+                className="pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] w-48"
+              />
+            </div>
           </div>
 
-          {/* Summary Cards */}
+          {/* Payer EIN & Legal Address Config Drawer */}
+          {showPayerConfig && (
+            <div className="bg-[#0A1829] border border-[#1981EC]/50 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">Payer Legal Details (Printed On All W-2G Forms)</h2>
+                <button type="button" onClick={() => setShowPayerConfig(false)} className="text-[#BDD0E2] hover:text-white" aria-label="Close Payer Config">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span>Legal Payer Name</span>
+                  <input value={payerName} onChange={(e) => setPayerName(e.target.value)} placeholder="Club Legal Name" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span>Federal EIN (XX-XXXXXXX)</span>
+                  <input value={payerEin} onChange={(e) => saveLocalEin(e.target.value)} placeholder="12-3456789" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+                <label className="text-xs text-[#BDD0E2] space-y-1">
+                  <span>Payer Street Address</span>
+                  <input value={payerAddress} onChange={(e) => setPayerAddress(e.target.value)} placeholder="Street, City, State ZIP" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+              </div>
+              <p className="text-xs text-[#93A9C0]">
+                Saved Automatically When Generating Any W-2G Form And Applied To All Reprints.
+              </p>
+            </div>
+          )}
+
+          {/* Summary KPIs */}
           {summary && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10, marginBottom: 16 }}>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[
-                { label: 'Total Events', val: summary.total_events, color: '#1981EC', icon: FileText },
-                { label: 'Gross Winnings', val: formatMoney(summary.total_gross), color: '#31A24C', icon: DollarSign },
-                { label: 'Total Withholding', val: formatMoney(summary.total_withholding), color: '#EF4444', icon: DollarSign },
-                { label: 'W-2G Pending', val: summary.w2g_pending_count, color: '#22D3EE', icon: AlertTriangle }
-              ].map(c => (
-                <div key={c.label} style={{ background: 'white', borderRadius: 10, padding: 14, border: '2px solid #F2F7FF' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-                    <c.icon size={14} color={c.color} />
-                    <span style={{ fontSize: 12, color: '#65676B', fontWeight: 600 }}>{c.label}</span>
+                { label: 'Total Events', val: asNumber(summary.total_events), color: '#1981EC', icon: FileText },
+                { label: 'W-2G Pending', val: asNumber(summary.w2g_pending_count), color: '#22D3EE', icon: AlertTriangle },
+                { label: 'W-2G Filed', val: asNumber(summary.w2g_generated_count), color: '#31A24C', icon: CheckCircle2 },
+                { label: 'Net Reportable', val: formatMoney(summary.total_net), color: '#38BDF8', icon: DollarSign },
+                { label: 'Backup Withheld', val: formatMoney(summary.total_withholding), color: '#EF4444', icon: DollarSign },
+              ].map((c) => (
+                <div key={c.label} className="bg-[#0A1829] rounded-xl p-3.5 border border-[#445E77]">
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <c.icon className="w-4 h-4" style={{ color: c.color }} />
+                    <span className="text-xs text-[#BDD0E2] font-medium">{c.label}</span>
                   </div>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: '#1C2526' }}>{c.val}</div>
+                  <div className="text-xl font-bold text-white">{c.val}</div>
                 </div>
               ))}
             </div>
           )}
 
-          {/* IRS Notice */}
-          <div style={{ background: '#E0F2FE', border: '2px solid #22D3EE', borderRadius: 10, padding: 12, marginBottom: 16, fontSize: 12, color: '#92400E', lineHeight: 1.5 }}>
-            <strong>IRS Requirement:</strong> Form W-2G Must Be Issued For Poker Tournament Winnings Of $5,000 Or More (Net Of Buy-In).
-            Federal Withholding Rate Is 24%. The Venue Must File Copy A With The IRS And Provide Copy B To The Winner.
+          {/* IRS Notice (Dark #SmarterDesign High Contrast) */}
+          <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-3.5 text-xs text-[#BDD0E2] leading-relaxed">
+            <strong className="text-[#86DAFF]">IRS W-2G Requirement:</strong> Form W-2G Must Be Issued For Poker Tournament Winnings Exceeding $5,000 (Net Of Buy-In).
+            24% Federal Backup Withholding Applies Only When The Winner Refuses Or Fails To Furnish A Valid TIN. File Copy A With The IRS And Provide Copy B To The Winner.
           </div>
 
-          {/* Events List */}
           {loading ? (
-            <div style={{ textAlign: 'center', padding: 40 }}><Loader2 size={28} color="#1981EC" className="spin" /></div>
+            <div className="text-center py-16"><Loader2 className="w-7 h-7 text-[#86DAFF] animate-spin mx-auto" /></div>
           ) : loadError ? (
             <LoadError message={loadError} onRetry={() => fetchEvents()} />
-          ) : events.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: 40, color: '#65676B', background: 'white', borderRadius: 12 }}>
+          ) : viewMode === 'ytd' ? (
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-[#132A42] text-[#BDD0E2] uppercase">
+                      <th className="p-3">Winner</th>
+                      <th className="p-3 text-right">Events</th>
+                      <th className="p-3 text-right">Gross Proceeds</th>
+                      <th className="p-3 text-right">Buy-In</th>
+                      <th className="p-3 text-right">Net Reportable</th>
+                      <th className="p-3 text-right">Withheld</th>
+                      <th className="p-3 text-right">Filed / Pending</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#445E77]/60">
+                    {filteredYtd.map((p) => (
+                      <tr key={p.player_id || p.player_name} className="hover:bg-[#132A42]/30">
+                        <td className="p-3 font-semibold text-white">{p.player_name}</td>
+                        <td className="p-3 text-right text-[#F2F7FF]">{p.events_count}</td>
+                        <td className="p-3 text-right text-[#F2F7FF]">{formatMoney(p.total_gross)}</td>
+                        <td className="p-3 text-right text-[#BDD0E2]">{formatMoney(p.total_buyin)}</td>
+                        <td className="p-3 text-right font-semibold text-[#31A24C]">{formatMoney(p.total_net)}</td>
+                        <td className="p-3 text-right text-[#EF4444]">{formatMoney(p.total_withholding)}</td>
+                        <td className="p-3 text-right text-[#86DAFF]">{p.filed_count} / {p.pending_count}</td>
+                      </tr>
+                    ))}
+                    {filteredYtd.length === 0 && (
+                      <tr><td colSpan={7} className="p-8 text-center text-[#BDD0E2]">No YTD Records For {year}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : filteredEvents.length === 0 ? (
+            <div className="text-center py-16 text-[#BDD0E2] bg-[#0A1829] border border-[#445E77] rounded-xl text-sm">
               No Taxable Events For {year}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {events.map(evt => {
+            <div className="space-y-2.5">
+              {filteredEvents.map((evt) => {
                 const isExpanded = expandedId === evt.id;
-                const isPending = !evt.w2g_generated && evt.withholding_required;
+                const isPending = !evt.w2g_generated;
                 return (
-                  <>
-                    <div key={evt.id} style={{ background: 'white', borderRadius: 10, border: isPending ? '2px solid #22D3EE' : '2px solid #F2F7FF', overflow: 'hidden' }}>
-                      <button onClick={() => setExpandedId(isExpanded ? null : evt.id)}
-                        style={{ width: '100%', padding: '12px 14px', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}>
-                        <div style={{ width: 36, height: 36, borderRadius: 8, background: evt.w2g_generated ? '#DEF7EC' : '#E0F2FE', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                          {evt.w2g_generated ? <CheckCircle2 size={18} color="#03543F" /> : <AlertTriangle size={18} color="#0EA5C6" />}
+                  <div
+                    key={evt.id}
+                    className={`bg-[#0A1829] rounded-xl border overflow-hidden ${
+                      isPending ? 'border-[#22D3EE]/60' : 'border-[#445E77]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : evt.id)}
+                      className="w-full px-4 py-3.5 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
+                    >
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                        evt.w2g_generated ? 'bg-[#31A24C]/20 text-[#31A24C]' : 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                      }`}>
+                        {evt.w2g_generated ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-white">{evt.player_name}</span>
+                          {evt.player_acknowledged && (
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/20 text-[#31A24C] inline-flex items-center gap-1">
+                              <ShieldCheck className="w-3 h-3" /> Acknowledged
+                            </span>
+                          )}
                         </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontWeight: 700, fontSize: 14, color: '#1C2526' }}>{evt.player_name}</div>
-                          <div style={{ fontSize: 12, color: '#65676B' }}>{evt.event_date}, {evt.event_type}</div>
+                        <div className="text-xs text-[#BDD0E2] mt-0.5">
+                          {evt.event_date} - {EVENT_TYPE_OPTIONS.find((o) => o.value === evt.event_type)?.label || evt.event_type}
                         </div>
-                        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                          <div style={{ fontWeight: 800, fontSize: 16, color: '#31A24C' }}>{formatMoney(evt.gross_amount)}</div>
-                          <div style={{ fontSize: 11, color: evt.w2g_generated ? '#03543F' : '#0EA5C6', fontWeight: 600 }}>
-                            {evt.w2g_generated ? 'W-2G FILED' : 'PENDING'}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-bold text-base text-[#31A24C]">{formatMoney(evt.net_amount ?? evt.gross_amount)}</div>
+                        <div className={`text-xs font-semibold ${evt.w2g_generated ? 'text-[#31A24C]' : 'text-[#22D3EE]'}`}>
+                          {evt.w2g_generated ? 'W-2G Filed' : 'W-2G Pending'}
+                        </div>
+                      </div>
+                      {isExpanded ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-4 pt-3 border-t border-[#445E77] bg-[#040D18]/70 space-y-3">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div className="p-2.5 bg-[#0A1829] border border-[#445E77]/60 rounded-lg text-center">
+                            <div className="text-xs text-[#BDD0E2]">Gross Proceeds</div>
+                            <div className="text-base font-bold text-white mt-0.5">{formatMoney(evt.gross_amount)}</div>
+                          </div>
+                          <div className="p-2.5 bg-[#0A1829] border border-[#445E77]/60 rounded-lg text-center">
+                            <div className="text-xs text-[#BDD0E2]">Buy-In / Wager</div>
+                            <div className="text-base font-bold text-white mt-0.5">{formatMoney(evt.buy_in)}</div>
+                          </div>
+                          <div className="p-2.5 bg-[#0A1829] border border-[#445E77]/60 rounded-lg text-center">
+                            <div className="text-xs text-[#BDD0E2]">Box 1 Net</div>
+                            <div className="text-base font-bold text-[#31A24C] mt-0.5">{formatMoney(evt.net_amount)}</div>
                           </div>
                         </div>
-                        {isExpanded ? <ChevronUp size={16} color="#65676B" /> : <ChevronDown size={16} color="#65676B" />}
-                      </button>
 
-                      {isExpanded && (
-                        <div style={{ padding: '0 14px 14px', borderTop: '2px solid #F2F7FF' }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginTop: 12 }}>
-                            <div style={{ padding: 10, background: '#F9FAFB', borderRadius: 8, textAlign: 'center' }}>
-                              <div style={{ fontSize: 11, color: '#65676B', fontWeight: 600 }}>GROSS</div>
-                              <div style={{ fontSize: 16, fontWeight: 800, color: '#1C2526' }}>{formatMoney(evt.gross_amount)}</div>
-                            </div>
-                            <div style={{ padding: 10, background: '#F9FAFB', borderRadius: 8, textAlign: 'center' }}>
-                              <div style={{ fontSize: 11, color: '#65676B', fontWeight: 600 }}>Buy-In</div>
-                              <div style={{ fontSize: 16, fontWeight: 800, color: '#1C2526' }}>{formatMoney(evt.buy_in)}</div>
-                            </div>
-                            <div style={{ padding: 10, background: '#F9FAFB', borderRadius: 8, textAlign: 'center' }}>
-                              <div style={{ fontSize: 11, color: '#65676B', fontWeight: 600 }}>NET</div>
-                              <div style={{ fontSize: 16, fontWeight: 800, color: '#31A24C' }}>{formatMoney(evt.net_amount)}</div>
-                            </div>
+                        {/* Backup Withholding Row */}
+                        <div className="p-3 rounded-lg bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-semibold text-white">24% Federal Backup Withholding (Missing TIN Only)</p>
+                            <p className="text-xs text-[#93A9C0]">
+                              {evt.withholding_required
+                                ? `Withholding Applied: ${formatMoney(evt.withholding_amount)}`
+                                : 'No Backup Withholding Applied (TIN Furnished At Window)'}
+                            </p>
                           </div>
-
-                          {evt.withholding_amount > 0 && (
-                            <div style={{ marginTop: 10, padding: 10, background: '#FEF2F2', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontSize: 13, fontWeight: 600, color: '#991B1B' }}>Federal Withholding (24%)</span>
-                              <span style={{ fontSize: 16, fontWeight: 800, color: '#EF4444' }}>{formatMoney(evt.withholding_amount)}</span>
-                            </div>
-                          )}
-
-                          {evt.player_ssn_last4 && (
-                            <div style={{ marginTop: 8, fontSize: 13, color: '#65676B' }}>SSN: XXX-XX-{evt.player_ssn_last4}</div>
-                          )}
-                          {evt.notes && (
-                            <div style={{ marginTop: 8, fontSize: 13, color: '#444' }}>Notes: {evt.notes}</div>
-                          )}
-
-                          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-                            {!evt.w2g_generated ? (
-                              <button onClick={() => handleGenerate(evt.id)} disabled={generating === evt.id}
-                                style={{ flex: 1, background: '#1981EC', color: 'white', border: 'none', borderRadius: 8, padding: '10px 0', fontSize: 14, fontWeight: 700, cursor: generating === evt.id ? 'wait' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: generating === evt.id ? 0.7 : 1 }}>
-                                {generating === evt.id ? <Loader2 size={16} className="spin" /> : <FileText size={16} />}
-                                Generate W-2G
-                              </button>
-                            ) : (
-                              <button onClick={() => reprintW2G(evt)}
-                                style={{ flex: 1, background: '#31A24C', color: 'white', border: 'none', borderRadius: 8, padding: '10px 0', fontSize: 14, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                                <Printer size={16} /> Reprint W-2G
-                              </button>
+                          <button
+                            type="button"
+                            disabled={updatingId === evt.id}
+                            onClick={() => handlePatchEvent(
+                              evt.id,
+                              { withholding_required: !evt.withholding_required },
+                              !evt.withholding_required ? '24% Backup Withholding Enabled' : 'Backup Withholding Cleared'
                             )}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                              evt.withholding_required
+                                ? 'bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40'
+                                : 'bg-[#132A42] text-[#BDD0E2] border border-[#5A7590]'
+                            }`}
+                          >
+                            {evt.withholding_required ? 'Remove Backup Withholding' : 'Apply 24% Backup Withholding'}
+                          </button>
+                        </div>
+
+                        {/* Compliance Notes Editor */}
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-semibold text-[#BDD0E2] block">Compliance Notes</label>
+                          <div className="flex gap-2">
+                            <input
+                              value={notesDraft[evt.id] ?? ''}
+                              onChange={(e) => setNotesDraft((prev) => ({ ...prev, [evt.id]: e.target.value }))}
+                              placeholder="TIN Verified At Cage, ID Type, Notes..."
+                              className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
+                            />
+                            <button
+                              type="button"
+                              disabled={updatingId === evt.id}
+                              onClick={() => handlePatchEvent(evt.id, { notes: notesDraft[evt.id] ?? '' }, 'Compliance Notes Saved')}
+                              className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] flex items-center gap-1"
+                            >
+                              <Save className="w-3.5 h-3.5" /> Save
+                            </button>
                           </div>
                         </div>
-                      )}
-                    </div>
-                  </>
+
+                        {/* Action Buttons */}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {!evt.w2g_generated ? (
+                            <button
+                              type="button"
+                              onClick={() => handleGenerate(evt.id)}
+                              disabled={generating === evt.id}
+                              className="flex-1 min-w-[180px] bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-60"
+                            >
+                              {generating === evt.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                              Generate & Print W-2G
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => reprintW2G(evt)}
+                              className="flex-1 min-w-[180px] bg-[#31A24C] hover:bg-[#27893E] text-white rounded-lg py-2.5 px-4 text-xs font-bold flex items-center justify-center gap-2"
+                            >
+                              <Printer className="w-4 h-4" /> Reprint W-2G
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={updatingId === evt.id || evt.player_acknowledged}
+                            onClick={() => handlePatchEvent(evt.id, { player_acknowledged: true }, 'Player Acknowledgment Recorded')}
+                            className={`px-4 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                              evt.player_acknowledged
+                                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                                : 'bg-[#132A42] text-white border border-[#5A7590] hover:bg-[#1B3753]'
+                            }`}
+                          >
+                            <ShieldCheck className="w-4 h-4" />
+                            {evt.player_acknowledged
+                              ? `Acknowledged ${evt.acknowledged_at ? new Date(evt.acknowledged_at).toLocaleDateString('en-US') : ''}`
+                              : 'Mark Player Acknowledged'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
           )}
         </div>
+
+        {/* Manual Tax Event Modal */}
+        {showAddModal && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Log Reportable Tax Event">
+            <form onSubmit={handleCreateManualEvent} className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-[#445E77] pb-3">
+                <h2 className="text-base font-bold text-white">Log Reportable Tax Event</h2>
+                <button type="button" onClick={() => setShowAddModal(false)} className="text-[#BDD0E2] hover:text-white" aria-label="Close Modal">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span>Winner Full Name</span>
+                <input required value={newEvent.player_name} onChange={(e) => setNewEvent({ ...newEvent, player_name: e.target.value })} placeholder="Player Legal Name" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs text-[#BDD0E2] space-y-1">
+                  <span>Event Type</span>
+                  <select value={newEvent.event_type} onChange={(e) => setNewEvent({ ...newEvent, event_type: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
+                    {EVENT_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs text-[#BDD0E2] space-y-1">
+                  <span>Date Won</span>
+                  <input type="date" required value={newEvent.event_date} onChange={(e) => setNewEvent({ ...newEvent, event_date: e.target.value })} className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs text-[#BDD0E2] space-y-1">
+                  <span>Gross Proceeds ($)</span>
+                  <input type="number" step="0.01" min="1" required value={newEvent.gross_amount} onChange={(e) => setNewEvent({ ...newEvent, gross_amount: e.target.value })} placeholder="5000.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+                <label className="block text-xs text-[#BDD0E2] space-y-1">
+                  <span>Buy-In / Wager ($)</span>
+                  <input type="number" step="0.01" min="0" value={newEvent.buy_in} onChange={(e) => setNewEvent({ ...newEvent, buy_in: e.target.value })} placeholder="0.00" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+                </label>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#BDD0E2] pt-1">
+                <input type="checkbox" checked={newEvent.withholding_required} onChange={(e) => setNewEvent({ ...newEvent, withholding_required: e.target.checked })} />
+                <span>Apply 24% Backup Federal Withholding (No TIN Furnished)</span>
+              </label>
+              <label className="block text-xs text-[#BDD0E2] space-y-1">
+                <span>Notes</span>
+                <input value={newEvent.notes} onChange={(e) => setNewEvent({ ...newEvent, notes: e.target.value })} placeholder="Promo Name, Table, Or Payout Details" className="w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white" />
+              </label>
+              <div className="flex gap-2 pt-2">
+                <button type="button" onClick={() => setShowAddModal(false)} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]">Cancel</button>
+                <button type="submit" disabled={creatingEvent} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-xs font-bold text-white disabled:opacity-60">
+                  {creatingEvent ? 'Saving...' : 'Save Tax Event'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
-      <InlineStyle css={`
-.spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }`} />
-    </>
+    </CommanderLayout>
   );
 }

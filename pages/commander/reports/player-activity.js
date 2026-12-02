@@ -1,138 +1,424 @@
 /**
- * Player Activity Report - Expanded
+ * Player Activity Report
  * /commander/reports/player-activity
- * TC equivalent: "Player Reports" - deep player analytics
+ * Passes required venue_id to /api/commander/members, reads real columns
+ * (last_visit, total_visits, membership_tier), derives true session durations &
+ * game preferences, supports pagination, member drill-down, CSV & Print.
  */
-import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/router';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
-  Users, Clock, TrendingUp, Star, Loader2,
-  BarChart3, Repeat, ChevronDown, Search, ArrowLeft
+  Users, Clock, TrendingUp, Star, Loader2, BarChart3, Repeat,
+  ChevronDown, Search, RefreshCw, Download, Printer, ExternalLink
 } from 'lucide-react';
+import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../../src/components/commander/shared/PageBar';
+import LoadError from '../../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
-import PageHelp from '../../../src/components/commander/shared/PageHelp';
-import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { addDaysToKey, businessDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
+import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+const RANGES = [
+  { value: '7d', label: '7 Days', days: 7 },
+  { value: '30d', label: '30 Days', days: 30 },
+  { value: '90d', label: '90 Days', days: 90 },
+  { value: '1y', label: '1 Year', days: 365 },
+  { value: 'custom', label: 'Custom', days: 30 },
+];
+
+const PAGE_SIZE = 50;
+
+function deriveSessionMinutes(session) {
+  if (!session) return 0;
+  if (session.started_at && session.ended_at) {
+    const mins = (new Date(session.ended_at).getTime() - new Date(session.started_at).getTime()) / 60000;
+    if (Number.isFinite(mins) && mins > 0) return Math.round(mins);
+  }
+  const alloc = asNumber(session.time_allocated_minutes, 0) + asNumber(session.time_added_minutes, 0);
+  if (alloc > 0) return Math.round(alloc);
+  return Math.max(0, Math.round(asNumber(session.duration_minutes, 0)));
+}
+
+function memberFullName(p) {
+  if (!p) return 'Unknown Player';
+  if (p.name && String(p.name).trim()) return String(p.name).trim();
+  const combined = `${p.first_name || ''} ${p.last_name || ''}`.trim();
+  return combined || 'Unknown Player';
+}
 
 export default function PlayerActivityReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-player-activity'); }, []);
-  const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
+  const today = useBusinessToday();
+
   const [players, setPlayers] = useState([]);
   const [sessions, setSessions] = useState([]);
+  const [games, setGames] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [staffChecked, setStaffChecked] = useState(false);
+
   const [dateRange, setDateRange] = useState('30d');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [sortBy, setSortBy] = useState('visits');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [expandedPlayer, setExpandedPlayer] = useState(null);
 
-  const fetchData = useCallback(async () => {
+  useEffect(() => {
+    try {
+      const s = getStaffData();
+      if (s?.venue_id) setVenueId(s.venue_id);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+    setStaffChecked(true);
+  }, []);
+
+  useEffect(() => {
+    if (today) {
+      setCustomEnd((prev) => prev || today);
+      setCustomStart((prev) => prev || addDaysToKey(today, -29));
+    }
+  }, [today]);
+
+  const fetchData = useCallback(async (signal) => {
+    if (!staffChecked) return;
+    if (!venueId) {
+      setLoading(false);
+      setLoadError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
+
     setLoading(true);
     try {
-const headers = { };
-      const [membersRes, sessionsRes] = await Promise.all([
-        commanderFetch(`/api/commander/members?sort=${sortBy}&limit=100`, { headers }).catch(() => ({ ok: false })),
-        commanderFetch('/api/commander/time-billing/sessions?limit=200&status=all', { headers }).catch(() => ({ ok: false }))
+      const apiSort = sortBy === 'name' ? 'name' : sortBy === 'visits' ? 'visits' : 'created_at';
+      const apiDir = sortBy === 'name' ? 'asc' : 'desc';
+
+      const [membersRes, sessionsRes, gamesRes] = await Promise.all([
+        commanderFetch(`/api/commander/members?venue_id=${venueId}&sort=${apiSort}&dir=${apiDir}&limit=500`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&limit=200`, { signal }).catch(() => null),
+        commanderFetch(`/api/commander/games/venue/${venueId}`, { signal }).catch(() => null),
       ]);
-      if (!membersRes.ok) throw new Error(`Request Failed (${membersRes.status})`);
-      const [membersJson, sessionsJson] = await Promise.all([membersRes.json(), sessionsRes.json()]);
-      // Members API nests under data.members - data itself is an object
-      if (membersJson.success) setPlayers(membersJson.data?.members || (Array.isArray(membersJson.data) ? membersJson.data : []));
-      if (sessionsJson.success) setSessions(Array.isArray(sessionsJson.data) ? sessionsJson.data : []);
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, [sortBy]);
+      if (signal?.aborted) return;
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+      const membersJson = membersRes ? await readJson(membersRes) : null;
+      if (!membersRes || apiFailed(membersRes, membersJson)) {
+        setPlayers([]);
+        setSessions([]);
+        setLoadError(apiError(membersRes, membersJson, 'Player Activity'));
+        return;
+      }
 
-  // Calculate metrics
-  const now = Date.now();
-  const rangeMs = dateRange === '7d' ? 7 * 86400000 : dateRange === '30d' ? 30 * 86400000 : dateRange === '90d' ? 90 * 86400000 : 365 * 86400000;
-  const cutoff = now - rangeMs;
+      const memberList = asArray(apiData(membersJson).members);
+      setPlayers(memberList.length > 0 ? memberList : asArray(membersJson?.data));
 
-  const recentPlayers = players.filter(p => p.last_checkin && new Date(p.last_checkin).getTime() > cutoff);
-  const totalVisits = players.reduce((sum, p) => sum + (p.visit_count || 0), 0);
-  const regulars = players.filter(p => (p.visit_count || 0) >= 5);
-  const newThisMonth = players.filter(p => p.created_at && new Date(p.created_at).getTime() > (now - 30 * 86400000));
+      if (sessionsRes && sessionsRes.ok) {
+        const sessionsJson = await readJson(sessionsRes);
+        if (!apiFailed(sessionsRes, sessionsJson)) {
+          const list = Array.isArray(sessionsJson?.data)
+            ? sessionsJson.data
+            : asArray(apiData(sessionsJson).sessions);
+          setSessions(list);
+        }
+      } else {
+        setSessions([]);
+      }
 
-  const recentSessions = sessions.filter(s => s.started_at && new Date(s.started_at).getTime() > cutoff);
-  const avgSessionMinutes = recentSessions.length > 0
-    ? Math.round(recentSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0) / recentSessions.length) : 0;
+      if (gamesRes && gamesRes.ok) {
+        const gamesJson = await readJson(gamesRes);
+        const list = asArray(apiData(gamesJson).games);
+        setGames(list.length > 0 ? list : asArray(gamesJson?.data));
+      }
 
-  // Game preference distribution
-  const gamePrefs = {};
-  sessions.forEach(s => { const g = s.game_type || 'Unknown'; gamePrefs[g] = (gamePrefs[g] || 0) + 1; });
-  const sortedGames = Object.entries(gamePrefs || {}).sort((a, b) => b[1] - a[1]);
-  const totalGameSessions = Object.values(gamePrefs || {}).reduce((a, b) => a + b, 0);
+      setLoadError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Player Activity');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [staffChecked, venueId, sortBy]);
 
-  // Visit frequency distribution
-  const freqBuckets = { '1 visit': 0, '2-5': 0, '6-10': 0, '11-20': 0, '20+': 0 };
-  players.forEach(p => {
-    const v = p.visit_count || 0;
-    if (v <= 1) freqBuckets['1 visit']++;
-    else if (v <= 5) freqBuckets['2-5']++;
-    else if (v <= 10) freqBuckets['6-10']++;
-    else if (v <= 20) freqBuckets['11-20']++;
-    else freqBuckets['20+']++;
-  });
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => controller.abort();
+  }, [fetchData]);
 
-  const filteredPlayers = players.filter(p => {
-    if (!search) return true;
-    const name = (p.name || `${p.first_name || ''} ${p.last_name || ''}`).toLowerCase();
-    return name.includes(search.toLowerCase());
-  });
+  useEffect(() => {
+    setPage(1);
+  }, [search, sortBy, dateRange]);
 
-  function getPlayerSessions(playerId) {
-    return sessions.filter(s => s.player_id === playerId || s.member_id === playerId).slice(0, 10);
-  }
+  // Build table_number -> game label map from live venue games
+  const tableGameMap = useMemo(() => {
+    const map = {};
+    games.forEach((g) => {
+      const tNum = g.table_number ?? g.commander_tables?.table_number;
+      if (tNum !== undefined && tNum !== null) {
+        const label = `${String(g.game_type || 'NLHE').toUpperCase()} ${g.stakes || ''}`.trim();
+        map[String(tNum)] = label;
+      }
+    });
+    return map;
+  }, [games]);
+
+  // Date window keys in venue timezone (hydration-safe via useBusinessToday)
+  const windowBounds = useMemo(() => {
+    if (!today) return { startKey: '', endKey: '' };
+    if (dateRange === 'custom' && isDateKey(customStart) && isDateKey(customEnd)) {
+      return { startKey: customStart, endKey: customEnd };
+    }
+    const cfg = RANGES.find((r) => r.value === dateRange) || RANGES[1];
+    return { startKey: addDaysToKey(today, -(cfg.days - 1)), endKey: today };
+  }, [today, dateRange, customStart, customEnd]);
+
+  const inRange = useCallback((ts) => {
+    if (!ts || !windowBounds.startKey) return false;
+    const key = businessDateKey(new Date(ts), venueTimeZone);
+    if (!key) return false;
+    return key >= windowBounds.startKey && key <= windowBounds.endKey;
+  }, [windowBounds, venueTimeZone]);
+
+  const thirtyDaysAgoKey = today ? addDaysToKey(today, -29) : '';
+
+  const metrics = useMemo(() => {
+    const activeInPeriod = players.filter((p) => inRange(p.last_visit));
+    const regulars = players.filter((p) => asNumber(p.total_visits, 0) >= 5);
+    const vips = players.filter((p) => {
+      const tier = String(p.membership_tier || '').toLowerCase();
+      return tier === 'vip' || tier === 'gold' || tier === 'platinum' || asNumber(p.total_visits, 0) >= 20;
+    });
+    const newRecent = players.filter((p) => {
+      if (!p.created_at || !thirtyDaysAgoKey) return false;
+      const key = businessDateKey(new Date(p.created_at), venueTimeZone);
+      return Boolean(key && key >= thirtyDaysAgoKey);
+    });
+
+    const recentSessions = sessions.filter((s) => inRange(s.started_at));
+    const sessionMins = recentSessions.map(deriveSessionMinutes).filter((m) => m > 0);
+    const avgSessionMinutes = sessionMins.length > 0
+      ? Math.round(sessionMins.reduce((a, b) => a + b, 0) / sessionMins.length)
+      : 0;
+
+    // Game preferences from games + sessions
+    const gamePrefs = {};
+    sessions.forEach((s) => {
+      const label = s.game_type
+        ? `${String(s.game_type).toUpperCase()} ${s.stakes || ''}`.trim()
+        : (tableGameMap[String(s.table_number)] || (s.table_number ? `Table ${s.table_number} Cash` : 'Cash Table'));
+      gamePrefs[label] = (gamePrefs[label] || 0) + 1;
+    });
+    const sortedGames = Object.entries(gamePrefs).sort((a, b) => b[1] - a[1]);
+    const totalGameSessions = sortedGames.reduce((sum, [, c]) => sum + c, 0);
+
+    // Visit frequency distribution using REAL column total_visits
+    const freqBuckets = { '0-1': 0, '2-5': 0, '6-10': 0, '11-20': 0, '20+': 0 };
+    players.forEach((p) => {
+      const v = asNumber(p.total_visits, 0);
+      if (v <= 1) freqBuckets['0-1']++;
+      else if (v <= 5) freqBuckets['2-5']++;
+      else if (v <= 10) freqBuckets['6-10']++;
+      else if (v <= 20) freqBuckets['11-20']++;
+      else freqBuckets['20+']++;
+    });
+
+    return {
+      activeInPeriod: activeInPeriod.length,
+      regulars: regulars.length,
+      vips: vips.length,
+      newRecent: newRecent.length,
+      avgSessionMinutes,
+      sortedGames,
+      totalGameSessions,
+      freqBuckets,
+    };
+  }, [players, sessions, inRange, thirtyDaysAgoKey, venueTimeZone, tableGameMap]);
+
+  const sortedFilteredPlayers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = players.filter((p) => {
+      if (!q) return true;
+      return memberFullName(p).toLowerCase().includes(q)
+        || String(p.member_number || '').toLowerCase().includes(q)
+        || String(p.phone || '').toLowerCase().includes(q);
+    });
+
+    const copy = [...list];
+    if (sortBy === 'visits') {
+      copy.sort((a, b) => asNumber(b.total_visits, 0) - asNumber(a.total_visits, 0));
+    } else if (sortBy === 'recent') {
+      copy.sort((a, b) => {
+        const ta = a.last_visit ? new Date(a.last_visit).getTime() : 0;
+        const tb = b.last_visit ? new Date(b.last_visit).getTime() : 0;
+        return tb - ta;
+      });
+    } else if (sortBy === 'name') {
+      copy.sort((a, b) => memberFullName(a).localeCompare(memberFullName(b)));
+    }
+    return copy;
+  }, [players, search, sortBy]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedFilteredPlayers.length / PAGE_SIZE));
+  const paginatedPlayers = sortedFilteredPlayers.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const getPlayerSessions = useCallback(
+    (playerId) => sessions.filter((s) => s.member_id === playerId || s.player_id === playerId).slice(0, 10),
+    [sessions]
+  );
+
+  const rangeLabel = dateRange === 'custom'
+    ? `${windowBounds.startKey || '--'} To ${windowBounds.endKey || '--'}`
+    : (RANGES.find((r) => r.value === dateRange)?.label || '30 Days');
+
+  const handleExportCsv = () => {
+    downloadCsv({
+      filename: `player-activity-${dateRange}-${today || 'export'}.csv`,
+      headers: ['Rank', 'Player', 'Member Number', 'Tier', 'Total Visits', 'Member Since', 'Last Visit', 'Phone', 'Email'],
+      rows: sortedFilteredPlayers.map((p, idx) => [
+        idx + 1,
+        memberFullName(p),
+        p.member_number || '',
+        p.membership_tier || 'standard',
+        asNumber(p.total_visits, 0),
+        p.created_at ? businessDateKey(new Date(p.created_at), venueTimeZone) : '',
+        p.last_visit ? businessDateKey(new Date(p.last_visit), venueTimeZone) : '',
+        p.phone || '',
+        p.email || '',
+      ]),
+    });
+  };
+
+  const handlePrint = () => {
+    openPrintReport({
+      title: 'Player Activity Report',
+      subtitle: `Period: ${rangeLabel} - Sorted By ${sortBy === 'visits' ? 'Most Visits' : sortBy === 'recent' ? 'Most Recent' : 'Name'}`,
+      venueName,
+      summaryPairs: [
+        { label: 'Total Members', value: String(players.length) },
+        { label: 'Active In Period', value: String(metrics.activeInPeriod) },
+        { label: 'Regulars (5+)', value: String(metrics.regulars) },
+        { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m` },
+      ],
+      sections: [
+        {
+          title: `Player Roster (${sortedFilteredPlayers.length} Shown)`,
+          headers: ['#', 'Player', 'Tier', 'Visits', 'Member Since', 'Last Visit'],
+          rows: sortedFilteredPlayers.slice(0, 150).map((p, idx) => [
+            String(idx + 1),
+            memberFullName(p),
+            p.membership_tier || 'Standard',
+            String(asNumber(p.total_visits, 0)),
+            p.created_at ? businessDateKey(new Date(p.created_at), venueTimeZone) : '--',
+            p.last_visit ? businessDateKey(new Date(p.last_visit), venueTimeZone) : '--',
+          ]),
+        },
+      ],
+    });
+  };
 
   return (
-    <>
+    <CommanderLayout title="Player Activity" backHref="/commander/reports">
       <SEOHead
         title="Commander - Player Activity"
-        description="Club Commander Poker Room Management Tool."
+        description="Club Commander Poker Room Player Activity Report."
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-        <header className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-50">
-          <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <button onClick={() => router.push('/commander/reports')} className="p-2 rounded-lg flex-shrink-0" style={{ background: '#2A4560', border: '1px solid #3A5873' }}><ArrowLeft className="w-5 h-5 text-white" /></button>
-              <h1 className="sr-only">Player Activity</h1>
-            </div>
-            <div className="flex items-center gap-2">
-              {['7d', '30d', '90d', '1y'].map(r => (
-                <button key={r} onClick={() => setDateRange(r)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${dateRange === r ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                    }`}>{r}</button>
-              ))}
-              <PageHelp
-                title="Player Activity"
-                summary="How Your Players Are Playing Over The Chosen Range: Total Members, Active Players, Regulars With Five Or More Visits, New Players And Average Session Length. Pick 7 Days, 30 Days, 90 Days Or A Year."
-              />
-            </div>
+        <PageBar
+          title="Player Activity"
+          summary="How Your Players Are Playing Over The Chosen Range: Total Members, Active Players, Regulars With Five Or More Visits, VIPs, New Players, And Average Session Length. Search, Sort, Drill Into Member Profiles, Or Export CSV."
+          status={rangeLabel}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <div className="flex items-center gap-2 ml-auto">
+            {players.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Print
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => fetchData()}
+              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              aria-label="Refresh Player Activity"
+            >
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            </button>
           </div>
-        </header>
+        </PageBar>
 
-        <main className="max-w-5xl mx-auto px-4 py-6 space-y-6">
+        {/* Date Range Strip */}
+        <div className="px-4 py-3 space-y-2">
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {RANGES.map((r) => (
+              <button
+                type="button"
+                key={r.value}
+                onClick={() => setDateRange(r.value)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                  dateRange === r.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          {dateRange === 'custom' && (
+            <div className="flex flex-wrap items-center gap-3 bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+              <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                <span>Start Date</span>
+                <input type="date" value={customStart} onChange={(e) => setCustomStart(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+              </label>
+              <label className="text-xs text-[#BDD0E2] flex items-center gap-2">
+                <span>End Date</span>
+                <input type="date" value={customEnd} onChange={(e) => setCustomEnd(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-1.5 text-xs text-white" />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <main className="px-4 pb-8 space-y-5">
           {loading ? (
-            <div className="py-16 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" /></div>
+            <div className="py-20 text-center"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF] mx-auto" /></div>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchData()} />
           ) : (
             <>
               {/* KPI Cards */}
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
                 {[
                   { label: 'Total Members', value: players.length, icon: Users, color: '#1981EC' },
-                  { label: 'Active (Period)', value: recentPlayers.length, icon: TrendingUp, color: '#31A24C' },
-                  { label: 'Regulars (5+)', value: regulars.length, icon: Star, color: '#22D3EE' },
-                  { label: 'New (30d)', value: newThisMonth.length, icon: Users, color: '#5AA9FF' },
-                  { label: 'Avg Session', value: `${avgSessionMinutes}m`, icon: Clock, color: '#EF4444' },
-                ].map(kpi => (
+                  { label: 'Active (Period)', value: metrics.activeInPeriod, icon: TrendingUp, color: '#31A24C' },
+                  { label: 'Regulars (5+)', value: metrics.regulars, icon: Star, color: '#22D3EE' },
+                  { label: 'VIP Cohort', value: metrics.vips, icon: Star, color: '#38BDF8' },
+                  { label: 'New (30 Days)', value: metrics.newRecent, icon: Users, color: '#5AA9FF' },
+                  { label: 'Avg Session', value: `${metrics.avgSessionMinutes}m`, icon: Clock, color: '#86DAFF' },
+                ].map((kpi) => (
                   <div key={kpi.label} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-3 text-center">
                     <kpi.icon className="w-5 h-5 mx-auto mb-1" style={{ color: kpi.color }} />
                     <p className="text-xl font-bold text-white">{kpi.value}</p>
-                    <p className="text-[10px] text-[#BDD0E2] uppercase">{kpi.label}</p>
+                    <p className="text-xs text-[#BDD0E2] font-medium mt-0.5">{kpi.label}</p>
                   </div>
                 ))}
               </div>
@@ -140,20 +426,20 @@ const headers = { };
               {/* Game Preferences + Visit Frequency */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
-                  <h3 className="font-semibold text-white mb-3 flex items-center gap-2">
-                    <BarChart3 className="w-4 h-4 text-[#86DAFF]" /> Game Preferences
-                  </h3>
-                  {sortedGames.length === 0 ? (
+                  <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
+                    <BarChart3 className="w-4 h-4 text-[#86DAFF]" /> Table & Game Activity
+                  </h2>
+                  {metrics.sortedGames.length === 0 ? (
                     <p className="text-sm text-[#BDD0E2] text-center py-4">No Session Data Yet</p>
                   ) : (
-                    <div className="space-y-2">
-                      {sortedGames.slice(0, 6).map(([game, count]) => {
-                        const pct = totalGameSessions > 0 ? Math.round((count / totalGameSessions) * 100) : 0;
+                    <div className="space-y-2.5">
+                      {metrics.sortedGames.slice(0, 6).map(([game, count]) => {
+                        const pct = metrics.totalGameSessions > 0 ? Math.round((count / metrics.totalGameSessions) * 100) : 0;
                         return (
                           <div key={game}>
-                            <div className="flex justify-between text-sm mb-1">
-                              <span className="text-[#F2F7FF]">{game}</span>
-                              <span className="text-[#BDD0E2]">{count} ({pct}%)</span>
+                            <div className="flex justify-between text-xs mb-1">
+                              <span className="text-[#F2F7FF] font-medium">{game}</span>
+                              <span className="text-[#BDD0E2]">{count} Sessions ({pct}%)</span>
                             </div>
                             <div className="w-full bg-[#132A42] rounded-full h-2">
                               <div className="bg-[#0C55C0] h-2 rounded-full transition-all" style={{ width: `${pct}%` }} />
@@ -166,16 +452,16 @@ const headers = { };
                 </div>
 
                 <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] p-4">
-                  <h3 className="font-semibold text-white mb-3 flex items-center gap-2">
-                    <Repeat className="w-4 h-4 text-[#22D3EE]" /> Visit Frequency
-                  </h3>
-                  <div className="space-y-2">
-                    {Object.entries(freqBuckets || {}).map(([label, count]) => {
+                  <h2 className="font-semibold text-white text-sm mb-3 flex items-center gap-2">
+                    <Repeat className="w-4 h-4 text-[#22D3EE]" /> Visit Frequency Distribution
+                  </h2>
+                  <div className="space-y-2.5">
+                    {Object.entries(metrics.freqBuckets).map(([label, count]) => {
                       const pct = players.length > 0 ? Math.round((count / players.length) * 100) : 0;
                       return (
                         <div key={label}>
-                          <div className="flex justify-between text-sm mb-1">
-                            <span className="text-[#F2F7FF]">{label} Visits</span>
+                          <div className="flex justify-between text-xs mb-1">
+                            <span className="text-[#F2F7FF] font-medium">{label} Visits</span>
                             <span className="text-[#BDD0E2]">{count} ({pct}%)</span>
                           </div>
                           <div className="w-full bg-[#132A42] rounded-full h-2">
@@ -188,26 +474,37 @@ const headers = { };
                 </div>
               </div>
 
-              {/* Player Table */}
+              {/* Player Leaderboard */}
               <div className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
-                <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
-                  <h3 className="font-semibold text-white">Player Leaderboard</h3>
-                  <div className="flex items-center gap-2">
+                <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-semibold text-white text-sm">
+                    Player Leaderboard ({sortedFilteredPlayers.length})
+                  </h2>
+                  <div className="flex items-center gap-2 flex-wrap">
                     <div className="relative">
                       <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input value={search} onChange={e => setSearch(e.target.value)}
-                        placeholder="Search..." className="pl-9 pr-3 py-1.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] w-40" />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search Player Or ID..."
+                        aria-label="Search Players"
+                        className="pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC] w-48"
+                      />
                     </div>
-                    <select value={sortBy} onChange={e => setSortBy(e.target.value)}
-                      className="px-3 py-1.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white">
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value)}
+                      aria-label="Sort Players By"
+                      className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white"
+                    >
                       <option value="visits">Most Visits</option>
                       <option value="recent">Most Recent</option>
-                      <option value="name">Name</option>
+                      <option value="name">Name (A-Z)</option>
                     </select>
                   </div>
                 </div>
 
-                <div className="px-4 py-2 bg-[#132A42]/30 grid grid-cols-12 text-xs text-[#BDD0E2] uppercase">
+                <div className="px-4 py-2.5 bg-[#132A42]/50 grid grid-cols-12 text-xs text-[#BDD0E2] font-semibold uppercase">
                   <span className="col-span-1">#</span>
                   <span className="col-span-4">Player</span>
                   <span className="col-span-2 text-center">Visits</span>
@@ -215,81 +512,126 @@ const headers = { };
                   <span className="col-span-3 text-right">Last Visit</span>
                 </div>
 
-                <div className="divide-y divide-[#445E77] max-h-[500px] overflow-y-auto">
-                  {filteredPlayers.slice(0, 50).map((p, idx) => {
-                    const name = p.name || `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Unknown';
+                <div className="divide-y divide-[#445E77]">
+                  {paginatedPlayers.map((p, idx) => {
+                    const rank = (page - 1) * PAGE_SIZE + idx + 1;
+                    const name = memberFullName(p);
+                    const visits = asNumber(p.total_visits, 0);
+                    const tier = p.membership_tier || 'Standard';
                     const isExpanded = expandedPlayer === p.id;
                     const playerSessions = isExpanded ? getPlayerSessions(p.id) : [];
 
                     return (
-                      <>
-                        <div key={p.id}>
-                          <button onClick={() => setExpandedPlayer(isExpanded ? null : p.id)}
-                            className="w-full px-4 py-3 grid grid-cols-12 items-center hover:bg-[#040D18] transition-colors text-left">
-                            <span className="col-span-1 text-sm text-[#BDD0E2]">{idx + 1}</span>
-                            <span className="col-span-4 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2">
-                              {name}
-                              {(p.visit_count || 0) >= 20 && <Star className="w-3 h-3 text-[#22D3EE]" />}
-                            </span>
-                            <span className="col-span-2 text-center text-sm font-bold text-white">{p.visit_count || 0}</span>
-                            <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
-                              {p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '--'}
-                            </span>
-                            <span className="col-span-3 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1">
-                              {p.last_checkin ? new Date(p.last_checkin).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
-                              <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                            </span>
-                          </button>
+                      <div key={p.id}>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPlayer(isExpanded ? null : p.id)}
+                          className="w-full px-4 py-3 grid grid-cols-12 items-center hover:bg-[#040D18]/70 transition-colors text-left"
+                        >
+                          <span className="col-span-1 text-xs text-[#BDD0E2]">{rank}</span>
+                          <span className="col-span-4 text-sm text-[#F2F7FF] font-medium truncate flex items-center gap-2 pr-2">
+                            <span className="truncate">{name}</span>
+                            {visits >= 20 && <Star className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />}
+                          </span>
+                          <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
+                          <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
+                            {p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '--'}
+                          </span>
+                          <span className="col-span-3 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
+                            {p.last_visit ? new Date(p.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+                            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                          </span>
+                        </button>
 
-                          {isExpanded && (
-                            <div className="px-4 pb-4 bg-[#040D18]">
-                              <div className="grid grid-cols-3 gap-2 mb-3">
-                                <div className="bg-[#0A1829] rounded-lg p-2 text-center">
-                                  <p className="text-xs text-[#BDD0E2]">Phone</p>
-                                  <p className="text-sm text-white">{p.phone || '-'}</p>
-                                </div>
-                                <div className="bg-[#0A1829] rounded-lg p-2 text-center">
-                                  <p className="text-xs text-[#BDD0E2]">Email</p>
-                                  <p className="text-sm text-white truncate">{p.email || '-'}</p>
-                                </div>
-                                <div className="bg-[#0A1829] rounded-lg p-2 text-center">
-                                  <p className="text-xs text-[#BDD0E2]">Tier</p>
-                                  <p className="text-sm text-white capitalize">{p.tier || 'bronze'}</p>
+                        {isExpanded && (
+                          <div className="px-4 pb-4 pt-2 bg-[#040D18] space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                              <div className="bg-[#0A1829] rounded-lg p-2.5 text-center border border-[#445E77]/60">
+                                <p className="text-xs text-[#BDD0E2]">Phone</p>
+                                <p className="text-xs font-semibold text-white mt-0.5">{p.phone || '--'}</p>
+                              </div>
+                              <div className="bg-[#0A1829] rounded-lg p-2.5 text-center border border-[#445E77]/60">
+                                <p className="text-xs text-[#BDD0E2]">Email</p>
+                                <p className="text-xs font-semibold text-white truncate mt-0.5">{p.email || '--'}</p>
+                              </div>
+                              <div className="bg-[#0A1829] rounded-lg p-2.5 text-center border border-[#445E77]/60">
+                                <p className="text-xs text-[#BDD0E2]">Tier</p>
+                                <p className="text-xs font-semibold text-[#86DAFF] capitalize mt-0.5">{tier}</p>
+                              </div>
+                              <Link
+                                href={`/commander/members/${p.id}`}
+                                className="bg-[#0C55C0] hover:bg-[#0A4AA8] rounded-lg p-2.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-white"
+                              >
+                                Open Profile <ExternalLink className="w-3.5 h-3.5" />
+                              </Link>
+                            </div>
+
+                            {playerSessions.length > 0 ? (
+                              <div>
+                                <p className="text-xs text-[#BDD0E2] font-semibold uppercase mb-1.5">Recent Sessions</p>
+                                <div className="space-y-1">
+                                  {playerSessions.map((s) => {
+                                    const mins = deriveSessionMinutes(s);
+                                    const gameLabel = s.game_type
+                                      ? `${String(s.game_type).toUpperCase()} ${s.stakes || ''}`.trim()
+                                      : (tableGameMap[String(s.table_number)] || `Table ${s.table_number || '--'}`);
+                                    return (
+                                      <div key={s.id} className="flex items-center justify-between bg-[#0A1829] rounded-lg px-3 py-2 text-xs">
+                                        <span className="text-white font-medium">{gameLabel}</span>
+                                        <span className="text-[#86DAFF]">{mins > 0 ? `${mins}m` : '--'}</span>
+                                        <span className="text-[#BDD0E2]">
+                                          {s.started_at ? new Date(s.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               </div>
-                              {playerSessions.length > 0 ? (
-                                <div>
-                                  <p className="text-xs text-[#BDD0E2] uppercase mb-2">Recent Sessions</p>
-                                  <div className="space-y-1">
-                                    {playerSessions.map(s => (
-                                      <div key={s.id} className="flex items-center justify-between bg-[#0A1829] rounded-lg px-3 py-2 text-xs">
-                                        <span className="text-white">{s.game_type || 'Cash'} {s.stakes || ''}</span>
-                                        <span className="text-[#BDD0E2]">{s.duration_minutes ? `${s.duration_minutes}m` : '-'}</span>
-                                        <span className="text-[#BDD0E2]">{s.started_at ? new Date(s.started_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className="text-xs text-[#BDD0E2] text-center py-2">No Session History Available</p>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </>
+                            ) : (
+                              <p className="text-xs text-[#BDD0E2] text-center py-2">No Session History Available</p>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
-                  {filteredPlayers.length === 0 && (
-                    <div className="py-8 text-center text-[#BDD0E2] text-sm">No Players Found</div>
+
+                  {paginatedPlayers.length === 0 && (
+                    <div className="py-10 text-center text-[#BDD0E2] text-sm">No Players Found</div>
                   )}
                 </div>
+
+                {/* Pagination */}
+                {totalPages > 1 && (
+                  <div className="px-4 py-3 border-t border-[#445E77] flex items-center justify-between text-xs text-[#BDD0E2]">
+                    <span>
+                      Page {page} Of {totalPages} ({sortedFilteredPlayers.length} Members)
+                    </span>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] text-white disabled:opacity-40"
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={page >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] text-white disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </>
           )}
         </main>
       </div>
-      <InlineStyle css={`
-`} />
-    </>
+    </CommanderLayout>
   );
 }

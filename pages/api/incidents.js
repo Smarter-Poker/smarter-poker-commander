@@ -1,55 +1,152 @@
 /**
  * Incidents API
- * GET /api/commander/incidents - List incidents
- * POST /api/commander/incidents - Create incident (floor call, dispute, etc)
+ * GET  /api/commander/incidents - List incidents (enriched with reported_by_name, resolved_by_name, table_number, witnesses)
+ * POST /api/commander/incidents - Create incident (dispute, violation, safety, etc.)
  */
-// 2026-07-25 audit fix: rewritten to match the real commander_incidents schema
-// (incident_type/severity/players_involved/incident_status - the old code wrote
-// nonexistent type/priority/status/table_number columns) and to authenticate
-// via verifyStaffSession so PIN-terminal staff are not locked out by the
-// Bearer-JWT-only path. Response shape now { success, data: { incidents } }.
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { verifyStaffSession } from '../../src/lib/commander/auth';
+import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TABLE_PREFIX_RE = /^\[Table\s+([^\]]+)\]\s*/i;
+const WITNESSES_TAG_RE = /\n?\[Witnesses:\s*([^\]]+)\]\s*$/i;
+
+export function parseIncidentMeta(row, staffMap = {}, tableMap = {}) {
+  const rawDesc = String(row.description || '');
+  let cleanDesc = rawDesc;
+  let parsedTableNumber = null;
+  let parsedWitnesses = '';
+
+  const tblMatch = TABLE_PREFIX_RE.exec(cleanDesc);
+  if (tblMatch) {
+    parsedTableNumber = tblMatch[1].trim();
+    cleanDesc = cleanDesc.replace(TABLE_PREFIX_RE, '');
+  }
+
+  const witMatch = WITNESSES_TAG_RE.exec(cleanDesc);
+  if (witMatch) {
+    parsedWitnesses = witMatch[1].trim();
+    cleanDesc = cleanDesc.replace(WITNESSES_TAG_RE, '').trim();
+  }
+
+  const linkedTable = row.table_id ? tableMap[String(row.table_id)] : null;
+  const tableNumber = linkedTable?.table_number != null
+    ? String(linkedTable.table_number)
+    : parsedTableNumber;
+
+  const reporter = row.reported_by ? staffMap[String(row.reported_by)] : null;
+  const resolver = row.resolved_by ? staffMap[String(row.resolved_by)] : null;
+
+  return {
+    ...row,
+    description: cleanDesc || rawDesc,
+    table_number: tableNumber || null,
+    table_name: linkedTable?.table_name || null,
+    witnesses: parsedWitnesses || null,
+    reported_by_name: reporter?.display_name || reporter?.name || row.reported_by_name || 'Floor Staff',
+    resolved_by_name: resolver?.display_name || resolver?.name || row.resolved_by_name || null,
+    resolved: row.incident_status === 'resolved',
+    resolution: row.resolution_notes || null,
+    follow_up_required: Boolean(row.follow_up_required),
+    players_involved: Array.isArray(row.players_involved) ? row.players_involved.filter(Boolean) : [],
+  };
+}
+
+export async function enrichIncidents(supabase, venueId, rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (list.length === 0) return [];
+
+  const staffIds = [...new Set(
+    list
+      .flatMap((r) => [r.reported_by, r.resolved_by])
+      .filter((id) => typeof id === 'string' && UUID_RE.test(id))
+  )];
+
+  const tableIds = [...new Set(
+    list
+      .map((r) => r.table_id)
+      .filter((id) => id !== null && id !== undefined && String(id).trim() !== '')
+  )];
+
+  const staffMap = {};
+  if (staffIds.length > 0) {
+    try {
+      const { data: staffRows } = await supabase
+        .from('commander_staff')
+        .select('id, user_id, linked_user_id, display_name, name, role')
+        .eq('venue_id', venueId)
+        .limit(200);
+      for (const s of (staffRows || [])) {
+        if (s.id) staffMap[String(s.id)] = s;
+        if (s.user_id) staffMap[String(s.user_id)] = s;
+        if (s.linked_user_id) staffMap[String(s.linked_user_id)] = s;
+      }
+    } catch (err) {
+      console.warn('[Incidents] Staff enrichment warning:', err?.message || err);
     }
-    return _supabase;
+  }
+
+  const tableMap = {};
+  if (tableIds.length > 0) {
+    try {
+      const { data: tableRows } = await supabase
+        .from('commander_tables')
+        .select('id, table_number, table_name')
+        .eq('venue_id', venueId)
+        .in('id', tableIds)
+        .limit(200);
+      for (const t of (tableRows || [])) {
+        tableMap[String(t.id)] = t;
+      }
+    } catch (err) {
+      console.warn('[Incidents] Table enrichment warning:', err?.message || err);
+    }
+  }
+
+  return list.map((row) => parseIncidentMeta(row, staffMap, tableMap));
 }
 
 // Auth: STAFF - verified staff session (PIN terminal or owner login)
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-07-25 audit fix: staff-session auth for reads AND writes; identity
-    // and venue scope come from the verified session, never the request body.
-    const sessionResult = await verifyStaffSession(req);
-    if (sessionResult.error) {
-      return res.status(sessionResult.error.status || 401).json({ success: false, error: sessionResult.error });
-    }
-    const staff = sessionResult.staff;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const supabase = getSupabase();
 
     try {
       if (req.method === 'GET') {
-        const { status = 'all', limit: rawLimit = '50' } = req.query;
-        const limit = Math.min(parseInt(rawLimit) || 50, 500);
-        let query = getSupabase()
+        const { venue_id, status = 'all', limit: rawLimit = '100' } = req.query;
+        if (venue_id !== undefined && venue_id !== '') {
+          if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
+        }
+
+        const limit = Math.min(parseInt(rawLimit, 10) || 100, 500);
+        let query = supabase
           .from('commander_incidents')
           .select('*')
           .eq('venue_id', staff.venue_id)
           .order('created_at', { ascending: false })
           .limit(limit);
 
-        // 2026-07-25 audit fix: real column is incident_status, not status
         if (status !== 'all') query = query.eq('incident_status', status);
 
         const { data, error } = await query;
@@ -58,44 +155,83 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Failed To Fetch Incidents' });
         }
 
-        // 2026-07-25 audit fix: derive the convenience fields the page renders
-        // (resolved boolean, resolution text) from the real columns.
-        const incidents = (data || []).map((row) => ({
-          ...row,
-          resolved: row.incident_status === 'resolved',
-          resolution: row.resolution_notes || null,
-        }));
-
+        const incidents = await enrichIncidents(supabase, staff.venue_id, data || []);
         return res.status(200).json({ success: true, data: { incidents } });
       }
 
       if (req.method === 'POST') {
-        // 2026-07-25 audit fix: read the fields the page actually sends and
-        // insert into the real columns. table_number has no dedicated column
-        // (table_id is a table reference, not a number) so it is recorded in
-        // the description. venue_id/reported_by come from the session.
-        const { incident_type, severity = 'medium', players_involved, table_number, description } = req.body || {};
+        const {
+          incident_type,
+          severity = 'medium',
+          players_involved,
+          player_id,
+          table_id,
+          table_number,
+          action_taken,
+          witnesses,
+          follow_up_required = false,
+          description,
+        } = req.body || {};
 
-        if (!description) {
+        const trimmedDesc = String(description || '').trim();
+        if (!trimmedDesc) {
           return res.status(400).json({ success: false, error: 'Description Is Required' });
         }
 
-        const fullDescription = table_number
-          ? `[Table ${String(table_number).slice(0, 20)}] ${description}`
-          : description;
+        // Resolve table_id from venue tables when table_number is supplied
+        let resolvedTableId = table_id || null;
+        let resolvedTableNumber = table_number != null && String(table_number).trim() !== ''
+          ? String(table_number).trim()
+          : null;
 
-        const { data, error } = await getSupabase()
+        if (!resolvedTableId && resolvedTableNumber) {
+          const parsedNum = parseInt(resolvedTableNumber, 10);
+          if (Number.isInteger(parsedNum)) {
+            const { data: matchedTable } = await supabase
+              .from('commander_tables')
+              .select('id, table_number')
+              .eq('venue_id', staff.venue_id)
+              .eq('table_number', parsedNum)
+              .maybeSingle();
+            if (matchedTable?.id) {
+              resolvedTableId = matchedTable.id;
+            }
+          }
+        }
+
+        let storedDescription = trimmedDesc;
+        if (resolvedTableNumber && !resolvedTableId) {
+          storedDescription = `[Table ${resolvedTableNumber.slice(0, 20)}] ${storedDescription}`;
+        }
+        const trimmedWitnesses = String(witnesses || '').trim();
+        if (trimmedWitnesses) {
+          storedDescription = `${storedDescription}\n[Witnesses: ${trimmedWitnesses.slice(0, 300)}]`;
+        }
+
+        const cleanedPlayers = Array.isArray(players_involved)
+          ? players_involved.map((p) => String(p || '').trim()).filter(Boolean)
+          : [];
+
+        const insertPayload = {
+          venue_id: staff.venue_id,
+          incident_type: incident_type || 'other',
+          severity,
+          players_involved: cleanedPlayers,
+          description: storedDescription,
+          incident_status: 'open',
+          reported_by: staff.id,
+          follow_up_required: Boolean(follow_up_required),
+          created_at: new Date().toISOString(),
+        };
+        if (resolvedTableId) insertPayload.table_id = resolvedTableId;
+        if (player_id) insertPayload.player_id = player_id;
+        if (action_taken && String(action_taken).trim()) {
+          insertPayload.action_taken = String(action_taken).trim();
+        }
+
+        const { data, error } = await supabase
           .from('commander_incidents')
-          .insert({
-            venue_id: staff.venue_id,
-            incident_type: incident_type || 'other',
-            severity,
-            players_involved: Array.isArray(players_involved) ? players_involved : [],
-            description: fullDescription,
-            incident_status: 'open',
-            reported_by: staff.id,
-            created_at: new Date().toISOString()
-          })
+          .insert(insertPayload)
           .select()
           .maybeSingle();
 
@@ -103,7 +239,9 @@ export default async function handler(req, res) {
           console.warn('Incident create error:', error);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
-        return res.status(201).json({ success: true, data });
+
+        const [enriched] = await enrichIncidents(supabase, staff.venue_id, data ? [data] : []);
+        return res.status(201).json({ success: true, data: { incident: enriched || data } });
       }
 
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -111,9 +249,8 @@ export default async function handler(req, res) {
       console.warn('Incidents error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

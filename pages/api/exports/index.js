@@ -1,206 +1,236 @@
 /**
  * Export Jobs API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 6
- * GET /api/commander/exports - List export jobs
- * POST /api/commander/exports - Create export job
+ * GET  /api/commander/exports - List export jobs (omits large base64 file_url blobs)
+ * POST /api/commander/exports - Create & process export job
  */
 import { PLAYER_STATS_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { withRateLimit } from '../../../src/lib/commander/rateLimit';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
+// Explicit projection omits `file_url` so GET lists never dump multi-MB base64 blobs.
+export const EXPORT_LIST_COLUMNS = [
+  'id',
+  'venue_id',
+  'requested_by',
+  'export_type',
+  'date_from',
+  'date_to',
+  'filters',
+  'format',
+  'status',
+  'row_count',
+  'file_size',
+  'progress',
+  'error_message',
+  'started_at',
+  'completed_at',
+  'expires_at',
+  'created_at',
+].join(', ');
+
+// Per-table authoritative timestamp/order columns (never assume `created_at` exists everywhere).
+export const EXPORT_ORDER_COLUMNS = Object.freeze({
+  players: 'updated_at',
+  sessions: 'check_in_at',
+  tournaments: 'scheduled_start',
+  analytics: 'date',
+  comps: 'created_at',
+  audit_logs: 'created_at',
+  promotions: 'created_at',
+  cashier_ledger: 'created_at',
+  member_roster: 'created_at',
+  waitlist_history: 'created_at',
+  tax_w2g: 'event_date',
+});
+
+export const VALID_EXPORT_TYPES = Object.freeze(Object.keys(EXPORT_ORDER_COLUMNS));
+const VALID_FORMATS = ['csv', 'json'];
+
+function decorateExportRow(row) {
+  if (!row) return row;
+  const { file_url: _omitted, ...safe } = row;
+  return {
+    ...safe,
+    download_url: safe.status === 'completed' ? `/api/commander/exports/${safe.id}/download` : null,
+  };
+}
+
+// Auth: MANAGER (PIN terminal manager, linked manager, or owner session)
 async function handler(req, res) {
-  const _g = await guardWriteStaff(req, res); if (!_g) return;
+  const staff = await guardManager(req, res);
+  if (!staff) return;
+
+  res.setHeader('Cache-Control', 'private, no-store');
 
   if (req.method === 'GET') {
-    return listExports(req, res);
+    return listExports(req, res, staff);
   }
 
   if (req.method === 'POST') {
-    return createExport(req, res);
+    return createExport(req, res, staff);
   }
 
   res.setHeader('Allow', ['GET', 'POST']);
-  return res.status(405).json({ error: 'Method Not Allowed' });
+  return res.status(405).json({ success: false, error: 'Method Not Allowed' });
 }
 
-async function listExports(req, res) {
+async function listExports(req, res, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
+    const { venue_id, status, limit: rawLimit = '25' } = req.query;
+    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 25, 1), 100);
 
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
-    }
-
-    const { venue_id, status, limit: rawLimit = '20' } = req.query;
-    const limit = Math.min(parseInt(rawLimit) || 20, 100);
+    if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
+    const targetVenueId = venue_id || staff.venue_id;
 
     let query = getSupabase()
       .from('commander_export_jobs')
-      .select('*')
+      .select(EXPORT_LIST_COLUMNS)
+      .eq('venue_id', targetVenueId)
       .order('created_at', { ascending: false })
       .limit(limit);
-
-    if (venue_id) {
-      // Check if staff
-      const { data: staff } = await getSupabase()
-        .from('commander_staff')
-        .select('id, role')
-        .eq('venue_id', venue_id)
-        .eq('user_id', user.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (!staff || !['owner', 'manager'].includes(staff.role)) {
-        return res.status(403).json({ error: 'Manager Access Required' });
-      }
-
-      query = query.eq('venue_id', venue_id);
-    } else {
-      query = query.eq('requested_by', user.id);
-    }
 
     if (status) {
       query = query.eq('status', status);
     }
 
     const { data, error } = await query;
-
     if (error) throw error;
 
-    return res.status(200).json({ exports: data });
+    const exportsList = (Array.isArray(data) ? data : []).map(decorateExportRow);
+
+    return res.status(200).json({
+      success: true,
+      data: { exports: exportsList },
+      exports: exportsList,
+    });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('List exports error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-async function createExport(req, res) {
+async function createExport(req, res, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
-    }
-
     const {
       venue_id,
       export_type,
       date_from,
       date_to,
       filters = {},
-      format = 'csv'
-    } = req.body;
+      format = 'csv',
+    } = req.body || {};
 
     if (!venue_id || !export_type) {
-      return res.status(400).json({ error: 'Venue ID And Export Type Required' });
+      return res.status(400).json({ success: false, error: 'Venue ID And Export Type Required' });
     }
 
-    // Check if staff
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', venue_id)
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .maybeSingle();
+    if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
-    if (!staff || !['owner', 'manager'].includes(staff.role)) {
-      return res.status(403).json({ error: 'Manager Access Required To Export Data' });
+    if (!VALID_EXPORT_TYPES.includes(export_type)) {
+      return res.status(400).json({ success: false, error: 'Unsupported Export Type' });
     }
 
-    // Create export job
+    const normalizedFormat = String(format || 'csv').toLowerCase();
+    if (!VALID_FORMATS.includes(normalizedFormat)) {
+      return res.status(400).json({ success: false, error: 'Format Must Be CSV Or JSON' });
+    }
+
+    if (date_from && !isDateKey(date_from)) {
+      return res.status(400).json({ success: false, error: 'Invalid From Date Format' });
+    }
+    if (date_to && !isDateKey(date_to)) {
+      return res.status(400).json({ success: false, error: 'Invalid To Date Format' });
+    }
+    if (date_from && date_to && date_from > date_to) {
+      return res.status(400).json({ success: false, error: 'From Date Must Be On Or Before To Date' });
+    }
+
+    const actorUserId = staff.user_id || staff.linked_user_id || staff.id || null;
+
     const { data: exportJob, error } = await getSupabase()
       .from('commander_export_jobs')
       .insert({
-        venue_id: venue_id,
-        requested_by: user.id,
+        venue_id,
+        requested_by: actorUserId,
         export_type,
         date_from: date_from || null,
         date_to: date_to || null,
-        filters,
-        format,
+        filters: filters && typeof filters === 'object' ? filters : {},
+        format: normalizedFormat,
         status: 'pending',
-        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() // 7 days
+        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
       })
-      .select()
+      .select(EXPORT_LIST_COLUMNS)
       .maybeSingle();
 
     if (error) throw error;
+    if (!exportJob) {
+      return res.status(500).json({ success: false, error: 'Failed To Create Export Job' });
+    }
 
-    // Log audit
     await logAction(AuditActions.EXPORT_REQUEST, {
       venueId: venue_id,
-      userId: user.id,
+      userId: actorUserId,
       staffId: staff.id,
       actorType: 'staff',
       targetType: 'export',
       targetId: exportJob.id,
-      metadata: { export_type, format },
-      req
+      metadata: { export_type, format: normalizedFormat },
+      req,
     });
 
-    // Process export immediately for small datasets
-    // In production, this would be a background job
     await processExport(exportJob.id);
 
-    // Get updated job
     const { data: updatedJob } = await getSupabase()
       .from('commander_export_jobs')
-      .select('*')
+      .select(EXPORT_LIST_COLUMNS)
       .eq('id', exportJob.id)
       .maybeSingle();
 
+    const safeJob = decorateExportRow(updatedJob || exportJob);
+
     return res.status(201).json({
-      export: updatedJob,
-      message: 'Export Job Created'
+      success: true,
+      data: { export: safeJob },
+      export: safeJob,
+      message: safeJob.status === 'failed'
+        ? (safeJob.error_message || 'Export Processing Failed')
+        : 'Export Job Created',
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create export error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
 async function processExport(exportId) {
+  const sb = getSupabase();
   try {
-    // Update status to processing
-    await getSupabase()
+    await sb
       .from('commander_export_jobs')
       .update({ status: 'processing', started_at: new Date().toISOString() })
       .eq('id', exportId);
 
-    // Get export job
-    const { data: job } = await getSupabase()
+    const { data: job } = await sb
       .from('commander_export_jobs')
       .select('*')
       .eq('id', exportId)
@@ -208,40 +238,40 @@ async function processExport(exportId) {
 
     if (!job) return;
 
-    let data = [];
-    let query;
-
-    // Timestamp bounds for date_from / date_to: whole VENUE business days.
-    // `date_to + 'T23:59:59'` and a bare date_from were UTC, so a Central
-    // room's evening fell outside its own export and into the next day's.
-    const tz = await fetchVenueTimeZone(getSupabase(), job.venue_id);
+    const tz = await fetchVenueTimeZone(sb, job.venue_id);
     const fromTs = isDateKey(job.date_from) ? businessDayRange(job.date_from, tz).start : job.date_from;
     const toTs = isDateKey(job.date_to)
       ? new Date(new Date(businessDayRange(job.date_to, tz).end).getTime() - 1).toISOString()
-      : job.date_to; // already a timestamp: use it as given
+      : job.date_to;
 
-    // Build query based on export type
+    const orderColumn = EXPORT_ORDER_COLUMNS[job.export_type];
+    if (!orderColumn) {
+      throw new Error(`Unsupported Export Type: ${job.export_type}`);
+    }
+
+    let query;
     switch (job.export_type) {
       case 'players':
-        query = getSupabase()
+        query = sb
           .from('commander_player_stats')
           .select(`${PLAYER_STATS_COLUMNS}, profiles:player_id(display_name, email)`)
           .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('updated_at', fromTs);
+        if (job.date_to) query = query.lte('updated_at', toTs);
         break;
 
       case 'sessions':
-        query = getSupabase()
+        query = sb
           .from('commander_player_sessions')
           .select('*, profiles:player_id(display_name)')
           .eq('venue_id', job.venue_id)
           .eq('status', 'completed');
-        // 2026-07-25 audit fix: column is check_in_at (check_in_time does not exist).
         if (job.date_from) query = query.gte('check_in_at', fromTs);
         if (job.date_to) query = query.lte('check_in_at', toTs);
         break;
 
       case 'tournaments':
-        query = getSupabase()
+        query = sb
           .from('commander_tournaments')
           .select('*, commander_tournament_entries(*)')
           .eq('venue_id', job.venue_id);
@@ -250,7 +280,7 @@ async function processExport(exportId) {
         break;
 
       case 'analytics':
-        query = getSupabase()
+        query = sb
           .from('commander_analytics_daily')
           .select('*')
           .eq('venue_id', job.venue_id);
@@ -259,7 +289,7 @@ async function processExport(exportId) {
         break;
 
       case 'comps':
-        query = getSupabase()
+        query = sb
           .from('commander_member_comp_log')
           .select('*, commander_members:member_id(first_name, last_name)')
           .eq('venue_id', job.venue_id);
@@ -268,7 +298,7 @@ async function processExport(exportId) {
         break;
 
       case 'audit_logs':
-        query = getSupabase()
+        query = sb
           .from('commander_audit_logs')
           .select('*')
           .eq('venue_id', job.venue_id);
@@ -276,99 +306,127 @@ async function processExport(exportId) {
         if (job.date_to) query = query.lte('created_at', toTs);
         break;
 
+      case 'promotions':
+        query = sb
+          .from('commander_promotions')
+          .select('*')
+          .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('created_at', fromTs);
+        if (job.date_to) query = query.lte('created_at', toTs);
+        break;
+
+      case 'cashier_ledger':
+        query = sb
+          .from('commander_cash_transactions')
+          .select('*')
+          .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('created_at', fromTs);
+        if (job.date_to) query = query.lte('created_at', toTs);
+        break;
+
+      case 'member_roster':
+        query = sb
+          .from('commander_members')
+          .select('id, member_number, first_name, last_name, email, phone, membership_tier, membership_status, membership_expires, total_visits, last_visit, time_balance_minutes, comp_balance, created_at')
+          .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('created_at', fromTs);
+        if (job.date_to) query = query.lte('created_at', toTs);
+        break;
+
+      case 'waitlist_history':
+        query = sb
+          .from('commander_waitlist_history')
+          .select('*')
+          .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('created_at', fromTs);
+        if (job.date_to) query = query.lte('created_at', toTs);
+        break;
+
+      case 'tax_w2g':
+        query = sb
+          .from('commander_tax_events')
+          .select('id, venue_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, withholding_required, withholding_amount, withholding_rate, w2g_generated, player_acknowledged, acknowledged_at, notes, created_at')
+          .eq('venue_id', job.venue_id);
+        if (job.date_from) query = query.gte('event_date', job.date_from);
+        if (job.date_to) query = query.lte('event_date', job.date_to);
+        break;
+
       default:
-        throw new Error(`Unknown export type: ${job.export_type}`);
+        throw new Error(`Unsupported Export Type: ${job.export_type}`);
     }
 
-    const { data: exportData, error } = await query.order('created_at', { ascending: false })
+    const { data: exportData, error } = await query
+      .order(orderColumn, { ascending: false })
       .limit(10000);
 
     if (error) throw error;
 
-    data = exportData || [];
+    const data = Array.isArray(exportData) ? exportData : [];
 
-    // Convert to format
-    let fileContent;
-    if (job.format === 'json') {
-      fileContent = JSON.stringify(data, null, 2);
-    } else {
-      // CSV format
-      fileContent = convertToCSV(data);
-    }
+    const isJson = job.format === 'json';
+    const fileContent = isJson ? JSON.stringify(data, null, 2) : convertToCSV(data);
+    const mimeType = isJson ? 'application/json' : 'text/csv';
+    const fileUrl = `data:${mimeType};base64,${Buffer.from(fileContent, 'utf8').toString('base64')}`;
 
-    // In production, upload to storage and get URL
-    // For now, store as base64 in metadata
-    const fileUrl = `data:text/${job.format};base64,${Buffer.from(fileContent).toString('base64')}`;
-
-    // Update job as completed
-    await getSupabase()
+    await sb
       .from('commander_export_jobs')
       .update({
         status: 'completed',
         completed_at: new Date().toISOString(),
         file_url: fileUrl,
-        file_size: fileContent.length,
+        file_size: Buffer.byteLength(fileContent, 'utf8'),
         row_count: data.length,
-        progress: 100
+        progress: 100,
+        error_message: null,
       })
       .eq('id', exportId);
-
   } catch (error) {
     try { reportApiError(error); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Process export error:', error);
-    await getSupabase()
+    await sb
       .from('commander_export_jobs')
       .update({
         status: 'failed',
-        error_message: error.message
+        error_message: error?.message || 'Export Processing Failed',
       })
       .eq('id', exportId);
   }
 }
 
-function convertToCSV(data) {
-  if (!data || data.length === 0) return '';
+export function convertToCSV(data) {
+  if (!Array.isArray(data) || data.length === 0) return '';
 
-  // Flatten nested objects
   const flatData = data.map(row => flattenObject(row));
-
-  // Get all unique keys
   const allKeys = [...new Set(flatData.flatMap(row => Object.keys(row || {})))];
-
-  // Create header row
   const header = allKeys.join(',');
 
-  // Create data rows
-  const rows = flatData.map(row => {
-    return allKeys.map(key => {
-      const value = row[key];
-      if (value === null || value === undefined) return '';
-      if (typeof value === 'string') {
-        // 2026-07-25 audit fix: guard leading =,+,-,@ against spreadsheet formula injection.
-        let v = value;
-        if (/^[=+\-@]/.test(v)) v = `'${v}`;
-        if (v.includes(',') || v.includes('"') || v.includes('\n') || v !== value) {
-          return `"${v.replace(/"/g, '""')}"`;
-        }
-        return v;
-      }
-      return value;
-    }).join(',');
-  });
+  const rows = flatData.map(row => allKeys.map(key => {
+    const value = row[key];
+    if (value === null || value === undefined) return '';
+    const str = typeof value === 'string' ? value : String(value);
+    let safe = str;
+    if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
+    if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
+      return `"${safe.replace(/"/g, '""')}"`;
+    }
+    return safe;
+  }).join(','));
 
   return [header, ...rows].join('\n');
 }
 
 function flattenObject(obj, prefix = '') {
   const result = {};
-  for (const key in obj) {
+  if (!obj || typeof obj !== 'object') return result;
+  for (const key of Object.keys(obj)) {
     const newKey = prefix ? `${prefix}_${key}` : key;
-    if (typeof obj[key] === 'object' && obj[key] !== null && !Array.isArray(obj[key])) {
-      Object.assign(result, flattenObject(obj[key], newKey));
-    } else if (Array.isArray(obj[key])) {
-      result[newKey] = JSON.stringify(obj[key]);
+    const val = obj[key];
+    if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
+      Object.assign(result, flattenObject(val, newKey));
+    } else if (Array.isArray(val)) {
+      result[newKey] = JSON.stringify(val);
     } else {
-      result[newKey] = obj[key];
+      result[newKey] = val;
     }
   }
   return result;

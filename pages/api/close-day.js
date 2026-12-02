@@ -1,95 +1,569 @@
 /**
  * Close Day API
- * POST /api/commander/close-day - Persist an end-of-day close (upsert per venue + date)
- * GET  /api/commander/close-day - Recent close records for a venue (history)
+ * GET  /api/commander/close-day - Recent close records + optional PIN-safe live Z-Report & readiness summary
+ * POST /api/commander/close-day - Atomic force-close, clock-out remaining staff, reopen day, or persist day close
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../src/lib/commander/auth';
+import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
-import { businessDateKey } from '../../src/lib/commander/businessDate';
+import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF on EVERY method, reads included.
-// 2026-08-20 audit fix: this used guardWriteStaff, which returns `true` for GET
-// without verifying anything, so the end-of-day close history - full financial
-// report snapshots and totals - was readable by anyone who guessed a venue_id.
+function roundMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function classifyCashTxType(tx) {
+  if (!tx) return 'buy_in';
+  if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
+  const notes = String(tx.notes || '');
+  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
+  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  return tx.type || 'buy_in';
+}
+
+function buildCageZReport(rows) {
+  const normalized = (rows || []).map((tx) => ({
+    ...tx,
+    type: classifyCashTxType(tx),
+  }));
+  const active = normalized.filter((t) => !t.voided_at && t.type !== 'void');
+  const voided = normalized.filter((t) => Boolean(t.voided_at) && t.type !== 'void');
+
+  const buyInsOnly = active.filter((t) => t.type === 'buy_in' || t.type === 'add_on');
+  const timeSales = active.filter((t) => t.type === 'time_purchase');
+  const memberships = active.filter((t) => t.type === 'membership');
+  const cashOuts = active.filter((t) => t.type === 'cash_out');
+  const chipFills = active.filter((t) => t.type === 'chip_fill');
+  const tableCredits = active.filter((t) => t.type === 'table_credit');
+
+  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+
+  const buyInsOnlyTotal = sum(buyInsOnly);
+  const timeSalesTotal = sum(timeSales);
+  const membershipsTotal = sum(memberships);
+  const totalCashOuts = sum(cashOuts);
+  const allMoneyIn = [...buyInsOnly, ...timeSales, ...memberships];
+  const totalBuyIns = sum(allMoneyIn);
+
+  let cashIn = 0;
+  let cardIn = 0;
+  let otherIn = 0;
+  for (const t of allMoneyIn) {
+    const amt = parseFloat(t.amount) || 0;
+    const method = String(t.payment_method || 'cash').toLowerCase();
+    if (method === 'cash') cashIn += amt;
+    else if (method === 'card' || method === 'credit') cardIn += amt;
+    else otherIn += amt;
+  }
+
+  let cashOutPaidCash = 0;
+  for (const t of cashOuts) {
+    const amt = parseFloat(t.amount) || 0;
+    const method = String(t.payment_method || 'cash').toLowerCase();
+    if (method === 'cash') cashOutPaidCash += amt;
+  }
+
+  cashIn = roundMoney(cashIn);
+  cashOutPaidCash = roundMoney(cashOutPaidCash);
+  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash);
+
+  return {
+    total_buy_ins: totalBuyIns,
+    buy_ins_only: buyInsOnlyTotal,
+    total_cash_outs: totalCashOuts,
+    buy_in_count: allMoneyIn.length,
+    cash_out_count: cashOuts.length,
+    total_time_sales: timeSalesTotal,
+    total_memberships: membershipsTotal,
+    total_chip_fills: sum(chipFills),
+    total_table_credits: sum(tableCredits),
+    net_drop: roundMoney(totalBuyIns - totalCashOuts),
+    void_count: voided.length,
+    void_total: sum(voided),
+    expected_cash_drawer: expectedCashDrawer,
+    cash_in: cashIn,
+    card_in: roundMoney(cardIn),
+    other_in: roundMoney(otherIn),
+    cash_out_cash: cashOutPaidCash,
+  };
+}
+
+// Auth: GET requires any authenticated staff; POST requires manager/owner role.
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardStaff(req, res); if (!_g) return;
+    if (req.method === 'GET') {
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      return listCloses(req, res, staff);
+    }
 
-    if (req.method === 'POST') return closeDay(req, res, _g);
-    if (req.method === 'GET') return listCloses(req, res, _g);
-    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED' } });
+    if (req.method === 'POST') {
+      const staff = await guardManager(req, res);
+      if (!staff) return;
+      return handlePost(req, res, staff);
+    }
 
+    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }
 
-// 2026-08-20 audit fix: venue_id arrived from the client and was never checked
-// against the caller's staff session, so staff at venue A could read or write
-// venue B's day closes by changing one parameter.
-function venueMismatch(staff, venueId) {
-  if (!staff || staff === true) return false;
-  if (staff.venue_id === undefined || staff.venue_id === null) return false;
-  return String(staff.venue_id) !== String(venueId);
+async function handlePost(req, res, staff) {
+  const { action } = req.body || {};
+  if (action === 'force_close') return forceCloseRoom(req, res, staff);
+  if (action === 'clock_out_staff') return clockOutRemainingStaff(req, res, staff);
+  if (action === 'reopen_day') return reopenBusinessDay(req, res, staff);
+  return closeDay(req, res, staff);
+}
+
+/**
+ * Atomic server-side Force Close All:
+ * 1. Closes all active games in commander_games
+ * 2. Releases all open tables (in_use / reserved) to status='available' with current_game_id=null
+ * 3. Ends all active/paused/meal_break table sessions (prepaid refund + post-paid charge calc)
+ * 4. Cancels all active waitlist entries (waiting + called)
+ * 5. Optionally clocks out remaining staff if clock_out_staff=true
+ * 6. Sets commander_venue_settings.room_open = false
+ */
+async function forceCloseRoom(req, res, staff) {
+  const { venue_id, clock_out_staff = false } = req.body || {};
+  const venueId = parseInt(venue_id ?? staff.venue_id, 10);
+  if (!Number.isInteger(venueId)) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+  const supabase = getSupabase();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const staffId = staff.id || staff.user_id || staff.linked_user_id || null;
+
+  try {
+    const counts = {
+      games_closed: 0,
+      tables_released: 0,
+      sessions_ended: 0,
+      waitlist_cleared: 0,
+      staff_clocked_out: 0,
+      room_open: false,
+    };
+
+    // 1. Close all active games for this venue
+    const { data: closedGames, error: gamesErr } = await supabase
+      .from('commander_games')
+      .update({ status: 'closed', closed_at: nowIso })
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'running'])
+      .select('id');
+    if (gamesErr) throw gamesErr;
+    counts.games_closed = (closedGames || []).length;
+
+    // 2. Release all open/reserved tables to valid status='available' (never invalid 'closed')
+    const { data: releasedTables, error: tablesErr } = await supabase
+      .from('commander_tables')
+      .update({
+        status: 'available',
+        current_game_id: null,
+        mode: 'inactive',
+        table_purpose: null,
+        game_type: null,
+        stakes: null,
+      })
+      .eq('venue_id', venueId)
+      .in('status', ['in_use', 'reserved'])
+      .select('id');
+    if (tablesErr) throw tablesErr;
+    counts.tables_released = (releasedTables || []).length;
+
+    // 3. End all active/paused/meal_break table sessions cleanly
+    const { data: openSessions, error: sessionsFetchErr } = await supabase
+      .from('commander_table_sessions')
+      .select('*')
+      .eq('venue_id', venueId)
+      .in('status', ['active', 'paused', 'meal_break'])
+      .limit(500);
+    if (sessionsFetchErr) throw sessionsFetchErr;
+
+    const { data: venueSettings } = await supabase
+      .from('commander_venue_settings')
+      .select('time_billing_rate')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+    const defaultHourlyRate = Number.isFinite(Number(venueSettings?.time_billing_rate))
+      ? Number(venueSettings.time_billing_rate)
+      : 0;
+
+    for (const session of (openSessions || [])) {
+      const totalAllocatedMinutes = (Number(session.time_allocated_minutes) || 0) + (Number(session.time_added_minutes) || 0);
+      if (totalAllocatedMinutes > 0 && session.status === 'active') {
+        // Prepaid session: use atomic transition + refund unused minutes
+        const elapsedSeconds = session.started_at
+          ? Math.max(0, Math.floor((now.getTime() - new Date(session.started_at).getTime()) / 1000))
+          : 0;
+        const unusedMinutes = Math.floor(Math.max(0, totalAllocatedMinutes * 60 - elapsedSeconds) / 60);
+
+        const { data: endedSession, error: rpcErr } = await supabase
+          .rpc('commander_end_table_session', { p_session_id: session.id, p_ended_by: null });
+
+        if (!rpcErr && endedSession && endedSession.id) {
+          counts.sessions_ended++;
+          if (session.member_id && unusedMinutes > 0) {
+            const { error: refundErr } = await supabase.rpc('commander_adjust_member_balances', {
+              p_member_id: session.member_id,
+              p_comp_delta: 0,
+              p_time_delta: unusedMinutes,
+              p_earned_delta: 0,
+              p_redeemed_delta: 0,
+            });
+            if (refundErr) {
+              console.warn('[close-day/force_close] refund warning:', refundErr.message || refundErr);
+            }
+          }
+          continue;
+        }
+      }
+
+      // Post-paid session (or RPC fallback): compute billable duration & mark completed
+      const rawRate = session.rate_per_hour;
+      const parsedRate = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
+      const ratePerHour = (Number.isFinite(parsedRate) && parsedRate > 0) ? parsedRate : defaultHourlyRate;
+      const startedMs = session.started_at ? new Date(session.started_at).getTime() : now.getTime();
+      const priorPaused = Number(session.total_paused_minutes) || 0;
+      const openPaused = session.paused_at
+        ? Math.max(0, Math.round((now.getTime() - new Date(session.paused_at).getTime()) / 60000))
+        : 0;
+      const finalPaused = priorPaused + openPaused;
+      const billableMs = Math.max(0, Math.max(0, now.getTime() - startedMs) - finalPaused * 60000);
+      const halfHours = billableMs > 0 ? Math.ceil((billableMs / 3600000) * 2) : 0;
+      const totalCharge = roundMoney((halfHours / 2) * ratePerHour);
+      const durationMinutes = Math.round(billableMs / 60000);
+
+      const { data: updatedSess } = await supabase
+        .from('commander_table_sessions')
+        .update({
+          status: 'completed',
+          ended_at: nowIso,
+          paused_at: null,
+          total_paused_minutes: finalPaused,
+          rate_per_hour: ratePerHour,
+          total_charge: totalCharge,
+          duration_minutes: durationMinutes,
+          ended_by: staffId,
+        })
+        .eq('id', session.id)
+        .eq('venue_id', venueId)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .select('id')
+        .maybeSingle();
+
+      if (updatedSess?.id) counts.sessions_ended++;
+    }
+
+    // 4. Clear all active waitlist entries (waiting + called)
+    const { data: clearedWaitlist, error: wlErr } = await supabase
+      .from('commander_waitlist')
+      .update({ status: 'cancelled', updated_at: nowIso })
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'called'])
+      .select('id');
+    if (wlErr) throw wlErr;
+    counts.waitlist_cleared = (clearedWaitlist || []).length;
+
+    // 5. Optional: clock out remaining open time-clock entries
+    if (clock_out_staff) {
+      counts.staff_clocked_out = await performClockOutAll(supabase, venueId, now);
+    }
+
+    // 6. Set room_open = false in commander_venue_settings
+    await supabase
+      .from('commander_venue_settings')
+      .upsert({
+        venue_id: venueId,
+        room_open: false,
+        updated_at: nowIso,
+        updated_by: staffId,
+      }, { onConflict: 'venue_id' });
+
+    await logAudit({
+      venueId,
+      staffId,
+      actorType: 'staff',
+      action: 'force_close_room',
+      actionCategory: 'settings',
+      targetType: 'venue',
+      targetId: venueId,
+      changes: counts,
+      req,
+    });
+
+    return res.status(200).json({ success: true, data: counts });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Force close room error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Force Close Room' } });
+  }
+}
+
+async function performClockOutAll(supabase, venueId, now) {
+  const nowIso = now.toISOString();
+  const { data: openEntries, error } = await supabase
+    .from('commander_time_clock')
+    .select('id, clock_in')
+    .eq('venue_id', venueId)
+    .is('clock_out', null)
+    .limit(200);
+  if (error) throw error;
+
+  let clockedOut = 0;
+  for (const entry of (openEntries || [])) {
+    const startMs = entry.clock_in ? new Date(entry.clock_in).getTime() : now.getTime();
+    const hoursWorked = Math.round((Math.max(0, now.getTime() - startMs) / 3600000) * 100) / 100;
+    const { data: updated } = await supabase
+      .from('commander_time_clock')
+      .update({ clock_out: nowIso, hours_worked: hoursWorked })
+      .eq('id', entry.id)
+      .eq('venue_id', venueId)
+      .is('clock_out', null)
+      .select('id')
+      .maybeSingle();
+    if (updated?.id) clockedOut++;
+  }
+  return clockedOut;
+}
+
+async function clockOutRemainingStaff(req, res, staff) {
+  const { venue_id } = req.body || {};
+  const venueId = parseInt(venue_id ?? staff.venue_id, 10);
+  if (!Number.isInteger(venueId)) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+  try {
+    const staffClockedOut = await performClockOutAll(getSupabase(), venueId, new Date());
+    await logAudit({
+      venueId,
+      staffId: staff.id || staff.user_id || null,
+      actorType: 'staff',
+      action: 'clock_out_all_staff',
+      actionCategory: 'staff',
+      targetType: 'venue',
+      targetId: venueId,
+      changes: { staff_clocked_out: staffClockedOut },
+      req,
+    });
+    return res.status(200).json({ success: true, data: { staff_clocked_out: staffClockedOut } });
+  } catch (error) {
+    console.warn('Clock out remaining staff error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Clock Out Remaining Staff' } });
+  }
+}
+
+async function reopenBusinessDay(req, res, staff) {
+  const { venue_id, owner_pin } = req.body || {};
+  const venueId = parseInt(venue_id ?? staff.venue_id, 10);
+  if (!Number.isInteger(venueId)) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+  try {
+    let authorizedOwner = staff.role === 'owner' ? staff : null;
+    if (owner_pin) {
+      const pinStaff = await verifyPin(venueId, String(owner_pin));
+      if (!pinStaff || pinStaff.role !== 'owner') {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'OWNER_PIN_REQUIRED', message: 'Valid Owner PIN Required To Reopen Closed Day' },
+        });
+      }
+      authorizedOwner = pinStaff;
+    }
+
+    if (!authorizedOwner) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'OWNER_PIN_REQUIRED', message: 'Owner PIN Required To Reopen Closed Day' },
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const { error } = await getSupabase()
+      .from('commander_venue_settings')
+      .upsert({
+        venue_id: venueId,
+        room_open: true,
+        updated_at: nowIso,
+        updated_by: authorizedOwner.id || staff.id || null,
+      }, { onConflict: 'venue_id' });
+    if (error) throw error;
+
+    await logAudit({
+      venueId,
+      staffId: authorizedOwner.id || staff.id || null,
+      actorType: 'staff',
+      action: 'reopen_day',
+      actionCategory: 'settings',
+      targetType: 'venue',
+      targetId: venueId,
+      changes: { room_open: true, reopened_by: authorizedOwner.display_name || authorizedOwner.name || 'Owner' },
+      req,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        room_open: true,
+        reopened_by: authorizedOwner.display_name || authorizedOwner.name || 'Owner',
+      },
+    });
+  } catch (error) {
+    console.warn('Reopen day error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Reopen Room' } });
+  }
 }
 
 async function closeDay(req, res, staff) {
-  const { venue_id, closed_by_name, shift_notes, report_snapshot, totals } = req.body || {};
+  const {
+    venue_id,
+    closed_by_name,
+    closed_by_role,
+    shift_notes,
+    report_snapshot,
+    totals,
+    actual_cash_count,
+    cash_variance,
+    override_owner_pin,
+  } = req.body || {};
 
-  const venueId = parseInt(venue_id, 10);
+  const venueId = parseInt(venue_id ?? staff.venue_id, 10);
   if (!Number.isInteger(venueId)) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id (integer) required' } });
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
   }
 
-  if (venueMismatch(staff, venueId)) {
-    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
-  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
   try {
-    // closed_by comes from the authenticated staff session, not the client -
-    // PIN terminals carry the commander_staff row id, owner logins the user id.
+    const supabase = getSupabase();
     const staffId = (staff && typeof staff === 'object' && staff.id) ? staff.id : null;
 
-    // The close belongs to the venue's business day, not the UTC date (which
-    // is already tomorrow from 6 PM Central). Existing rows are not touched.
+    // The close belongs to the venue's business day, not the UTC date.
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
+    const todayDateKey = businessDateKey(new Date(), timeZone);
 
-    const { data: close, error } = await getSupabase()
+    // Daily Lock Check: if already closed today, require Owner PIN / Owner role to amend
+    const { data: existingToday } = await supabase
+      .from('commander_day_closes')
+      .select('id, close_date, closed_by_name')
+      .eq('venue_id', venueId)
+      .eq('close_date', todayDateKey)
+      .maybeSingle();
+
+    if (existingToday) {
+      let ownerVerified = staff.role === 'owner' || closed_by_role === 'owner';
+      if (override_owner_pin) {
+        const pinStaff = await verifyPin(venueId, String(override_owner_pin));
+        ownerVerified = Boolean(pinStaff && pinStaff.role === 'owner');
+      }
+      if (!ownerVerified) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            code: 'DAY_ALREADY_CLOSED',
+            message: 'Business Day Already Closed. Owner PIN Required To Amend.',
+          },
+        });
+      }
+    }
+
+    const mergedTotals = {
+      ...(totals && typeof totals === 'object' ? totals : {}),
+      ...(actual_cash_count !== undefined && actual_cash_count !== null && actual_cash_count !== ''
+        ? { actual_cash_count: roundMoney(actual_cash_count) }
+        : {}),
+      ...(cash_variance !== undefined && cash_variance !== null && cash_variance !== ''
+        ? { cash_variance: roundMoney(cash_variance) }
+        : {}),
+    };
+
+    const mergedSnapshot = {
+      ...(report_snapshot && typeof report_snapshot === 'object' ? report_snapshot : {}),
+      time_zone: timeZone,
+      closed_by_role: closed_by_role || staff.role || 'manager',
+      amended: Boolean(existingToday),
+    };
+
+    const { data: close, error } = await supabase
       .from('commander_day_closes')
       .upsert({
         venue_id: venueId,
         close_date: businessDateKey(new Date(), timeZone),
         closed_by: staffId,
-        closed_by_name: closed_by_name || (staff && staff.display_name) || null,
-        report_snapshot: report_snapshot || {},
+        closed_by_name: closed_by_name || (staff && (staff.display_name || staff.name)) || null,
+        report_snapshot: mergedSnapshot,
         shift_notes: shift_notes || null,
-        totals: totals || {},
+        totals: mergedTotals,
       }, { onConflict: 'venue_id,close_date' })
       .select()
       .maybeSingle();
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { close } });
+    // CD-P0-7: Always mark the room closed in commander_venue_settings
+    await supabase
+      .from('commander_venue_settings')
+      .upsert({
+        venue_id: venueId,
+        room_open: false,
+        updated_at: new Date().toISOString(),
+        updated_by: staffId,
+      }, { onConflict: 'venue_id' });
+
+    await logAudit({
+      venueId,
+      staffId,
+      actorType: 'staff',
+      action: existingToday ? 'amend_close_day' : 'close_day',
+      actionCategory: 'settings',
+      targetType: 'day_close',
+      targetId: close?.id || todayDateKey,
+      changes: {
+        close_date: todayDateKey,
+        closed_by_name: close?.closed_by_name || closed_by_name,
+        net_drop: mergedTotals.net_drop ?? null,
+        actual_cash_count: mergedTotals.actual_cash_count ?? null,
+        cash_variance: mergedTotals.cash_variance ?? null,
+        room_open: false,
+      },
+      req,
+    });
+
+    return res.status(200).json({ success: true, data: { close, room_open: false } });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Close day error:', error);
@@ -98,31 +572,185 @@ async function closeDay(req, res, staff) {
 }
 
 async function listCloses(req, res, staff) {
-  const { venue_id, date, limit = 30 } = req.query;
+  const { venue_id, date, limit = 14, include_summary } = req.query;
 
-  const venueId = parseInt(venue_id, 10);
+  const venueId = parseInt(venue_id ?? staff.venue_id, 10);
   if (!Number.isInteger(venueId)) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id (integer) required' } });
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
   }
 
-  if (venueMismatch(staff, venueId)) {
-    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
-  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
   try {
-    let query = getSupabase()
+    const supabase = getSupabase();
+    const timeZone = await fetchVenueTimeZone(supabase, venueId);
+    const todayKey = businessDateKey(new Date(), timeZone);
+
+    let query = supabase
       .from('commander_day_closes')
       .select('*')
       .eq('venue_id', venueId)
       .order('close_date', { ascending: false })
-      .limit(Math.min(parseInt(limit) || 30, 365));
+      .limit(Math.min(parseInt(limit, 10) || 14, 365));
 
-    if (date) query = query.eq('close_date', date);
+    if (date && isDateKey(String(date))) query = query.eq('close_date', String(date));
 
     const { data: closes, error } = await query;
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { closes: closes || [] } });
+    const payload = {
+      closes: closes || [],
+      today_key: todayKey,
+      time_zone: timeZone,
+    };
+
+    if (include_summary === '1' || include_summary === 'true') {
+      const range = businessDayRange(todayKey, timeZone);
+      const [
+        cashRes,
+        tourneysTodayRes,
+        activeTourneysRes,
+        compsRes,
+        clockOpenRes,
+        floorCallsRes,
+        handoffsRes,
+        settingsRes,
+      ] = await Promise.all([
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, type, amount, payment_method, notes, voided_at, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', range.start)
+          .lt('created_at', range.end)
+          .limit(2000),
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, buyin_amount, buyin_fee, status, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', range.start)
+          .lt('created_at', range.end)
+          .limit(100),
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, status')
+          .eq('venue_id', venueId)
+          .in('status', ['registration', 'running', 'paused', 'break', 'hand_for_hand', 'final_table'])
+          .limit(50),
+        supabase
+          .from('commander_member_comp_log')
+          .select('type, amount, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', range.start)
+          .lt('created_at', range.end)
+          .limit(2000),
+        supabase
+          .from('commander_time_clock')
+          .select('id, staff_id, clock_in')
+          .eq('venue_id', venueId)
+          .is('clock_out', null)
+          .limit(100),
+        supabase
+          .from('commander_floor_calls')
+          .select('id, table_number, reason, status')
+          .eq('venue_id', venueId)
+          .in('status', ['pending', 'acknowledged', 'en_route'])
+          .limit(100),
+        supabase
+          .from('commander_shift_handoffs')
+          .select('id, outgoing_staff_name, created_at')
+          .eq('venue_id', venueId)
+          .eq('status', 'pending')
+          .limit(50),
+        supabase
+          .from('commander_venue_settings')
+          .select('room_open')
+          .eq('venue_id', venueId)
+          .maybeSingle(),
+      ]);
+
+      const cage = buildCageZReport(cashRes.data || []);
+
+      // Tournament fees & buy-ins (PIN-safe)
+      const todayTourneys = tourneysTodayRes.data || [];
+      let tournamentFees = 0;
+      let tournamentBuyins = 0;
+      let tournamentEntries = 0;
+      if (todayTourneys.length > 0) {
+        const tIds = todayTourneys.map((t) => t.id);
+        const { data: entries } = await supabase
+          .from('commander_tournament_entries')
+          .select('tournament_id, rebuy_count')
+          .in('tournament_id', tIds)
+          .limit(5000);
+        const tourneyMap = Object.fromEntries(todayTourneys.map((t) => [t.id, t]));
+        for (const e of (entries || [])) {
+          const t = tourneyMap[e.tournament_id];
+          if (!t) continue;
+          const mult = 1 + (Number(e.rebuy_count) || 0);
+          tournamentEntries += 1;
+          tournamentBuyins += mult * (Number(t.buyin_amount) || 0);
+          tournamentFees += mult * (Number(t.buyin_fee) || 0);
+        }
+      }
+
+      // Comps net issued today (PIN-safe)
+      const compRows = compsRes.data || [];
+      const compAwards = compRows.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
+      const compVoids = compRows.filter((c) => c.type === 'void');
+      const compsAwarded = roundMoney(
+        Math.max(
+          0,
+          compAwards.reduce((s, c) => s + Math.abs(Number(c.amount) || 0), 0) -
+          compVoids.reduce((s, c) => s + Math.abs(Number(c.amount) || 0), 0)
+        )
+      );
+
+      // Enrich clocked-in staff names
+      const openClocks = clockOpenRes.data || [];
+      let staffMap = {};
+      if (openClocks.length > 0) {
+        const sIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];
+        if (sIds.length > 0) {
+          const { data: sRows } = await supabase
+            .from('commander_staff')
+            .select('id, display_name, name, role')
+            .in('id', sIds)
+            .limit(100);
+          if (Array.isArray(sRows)) {
+            staffMap = Object.fromEntries(sRows.map((s) => [s.id, s]));
+          }
+        }
+      }
+      const clockedInStaff = openClocks.map((c) => ({
+        id: c.id,
+        staff_id: c.staff_id,
+        clock_in: c.clock_in,
+        staff_name: staffMap[c.staff_id]?.display_name || staffMap[c.staff_id]?.name || 'Staff Member',
+        staff_role: staffMap[c.staff_id]?.role || 'staff',
+      }));
+
+      payload.summary = {
+        room_open: settingsRes.data?.room_open ?? false,
+        cage,
+        revenue: {
+          time_revenue: cage.total_time_sales,
+          tournament_fees: roundMoney(tournamentFees),
+          tournament_buyins: roundMoney(tournamentBuyins),
+          tournament_entries: tournamentEntries,
+          tournaments_run: todayTourneys.length,
+          comps_awarded: compsAwarded,
+          total_revenue: roundMoney(cage.total_time_sales + tournamentFees),
+        },
+        readiness: {
+          active_tournaments: activeTourneysRes.data || [],
+          clocked_in_staff: clockedInStaff,
+          open_floor_calls: floorCallsRes.data || [],
+          pending_handoffs: handoffsRes.data || [],
+        },
+      };
+    }
+
+    return res.status(200).json({ success: true, data: payload });
   } catch (error) {
     console.warn('List closes error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });

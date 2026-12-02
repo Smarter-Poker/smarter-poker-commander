@@ -5,69 +5,54 @@
  */
 import { PLAYER_STATS_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
+// Auth: STAFF (PIN terminal staff, linked staff, or owner session)
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
-      return res.status(405).json({ error: 'Method Not Allowed' });
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
+
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) {
-        return res.status(401).json({ error: 'Authorization Required' });
-      }
-
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({ error: 'Invalid Token' });
-      }
-
       const {
         venue_id,
         sort_by = 'total_hours',
         sort_order = 'desc',
         search,
         limit: rawLimit = '50',
-        offset: rawOffset = '0'
+        offset: rawOffset = '0',
       } = req.query;
-      const limit = Math.min(parseInt(rawLimit) || 50, 500);
-      const offset = parseInt(rawOffset) || 0;
+
+      const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 500);
+      const offset = Math.max(parseInt(rawOffset, 10) || 0, 0);
 
       if (!venue_id) {
-        return res.status(400).json({ error: 'Venue ID Required' });
+        return res.status(400).json({ success: false, error: 'Venue ID Required' });
       }
 
-      // Check if user is staff at this venue
-      const { data: staff } = await getSupabase()
-        .from('commander_staff')
-        .select('id, role')
-        .eq('venue_id', venue_id)
-        .eq('user_id', user.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (!staff) {
-        return res.status(403).json({ error: 'You Are Not Authorized To View Player Stats' });
-      }
+      if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
       let query = getSupabase()
         .from('commander_player_stats')
@@ -77,7 +62,6 @@ export default async function handler(req, res) {
         `, { count: 'exact' })
         .eq('venue_id', venue_id);
 
-      // Sort options
       const validSortFields = ['total_hours', 'total_visits', 'last_visit', 'total_buyin'];
       const sortField = validSortFields.includes(sort_by) ? sort_by : 'total_hours';
       query = query.order(sortField, { ascending: sort_order === 'asc' });
@@ -85,32 +69,35 @@ export default async function handler(req, res) {
       query = query.range(offset, offset + limit - 1);
 
       const { data, error, count } = await query;
-
       if (error) throw error;
 
-      // Filter by search if provided (post-query since we need to search profile names)
-      let filteredData = data;
-      if (search) {
-        const searchLower = search.toLowerCase();
-        filteredData = data.filter(p =>
+      let filteredData = Array.isArray(data) ? data : [];
+      if (search && String(search).trim()) {
+        const searchLower = String(search).trim().toLowerCase();
+        filteredData = filteredData.filter(p =>
           p.profiles?.display_name?.toLowerCase().includes(searchLower) ||
           p.profiles?.email?.toLowerCase().includes(searchLower)
         );
       }
 
-      return res.status(200).json({
+      const payload = {
         players: filteredData,
-        total: count,
-        limit: parseInt(limit),
-        offset: parseInt(offset)
+        total: count ?? filteredData.length,
+        limit,
+        offset,
+      };
+
+      return res.status(200).json({
+        success: true,
+        data: payload,
+        ...payload,
       });
     } catch (error) {
       console.warn('Get player stats error:', error);
-      return res.status(500).json({ error: 'Internal Server Error' });
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

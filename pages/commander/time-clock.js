@@ -1,354 +1,1296 @@
 /**
  * Commander - Staff Time Clock
- * QR scan to clock in/out, shift log, hours summary
- * NO EMOJIS - Lucide icons only
+ * 4-Digit PIN Keypad + Camera/Manual QR Clock-In/Out, Break Tracking,
+ * Manager Timecard Corrections & Force Clock-Out, Pay-Period Overtime & CSV Export.
+ * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { Clock, ScanLine, UserCheck, LogIn, LogOut, Camera, X, AlertCircle, CheckCircle, Timer, Users } from 'lucide-react';
+import {
+  Clock,
+  ScanLine,
+  UserCheck,
+  LogIn,
+  LogOut,
+  Camera,
+  X,
+  AlertCircle,
+  CheckCircle,
+  Timer,
+  Users,
+  Coffee,
+  Delete,
+  Download,
+  Edit2,
+  KeyRound,
+  Moon,
+  RefreshCw,
+} from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { apiData, apiError, apiFailed, asArray, asObject } from '../../src/lib/commander/apiShape';
 import LoadError from '../../src/components/commander/shared/LoadError';
+import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
+import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
+import useClientNow from '../../src/hooks/useClientNow';
+import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+
+const ROLE_LABELS = {
+  owner: 'Owner',
+  manager: 'Manager',
+  dualrate: 'Dual Rate',
+  floor: 'Floor',
+  brush: 'Brush',
+  cashier: 'Cashier',
+  dealer: 'Dealer',
+  security: 'Security',
+};
+
+function formatRole(role) {
+  if (!role) return 'Staff';
+  const lower = String(role).toLowerCase();
+  if (ROLE_LABELS[lower]) return ROLE_LABELS[lower];
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+function extractError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
+
+function formatDateTimeInputValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = zonedParts(d, browserTimeZone());
+  if (!p) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+}
+
+function escapeCsvCell(v) {
+  const s = String(v ?? '');
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+export function formatShiftDuration(hours, isClosed = true) {
+  if (hours === null || hours === undefined || Number.isNaN(Number(hours))) {
+    return isClosed ? '--' : '0m';
+  }
+  const num = Math.max(0, Number(hours));
+  const totalMinutes = Math.round(num * 60);
+  if (totalMinutes < 1) return '<1m';
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
 
 export default function TimeClock() {
-    const router = useRouter();
-    useEffect(() => { busEmit.sessionStart('commander-time-clock'); }, []);
-    const [staff, setStaff] = useState(null);
-    const [venueId, setVenueId] = useState(null);
-    const [entries, setEntries] = useState([]);
-    const [summary, setSummary] = useState({ total_entries: 0, on_shift: 0, total_hours: 0 });
-    const [scanning, setScanning] = useState(false);
-    const [scanResult, setScanResult] = useState(null); // { action, staff_name, ... }
-    const [error, setError] = useState('');
-    const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  useEffect(() => { busEmit.sessionStart('commander-time-clock'); }, []);
+
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 30000 });
+  const { today, timeZone } = useBusinessDate();
+
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const venueIdRef = useRef(null);
+
+  const [entries, setEntries] = useState([]);
+  const [byStaff, setByStaff] = useState([]);
+  const [summary, setSummary] = useState({
+    total_entries: 0,
+    on_shift: 0,
+    on_break: 0,
+    total_hours: 0,
+    regular_hours: 0,
+    overtime_hours: 0,
+  });
+
+  // Punch mode & UI state
+  const [punchMode, setPunchMode] = useState('pin'); // 'pin' | 'qr'
+  const [punchAction, setPunchAction] = useState('auto'); // 'auto' | 'break_start' | 'break_end'
+  const [pinDigits, setPinDigits] = useState('');
+  const [manualQR, setManualQR] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+
+  // Camera QR state
+  const [scanning, setScanning] = useState(false);
+  const [barcodeUnsupported, setBarcodeUnsupported] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanIntervalRef = useRef(null);
+
+  // Date range / pay-period filter
+  const [rangeMode, setRangeMode] = useState('today'); // 'today' | 'week' | 'pay_period' | 'custom'
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+
+  // Manager edit / force clock-out state
+  const [editingEntry, setEditingEntry] = useState(null);
+  const [confirmForceOutId, setConfirmForceOutId] = useState(null);
+
+  // Feedback state
+  const [scanResult, setScanResult] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-    const [manualQR, setManualQR] = useState('');
-    const videoRef = useRef(null);
-    const streamRef = useRef(null);
-    const scanIntervalRef = useRef(null);
+  const resultTimerRef = useRef(null);
 
-    useEffect(() => {
-        const stored = getStaffSession();
-        if (!stored) { router.push('/commander/login'); return; }
-        try {
-            const data = JSON.parse(stored);
-            setStaff(data);
-            setVenueId(data.venue_id);
-        } catch { router.push('/commander/login'); }
-    }, [router]);
+  useEffect(() => {
+    venueIdRef.current = venueId;
+  }, [venueId]);
 
-    // Fetch today's entries
-    const fetchEntries = useCallback(async (signal) => {
-        if (!venueId) return;
-        try {
-const res = await commanderFetch(`/api/commander/time-clock?venue_id=${venueId}`, { ...(signal ? { signal } : {}) });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const data = await res.json();
-            if (apiFailed(res, data)) { setLoadError(apiError(res, data, 'Time Clock Entries')); return; }
+  // Populate custom date defaults once business date is known (hydration-safe)
+  useEffect(() => {
+    if (today) {
+      setCustomStart((prev) => prev || today);
+      setCustomEnd((prev) => prev || today);
+    }
+  }, [today]);
+
+  // Auth guard
+  useEffect(() => {
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch(() => {});
+      return;
+    }
+    try {
+      const data = JSON.parse(stored);
+      if (!data.venue_id) {
+        router.push('/commander/login').catch(() => {});
+        return;
+      }
+      setStaff(data);
+      setVenueId(data.venue_id);
+      venueIdRef.current = data.venue_id;
+    } catch {
+      router.push('/commander/login').catch(() => {});
+    }
+  }, [router]);
+
+  const isManager = Boolean(
+    staff && (
+      staff.role === 'owner' ||
+      staff.role === 'manager' ||
+      staff.permissions?.manage_staff === true
+    )
+  );
+
+  // Fetch time clock entries
+  const fetchEntries = useCallback(async (signal) => {
+    const vid = venueIdRef.current || venueId;
+    if (!vid) return;
+    try {
+      const params = new URLSearchParams({ venue_id: String(vid) });
+      if (rangeMode === 'custom' && customStart && customEnd) {
+        params.set('start_date', customStart);
+        params.set('end_date', customEnd);
+      } else if (rangeMode !== 'custom') {
+        params.set('range', rangeMode);
+      }
+
+      const res = await commanderFetch(`/api/commander/time-clock?${params.toString()}`, {
+        ...(signal ? { signal } : {}),
+      });
+      const data = await readJson(res);
+      if (apiFailed(res, data)) {
+        setLoadError(apiError(res, data, 'Time Clock Entries'));
+        return;
+      }
       setLoadError('');
-      if (data.success) {
-                setEntries(asArray(apiData(data).entries));
-                setSummary({ total_entries: 0, on_shift: 0, total_hours: 0, ...asObject(apiData(data).summary) });
-            }
-        } catch (err) { setLoadError('Could Not Load Time Clock Entries');
-            console.warn('Fetch entries error:', err);
-        } finally {
-            setLoading(false);
+      const payload = apiData(data);
+      setEntries(asArray(payload.entries));
+      setByStaff(asArray(payload.by_staff));
+      setSummary({
+        total_entries: 0,
+        on_shift: 0,
+        on_break: 0,
+        total_hours: 0,
+        regular_hours: 0,
+        overtime_hours: 0,
+        ...asObject(payload.summary),
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Time Clock Entries');
+      console.warn('Fetch entries error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId, rangeMode, customStart, customEnd]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchEntries(ctrl.signal);
+    return () => ctrl.abort();
+  }, [venueId, fetchEntries]);
+
+  useCommanderSync(venueId, () => fetchEntries(), { entities: ['staff'] });
+
+  // Stop camera & clear interval
+  const stopCamera = useCallback(() => {
+    if (scanIntervalRef.current) {
+      clearInterval(scanIntervalRef.current);
+      scanIntervalRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setScanning(false);
+    setBarcodeUnsupported(false);
+  }, []);
+
+  // Unmount cleanup for camera tracks, scan interval, and result timer (TC-P0-3)
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
+    };
+  }, [stopCamera]);
+
+  // Unified punch handler (PIN or QR) with double-submit lock & real error surfacing
+  const handlePunch = useCallback(async ({ qr_code, pin_code, actionOverride }) => {
+    const vid = venueIdRef.current;
+    if (!vid) {
+      setError('Venue Session Not Ready. Please Refresh.');
+      return;
+    }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setError('');
+    setScanResult(null);
+
+    try {
+      const body = {
+        venue_id: vid,
+        action: actionOverride || punchAction || 'auto',
+      };
+      if (pin_code) body.pin_code = pin_code;
+      if (qr_code) body.qr_code = qr_code;
+
+      const res = await commanderFetch('/api/commander/time-clock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        const resultData = apiData(data);
+        setScanResult(resultData);
+        setPinDigits('');
+        setManualQR('');
+        broadcastChange('staff');
+        if (resultData.action === 'clock_in') {
+          busEmit.celebration('confetti');
         }
-    }, [venueId]);
+        fetchEntries();
+        if (resultTimerRef.current) clearTimeout(resultTimerRef.current);
+        resultTimerRef.current = setTimeout(() => setScanResult(null), 5000);
+      } else {
+        setError(extractError(data, `Failed To Process Punch (${res.status})`));
+        if (pin_code) setPinDigits('');
+      }
+    } catch {
+      setError('Network Error. Please Try Again.');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }, [punchAction, fetchEntries]);
 
-    useEffect(() => { const _c = new AbortController(); fetchEntries(_c.signal); return () => _c.abort(); }, [fetchEntries]);
+  const handlePunchRef = useRef(handlePunch);
+  useEffect(() => {
+    handlePunchRef.current = handlePunch;
+  }, [handlePunch]);
 
-    // Real-time sync - listen for staff entity changes (clock in/out from other tabs/devices)
-    useCommanderSync(venueId, fetchEntries, { entities: ['staff'] });
+  // Start camera: request MediaStream first, then setScanning(true) so <video> mounts
+  const startCamera = useCallback(async () => {
+    setError('');
+    setScanResult(null);
+    setBarcodeUnsupported(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Camera Is Not Available In This Browser. Use PIN Keypad Or Manual QR Entry.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
+      });
+      streamRef.current = stream;
+      setScanning(true);
+    } catch {
+      setError('Camera Access Denied. Use PIN Keypad Or Manual QR Entry Below.');
+    }
+  }, []);
 
-    // Camera QR scanning
-    const startCamera = useCallback(async () => {
-        setError('');
-        setScanResult(null);
+  // Attach MediaStream AFTER <video ref={videoRef}> is mounted (TC-P0-1 & TC-P0-2)
+  useEffect(() => {
+    if (!scanning) return undefined;
+    const videoEl = videoRef.current;
+    const stream = streamRef.current;
+    if (!videoEl || !stream) return undefined;
+
+    videoEl.srcObject = stream;
+    videoEl.play().catch(() => {});
+
+    if (typeof window !== 'undefined' && 'BarcodeDetector' in window) {
+      let detector = null;
+      try {
+        detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch {
+        setBarcodeUnsupported(true);
+        return undefined;
+      }
+
+      scanIntervalRef.current = setInterval(async () => {
+        if (!videoRef.current || videoRef.current.readyState < 2 || submittingRef.current) return;
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            });
-            streamRef.current = stream;
-            if (videoRef.current) videoRef.current.srcObject = stream;
-            setScanning(true);
-
-            // Attempt to use BarcodeDetector API if available
-            if ('BarcodeDetector' in window) {
-                const detector = new BarcodeDetector({ formats: ['qr_code'] });
-                scanIntervalRef.current = setInterval(async () => {
-                    if (!videoRef.current || videoRef.current.readyState < 2) return;
-                    try {
-                        const barcodes = await detector.detect(videoRef.current);
-                        if (barcodes.length > 0) {
-                            const code = barcodes[0].rawValue;
-                            stopCamera();
-                            handleScan(code);
-                        }
-                    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-                }, 300);
-            }
-        } catch (err) {
-            setError('Camera Access Denied. Use Manual Entry Below.');
+          const barcodes = await detector.detect(videoRef.current);
+          if (barcodes.length > 0 && barcodes[0].rawValue) {
+            const code = barcodes[0].rawValue;
+            stopCamera();
+            handlePunchRef.current({ qr_code: code });
+          }
+        } catch (e) {
+          console.warn('[TimeClock] Barcode detect error:', e?.message || e);
         }
-    }, []);
-
-    const stopCamera = useCallback(() => {
-        if (scanIntervalRef.current) {
-            clearInterval(scanIntervalRef.current);
-            scanIntervalRef.current = null;
-        }
-        if (streamRef.current) {
-            streamRef.current.getTracks().forEach(t => t.stop());
-            streamRef.current = null;
-        }
-        setScanning(false);
-    }, []);
-
-    const handleScan = async (qrCode) => {
-        setError('');
-        setScanResult(null);
-        try {
-             const res = await commanderFetch('/api/commander/time-clock', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' || '' },
-                body: JSON.stringify({ venue_id: venueId, qr_code: qrCode }) });
-            if (!res.ok) throw new Error('Request Failed');
-            const data = await res.json();
-            if (data.success) {
-                setScanResult(data.data);
-                broadcastChange('staff');
-                busEmit.celebration('confetti');
-                fetchEntries();
-                // Auto-dismiss after 5 seconds
-                setTimeout(() => setScanResult(null), 5000);
-            } else {
-                setError(data.error || 'Failed To Process Scan');
-            }
-        } catch (err) {
-            setError('Network Error. Please Try Again.');
-        }
-    };
-
-    const handleManualSubmit = (e) => {
-        e.preventDefault();
-        if (manualQR.trim()) {
-            handleScan(manualQR.trim());
-            setManualQR('');
-        }
-    };
-
-    const formatTime = (iso) => {
-        if (!iso) return '--';
-        return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    };
-
-    const formatDuration = (hours) => {
-        if (!hours) return '--';
-        const h = Math.floor(hours);
-        const m = Math.round((hours - h) * 60);
-        return h > 0 ? `${h}h ${m}m` : `${m}m`;
-    };
-
-    if (!staff) {
-        return <div className="cmd-page flex items-center justify-center"><div className="animate-pulse text-[#BDD0E2]">Loading...</div></div>;
+      }, 300);
+    } else {
+      setBarcodeUnsupported(true);
     }
 
+    return () => {
+      if (scanIntervalRef.current) {
+        clearInterval(scanIntervalRef.current);
+        scanIntervalRef.current = null;
+      }
+    };
+  }, [scanning, stopCamera]);
+
+  // PIN keypad digit entry
+  const appendPinDigit = useCallback((digit) => {
+    if (submittingRef.current) return;
+    setError('');
+    setPinDigits((prev) => {
+      if (prev.length >= 4) return prev;
+      const next = prev + digit;
+      if (next.length === 4) {
+        setTimeout(() => {
+          handlePunchRef.current({ pin_code: next });
+        }, 80);
+      }
+      return next;
+    });
+  }, []);
+
+  // Keyboard support for PIN keypad when PIN tab is active and no input/modal is open
+  useEffect(() => {
+    if (punchMode !== 'pin' || editingEntry) return undefined;
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (/^[0-9]$/.test(e.key)) {
+        e.preventDefault();
+        appendPinDigit(e.key);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setPinDigits((prev) => prev.slice(0, -1));
+      } else if (e.key === 'Escape') {
+        setPinDigits('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [punchMode, editingEntry, appendPinDigit]);
+
+  const handleManualSubmit = (e) => {
+    e.preventDefault();
+    if (manualQR.trim() && !submitting) {
+      handlePunch({ qr_code: manualQR.trim() });
+    }
+  };
+
+  // Manager Force Clock-Out
+  const handleForceClockOut = async (entry) => {
+    if (confirmForceOutId !== entry.id) {
+      setConfirmForceOutId(entry.id);
+      setTimeout(() => setConfirmForceOutId((prev) => (prev === entry.id ? null : prev)), 4000);
+      return;
+    }
+    setConfirmForceOutId(null);
+    setError('');
+    try {
+      const res = await commanderFetch('/api/commander/time-clock', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: entry.id,
+          venue_id: venueId,
+          action: 'force_clock_out',
+        }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        broadcastChange('staff');
+        fetchEntries();
+      } else {
+        setError(extractError(data, 'Failed To Force Clock-Out'));
+      }
+    } catch {
+      setError('Network Error. Please Try Again.');
+    }
+  };
+
+  // Manager Save Edited Timecard
+  const handleSaveTimecard = async (entryId, updates) => {
+    try {
+      const res = await commanderFetch('/api/commander/time-clock', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: entryId,
+          venue_id: venueId,
+          ...updates,
+        }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        setEditingEntry(null);
+        broadcastChange('staff');
+        fetchEntries();
+        return { success: true };
+      }
+      return { success: false, error: extractError(data, 'Failed To Update Timecard') };
+    } catch {
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  };
+
+  // Zero-dependency Payroll CSV Export
+  const handleExportPayrollCsv = () => {
+    if (entries.length === 0) return;
+    const headers = [
+      'Employee',
+      'Role',
+      'Clock-In',
+      'Clock-Out',
+      'Break Minutes',
+      'Hours Worked',
+      'Status',
+      'Notes',
+    ];
+    const rows = entries.map((entry) => [
+      entry.staff_name || 'Unknown',
+      formatRole(entry.staff_role),
+      entry.clock_in ? new Date(entry.clock_in).toLocaleString() : '',
+      entry.clock_out ? new Date(entry.clock_out).toLocaleString() : 'On Shift',
+      String(entry.break_minutes || 0),
+      entry.hours_worked !== null && entry.hours_worked !== undefined ? String(entry.hours_worked) : '',
+      entry.clock_out ? 'Completed' : entry.on_break ? 'On Break' : 'On Shift',
+      entry.clean_notes || '',
+    ]);
+
+    if (byStaff.length > 0) {
+      rows.push([]);
+      rows.push(['PAYROLL SUMMARY', 'Role', 'Shifts', 'Break Minutes', 'Regular Hours', 'Overtime Hours', 'Total Hours', '']);
+      for (const emp of byStaff) {
+        rows.push([
+          emp.staff_name,
+          formatRole(emp.staff_role),
+          String(emp.shifts),
+          String(emp.break_minutes || 0),
+          String(emp.regular_hours),
+          String(emp.overtime_hours),
+          String(emp.total_hours),
+          emp.overtime_hours > 0 ? 'Overtime Flagged' : '',
+        ]);
+      }
+    }
+
+    const csv = [headers, ...rows].map((r) => r.map(escapeCsvCell).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateTag = today || businessDateKey(new Date(), timeZone || browserTimeZone()) || 'export';
+    a.href = url;
+    a.download = `payroll-timeclock-${rangeMode}-${dateTag}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const formatTime = (iso) => {
+    if (!iso) return '--';
+    return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+
+  const getLiveElapsedLabel = (entry) => {
+    if (!nowMs || !entry.clock_in) return 'On Shift';
+    const startMs = new Date(entry.clock_in).getTime();
+    if (!Number.isFinite(startMs)) return 'On Shift';
+    let breakMins = entry.break_minutes || 0;
+    if (entry.on_break && entry.break_start) {
+      const bStart = new Date(entry.break_start).getTime();
+      if (Number.isFinite(bStart)) {
+        breakMins += Math.max(0, Math.round((nowMs - bStart) / 60000));
+      }
+    }
+    const netHours = Math.max(0, (nowMs - startMs) / 3600000 - breakMins / 60);
+    return formatShiftDuration(netHours, false);
+  };
+
+  if (!staff) {
     return (
-        <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
-            <>
-                <SEOHead title="Commander - Time Clock" description="Staff Clock In/Out" noindex={true} />
-
-                <div className="cmd-page">
-                    <PageBar
-                        title="Time Clock"
-                        summary="Staff Clock In And Clock Out By Scanning Their QR Code. The Cards Show Who Is On Shift, Total Hours And Entries, And The Shift Log Below Lists Each Time Entry."
-                        status={staff.venue_name || 'Venue'}
-                        className="cmd-header-bar px-4 py-1.5"
-                        innerClassName="max-w-2xl mx-auto"
-                    />
-
-                    <main className="max-w-2xl mx-auto px-4 py-6 space-y-6">
-                        {/* Summary Cards */}
-                        <div className="grid grid-cols-3 gap-3">
-                            <div className="cmd-panel p-3 text-center">
-                                <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
-                                <div className="text-xl font-bold text-white">{summary.on_shift}</div>
-                                <div className="text-xs text-[#BDD0E2]">On Shift</div>
-                            </div>
-                            <div className="cmd-panel p-3 text-center">
-                                <Timer className="w-5 h-5 text-[#10B981] mx-auto mb-1" />
-                                <div className="text-xl font-bold text-white">{summary.total_hours}</div>
-                                <div className="text-xs text-[#BDD0E2]">Total Hours</div>
-                            </div>
-                            <div className="cmd-panel p-3 text-center">
-                                <UserCheck className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
-                                <div className="text-xl font-bold text-white">{summary.total_entries}</div>
-                                <div className="text-xs text-[#BDD0E2]">Entries</div>
-                            </div>
-                        </div>
-
-                        {/* Scan Result Banner */}
-                        {scanResult && (
-                            <div className={`p-4 rounded-xl border-2 flex items-center gap-3 animate-pulse ${scanResult.action === 'clock_in'
-                                ? 'bg-[#10B981]/10 border-[#10B981]/40'
-                                : 'bg-[#EF4444]/10 border-[#EF4444]/40'
-                                }`}>
-                                <CheckCircle className={`w-8 h-8 flex-shrink-0 ${scanResult.action === 'clock_in' ? 'text-[#10B981]' : 'text-[#EF4444]'
-                                    }`} />
-                                <div>
-                                    <div className="font-bold text-white text-lg">
-                                        {scanResult.staff_name}
-                                    </div>
-                                    <div className={`text-sm font-medium ${scanResult.action === 'clock_in' ? 'text-[#10B981]' : 'text-[#EF4444]'
-                                        }`}>
-                                        {scanResult.action === 'clock_in' ? 'CLOCKED IN' : 'CLOCKED OUT'}
-                                        {scanResult.hours_worked ? ` - ${formatDuration(scanResult.hours_worked)}` : ''}
-                                        {' at '}{formatTime(scanResult.action === 'clock_in' ? scanResult.clock_in : scanResult.clock_out)}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Error */}
-                        {error && (
-                            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2">
-                                <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
-                                <p className="text-sm text-[#EF4444]">{error}</p>
-                                <button onClick={() => setError('')} className="ml-auto"><X className="w-4 h-4 text-[#EF4444]" /></button>
-                            </div>
-                        )}
-
-                        {/* QR Scanner */}
-                        <div className="cmd-panel p-6 text-center">
-                            {scanning ? (
-                                <div className="space-y-4">
-                                    <div className="relative inline-block">
-                                        <video
-                                            ref={videoRef}
-                                            autoPlay
-                                            playsInline
-                                            className="w-full max-w-sm rounded-xl bg-black mx-auto"
-                                        />
-                                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                                            <div className="w-48 h-48 border-2 border-[#10B981] rounded-xl" />
-                                        </div>
-                                    </div>
-                                    <p className="text-sm text-[#BDD0E2]">Position QR Code Within The Frame</p>
-                                    <button
-                                        onClick={stopCamera}
-                                        className="cmd-btn cmd-btn-secondary px-6 py-2"
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="space-y-4">
-                                    <div className="w-16 h-16 bg-[#10B981]/10 rounded-full flex items-center justify-center mx-auto">
-                                        <ScanLine className="w-8 h-8 text-[#10B981]" />
-                                    </div>
-                                    <div>
-                                        <h2 className="text-lg font-bold text-white mb-1">Scan Staff QR Code</h2>
-                                        <p className="text-sm text-[#BDD0E2]">Scan To Clock In Or Clock Out</p>
-                                    </div>
-                                    <button
-                                        onClick={startCamera}
-                                        className="cmd-btn cmd-btn-primary px-8 py-3 flex items-center gap-2 mx-auto"
-                                    >
-                                        <Camera className="w-5 h-5" />
-                                        Open Scanner
-                                    </button>
-                                </div>
-                            )}
-
-                            {/* Manual Entry */}
-                            <div className="mt-6 pt-4 border-t border-[#445E77]">
-                                <p className="text-xs text-[#9FB3C8] mb-2">Or Enter QR Code Manually</p>
-                                <form onSubmit={handleManualSubmit} className="flex gap-2 max-w-sm mx-auto">
-                                    <input
-                                        type="text"
-                                        value={manualQR}
-                                        onChange={(e) => setManualQR(e.target.value)}
-                                        placeholder="STAFF-1996-abc123"
-                                        className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#10B981] focus:outline-none"
-                                    />
-                                    <button
-                                        type="submit"
-                                        disabled={!manualQR.trim()}
-                                        className="cmd-btn cmd-btn-primary px-4 py-2.5"
-                                    >
-                                        <LogIn className="w-4 h-4" />
-                                    </button>
-                                </form>
-                            </div>
-                        </div>
-
-                        {/* Today's Log */}
-                        <div className="cmd-panel">
-                            <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
-                                <h3 className="font-bold text-white flex items-center gap-2">
-                                    <Clock className="w-4 h-4 text-[#10B981]" />
-                                    Today&apos;s Time Log
-                                </h3>
-                                <button onClick={() => fetchEntries()} className="text-xs text-[#86DAFF] hover:underline">
-                                    Refresh
-                                </button>
-                            </div>
-
-                            {loading ? (
-                                <div className="p-8 text-center text-[#BDD0E2] animate-pulse">Loading...</div>
-                            ) : loadError ? (
-            <LoadError message={loadError} onRetry={() => fetchEntries()} />
-          ) : entries.length === 0 ? (
-                                <div className="p-8 text-center">
-                                    <Clock className="w-10 h-10 text-[#7F97B0] mx-auto mb-2" />
-                                    <p className="text-[#BDD0E2] text-sm">No Clock Entries Today</p>
-                                </div>
-                            ) : (
-                                <div className="divide-y divide-[#445E77]">
-                                    {entries.map((entry) => (
-                                        <div key={entry.id} className="px-4 py-3 flex items-center gap-3">
-                                            <div className={`w-8 h-8 rounded-full flex items-center justify-center ${entry.clock_out ? 'bg-[#132A42]' : 'bg-[#10B981]/10'
-                                                }`}>
-                                                {entry.clock_out ? (
-                                                    <LogOut className="w-4 h-4 text-[#BDD0E2]" />
-                                                ) : (
-                                                    <LogIn className="w-4 h-4 text-[#10B981]" />
-                                                )}
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="font-medium text-[#F2F7FF] text-sm truncate">
-                                                    {entry.staff_name}
-                                                </div>
-                                                <div className="text-xs text-[#BDD0E2] capitalize">{entry.staff_role}</div>
-                                            </div>
-                                            <div className="text-right">
-                                                <div className="text-sm text-[#F2F7FF]">
-                                                    {formatTime(entry.clock_in)}
-                                                    {entry.clock_out ? ` - ${formatTime(entry.clock_out)}` : ''}
-                                                </div>
-                                                <div className={`text-xs font-medium ${entry.clock_out ? 'text-[#BDD0E2]' : 'text-[#10B981]'
-                                                    }`}>
-                                                    {entry.clock_out
-                                                        ? formatDuration(entry.hours_worked)
-                                                        : 'ON SHIFT'}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    </main>
-                </div>
-            </>
-        </CommanderLayout>
+      <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+        <div className="cmd-page flex items-center justify-center min-h-[60vh]">
+          <div className="animate-pulse text-[#BDD0E2] text-sm">Loading Time Clock...</div>
+        </div>
+      </CommanderLayout>
     );
+  }
+
+  const resultLabel = scanResult
+    ? scanResult.action === 'clock_in'
+      ? 'Clocked In'
+      : scanResult.action === 'clock_out'
+        ? 'Clocked Out'
+        : scanResult.action === 'break_start'
+          ? 'Break Started'
+          : 'Break Ended'
+    : '';
+
+  const isPositiveResult = scanResult && (scanResult.action === 'clock_in' || scanResult.action === 'break_end');
+
+  return (
+    <CommanderLayout title="Time Clock | Club Commander" backHref="/commander/dashboard?card=staff">
+      <SEOHead title="Commander - Time Clock" description="Staff Clock-In And Clock-Out" noindex={true} />
+
+      <div className="cmd-page">
+        <PageBar
+          title="Time Clock"
+          summary="Staff Clock In, Clock Out, And Log Meal Breaks Using Their 4-Digit PIN Keypad Or Staff QR Badge. Managers Can Force Clock-Out Open Shifts, Edit Timecards, Review Overtime, And Export Payroll CSV."
+          status={staff.venue_name || 'Venue'}
+          className="cmd-header-bar px-4 py-1.5"
+          innerClassName="max-w-3xl mx-auto"
+        >
+          <button
+            type="button"
+            onClick={handleExportPayrollCsv}
+            disabled={entries.length === 0}
+            className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 ml-auto disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export Payroll CSV
+          </button>
+        </PageBar>
+
+        <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+          {/* Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="cmd-panel p-3 text-center">
+              <Users className="w-5 h-5 text-[#10B981] mx-auto mb-1" />
+              <div className="text-xl font-bold text-white">{summary.on_shift}</div>
+              <div className="text-xs text-[#BDD0E2]">On Shift</div>
+            </div>
+            <div className="cmd-panel p-3 text-center">
+              <Coffee className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+              <div className="text-xl font-bold text-white">{summary.on_break || 0}</div>
+              <div className="text-xs text-[#BDD0E2]">On Break</div>
+            </div>
+            <div className="cmd-panel p-3 text-center">
+              <Timer className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+              <div className="text-xl font-bold text-white">{summary.total_hours}h</div>
+              <div className="text-xs text-[#BDD0E2]">Total Hours</div>
+            </div>
+            <div className="cmd-panel p-3 text-center">
+              <UserCheck className="w-5 h-5 text-[#38BDF8] mx-auto mb-1" />
+              <div className="text-xl font-bold text-white">
+                {summary.overtime_hours > 0 ? (
+                  <span className="text-[#EF4444]">{summary.overtime_hours}h</span>
+                ) : (
+                  summary.total_entries
+                )}
+              </div>
+              <div className="text-xs text-[#BDD0E2]">
+                {summary.overtime_hours > 0 ? 'Overtime Hours' : 'Shift Entries'}
+              </div>
+            </div>
+          </div>
+
+          {/* Scan / Punch Result Banner */}
+          {scanResult && (
+            <div
+              role="status"
+              className={`p-4 rounded-xl border-2 flex items-center gap-3 ${
+                isPositiveResult
+                  ? 'bg-[#10B981]/10 border-[#10B981]/50'
+                  : scanResult.action === 'break_start'
+                    ? 'bg-[#22D3EE]/10 border-[#22D3EE]/50'
+                    : 'bg-[#EF4444]/10 border-[#EF4444]/50'
+              }`}
+            >
+              <CheckCircle
+                className={`w-8 h-8 flex-shrink-0 ${
+                  isPositiveResult
+                    ? 'text-[#10B981]'
+                    : scanResult.action === 'break_start'
+                      ? 'text-[#22D3EE]'
+                      : 'text-[#EF4444]'
+                }`}
+              />
+              <div>
+                <div className="font-bold text-white text-lg">{scanResult.staff_name}</div>
+                <div
+                  className={`text-sm font-semibold ${
+                    isPositiveResult
+                      ? 'text-[#10B981]'
+                      : scanResult.action === 'break_start'
+                        ? 'text-[#22D3EE]'
+                        : 'text-[#FCA5A5]'
+                  }`}
+                >
+                  {resultLabel}
+                  {scanResult.action === 'clock_out' && scanResult.hours_worked !== undefined
+                    ? ` - ${formatShiftDuration(scanResult.hours_worked, true)}`
+                    : ''}
+                  {scanResult.break_minutes > 0 ? ` (${scanResult.break_minutes}m Break)` : ''}
+                  {' At '}
+                  {formatTime(
+                    scanResult.clock_out || scanResult.break_ended_at || scanResult.break_start || scanResult.clock_in
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Error Banner */}
+          {error && (
+            <div
+              role="alert"
+              className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-lg flex items-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+              <p className="text-sm text-[#FCA5A5] flex-1">{error}</p>
+              <button
+                type="button"
+                onClick={() => setError('')}
+                aria-label="Dismiss Error"
+                className="p-1 text-[#FCA5A5] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Punch Terminal Panel (PIN Keypad + Camera/Manual QR) */}
+          <div className="cmd-panel p-5 space-y-5">
+            {/* Mode Switcher Tabs */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#445E77] pb-4">
+              <div className="inline-flex rounded-xl bg-[#040D18] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Punch Method">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={punchMode === 'pin'}
+                  onClick={() => { stopCamera(); setPunchMode('pin'); setError(''); }}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
+                    punchMode === 'pin'
+                      ? 'bg-[#0C55C0] text-white'
+                      : 'text-[#BDD0E2] hover:text-white'
+                  }`}
+                >
+                  <KeyRound className="w-4 h-4" />
+                  PIN Keypad
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={punchMode === 'qr'}
+                  onClick={() => { setPunchMode('qr'); setError(''); }}
+                  className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
+                    punchMode === 'qr'
+                      ? 'bg-[#0C55C0] text-white'
+                      : 'text-[#BDD0E2] hover:text-white'
+                  }`}
+                >
+                  <ScanLine className="w-4 h-4" />
+                  QR Badge
+                </button>
+              </div>
+
+              {/* Action Mode Selector (Clock-In/Out vs Break Start/End) */}
+              <div className="inline-flex rounded-xl bg-[#040D18] border border-[#445E77] p-1 gap-1" role="group" aria-label="Punch Action">
+                {[
+                  { id: 'auto', label: 'Clock-In / Out' },
+                  { id: 'break_start', label: 'Start Break' },
+                  { id: 'break_end', label: 'End Break' },
+                ].map((act) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => setPunchAction(act.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      punchAction === act.id
+                        ? act.id === 'auto'
+                          ? 'bg-[#10B981] text-[#040D18]'
+                          : 'bg-[#22D3EE] text-[#040D18]'
+                        : 'text-[#BDD0E2] hover:text-white'
+                    }`}
+                  >
+                    {act.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {punchMode === 'pin' ? (
+              <div className="max-w-xs mx-auto text-center space-y-4">
+                <div>
+                  <h2 className="text-base font-bold text-white">Enter Your 4-Digit Staff PIN</h2>
+                  <p className="text-xs text-[#BDD0E2] mt-0.5">
+                    {punchAction === 'break_start'
+                      ? 'Starts An Unpaid Meal Or Rest Break'
+                      : punchAction === 'break_end'
+                        ? 'Ends Your Active Break And Resumes Shift'
+                        : 'Automatically Clocks You In Or Out'}
+                  </p>
+                </div>
+
+                {/* 4 PIN Indicator Dots */}
+                <div className="flex items-center justify-center gap-4 py-2" aria-label="PIN Entry Progress">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`w-4 h-4 rounded-full border-2 transition-all ${
+                        pinDigits.length > idx
+                          ? 'bg-[#86DAFF] border-[#86DAFF] scale-110'
+                          : 'bg-[#040D18] border-[#5A7590]'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                {/* Tablet 3x4 Touch Keypad */}
+                <div className="grid grid-cols-3 gap-2.5">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                    <button
+                      key={digit}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => appendPinDigit(digit)}
+                      className="h-14 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold hover:bg-[#1B3753] hover:border-[#86DAFF]/60 active:scale-95 transition-all disabled:opacity-50"
+                    >
+                      {digit}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={submitting || pinDigits.length === 0}
+                    onClick={() => setPinDigits('')}
+                    className="h-14 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] text-sm font-semibold hover:bg-[#132A42] disabled:opacity-50"
+                  >
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => appendPinDigit('0')}
+                    className="h-14 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold hover:bg-[#1B3753] hover:border-[#86DAFF]/60 active:scale-95 transition-all disabled:opacity-50"
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting || pinDigits.length === 0}
+                    onClick={() => setPinDigits((prev) => prev.slice(0, -1))}
+                    aria-label="Backspace"
+                    className="h-14 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] flex items-center justify-center hover:bg-[#132A42] disabled:opacity-50"
+                  >
+                    <Delete className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {submitting && (
+                  <p className="text-xs text-[#86DAFF] font-semibold animate-pulse">Verifying PIN...</p>
+                )}
+              </div>
+            ) : (
+              <div className="text-center space-y-4">
+                {scanning ? (
+                  <div className="space-y-4">
+                    <div className="relative inline-block">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full max-w-sm rounded-xl bg-black mx-auto"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                        <div className="w-48 h-48 border-2 border-[#10B981] rounded-xl" />
+                      </div>
+                    </div>
+                    {barcodeUnsupported ? (
+                      <p className="text-xs text-[#22D3EE] max-w-sm mx-auto">
+                        Auto QR Detection Is Not Supported In This Browser. Use The PIN Keypad Or Enter The QR Code Below.
+                      </p>
+                    ) : (
+                      <p className="text-sm text-[#BDD0E2]">Position Staff QR Badge Within The Frame</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="cmd-btn cmd-btn-secondary px-6 py-2"
+                    >
+                      Stop Camera
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="w-14 h-14 bg-[#10B981]/10 rounded-full flex items-center justify-center mx-auto border border-[#10B981]/30">
+                      <ScanLine className="w-7 h-7 text-[#10B981]" />
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-white">Scan Staff QR Badge</h2>
+                      <p className="text-xs text-[#BDD0E2]">Hold Your Printed Badge Up To The Camera</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="cmd-btn cmd-btn-primary px-6 py-2.5 inline-flex items-center gap-2"
+                    >
+                      <Camera className="w-4 h-4" />
+                      Open Camera Scanner
+                    </button>
+                  </div>
+                )}
+
+                {/* Manual QR Entry */}
+                <div className="pt-4 border-t border-[#445E77]">
+                  <p className="text-xs text-[#9FB3C8] mb-2">Or Enter Staff QR Code Manually</p>
+                  <form onSubmit={handleManualSubmit} className="flex gap-2 max-w-sm mx-auto">
+                    <input
+                      type="text"
+                      value={manualQR}
+                      onChange={(e) => setManualQR(e.target.value)}
+                      placeholder="STAFF-1996-abc123"
+                      aria-label="Manual Staff QR Code"
+                      className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#10B981] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!manualQR.trim() || submitting}
+                      aria-label="Submit Manual QR Code"
+                      className="cmd-btn cmd-btn-primary px-4 py-2.5 disabled:opacity-50"
+                    >
+                      <LogIn className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Pay-Period / Date Range Bar */}
+          <div className="cmd-panel p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap gap-1.5" role="group" aria-label="Time Log Range">
+                {[
+                  { id: 'today', label: 'Today' },
+                  { id: 'week', label: 'This Week' },
+                  { id: 'pay_period', label: 'Pay Period (14d)' },
+                  { id: 'custom', label: 'Custom Range' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRangeMode(opt.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      rangeMode === opt.id
+                        ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchEntries()}
+                className="text-xs text-[#86DAFF] hover:underline inline-flex items-center gap-1 font-semibold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Refresh
+              </button>
+            </div>
+
+            {rangeMode === 'custom' && (
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#2A4560]">
+                <div>
+                  <label className="block text-xs text-[#BDD0E2] mb-1">Start Date</label>
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="cmd-input w-full h-10 px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#BDD0E2] mb-1">End Date</label>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="cmd-input w-full h-10 px-3 text-sm"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Per-Employee Payroll & Overtime Summary (shown when multi-day or >0 staff) */}
+          {byStaff.length > 0 && rangeMode !== 'today' && (
+            <div className="cmd-panel overflow-hidden">
+              <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
+                <h3 className="font-bold text-white text-sm flex items-center gap-2">
+                  <Timer className="w-4 h-4 text-[#86DAFF]" />
+                  Payroll &amp; Overtime Summary (&gt;40h/Wk)
+                </h3>
+                <span className="text-xs text-[#BDD0E2]">
+                  Regular: {summary.regular_hours}h | OT: {summary.overtime_hours}h
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-[#445E77] bg-[#0A1829] text-xs text-[#BDD0E2]">
+                      <th className="py-2.5 px-4 font-semibold">Employee</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Shifts</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Breaks</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Regular</th>
+                      <th className="py-2.5 px-3 font-semibold text-right">Overtime</th>
+                      <th className="py-2.5 px-4 font-semibold text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#2A4560] text-sm">
+                    {byStaff.map((emp) => (
+                      <tr key={emp.staff_id} className="hover:bg-[#0A1829]/60">
+                        <td className="py-2.5 px-4">
+                          <div className="font-medium text-white">{emp.staff_name}</div>
+                          <div className="text-xs text-[#9FB3C8]">{formatRole(emp.staff_role)}</div>
+                        </td>
+                        <td className="py-2.5 px-3 text-right text-[#BDD0E2]">{emp.shifts}</td>
+                        <td className="py-2.5 px-3 text-right text-[#BDD0E2]">{emp.break_minutes || 0}m</td>
+                        <td className="py-2.5 px-3 text-right text-[#F2F7FF]">{emp.regular_hours}h</td>
+                        <td className="py-2.5 px-3 text-right font-semibold">
+                          {emp.overtime_hours > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#EF4444]/15 text-[#FCA5A5] text-xs">
+                              +{emp.overtime_hours}h OT
+                            </span>
+                          ) : (
+                            <span className="text-[#9FB3C8]">0h</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-bold text-[#86DAFF]">{emp.total_hours}h</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Time Log Entries */}
+          <div className="cmd-panel">
+            <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
+              <h3 className="font-bold text-white text-sm flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[#10B981]" />
+                {rangeMode === 'today' ? "Today's Time Log" : 'Time Log Entries'}
+              </h3>
+              <span className="text-xs text-[#9FB3C8]">{entries.length} Entries</span>
+            </div>
+
+            {loading ? (
+              <div className="p-8 text-center text-[#BDD0E2] text-sm animate-pulse">Loading...</div>
+            ) : loadError ? (
+              <LoadError message={loadError} onRetry={() => fetchEntries()} />
+            ) : entries.length === 0 ? (
+              <div className="p-8 text-center">
+                <Clock className="w-10 h-10 text-[#7F97B0] mx-auto mb-2" />
+                <p className="text-[#BDD0E2] text-sm">No Clock Entries For Selected Period</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-[#445E77]">
+                {entries.map((entry) => (
+                  <div key={entry.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${
+                          entry.clock_out
+                            ? 'bg-[#132A42]'
+                            : entry.on_break
+                              ? 'bg-[#22D3EE]/15'
+                              : 'bg-[#10B981]/15'
+                        }`}
+                      >
+                        {entry.clock_out ? (
+                          <LogOut className="w-4 h-4 text-[#BDD0E2]" />
+                        ) : entry.on_break ? (
+                          <Coffee className="w-4 h-4 text-[#22D3EE]" />
+                        ) : (
+                          <LogIn className="w-4 h-4 text-[#10B981]" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-[#F2F7FF] text-sm truncate">
+                            {entry.staff_name}
+                          </span>
+                          {entry.is_overnight && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#86DAFF] border border-[#86DAFF]/30">
+                              <Moon className="w-3 h-3" /> Overnight
+                            </span>
+                          )}
+                          {entry.on_break && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                              <Coffee className="w-3 h-3" /> On Break
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#BDD0E2] mt-0.5">
+                          <span>{formatRole(entry.staff_role)}</span>
+                          {entry.break_minutes > 0 && (
+                            <span className="text-[#22D3EE]">Break: {entry.break_minutes}m</span>
+                          )}
+                          {entry.clean_notes && (
+                            <span className="text-[#9FB3C8] truncate max-w-[200px]">{entry.clean_notes}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between sm:justify-end gap-3">
+                      <div className="text-left sm:text-right">
+                        <div className="text-sm text-[#F2F7FF]">
+                          {formatTime(entry.clock_in)}
+                          {entry.clock_out ? ` - ${formatTime(entry.clock_out)}` : ''}
+                        </div>
+                        <div
+                          className={`text-xs font-semibold ${
+                            entry.clock_out
+                              ? 'text-[#BDD0E2]'
+                              : entry.on_break
+                                ? 'text-[#22D3EE]'
+                                : 'text-[#10B981]'
+                          }`}
+                        >
+                          {entry.clock_out
+                            ? formatShiftDuration(entry.hours_worked, true)
+                            : entry.on_break
+                              ? `On Break (${getLiveElapsedLabel(entry)})`
+                              : `On Shift (${getLiveElapsedLabel(entry)})`}
+                        </div>
+                      </div>
+
+                      {isManager && (
+                        <div className="flex items-center gap-1.5">
+                          {!entry.clock_out && (
+                            <button
+                              type="button"
+                              onClick={() => handleForceClockOut(entry)}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                confirmForceOutId === entry.id
+                                  ? 'bg-[#EF4444] text-white'
+                                  : 'bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40 hover:bg-[#EF4444]/25'
+                              }`}
+                            >
+                              {confirmForceOutId === entry.id ? 'Confirm Out?' : 'Force Out'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setEditingEntry(entry)}
+                            aria-label={`Edit Timecard For ${entry.staff_name}`}
+                            title="Edit Timecard"
+                            className="p-2 rounded-lg text-[#BDD0E2] hover:text-white hover:bg-[#132A42] transition-colors"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Manager Edit Timecard Modal */}
+      {editingEntry && (
+        <EditTimecardModal
+          entry={editingEntry}
+          onClose={() => setEditingEntry(null)}
+          onSave={(updates) => handleSaveTimecard(editingEntry.id, updates)}
+        />
+      )}
+    </CommanderLayout>
+  );
+}
+
+function EditTimecardModal({ entry, onClose, onSave }) {
+  const [clockInLocal, setClockInLocal] = useState(() => formatDateTimeInputValue(entry.clock_in));
+  const [clockOutLocal, setClockOutLocal] = useState(() => formatDateTimeInputValue(entry.clock_out));
+  const [breakMinutes, setBreakMinutes] = useState(String(entry.break_minutes || 0));
+  const [notes, setNotes] = useState(entry.clean_notes || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!clockInLocal) {
+      setError('Clock-In Time Is Required');
+      return;
+    }
+    const inDate = new Date(clockInLocal);
+    const outDate = clockOutLocal ? new Date(clockOutLocal) : null;
+    if (Number.isNaN(inDate.getTime())) {
+      setError('Invalid Clock-In Time');
+      return;
+    }
+    if (outDate && Number.isNaN(outDate.getTime())) {
+      setError('Invalid Clock-Out Time');
+      return;
+    }
+    if (outDate && outDate.getTime() < inDate.getTime()) {
+      setError('Clock-Out Time Cannot Be Earlier Than Clock-In Time');
+      return;
+    }
+
+    setSaving(true);
+    const result = await onSave({
+      clock_in: inDate.toISOString(),
+      clock_out: outDate ? outDate.toISOString() : null,
+      break_minutes: Math.max(0, parseInt(breakMinutes, 10) || 0),
+      notes: notes.trim(),
+    });
+    if (result && !result.success) {
+      setError(result.error || 'Failed To Update Timecard');
+    }
+    setSaving(false);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-timecard-title"
+        className="cmd-panel cmd-corner-lights w-full max-w-md"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+          <h2 id="edit-timecard-title" className="text-lg font-semibold text-white">
+            Edit Timecard - {entry.staff_name}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Edit Timecard Dialog"
+            className="p-2 hover:bg-[#132A42] rounded-lg"
+          >
+            <X className="w-5 h-5 text-[#BDD0E2]" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+          {error && (
+            <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">Clock-In Time</label>
+            <input
+              type="datetime-local"
+              value={clockInLocal}
+              onChange={(e) => setClockInLocal(e.target.value)}
+              required
+              className="cmd-input w-full h-11 px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">Clock-Out Time (Leave Blank If On Shift)</label>
+            <input
+              type="datetime-local"
+              value={clockOutLocal}
+              onChange={(e) => setClockOutLocal(e.target.value)}
+              className="cmd-input w-full h-11 px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">Unpaid Break Minutes</label>
+            <input
+              type="number"
+              min="0"
+              max="480"
+              value={breakMinutes}
+              onChange={(e) => setBreakMinutes(e.target.value)}
+              className="cmd-input w-full h-11 px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">Manager Correction Note</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="e.g., Forgot To Clock Out After Closing"
+              className="cmd-input w-full h-11 px-3 text-sm"
+            />
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <button type="button" onClick={onClose} className="flex-1 h-11 cmd-btn cmd-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className="flex-1 h-11 cmd-btn cmd-btn-primary disabled:opacity-50">
+              {saving ? 'Saving...' : 'Save Timecard'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }

@@ -1,21 +1,48 @@
 /**
  * Commander Staff Management Page
- * Dark industrial sci-fi gaming theme
+ * Dark industrial sci-fi gaming theme (#SMARTERDESIGN)
+ * Wave 5A: Bcrypt-safe Edit/Reset PIN, visible errors + LoadError, Active/Inactive
+ * tabs + Role filters + live On-Shift badges, granular permission overrides UI,
+ * XSS-safe Reprint QR Badge, and PIN-terminal claim codes.
+ * NO EMOJIS - Lucide icons only.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Edit2, Trash2, User, Loader2, X, Eye, EyeOff, AlertTriangle, CreditCard, QrCode, Link2, Copy, CheckCircle, Search } from 'lucide-react';
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  User,
+  Loader2,
+  X,
+  AlertTriangle,
+  CreditCard,
+  QrCode,
+  Link2,
+  Copy,
+  CheckCircle,
+  Search,
+  KeyRound,
+  Lock,
+  Printer,
+  Shield,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Clock,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import useDebounce from '../../src/hooks/useDebounce';
 import Pagination from '../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getToken, getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { DEFAULT_PERMISSIONS } from '../../src/lib/commander/roleAccess';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 const ID_TYPES = [
   { value: 'drivers_license', label: "Driver's License" },
@@ -28,7 +55,7 @@ const US_STATES = [
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL', 'IN', 'IA',
   'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
   'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC', 'SD', 'TN', 'TX', 'UT', 'VT',
-  'VA', 'WA', 'WV', 'WI', 'WY', 'DC'
+  'VA', 'WA', 'WV', 'WI', 'WY', 'DC',
 ];
 
 const ROLES = [
@@ -42,6 +69,59 @@ const ROLES = [
   { value: 'security', label: 'Security', color: 'bg-[#DC2626] text-white' },
 ];
 
+const PERMISSION_ITEMS = [
+  { key: 'manage_staff', label: 'Manage Staff' },
+  { key: 'manage_games', label: 'Manage Cash Games' },
+  { key: 'manage_waitlist', label: 'Manage Waitlist' },
+  { key: 'manage_settings', label: 'Manage Venue Settings' },
+  { key: 'issue_comps', label: 'Issue Player Comps' },
+  { key: 'view_reports', label: 'View Financial Reports' },
+  { key: 'view_analytics', label: 'View Room Analytics' },
+  { key: 'send_notifications', label: 'Send Player Notifications' },
+  { key: 'manage_billing', label: 'Manage Subscription Billing' },
+];
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function extractApiError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
+
+export function buildStaffPatchPayload(form) {
+  const payload = {
+    display_name: form.displayName.trim(),
+    email: form.email.trim() || null,
+    phone: form.phone.trim() || null,
+    role: form.role,
+    is_active: form.isActive,
+    id_type: form.idType || null,
+    id_number: form.idNumber.trim() || null,
+    id_state: form.idState || null,
+    id_expiry: form.idExpiry || null,
+    date_of_birth: form.dateOfBirth || null,
+  };
+  if (form.permissions && typeof form.permissions === 'object') {
+    payload.permissions = form.permissions;
+  }
+  // Only include pin_code when explicitly provided (never overwrite bcrypt hash with empty string)
+  if (form.pinCode && form.pinCode.trim().length > 0) {
+    payload.pin_code = form.pinCode.trim();
+  }
+  return payload;
+}
+
 export default function CommanderStaffPage() {
   const router = useRouter();
 
@@ -51,14 +131,18 @@ export default function CommanderStaffPage() {
   const [venueId, setVenueId] = useState(null);
   const [venue, setVenue] = useState(null);
   const [staffList, setStaffList] = useState([]);
+  const [onShiftIds, setOnShiftIds] = useState(() => new Set());
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingStaff, setEditingStaff] = useState(null);
+  const [resetPinStaff, setResetPinStaff] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-  const [revealedPinId, setRevealedPinId] = useState(null);
-  const [linkCodeData, setLinkCodeData] = useState(null); // { staffId, token, url }
+  const [linkCodeData, setLinkCodeData] = useState(null);
   const [linkCodeLoading, setLinkCodeLoading] = useState(null);
 
+  const [statusTab, setStatusTab] = useState('active'); // 'active' | 'inactive' | 'all'
+  const [roleFilter, setRoleFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const debouncedSearchQuery = useDebounce(searchTerm, 300);
 
@@ -67,14 +151,14 @@ export default function CommanderStaffPage() {
   const [error, setError] = useState('');
   const ITEMS_PER_PAGE = 50;
 
-  // ── Toast auto-dismiss ──
+  // Toast auto-dismiss
   useEffect(() => {
-    if (!toast) return;
+    if (!toast) return undefined;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  useEffect(() => { setPage(1); }, [debouncedSearchQuery]);
+  useEffect(() => { setPage(1); }, [debouncedSearchQuery, statusTab, roleFilter]);
 
   // Check staff session
   useEffect(() => {
@@ -90,87 +174,89 @@ export default function CommanderStaffPage() {
         router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
-      // Role access check is handled by CommanderLayout PIN gate
       setCurrentStaff(staffData);
       setVenueId(staffData.venue_id);
       if (staffData.venue_name) {
         setVenue({ id: staffData.venue_id, name: staffData.venue_name });
       }
-    } catch (err) {
+    } catch {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
     }
   }, [router]);
 
-  // Fetch staff
+  // Fetch staff (including inactive) + active time-clock entries for On-Shift badges
   const fetchStaff = useCallback(async (signal) => {
     if (!venueId) return;
+    const opts = signal ? { signal } : {};
     try {
-      const token = getToken();
-const res = await commanderFetch(`/api/commander/staff/venue/${venueId}`, { ...(signal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const data = await res.json();
-      if (data.success) {
-        setStaffList(asArray(apiData(data).staff));
+      const [staffRes, clockRes] = await Promise.all([
+        commanderFetch(`/api/commander/staff/venue/${venueId}?include_inactive=true`, opts),
+        commanderFetch(`/api/commander/time-clock?venue_id=${venueId}`, opts).catch(() => null),
+      ]);
+
+      const staffJson = await readJson(staffRes);
+      if (apiFailed(staffRes, staffJson)) {
+        setLoadError(apiError(staffRes, staffJson, 'Staff Roster'));
+        return;
+      }
+      setLoadError('');
+      setStaffList(asArray(apiData(staffJson).staff));
+
+      if (clockRes && clockRes.ok) {
+        const clockJson = await readJson(clockRes);
+        if (clockJson && clockJson.success !== false) {
+          const activeIds = new Set(
+            asArray(apiData(clockJson).entries)
+              .filter((entry) => !entry.clock_out)
+              .map((entry) => String(entry.staff_id))
+          );
+          setOnShiftIds(activeIds);
+        }
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.warn('Failed to fetch staff:', err);
+      setLoadError('Could Not Load Staff Roster');
     } finally {
       setLoading(false);
     }
   }, [venueId]);
 
   useEffect(() => {
-    if (venueId) { const ctrl = new AbortController(); fetchStaff(ctrl.signal); return () => ctrl.abort(); }
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchStaff(ctrl.signal);
+    return () => ctrl.abort();
   }, [venueId, fetchStaff]);
 
-  // Commander Data Bus - sync staff changes across tabs
-  useCommanderSync(venueId, fetchStaff, { entities: ['staff'] });
-
-  async function handleAddStaff(staffData) {
-    try {
-      const token = getToken();
-const res = await commanderFetch('/api/commander/staff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...staffData, venue_id: venueId })
-      });
-      if (!res.ok) throw new Error('Request Failed');
-      const data = await res.json();
-      if (data.success) {
-        fetchStaff();
-        broadcastChange('staff');
-        busEmit.celebration('confetti');
-        setShowAddModal(false);
-        // Auto-print QR badge
-        const staff = data.data?.staff;
-        if (staff?.qr_code) {
-          printQRBadge(staff);
-        }
-        return { success: true };
-      }
-      return { success: false, error: data.error?.message || 'Failed To Add Staff' };
-    } catch (err) {
-      console.warn('Failed to add staff:', err);
-      return { success: false, error: 'Network Error' };
-    }
-  }
+  useCommanderSync(venueId, () => fetchStaff(), { entities: ['staff'] });
 
   function printQRBadge(staff) {
     const qrCode = staff.qr_code || '';
-    const name = staff.display_name || 'Staff';
-    const role = (staff.role || 'employee').charAt(0).toUpperCase() + (staff.role || 'employee').slice(1);
+    if (!qrCode) {
+      setToast({ type: 'error', text: 'No QR Code Available For This Staff Member' });
+      return;
+    }
+    const rawName = staff.profiles?.display_name || staff.display_name || 'Staff';
+    const rawRole = ROLES.find((r) => r.value === staff.role)?.label || staff.role || 'Employee';
+    const safeName = escapeHtml(rawName);
+    const safeRole = escapeHtml(rawRole);
+    const safeQrText = escapeHtml(qrCode);
     const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrCode)}`;
 
     const printWindow = window.open('', '_blank', 'width=400,height=500');
-    if (!printWindow) return;
+    if (!printWindow) {
+      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups To Print QR Badge.' });
+      return;
+    }
 
     printWindow.document.write(`
       <!DOCTYPE html>
       <html>
       <head>
-        <title>Staff QR Badge - ${name}</title>
+        <title>Staff QR Badge - ${safeName}</title>
         <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
+          * { margin: 0; padding: 0; box-sizing: border-box; }
           body {
             font-family: 'Inter', sans-serif;
             display: flex;
@@ -226,12 +312,12 @@ const res = await commanderFetch('/api/commander/staff', {
       <body>
         <div class="badge">
           <div class="badge-header">Club Commander</div>
-          <div class="badge-name">${name}</div>
-          <div class="badge-role">${role}</div>
+          <div class="badge-name">${safeName}</div>
+          <div class="badge-role">${safeRole}</div>
           <div class="badge-qr">
-            <img src="${qrImageUrl}" alt="QR Code" onload="window.print();"  loading="lazy" />
+            <img src="${qrImageUrl}" alt="QR Code" onload="window.print();" />
           </div>
-          <div class="badge-code">${qrCode}</div>
+          <div class="badge-code">${safeQrText}</div>
         </div>
       </body>
       </html>
@@ -239,62 +325,200 @@ const res = await commanderFetch('/api/commander/staff', {
     printWindow.document.close();
   }
 
-  async function handleUpdateStaff(staffId, staffData) {
+  async function handleAddStaff(staffData) {
+    setError('');
     try {
-      const token = getToken();
-const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
+      const res = await commanderFetch('/api/commander/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...staffData, venue_id: venueId }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        fetchStaff();
+        broadcastChange('staff');
+        busEmit.celebration('confetti');
+        setShowAddModal(false);
+        setToast({ type: 'success', text: 'Staff Member Added' });
+        const createdStaff = apiData(data).staff;
+        if (createdStaff?.qr_code) {
+          printQRBadge(createdStaff);
+        }
+        return { success: true };
+      }
+      const msg = extractApiError(data, `Failed To Add Staff (${res.status})`);
+      return { success: false, error: msg };
+    } catch (err) {
+      console.warn('Failed to add staff:', err);
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  }
+
+  async function handleUpdateStaff(staffId, staffData) {
+    setError('');
+    try {
+      const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(staffData)
+        body: JSON.stringify(staffData),
       });
-      if (!res.ok) throw new Error('Request Failed');
-      const data = await res.json();
-      if (data.success) {
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
         fetchStaff();
         broadcastChange('staff');
         setEditingStaff(null);
+        setToast({ type: 'success', text: 'Staff Member Updated' });
         return { success: true };
       }
-      return { success: false, error: data.error?.message || 'Failed To Update Staff' };
+      const msg = extractApiError(data, `Failed To Update Staff (${res.status})`);
+      return { success: false, error: msg };
     } catch (err) {
       console.warn('Failed to update staff:', err);
-      return { success: false, error: 'Network Error' };
+      return { success: false, error: 'Network Error. Please Try Again.' };
     }
   }
 
-  // Delete staff
+  async function handleResetPin(staffId, newPin) {
+    setError('');
+    try {
+      const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin_code: newPin }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        fetchStaff();
+        broadcastChange('staff');
+        setResetPinStaff(null);
+        setToast({ type: 'success', text: 'Staff PIN Updated' });
+        return { success: true };
+      }
+      return { success: false, error: extractApiError(data, `Failed To Reset PIN (${res.status})`) };
+    } catch (err) {
+      console.warn('Failed to reset PIN:', err);
+      return { success: false, error: 'Network Error. Please Try Again.' };
+    }
+  }
+
+  async function handleReactivateStaff(staffMember) {
+    setError('');
+    try {
+      const res = await commanderFetch(`/api/commander/staff/${staffMember.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_active: true }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        fetchStaff();
+        broadcastChange('staff');
+        setToast({ type: 'success', text: 'Staff Member Reactivated' });
+      } else {
+        const msg = extractApiError(data, 'Failed To Reactivate Staff Member');
+        setError(msg);
+        setToast({ type: 'error', text: msg });
+      }
+    } catch (err) {
+      console.warn('Failed to reactivate staff:', err);
+      setError('Network Error. Please Try Again.');
+      setToast({ type: 'error', text: 'Network Error. Please Try Again.' });
+    }
+  }
+
   async function handleDeleteStaff(staffId) {
     if (confirmDeleteId !== staffId) {
       setConfirmDeleteId(staffId);
-      setTimeout(() => setConfirmDeleteId(null), 4000); // auto-cancel after 4s
+      setTimeout(() => setConfirmDeleteId((prev) => (prev === staffId ? null : prev)), 4000);
       return;
     }
     setConfirmDeleteId(null);
+    setError('');
     try {
-      const token = getToken();
-const data = await commanderFetchJSON(`/api/commander/staff/${staffId}`, {
-        method: 'DELETE'});
-      if (data.success) {
+      const res = await commanderFetch(`/api/commander/staff/${staffId}`, {
+        method: 'DELETE',
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
         fetchStaff();
         broadcastChange('staff');
+        setToast({ type: 'success', text: 'Staff Member Deactivated' });
+      } else {
+        const msg = extractApiError(data, 'Failed To Deactivate Staff Member');
+        setError(msg);
+        setToast({ type: 'error', text: msg });
       }
     } catch (err) {
       console.warn('Failed to delete staff:', err);
-      setError('Failed To Delete Staff Member. Please Try Again.');
+      const msg = 'Failed To Deactivate Staff Member. Please Try Again.';
+      setError(msg);
+      setToast({ type: 'error', text: msg });
     }
   }
 
-  // Check permissions
+  async function handleGenerateLinkCode(staffId) {
+    setLinkCodeLoading(staffId);
+    setError('');
+    try {
+      const res = await commanderFetch('/api/commander/staff/generate-claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, staff_id: staffId }),
+      });
+      const data = await readJson(res);
+      if (res.ok && data?.success) {
+        const payload = apiData(data);
+        setLinkCodeData({ staffId, token: payload.token, url: payload.claim_url });
+        setToast({ type: 'success', text: 'Claim Code Generated' });
+      } else {
+        const msg = extractApiError(data, 'Failed To Generate Claim Code');
+        setError(msg);
+        setToast({ type: 'error', text: msg });
+      }
+    } catch {
+      const msg = 'Network Error. Please Try Again.';
+      setError(msg);
+      setToast({ type: 'error', text: msg });
+    } finally {
+      setLinkCodeLoading(null);
+    }
+  }
+
+  async function handleCopyClaimUrl(url) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast({ type: 'success', text: 'Claim Link Copied' });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Copy Claim Link' });
+    }
+  }
+
   const canManageStaff = currentStaff?.permissions?.manage_staff !== false;
 
-  // Filter staff list based on search
-  const filteredStaff = staffList.filter(s => {
-    if (!debouncedSearchQuery) return true;
-    const q = debouncedSearchQuery.toLowerCase();
-    const name = (s.profiles?.display_name || s.display_name || 'Staff Member').toLowerCase();
-    const roleMatch = (ROLES.find(r => r.value === s.role)?.label || '').toLowerCase().includes(q);
-    return name.includes(q) || roleMatch;
-  });
+  const activeCount = useMemo(() => staffList.filter((s) => s.is_active !== false).length, [staffList]);
+  const inactiveCount = useMemo(() => staffList.filter((s) => s.is_active === false).length, [staffList]);
+  const onShiftCount = useMemo(
+    () => staffList.filter((s) => s.is_active !== false && onShiftIds.has(String(s.id))).length,
+    [staffList, onShiftIds]
+  );
+
+  const statusFiltered = useMemo(() => {
+    if (statusTab === 'active') return staffList.filter((s) => s.is_active !== false);
+    if (statusTab === 'inactive') return staffList.filter((s) => s.is_active === false);
+    return staffList;
+  }, [staffList, statusTab]);
+
+  const filteredStaff = useMemo(() => {
+    return statusFiltered.filter((s) => {
+      if (roleFilter !== 'all' && s.role !== roleFilter) return false;
+      if (!debouncedSearchQuery) return true;
+      const q = debouncedSearchQuery.toLowerCase();
+      const name = (s.profiles?.display_name || s.display_name || 'Staff Member').toLowerCase();
+      const roleMatch = (ROLES.find((r) => r.value === s.role)?.label || '').toLowerCase().includes(q);
+      const emailMatch = (s.email || '').toLowerCase().includes(q);
+      return name.includes(q) || roleMatch || emailMatch;
+    });
+  }, [statusFiltered, roleFilter, debouncedSearchQuery]);
 
   const totalPages = Math.ceil(filteredStaff.length / ITEMS_PER_PAGE);
   const paginatedStaff = filteredStaff.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
@@ -303,33 +527,13 @@ const data = await commanderFetchJSON(`/api/commander/staff/${staffId}`, {
     if (page > totalPages && totalPages > 0) setPage(totalPages);
   }, [totalPages, page]);
 
-  // Generate link code for staff member
-  async function handleGenerateLinkCode(staffId) {
-    setLinkCodeLoading(staffId);
-    try {
-      const token = getToken();
-const res = await commanderFetch('/api/commander/staff/generate-claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, staff_id: staffId }) });
-      if (!res.ok) throw new Error('Request Failed');
-      const data = await res.json();
-      if (data.success) {
-        setLinkCodeData({ staffId, token: apiData(data).token, url: apiData(data).claim_url });
-      } else {
-        setToast({ type: 'error', text: data.error || 'Failed To Generate Code' });
-      }
-    } catch (e) {
-      setError('Network Error');
-    }
-    setLinkCodeLoading(null);
-  }
-
   if (!currentStaff || loading) {
     return (
-      <div className="cmd-page flex items-center justify-center">
-        <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-      </div>
+      <CommanderLayout title="Staff Management" backHref="/commander/dashboard?card=staff">
+        <div className="cmd-page flex items-center justify-center min-h-[60vh]">
+          <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+        </div>
+      </CommanderLayout>
     );
   }
 
@@ -342,15 +546,15 @@ const res = await commanderFetch('/api/commander/staff/generate-claim', {
       />
 
       <div className="cmd-page">
-        {/* Action Bar */}
         <PageBar
           title="Staff Management"
-          summary="Everyone Who Works At Your Venue, With Their Role, PIN And Status. Tap Show To Reveal A PIN. Owners And Managers Can Add Staff, Edit Roles And Set Staff Inactive."
+          summary="Everyone Who Works At Your Venue, With Their Role, PIN Status, Permissions And Live Shift Status. Owners And Managers Can Add Staff, Reset PINs, Reprint QR Badges, And Reactivate Inactive Staff."
           status={venue?.name}
           className="max-w-4xl mx-auto px-4 py-1.5"
         >
           {canManageStaff && (
             <button
+              type="button"
               onClick={() => setShowAddModal(true)}
               className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary ml-auto"
             >
@@ -360,23 +564,44 @@ const res = await commanderFetch('/api/commander/staff/generate-claim', {
           )}
         </PageBar>
 
-        {/* Main Content */}
-        <main className="max-w-4xl mx-auto px-4 py-6">
+        <main className="max-w-4xl mx-auto px-4 py-6 space-y-4">
           {!canManageStaff && (
-            <div className="mb-6 p-4 bg-[#22D3EE]/10 rounded-xl">
+            <div className="p-4 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
               <p className="text-sm text-[#22D3EE]">
-                You Don't Have Permission To Manage Staff.
+                You Do Not Have Permission To Manage Staff.
               </p>
             </div>
           )}
 
-          {staffList.length === 0 ? (
+          {/* Visible Error Banner */}
+          {error && (
+            <div
+              role="alert"
+              className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl flex items-center gap-2 text-sm text-[#FCA5A5]"
+            >
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
+              <span className="flex-1">{error}</span>
+              <button
+                type="button"
+                onClick={() => setError('')}
+                className="p-1 text-[#FCA5A5] hover:text-white"
+                aria-label="Dismiss Error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchStaff()} />
+          ) : staffList.length === 0 ? (
             <div className="cmd-panel p-8 text-center">
               <User className="w-12 h-12 text-[#7F97B0] mx-auto mb-4" />
               <h2 className="text-lg font-semibold text-white mb-2">No Staff Yet</h2>
-              <p className="text-[#BDD0E2] mb-4">Add Staff Members To Manage Your Venue</p>
+              <p className="text-sm text-[#BDD0E2] mb-4">Add Staff Members To Manage Your Venue</p>
               {canManageStaff && (
                 <button
+                  type="button"
                   onClick={() => setShowAddModal(true)}
                   className="px-4 py-2 cmd-btn cmd-btn-primary"
                 >
@@ -386,125 +611,260 @@ const res = await commanderFetch('/api/commander/staff/generate-claim', {
             </div>
           ) : (
             <>
+              {/* Active / Inactive / All Tabs + On-Shift Indicator */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex rounded-xl bg-[#0A1829] border border-[#445E77] p-1 gap-1" role="tablist" aria-label="Staff Status Filter">
+                  {[
+                    { id: 'active', label: `Active (${activeCount})` },
+                    { id: 'inactive', label: `Inactive (${inactiveCount})` },
+                    { id: 'all', label: `All (${staffList.length})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={statusTab === tab.id}
+                      onClick={() => setStatusTab(tab.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                        statusTab === tab.id
+                          ? 'bg-[#0C55C0] text-white'
+                          : 'text-[#BDD0E2] hover:text-white hover:bg-[#132A42]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 text-xs font-semibold text-[#10B981]">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{onShiftCount} On Shift Now</span>
+                </div>
+              </div>
+
+              {/* Role Filter Pills */}
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRoleFilter('all')}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                    roleFilter === 'all'
+                      ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                      : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                  }`}
+                >
+                  All Roles ({statusFiltered.length})
+                </button>
+                {ROLES.map((r) => {
+                  const count = statusFiltered.filter((s) => s.role === r.value).length;
+                  if (count === 0) return null;
+                  return (
+                    <button
+                      key={r.value}
+                      type="button"
+                      onClick={() => setRoleFilter(r.value)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                        roleFilter === r.value
+                          ? 'bg-[#0C55C0] border-[#86DAFF]/60 text-white'
+                          : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:text-white'
+                      }`}
+                    >
+                      {r.label} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Search Bar */}
-              <div className="mb-4 relative">
+              <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
                 <input
                   type="text"
-                  placeholder="Search Staff By Name Or Role..."
+                  placeholder="Search Staff By Name, Role Or Email..."
+                  aria-label="Search Staff"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="cmd-input w-full pl-10 h-10"
+                  className="cmd-input w-full pl-10 h-11 text-sm"
                 />
               </div>
 
+              {/* Staff List */}
               <div className="cmd-panel divide-y divide-[#445E77]">
                 {paginatedStaff.length === 0 ? (
-                  <div className="p-8 text-center text-[#BDD0E2]">No Staff Matched Your Search</div>
+                  <div className="p-8 text-center text-sm text-[#BDD0E2]">
+                    {statusTab === 'inactive' ? 'No Inactive Staff Members' : 'No Staff Matched Your Filters'}
+                  </div>
                 ) : (
                   paginatedStaff.map((staff) => {
-                    const role = ROLES.find(r => r.value === staff.role) || ROLES[4];
+                    const role = ROLES.find((r) => r.value === staff.role) || ROLES[4];
+                    const isSelf = String(staff.id) === String(currentStaff.id);
+                    const isOnShift = staff.is_active !== false && onShiftIds.has(String(staff.id));
+                    const isInactive = staff.is_active === false;
+                    const customPermCount = staff.permissions && typeof staff.permissions === 'object'
+                      ? Object.entries(staff.permissions).filter(
+                          ([k, v]) => typeof v === 'boolean' && v !== Boolean(DEFAULT_PERMISSIONS[staff.role]?.[k])
+                        ).length
+                      : 0;
+
                     return (
                       <div
                         key={staff.id}
-                        className="p-4 flex items-center justify-between"
+                        className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isInactive ? 'opacity-75' : ''
+                        }`}
                       >
-                        <div className="flex items-center gap-4">
-                          <div className="w-12 h-12 bg-[#132A42] rounded-full flex items-center justify-center">
+                        <div className="flex items-center gap-4 min-w-0">
+                          <div className="w-12 h-12 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 border border-[#445E77]">
                             <User className="w-6 h-6 text-[#BDD0E2]" />
                           </div>
-                          <div>
-                            <h3 className="font-semibold text-white">
-                              {staff.profiles?.display_name || staff.display_name || 'Staff Member'}
-                            </h3>
-                            <div className="flex items-center gap-2 mt-1">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-semibold text-white text-sm sm:text-base truncate">
+                                {staff.profiles?.display_name || staff.display_name || 'Staff Member'}
+                              </h3>
+                              {isSelf && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#0C55C0]/25 text-[#86DAFF] border border-[#86DAFF]/30">
+                                  You
+                                </span>
+                              )}
+                              {isOnShift && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-full bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/40">
+                                  <Clock className="w-3 h-3" /> On Shift
+                                </span>
+                              )}
+                              {isInactive && (
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-[#EF4444]/15 text-[#FCA5A5] border border-[#EF4444]/40">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 mt-1.5">
                               <span className={`px-2 py-0.5 text-xs font-medium rounded-full ${role.color}`}>
                                 {role.label}
                               </span>
-                              {staff.pin_code && (() => {
-                                const isAdmin = currentStaff?.role === 'owner' || currentStaff?.role === 'manager';
-                                const isSelf = staff.id === currentStaff?.id;
-                                const canReveal = isAdmin || isSelf;
-                                const isRevealed = revealedPinId === staff.id;
-                                return (
-                                  <span className="inline-flex items-center gap-1 text-xs text-[#BDD0E2]">
-                                    PIN: {isRevealed ? staff.pin_code : '****'}
-                                    {canReveal && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setRevealedPinId(isRevealed ? null : staff.id)}
-                                        className="p-0.5 hover:text-[#86DAFF] transition-colors"
-                                        title={isRevealed ? 'Hide PIN' : 'Show PIN'}
-                                      >
-                                        {isRevealed
-                                          ? <EyeOff className="w-3.5 h-3.5" />
-                                          : <Eye className="w-3.5 h-3.5" />
-                                        }
-                                      </button>
-                                    )}
-                                  </span>
-                                );
-                              })()}
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
+                                <Lock className="w-3 h-3 text-[#86DAFF]" />
+                                {staff.has_pin ? 'PIN Set' : 'No PIN'}
+                              </span>
+                              {customPermCount > 0 && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-[#22D3EE]/10 text-[#86DAFF] border border-[#22D3EE]/30">
+                                  <Shield className="w-3 h-3" /> {customPermCount} Custom
+                                </span>
+                              )}
+                              {staff.linked_user_id ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30">
+                                  <CheckCircle className="w-3 h-3" /> Linked
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-[#9FB3C8] rounded-full bg-[#132A42]/70">
+                                  Not Linked
+                                </span>
+                              )}
                             </div>
-                            {staff.linked_user_id ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-[#22C55E]/15 text-[#22C55E] border border-[#22C55E]/30">
-                                <CheckCircle className="w-3 h-3" /> Linked
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs text-[#65676B] rounded-full bg-[#132A42]/50">
-                                Not Linked
-                              </span>
-                            )}
                           </div>
                         </div>
 
-                        {canManageStaff && staff.id !== currentStaff.id && (
-                          <div className="flex gap-2">
-                            {!staff.linked_user_id && (
+                        {canManageStaff && (
+                          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                            {/* Claim Link Code (active unlinked staff) */}
+                            {!isInactive && !staff.linked_user_id && (
                               linkCodeData?.staffId === staff.id ? (
-                                <div className="flex items-center gap-2 px-2 py-1 bg-[#0C55C0]/10 rounded-lg border border-[#1981EC]/30">
+                                <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0C55C0]/15 rounded-lg border border-[#1981EC]/40">
                                   <span className="text-xs font-mono font-bold text-[#86DAFF] tracking-wider">{linkCodeData.token}</span>
                                   <button
-                                    onClick={() => { navigator.clipboard.writeText(linkCodeData.url); }}
-                                    className="p-1 text-[#86DAFF] hover:bg-[#0C55C0]/20 rounded transition-colors"
+                                    type="button"
+                                    onClick={() => handleCopyClaimUrl(linkCodeData.url)}
+                                    className="p-1 text-[#86DAFF] hover:bg-[#0C55C0]/25 rounded transition-colors"
                                     title="Copy Claim URL"
+                                    aria-label="Copy Claim URL"
                                   >
                                     <Copy className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
                               ) : (
                                 <button
+                                  type="button"
                                   onClick={() => handleGenerateLinkCode(staff.id)}
                                   disabled={linkCodeLoading === staff.id}
-                                  className="p-2 text-[#86DAFF] hover:bg-[#0C55C0]/10 rounded-lg transition-colors"
-                                  title="Generate Link Code For Employee"
+                                  className="p-2.5 text-[#86DAFF] hover:bg-[#0C55C0]/15 rounded-lg transition-colors"
+                                  title="Generate Link Code"
+                                  aria-label="Generate Link Code"
                                 >
                                   <Link2 className="w-4 h-4" />
                                 </button>
                               )
                             )}
+
+                            {/* Reprint QR Badge */}
+                            {staff.qr_code && (
+                              <button
+                                type="button"
+                                onClick={() => printQRBadge(staff)}
+                                className="p-2.5 text-[#10B981] hover:bg-[#10B981]/15 rounded-lg transition-colors"
+                                title="Reprint QR Badge"
+                                aria-label="Reprint QR Badge"
+                              >
+                                <Printer className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {/* Dedicated Reset PIN */}
+                            {!isInactive && (
+                              <button
+                                type="button"
+                                onClick={() => setResetPinStaff(staff)}
+                                className="p-2.5 text-[#22D3EE] hover:bg-[#22D3EE]/15 rounded-lg transition-colors"
+                                title="Reset PIN"
+                                aria-label="Reset PIN"
+                              >
+                                <KeyRound className="w-4 h-4" />
+                              </button>
+                            )}
+
+                            {/* Edit Staff */}
                             <button
+                              type="button"
                               onClick={() => setEditingStaff(staff)}
-                              className="p-2 text-[#BDD0E2] hover:bg-[#132A42] rounded-lg transition-colors"
+                              className="p-2.5 text-[#BDD0E2] hover:bg-[#132A42] rounded-lg transition-colors"
+                              title="Edit Staff Member"
+                              aria-label="Edit Staff Member"
                             >
                               <Edit2 className="w-4 h-4" />
                             </button>
-                            {confirmDeleteId === staff.id ? (
+
+                            {/* Reactivate (inactive) or Deactivate (active non-self) */}
+                            {isInactive ? (
                               <button
-                                onClick={() => handleDeleteStaff(staff.id)}
-                                className="px-3 py-1.5 text-xs font-semibold bg-[#EF4444] text-white rounded-lg transition-colors hover:bg-red-600"
+                                type="button"
+                                onClick={() => handleReactivateStaff(staff)}
+                                className="px-3 py-2 text-xs font-semibold bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/40 rounded-lg hover:bg-[#10B981]/25 transition-colors inline-flex items-center gap-1"
+                                title="Reactivate Staff Member"
                               >
-                                Confirm?
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Reactivate
                               </button>
-                            ) : (
-                              <button
-                                onClick={() => handleDeleteStaff(staff.id)}
-                                className="p-2 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg transition-colors"
-                                title="Remove Staff Member"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
+                            ) : !isSelf ? (
+                              confirmDeleteId === staff.id ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStaff(staff.id)}
+                                  className="px-3 py-2 text-xs font-semibold bg-[#EF4444] text-white rounded-lg transition-colors hover:bg-red-600"
+                                >
+                                  Confirm?
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStaff(staff.id)}
+                                  className="p-2.5 text-[#EF4444] hover:bg-[#EF4444]/10 rounded-lg transition-colors"
+                                  title="Deactivate Staff Member"
+                                  aria-label="Deactivate Staff Member"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )
+                            ) : null}
                           </div>
                         )}
                       </div>
@@ -524,123 +884,283 @@ const res = await commanderFetch('/api/commander/staff/generate-claim', {
         </main>
       </div>
 
-      {/* Add/Edit Modal */}
+      {/* Add / Edit Staff Modal */}
       {(showAddModal || editingStaff) && (
         <StaffModal
           staff={editingStaff}
-          existingStaff={staffList}
           onClose={() => {
             setShowAddModal(false);
             setEditingStaff(null);
           }}
+          onPrintQR={printQRBadge}
           onSubmit={async (data) => {
             if (editingStaff) {
               return handleUpdateStaff(editingStaff.id, data);
-            } else {
-              return handleAddStaff(data);
             }
+            return handleAddStaff(data);
           }}
         />
       )}
-      <InlineStyle css={`
-`} />
-    
+
+      {/* Dedicated Reset PIN Modal */}
+      {resetPinStaff && (
+        <ResetPinModal
+          staff={resetPinStaff}
+          onClose={() => setResetPinStaff(null)}
+          onSubmit={(newPin) => handleResetPin(resetPinStaff.id, newPin)}
+        />
+      )}
+
       {/* TOAST */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
+        <div
+          role="status"
+          style={{
+            position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+            padding: '12px 20px', borderRadius: 12,
+            background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+            color: '#fff', fontSize: 13, fontWeight: 600,
+            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+            display: 'flex', alignItems: 'center', gap: 8,
+            maxWidth: 360,
+          }}
+        >
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
     </CommanderLayout>
   );
 }
 
-function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
+function ResetPinModal({ staff, onClose, onSubmit }) {
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+    if (!/^\d{4}$/.test(newPin)) {
+      setError('PIN Must Be Exactly 4 Digits');
+      return;
+    }
+    if (newPin !== confirmPin) {
+      setError('PINs Do Not Match');
+      return;
+    }
+    setSubmitting(true);
+    const result = await onSubmit(newPin);
+    if (result && !result.success) {
+      setError(result.error || 'Failed To Reset PIN');
+    }
+    setSubmitting(false);
+  }
+
+  const staffName = staff.profiles?.display_name || staff.display_name || 'Staff Member';
+
+  return (
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reset-pin-title"
+        className="cmd-panel cmd-corner-lights w-full max-w-sm"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
+          <h2 id="reset-pin-title" className="text-lg font-semibold text-white flex items-center gap-2">
+            <KeyRound className="w-5 h-5 text-[#22D3EE]" />
+            Reset Staff PIN
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Reset PIN Dialog"
+            className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
+          >
+            <X className="w-5 h-5 text-[#BDD0E2]" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-4 space-y-4">
+          <p className="text-sm text-[#BDD0E2]">
+            Set A New 4-Digit PIN For <strong className="text-white">{staffName}</strong>. Existing PINs Are Encrypted And Cannot Be Viewed.
+          </p>
+
+          {error && (
+            <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+              {error}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">New 4-Digit PIN</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              value={newPin}
+              onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+              placeholder="Enter 4-Digit PIN"
+              maxLength={4}
+              autoFocus
+              required
+              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-white mb-1">Confirm New PIN</label>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              value={confirmPin}
+              onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+              placeholder="Re-Enter 4-Digit PIN"
+              maxLength={4}
+              required
+              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+            />
+          </div>
+
+          <div className="flex gap-3 pt-2">
+            <button type="button" onClick={onClose} className="flex-1 h-12 cmd-btn cmd-btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={submitting} className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50">
+              {submitting ? 'Updating...' : 'Save New PIN'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function StaffModal({ staff, onClose, onPrintQR, onSubmit }) {
+  const isEditing = !!staff;
+  const initialRole = staff?.role || 'floor';
+
   const [displayName, setDisplayName] = useState(staff?.display_name || staff?.profiles?.display_name || '');
   const [email, setEmail] = useState(staff?.email || '');
   const [phone, setPhone] = useState(staff?.phone || '');
-  const [role, setRole] = useState(staff?.role || 'floor');
-  const [pinCode, setPinCode] = useState(staff?.pin_code || '');
+  const [role, setRole] = useState(initialRole);
+  const [pinCode, setPinCode] = useState('');
+  const [showPinReset, setShowPinReset] = useState(!isEditing);
   const [isActive, setIsActive] = useState(staff?.is_active !== false);
   const [idType, setIdType] = useState(staff?.id_type || 'drivers_license');
   const [idNumber, setIdNumber] = useState(staff?.id_number || '');
   const [idState, setIdState] = useState(staff?.id_state || '');
   const [idExpiry, setIdExpiry] = useState(staff?.id_expiry || '');
   const [dateOfBirth, setDateOfBirth] = useState(staff?.date_of_birth || '');
+  const [permissions, setPermissions] = useState(() => ({
+    ...(DEFAULT_PERMISSIONS[initialRole] || {}),
+    ...(staff?.permissions || {}),
+  }));
+  const [showPermissions, setShowPermissions] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  // ── Toast notification state ──
-  const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
-  const isEditing = !!staff;
+  const handleRoleSelect = (newRole) => {
+    setRole(newRole);
+    setPermissions({ ...(DEFAULT_PERMISSIONS[newRole] || {}) });
+  };
 
-  // Real-time duplicate PIN check
-  const isDuplicatePin = pinCode.length === 4 && existingStaff.some(s => s.id !== staff?.id && s.pin_code === pinCode);
+  const togglePermission = (key) => {
+    setPermissions((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const resetPermissionsToDefault = () => {
+    setPermissions({ ...(DEFAULT_PERMISSIONS[role] || {}) });
+  };
+
+  const customOverrideCount = PERMISSION_ITEMS.filter(
+    (item) => Boolean(permissions[item.key]) !== Boolean(DEFAULT_PERMISSIONS[role]?.[item.key])
+  ).length;
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
-    if (!isEditing && !displayName.trim()) {
+    if (!displayName.trim()) {
       setError('Employee Name Is Required');
       return;
     }
-    if (!pinCode || pinCode.length !== 4) {
-      setError('A 4-digit PIN is required for all employees');
+
+    // Add requires 4-digit PIN; Edit only validates PIN if manager opted to enter a new PIN
+    if (!isEditing) {
+      if (!/^\d{4}$/.test(pinCode)) {
+        setError('A 4-Digit PIN Is Required For New Employees');
+        return;
+      }
+    } else if (pinCode.length > 0 && !/^\d{4}$/.test(pinCode)) {
+      setError('New PIN Must Be Exactly 4 Digits');
       return;
     }
-    if (isDuplicatePin) {
-      setError('This PIN is already in use by another employee. Please choose a different PIN.');
-      return;
-    }
+
     setSubmitting(true);
-    const result = await onSubmit({
-      display_name: displayName.trim(),
-      email: email.trim() || null,
-      phone: phone.trim() || null,
+    const payload = buildStaffPatchPayload({
+      displayName,
+      email,
+      phone,
       role,
-      pin_code: pinCode || null,
-      is_active: isActive,
-      id_type: idType || null,
-      id_number: idNumber.trim() || null,
-      id_state: idState || null,
-      id_expiry: idExpiry || null,
-      date_of_birth: dateOfBirth || null });
+      pinCode: showPinReset ? pinCode : '',
+      isActive,
+      idType,
+      idNumber,
+      idState,
+      idExpiry,
+      dateOfBirth,
+      permissions,
+    });
+    const result = await onSubmit(payload);
     if (result && !result.success) {
-      setError(result.error || 'Failed To Save');
+      setError(result.error || 'Failed To Save Staff Member');
     }
     setSubmitting(false);
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="staff-modal-title"
+        className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
-          <h2 className="text-lg font-semibold text-white">
+          <h2 id="staff-modal-title" className="text-lg font-semibold text-white">
             {isEditing ? 'Edit Staff' : 'Add Employee'}
           </h2>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close Dialog"
             className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
@@ -649,7 +1169,9 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
 
         <form onSubmit={handleSubmit} className="p-4 space-y-4">
           {error && (
-            <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#EF4444]">{error}</div>
+            <div role="alert" className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg text-sm text-[#FCA5A5]">
+              {error}
+            </div>
           )}
 
           {/* Employee Name */}
@@ -662,37 +1184,37 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="e.g., John Smith"
-              className="w-full h-12 px-3 cmd-input"
+              className="w-full h-12 px-3 cmd-input text-sm"
               required
               autoFocus={!isEditing}
             />
           </div>
 
-          {/* Email (optional) */}
+          {/* Email */}
           <div>
             <label className="block text-sm font-medium text-white mb-1">
-              Email <span className="text-[#93A9C0]">(optional)</span>
+              Email <span className="text-[#9FB3C8]">(Optional)</span>
             </label>
             <input
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="john@example.com"
-              className="w-full h-12 px-3 cmd-input"
+              className="w-full h-12 px-3 cmd-input text-sm"
             />
           </div>
 
-          {/* Phone (optional) */}
+          {/* Phone */}
           <div>
             <label className="block text-sm font-medium text-white mb-1">
-              Phone <span className="text-[#93A9C0]">(optional)</span>
+              Phone <span className="text-[#9FB3C8]">(Optional)</span>
             </label>
             <input
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="(555) 123-4567"
-              className="w-full h-12 px-3 cmd-input"
+              className="w-full h-12 px-3 cmd-input text-sm"
             />
           </div>
 
@@ -709,7 +1231,7 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
                   onChange={(e) => setIdType(e.target.value)}
                   className="w-full h-10 px-2 cmd-input text-sm"
                 >
-                  {ID_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                  {ID_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                 </select>
               </div>
               <div>
@@ -732,7 +1254,7 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
                   className="w-full h-10 px-2 cmd-input text-sm"
                 >
                   <option value="">--</option>
-                  {US_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                  {US_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </div>
               <div>
@@ -756,32 +1278,40 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
             </div>
           </div>
 
-          {/* QR Code (show when editing) */}
+          {/* QR Code (show when editing, with Reprint button) */}
           {isEditing && staff?.qr_code && (
-            <div className="flex items-center gap-3 p-3 bg-[#040D18] rounded-lg">
-              <QrCode className="w-5 h-5 text-[#10B981]" />
-              <div>
-                <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
-                <p className="text-sm text-white font-mono">{staff.qr_code}</p>
+            <div className="flex items-center justify-between gap-3 p-3 bg-[#040D18] border border-[#445E77] rounded-lg">
+              <div className="flex items-center gap-3 min-w-0">
+                <QrCode className="w-5 h-5 text-[#10B981] flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs text-[#BDD0E2]">Staff QR Code</p>
+                  <p className="text-sm text-white font-mono truncate">{staff.qr_code}</p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => onPrintQR?.(staff)}
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] inline-flex items-center gap-1 flex-shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" /> Reprint
+              </button>
             </div>
           )}
 
           {/* Role */}
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Role
-            </label>
+            <label className="block text-sm font-medium text-white mb-2">Role</label>
             <div className="grid grid-cols-2 gap-2">
               {ROLES.map((r) => (
                 <button
                   key={r.value}
                   type="button"
-                  onClick={() => setRole(r.value)}
-                  className={`p-3 rounded-lg text-sm font-medium transition-colors ${role === r.value
-                    ? 'bg-[#0C55C0] text-white'
-                    : 'bg-[#132A42] text-white hover:bg-[#1B3753]'
-                    }`}
+                  onClick={() => handleRoleSelect(r.value)}
+                  className={`p-3 rounded-lg text-sm font-medium transition-colors ${
+                    role === r.value
+                      ? 'bg-[#0C55C0] text-white border border-[#86DAFF]/60'
+                      : 'bg-[#132A42] text-white border border-transparent hover:bg-[#1B3753]'
+                  }`}
                 >
                   {r.label}
                 </button>
@@ -789,48 +1319,148 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
             </div>
           </div>
 
-          {/* PIN Code */}
-          <div>
-            <label className="block text-sm font-medium text-white mb-1">
-              4-Digit PIN <span className="text-[#EF4444]">*</span>
-            </label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={pinCode}
-              onChange={(e) => { setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
-              placeholder="Enter 4-Digit PIN"
-              maxLength={4}
-              required
-              className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
-            />
-            {isDuplicatePin && (
-              <div className="flex items-center gap-1.5 mt-1.5 p-2 rounded-lg bg-[#EF4444]/10">
-                <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] flex-shrink-0" />
-                <span className="text-xs text-[#EF4444] font-medium">This PIN Is Already In Use By Another Employee</span>
-              </div>
-            )}
-            {!isDuplicatePin && pinCode.length === 4 && (
-              <p className="text-xs text-[#31A24C] mt-1">✓ PIN available</p>
-            )}
-            {pinCode.length > 0 && pinCode.length < 4 && (
-              <p className="text-xs text-[#BDD0E2] mt-1">Enter {4 - pinCode.length} More Digit{4 - pinCode.length > 1 ? 's' : ''}</p>
-            )}
-            <p className="text-xs text-[#22D3EE] mt-1">🔒 Required For All Financial Transactions</p>
-          </div>
-
-          {/* Active Toggle */}
-          <div className="flex items-center justify-between p-3 bg-[#132A42] rounded-lg">
-            <span className="font-medium text-white">Active</span>
+          {/* Collapsible Granular Per-Employee Permissions Override UI */}
+          <div className="border border-[#445E77] rounded-lg overflow-hidden">
             <button
               type="button"
+              onClick={() => setShowPermissions((prev) => !prev)}
+              className="w-full px-3 py-2.5 bg-[#0A1829] flex items-center justify-between text-sm font-medium text-white hover:bg-[#132A42] transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#86DAFF]" />
+                Custom Permissions
+                {customOverrideCount > 0 && (
+                  <span className="px-2 py-0.5 text-xs rounded-full bg-[#0C55C0] text-white">
+                    {customOverrideCount} Modified
+                  </span>
+                )}
+              </span>
+              {showPermissions ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
+            </button>
+
+            {showPermissions && (
+              <div className="p-3 bg-[#040D18] space-y-2 border-t border-[#445E77]">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs text-[#9FB3C8]">Override Role Defaults For This Employee</span>
+                  {customOverrideCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={resetPermissionsToDefault}
+                      className="text-xs text-[#86DAFF] hover:underline font-medium"
+                    >
+                      Reset Defaults
+                    </button>
+                  )}
+                </div>
+                {PERMISSION_ITEMS.map((item) => {
+                  const checked = Boolean(permissions[item.key]);
+                  const isDefault = checked === Boolean(DEFAULT_PERMISSIONS[role]?.[item.key]);
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#2A4560] cursor-pointer hover:border-[#445E77]"
+                    >
+                      <span className="text-xs text-[#F2F7FF] flex items-center gap-2">
+                        <span>{item.label}</span>
+                        {!isDefault && (
+                          <span className="text-xs text-[#22D3EE] font-semibold">Custom</span>
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => togglePermission(item.key)}
+                        className="w-4 h-4 accent-[#0C55C0]"
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 4-Digit PIN (Required on Add, Optional Reset on Edit) */}
+          <div className="border border-[#445E77] rounded-lg p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-sm font-medium text-white flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-[#86DAFF]" />
+                {isEditing ? 'Staff PIN' : (
+                  <>4-Digit PIN <span className="text-[#EF4444]">*</span></>
+                )}
+              </label>
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPinReset((prev) => !prev);
+                    setPinCode('');
+                    setError('');
+                  }}
+                  className="text-xs font-semibold text-[#86DAFF] hover:underline"
+                >
+                  {showPinReset ? 'Keep Existing PIN' : 'Change PIN'}
+                </button>
+              )}
+            </div>
+
+            {isEditing && !showPinReset ? (
+              <div className="flex items-center justify-between px-3 py-2.5 bg-[#040D18] rounded-lg border border-[#2A4560]">
+                <span className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#10B981]" />
+                  {staff?.has_pin ? 'Encrypted PIN Is Set. Leave Unchanged To Keep It.' : 'No PIN Set Yet. Tap Change PIN To Assign One.'}
+                </span>
+              </div>
+            ) : (
+              <>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="new-password"
+                  value={pinCode}
+                  onChange={(e) => { setPinCode(e.target.value.replace(/\D/g, '').slice(0, 4)); setError(''); }}
+                  placeholder={isEditing ? 'Leave Blank To Keep Current PIN' : 'Enter 4-Digit PIN'}
+                  maxLength={4}
+                  required={!isEditing}
+                  className="w-full h-12 px-3 cmd-input text-center text-2xl tracking-[0.5em] font-mono"
+                />
+                {pinCode.length > 0 && pinCode.length < 4 && (
+                  <p className="text-xs text-[#BDD0E2]">
+                    Enter {4 - pinCode.length} More Digit{4 - pinCode.length > 1 ? 's' : ''}
+                  </p>
+                )}
+              </>
+            )}
+
+            <p className="text-xs text-[#22D3EE] flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 flex-shrink-0" />
+              <span>Required For Terminal Sign-In And Financial Transactions</span>
+            </p>
+          </div>
+
+          {/* Active Toggle (High-Contrast Off State) */}
+          <div className="flex items-center justify-between p-3 bg-[#0A1829] border border-[#445E77] rounded-lg">
+            <div>
+              <span className="font-medium text-white text-sm block">Active Status</span>
+              <span className="text-xs text-[#9FB3C8]">
+                {isActive ? 'Employee Can Sign In And Clock In' : 'Employee Is Deactivated'}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isActive}
+              aria-label="Toggle Active Status"
               onClick={() => setIsActive(!isActive)}
-              className={`w-12 h-7 rounded-full transition-colors relative ${isActive ? 'bg-[#0C55C0]' : 'bg-[#132A42]'
-                }`}
+              className={`w-12 h-7 rounded-full transition-colors relative border ${
+                isActive
+                  ? 'bg-[#0C55C0] border-[#86DAFF]/60'
+                  : 'bg-[#2A4560] border-[#5A7590]'
+              }`}
             >
               <span
-                className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow transition-transform ${isActive ? 'right-1' : 'left-1'
-                  }`}
+                className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${
+                  isActive ? 'right-1' : 'left-1'
+                }`}
               />
             </button>
           </div>
@@ -849,7 +1479,7 @@ function StaffModal({ staff, existingStaff = [], onClose, onSubmit }) {
               disabled={submitting}
               className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50"
             >
-              {submitting ? 'Saving...' : staff ? 'Update' : 'Add Staff'}
+              {submitting ? 'Saving...' : isEditing ? 'Save Changes' : 'Add Staff'}
             </button>
           </div>
         </form>

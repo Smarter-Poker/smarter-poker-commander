@@ -1,133 +1,522 @@
 /**
  * Tournament Results Report
  * /commander/reports/tournament-results
- * Lists completed tournaments with entries, prize pools, top finishers, payouts
+ * Passes required venue_id + sort=desc to /api/commander/tournaments so it NEVER leaks
+ * cross-venue upcoming events. Includes KPI summary strip, date/search filters, full field
+ * toggle, 1-click Hendon Mob CSV, Full Results CSV, and Official Printable Results Sheet.
  */
-import { useState, useEffect } from 'react';
-import { useRouter } from 'next/router';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Trophy, ChevronDown, Loader2 } from 'lucide-react';
+import {
+  Trophy, ChevronDown, Loader2, RefreshCw, Download, Printer,
+  Search, Users, DollarSign, AlertTriangle
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
-import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession } from '../../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
-import { apiData } from '../../../src/lib/commander/apiShape';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { busEmit } from '../../../src/engine/EventBus';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, readJson } from '../../../src/lib/commander/apiShape';
+import { isDateKey } from '../../../src/lib/commander/businessDate';
+import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
+import { downloadCsv, openPrintReport } from '../../../src/lib/commander/reportExport';
+
+function fmtMoney(v) {
+  return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+}
 
 export default function TournamentResultsReport() {
   useEffect(() => { busEmit.sessionStart('commander-reports-tournament-results'); }, []);
-  const router = useRouter();
+  const today = useBusinessToday();
+
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [staffChecked, setStaffChecked] = useState(false);
+
   const [tournaments, setTournaments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [search, setSearch] = useState('');
+
   const [expanded, setExpanded] = useState(null);
+  const [entriesState, setEntriesState] = useState({}); // { [id]: { loading, error, entries, showAll } }
+  const [exportNotice, setExportNotice] = useState('');
 
   useEffect(() => {
-    const fetchTournaments = async () => {
-        const controller = new AbortController();
-        const { signal } = controller;
-      try {
-const json = await commanderFetchJSON('/api/commander/tournaments?status=completed&limit=50', {});
-        if (json.success) {
-          const list = json.data?.tournaments || (Array.isArray(json.data) ? json.data : []);
-          setTournaments(list);
-        }
-      } catch (err) { console.warn(err); }
-      finally { setLoading(false); }
-    };
-    fetchTournaments();
+    try {
+      const s = getStaffData();
+      if (s?.venue_id) setVenueId(s.venue_id);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+    setStaffChecked(true);
   }, []);
 
-  const fetchEntries = async (tournamentId) => {
-    if (expanded === tournamentId) { setExpanded(null); return; }
-    setExpanded(tournamentId);
+  const fetchTournaments = useCallback(async (signal) => {
+    if (!staffChecked) return;
+    if (!venueId) {
+      setLoading(false);
+      setLoadError('Missing Venue Context. Please Sign In Again.');
+      return;
+    }
+
+    setLoading(true);
     try {
-const json = await commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/entries?status=all`, {});
-      if (json.success) {
-        // Entries API nests under data.entries - data itself is an object
-        const entries = Array.isArray(json.data?.entries) ? apiData(json).entries
-          : (Array.isArray(json.data) ? json.data : []);
-        setTournaments(prev => prev.map(t =>
-          t.id === tournamentId ? { ...t, entries } : t
-        ));
+      const params = new URLSearchParams({
+        venue_id: String(venueId),
+        status: 'completed',
+        sort: 'desc',
+        limit: '200',
+      });
+      if (isDateKey(fromDate)) params.set('from_date', fromDate);
+      if (isDateKey(toDate)) params.set('to_date', toDate);
+
+      const res = await commanderFetch(`/api/commander/tournaments?${params.toString()}`, { signal });
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setTournaments([]);
+        setLoadError(apiError(res, json, 'Tournament Results'));
+        return;
       }
-    } catch (err) { console.warn(err); }
+      const list = asArray(apiData(json).tournaments);
+      const normalized = list.length > 0 ? list : asArray(json?.data);
+      // Guarantee newest-first display
+      const sorted = [...normalized].sort((a, b) => {
+        const ta = new Date(a.ended_at || a.actual_start || a.scheduled_start || 0).getTime();
+        const tb = new Date(b.ended_at || b.actual_start || b.scheduled_start || 0).getTime();
+        return tb - ta;
+      });
+      setTournaments(sorted);
+      setLoadError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Tournament Results');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [staffChecked, venueId, fromDate, toDate]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchTournaments(controller.signal);
+    return () => controller.abort();
+  }, [fetchTournaments]);
+
+  const fetchEntries = async (tournamentId) => {
+    if (expanded === tournamentId) {
+      setExpanded(null);
+      return;
+    }
+    setExpanded(tournamentId);
+    if (entriesState[tournamentId]?.entries) return;
+
+    setEntriesState((prev) => ({
+      ...prev,
+      [tournamentId]: { loading: true, error: '', entries: null, showAll: false },
+    }));
+
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries?status=all`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setEntriesState((prev) => ({
+          ...prev,
+          [tournamentId]: { loading: false, error: apiError(res, json, 'Finishing Order'), entries: [], showAll: false },
+        }));
+        return;
+      }
+      const list = asArray(apiData(json).entries);
+      const entries = list.length > 0 ? list : asArray(json?.data);
+      setEntriesState((prev) => ({
+        ...prev,
+        [tournamentId]: { loading: false, error: '', entries, showAll: false },
+      }));
+    } catch {
+      setEntriesState((prev) => ({
+        ...prev,
+        [tournamentId]: { loading: false, error: 'Could Not Load Finishing Order', entries: [], showAll: false },
+      }));
+    }
+  };
+
+  const filteredTournaments = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return tournaments;
+    return tournaments.filter((t) =>
+      String(t.name || '').toLowerCase().includes(q)
+      || String(t.tournament_type || '').toLowerCase().includes(q)
+    );
+  }, [tournaments, search]);
+
+  const kpis = useMemo(() => {
+    let totalEntries = 0;
+    let totalPrizePools = 0;
+    let totalHouseFees = 0;
+    let totalOverlay = 0;
+
+    filteredTournaments.forEach((t) => {
+      const entries = asNumber(t.current_entries, 0);
+      const buyin = asNumber(t.buyin_amount, 0);
+      const fee = asNumber(t.buyin_fee, 0);
+      const actualPool = asNumber(t.actual_prizepool, entries * buyin);
+      const guarantee = asNumber(t.guaranteed_pool, 0);
+      totalEntries += entries;
+      totalPrizePools += actualPool;
+      totalHouseFees += entries * fee;
+      if (guarantee > actualPool && actualPool > 0) {
+        totalOverlay += guarantee - actualPool;
+      }
+    });
+
+    return {
+      events: filteredTournaments.length,
+      totalEntries,
+      totalPrizePools,
+      totalHouseFees,
+      totalOverlay,
+    };
+  }, [filteredTournaments]);
+
+  const handleDownloadHendonMob = async (tournament) => {
+    setExportNotice('');
+    try {
+      const res = await commanderFetch(`/api/commander/exports/hendon-mob?tournament_id=${tournament.id}&venue_id=${venueId}`, {});
+      if (!res.ok) {
+        setExportNotice('Hendon Mob Export Unavailable For This Event');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hendon-mob-${String(tournament.name || tournament.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+    } catch {
+      setExportNotice('Failed To Download Hendon Mob CSV');
+    }
+  };
+
+  const handleExportSummaryCsv = () => {
+    downloadCsv({
+      filename: `tournament-results-${today || 'export'}.csv`,
+      headers: ['Date', 'Tournament', 'Buy-In', 'Fee', 'Entries', 'Prize Pool', 'Guarantee', 'Status'],
+      rows: filteredTournaments.map((t) => [
+        (t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '',
+        t.name || '',
+        fmtMoney(t.buyin_amount),
+        fmtMoney(t.buyin_fee),
+        asNumber(t.current_entries, 0),
+        fmtMoney(t.actual_prizepool || t.guaranteed_pool),
+        fmtMoney(t.guaranteed_pool),
+        t.status || 'completed',
+      ]),
+    });
+  };
+
+  const handleExportSingleCsv = (tournament, entries) => {
+    const ranked = [...asArray(entries)].sort((a, b) => (a.finish_position || 9999) - (b.finish_position || 9999));
+    downloadCsv({
+      filename: `results-${String(tournament.name || tournament.id).replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`,
+      headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
+      rows: ranked.map((e) => [
+        e.finish_position || '--',
+        e.player_name || 'Unknown Player',
+        asNumber(e.rebuy_count, 0),
+        e.addon_taken ? 'Yes' : 'No',
+        fmtMoney(e.payout_amount),
+      ]),
+    });
+  };
+
+  const handlePrintSingle = (tournament, entries) => {
+    const ranked = [...asArray(entries)].sort((a, b) => (a.finish_position || 9999) - (b.finish_position || 9999));
+    openPrintReport({
+      title: `Official Results - ${tournament.name || 'Tournament'}`,
+      subtitle: `${(tournament.actual_start || tournament.scheduled_start) ? new Date(tournament.actual_start || tournament.scheduled_start).toLocaleDateString('en-US') : ''} - $${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}`,
+      venueName,
+      summaryPairs: [
+        { label: 'Total Entries', value: String(asNumber(tournament.current_entries, ranked.length)) },
+        { label: 'Prize Pool', value: fmtMoney(tournament.actual_prizepool || tournament.guaranteed_pool) },
+        { label: 'Buy-In', value: `$${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}` },
+        { label: 'Paid Places', value: String(ranked.filter((e) => asNumber(e.payout_amount) > 0).length) },
+      ],
+      sections: [
+        {
+          title: 'Official Finishing Order',
+          headers: ['Place', 'Player', 'Rebuys', 'Add-On', 'Payout'],
+          rows: ranked.map((e) => [
+            e.finish_position ? String(e.finish_position) : '--',
+            e.player_name || 'Unknown Player',
+            String(asNumber(e.rebuy_count, 0)),
+            e.addon_taken ? 'Yes' : 'No',
+            asNumber(e.payout_amount) > 0 ? fmtMoney(e.payout_amount) : '--',
+          ]),
+        },
+      ],
+    });
+  };
+
+  const handlePrintAll = () => {
+    openPrintReport({
+      title: 'Completed Tournament Results',
+      subtitle: `${filteredTournaments.length} Completed Events`,
+      venueName,
+      summaryPairs: [
+        { label: 'Events', value: String(kpis.events) },
+        { label: 'Entries', value: String(kpis.totalEntries) },
+        { label: 'Prize Pools', value: fmtMoney(kpis.totalPrizePools) },
+        { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees) },
+      ],
+      sections: [
+        {
+          title: 'Tournament Ledger',
+          headers: ['Date', 'Event', 'Buy-In + Fee', 'Entries', 'Prize Pool'],
+          rows: filteredTournaments.map((t) => [
+            (t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '--',
+            t.name || '',
+            `$${asNumber(t.buyin_amount)}+$${asNumber(t.buyin_fee)}`,
+            String(asNumber(t.current_entries, 0)),
+            fmtMoney(t.actual_prizepool || t.guaranteed_pool),
+          ]),
+        },
+      ],
+    });
   };
 
   return (
-    <CommanderLayout title="Tournament Results" backHref="/commander/dashboard?card=reports">
-      <>
-        <SEOHead
-          title="Commander - Tournament Results"
-          description="Club Commander Poker Room Management Tool."
-          noindex={true}
-        />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-          <PageBar
-            title="Tournament Results"
-            summary="Every Completed Tournament With Its Entries, Prize Pool And Winners, Newest First. Tap A Tournament To See The Full Finishing Order."
-            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
-          />
+    <CommanderLayout title="Tournament Results" backHref="/commander/reports">
+      <SEOHead
+        title="Commander - Tournament Results"
+        description="Club Commander Completed Tournament Results And Official Payout Sheets."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <PageBar
+          title="Tournament Results"
+          summary="Every Completed Tournament For Your Venue, Newest First. Filter By Date Or Name, Expand Any Event To Inspect The Full Finishing Order, Download Hendon Mob CSV, Or Print An Official Results Sheet."
+          status={`${filteredTournaments.length} Events`}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <div className="flex items-center gap-2 ml-auto">
+            {filteredTournaments.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportSummaryCsv}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                >
+                  <Download className="w-4 h-4 text-[#86DAFF]" /> CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintAll}
+                  className="min-h-[40px] px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                >
+                  <Printer className="w-4 h-4" /> Print
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => fetchTournaments()}
+              className="w-10 h-10 rounded-lg bg-[#132A42] border border-[#5A7590] flex items-center justify-center hover:bg-[#1B3753]"
+              aria-label="Refresh Tournament Results"
+            >
+              <RefreshCw className={`w-4 h-4 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        </PageBar>
 
-          {loading ? (
-            <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
-          ) : tournaments.length === 0 ? (
-            <div className="text-center py-20">
-              <Trophy className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
-              <p className="text-[#BDD0E2]">No Completed Tournaments Yet</p>
-            </div>
-          ) : (
-            <div className="p-4 space-y-3">
-              {tournaments.map(t => (
-                <div key={t.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                  <button onClick={() => fetchEntries(t.id)}
-                    className="w-full p-4 flex items-center gap-3 active:bg-[#132A42] text-left">
-                    <Trophy className="w-6 h-6 text-[#22D3EE]" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-base font-semibold text-white truncate">{t.name}</p>
-                      <div className="flex items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
-                        <span>{(t.start_time || t.scheduled_start) ? new Date(t.start_time || t.scheduled_start).toLocaleDateString() : '--'}</span>
-                        <span>{t.total_entries || t.current_entries || '?'} Entries</span>
-                        <span className="text-[#31A24C] font-medium">${(t.actual_prizepool || t.prize_pool || 0).toLocaleString()}</span>
-                      </div>
-                    </div>
-                    <ChevronDown className={`w-5 h-5 text-[#BDD0E2] transition-transform ${expanded === t.id ? 'rotate-180' : ''}`} />
-                  </button>
+        {/* Filters */}
+        <div className="px-4 py-3 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search Tournament Name..."
+              aria-label="Search Tournaments"
+              className="w-full pl-9 pr-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-white placeholder-[#93A9C0]"
+            />
+          </div>
+          <label className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+            <span>From</span>
+            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
+          </label>
+          <label className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+            <span>To</span>
+            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="bg-[#132A42] border border-[#5A7590] rounded-lg px-2.5 py-2 text-xs text-white" />
+          </label>
+          {(fromDate || toDate || search) && (
+            <button
+              type="button"
+              onClick={() => { setFromDate(''); setToDate(''); setSearch(''); }}
+              className="px-3 py-2 rounded-lg bg-[#132A42] text-xs text-[#86DAFF]"
+            >
+              Clear
+            </button>
+          )}
+        </div>
 
-                  {expanded === t.id && t.entries && (
-                    <div className="border-t border-[#445E77] px-4 py-3">
-                      <div className="space-y-1">
-                        {t.entries
-                          .filter(e => e.finish_position)
-                          .sort((a, b) => a.finish_position - b.finish_position)
-                          .slice(0, 20)
-                          .map(e => (
-                            <div key={e.id} className="flex items-center gap-3 py-2">
-                              <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${e.finish_position === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]' :
-                                e.finish_position <= 3 ? 'bg-[#0C55C0]/20 text-[#86DAFF]' :
-                                  'bg-[#132A42] text-[#BDD0E2]'
-                                }`}>
-                                {e.finish_position}
-                              </span>
-                              <span className="flex-1 text-sm text-[#F2F7FF]">{e.player_name}</span>
-                              {e.payout_amount > 0 && (
-                                <span className="text-sm font-medium text-[#31A24C]">${e.payout_amount.toLocaleString()}</span>
-                              )}
-                            </div>
-                          ))}
-                      </div>
-                      {t.entries.length > 20 && (
-                        <p className="text-xs text-[#BDD0E2] text-center mt-2">
-                          Showing Top 20 Of {t.entries.length} Entries
-                        </p>
-                      )}
-                    </div>
-                  )}
+        {exportNotice && (
+          <div className="mx-4 mb-3 px-3 py-2 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444]">
+            {exportNotice}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={() => fetchTournaments()} />
+        ) : (
+          <div className="px-4 pb-8 space-y-4">
+            {/* Summary KPI Strip */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              {[
+                { label: 'Completed Events', value: kpis.events, icon: Trophy, color: '#22D3EE' },
+                { label: 'Total Entries', value: kpis.totalEntries.toLocaleString(), icon: Users, color: '#1981EC' },
+                { label: 'Total Prize Pools', value: fmtMoney(kpis.totalPrizePools), icon: DollarSign, color: '#31A24C' },
+                { label: 'Est. House Fees', value: fmtMoney(kpis.totalHouseFees), icon: DollarSign, color: '#38BDF8' },
+                { label: 'Total Overlays', value: fmtMoney(kpis.totalOverlay), icon: AlertTriangle, color: kpis.totalOverlay > 0 ? '#EF4444' : '#BDD0E2' },
+              ].map((c) => (
+                <div key={c.label} className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3.5 text-center">
+                  <c.icon className="w-4 h-4 mx-auto mb-1" style={{ color: c.color }} />
+                  <p className="text-lg font-bold text-white">{c.value}</p>
+                  <p className="text-xs text-[#BDD0E2]">{c.label}</p>
                 </div>
               ))}
             </div>
-          )}
-        </div>
-      </>
+
+            {filteredTournaments.length === 0 ? (
+              <div className="text-center py-20 bg-[#0A1829] rounded-xl border border-[#445E77]">
+                <Trophy className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
+                <p className="text-[#BDD0E2] font-medium">No Completed Tournaments Found</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredTournaments.map((t) => {
+                  const isOpen = expanded === t.id;
+                  const st = entriesState[t.id] || {};
+                  const ranked = asArray(st.entries)
+                    .filter((e) => e.finish_position)
+                    .sort((a, b) => a.finish_position - b.finish_position);
+                  const unranked = asArray(st.entries).filter((e) => !e.finish_position);
+                  const displayList = st.showAll ? [...ranked, ...unranked] : ranked.slice(0, 20);
+                  const prizePool = asNumber(t.actual_prizepool, asNumber(t.guaranteed_pool, 0));
+
+                  return (
+                    <div key={t.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => fetchEntries(t.id)}
+                        className="w-full p-4 flex items-center gap-3 hover:bg-[#132A42]/40 transition-colors text-left"
+                      >
+                        <Trophy className="w-6 h-6 text-[#22D3EE] shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <p className="text-base font-semibold text-white truncate">{t.name}</p>
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-[#BDD0E2] mt-0.5">
+                            <span>{(t.actual_start || t.scheduled_start) ? new Date(t.actual_start || t.scheduled_start).toLocaleDateString('en-US') : '--'}</span>
+                            <span>${asNumber(t.buyin_amount)} + ${asNumber(t.buyin_fee)} Fee</span>
+                            <span>{asNumber(t.current_entries, 0)} Entries</span>
+                            <span className="text-[#31A24C] font-semibold">{fmtMoney(prizePool)} Pool</span>
+                          </div>
+                        </div>
+                        <ChevronDown className={`w-5 h-5 text-[#BDD0E2] shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {isOpen && (
+                        <div className="border-t border-[#445E77] px-4 py-3 space-y-3 bg-[#040D18]/60">
+                          {/* Per-Event Action Row */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadHendonMob(t)}
+                              className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753] flex items-center gap-1.5"
+                            >
+                              <Download className="w-3.5 h-3.5" /> Hendon Mob CSV
+                            </button>
+                            {asArray(st.entries).length > 0 && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleExportSingleCsv(t, st.entries)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-semibold text-white hover:bg-[#1B3753] flex items-center gap-1.5"
+                                >
+                                  <Download className="w-3.5 h-3.5" /> Full Results CSV
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handlePrintSingle(t, st.entries)}
+                                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white hover:bg-[#0A4AA8] flex items-center gap-1.5"
+                                >
+                                  <Printer className="w-3.5 h-3.5" /> Official Results Sheet
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          {st.loading ? (
+                            <div className="py-6 text-center"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto" /></div>
+                          ) : st.error ? (
+                            <p className="text-xs text-[#EF4444] py-2">{st.error}</p>
+                          ) : displayList.length === 0 ? (
+                            <p className="text-xs text-[#BDD0E2] py-3 text-center">No Finishing Positions Recorded For This Tournament</p>
+                          ) : (
+                            <>
+                              <div className="divide-y divide-[#445E77]/40">
+                                {displayList.map((e) => (
+                                  <div key={e.id} className="flex items-center gap-3 py-2">
+                                    <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                                      e.finish_position === 1
+                                        ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                        : e.finish_position && e.finish_position <= 3
+                                          ? 'bg-[#0C55C0]/25 text-[#86DAFF]'
+                                          : 'bg-[#132A42] text-[#BDD0E2]'
+                                    }`}>
+                                      {e.finish_position || '--'}
+                                    </span>
+                                    <span className="flex-1 text-sm text-[#F2F7FF] truncate">{e.player_name || 'Unknown Player'}</span>
+                                    {asNumber(e.payout_amount) > 0 && (
+                                      <span className="text-sm font-semibold text-[#31A24C] shrink-0">
+                                        {fmtMoney(e.payout_amount)}
+                                      </span>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                              {asArray(st.entries).length > 20 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEntriesState((prev) => ({
+                                    ...prev,
+                                    [t.id]: { ...prev[t.id], showAll: !prev[t.id]?.showAll },
+                                  }))}
+                                  className="w-full py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF] hover:bg-[#1B3753]"
+                                >
+                                  {st.showAll
+                                    ? 'Show Top 20 Only'
+                                    : `Show All ${asArray(st.entries).length} Entries`}
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </CommanderLayout>
   );
 }

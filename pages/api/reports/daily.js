@@ -1,9 +1,12 @@
 /**
  * Daily Reports API
- * GET - Fetch daily summary report for a venue
+ * GET /api/commander/reports/daily?venue_id=X&date=YYYY-MM-DD
+ * Returns full venue-timezone daily floor operations report:
+ * games by stakes, active/peak tables, player/table sessions, tournaments, waitlist, comps, hourly breakdown.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
@@ -11,168 +14,238 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF on EVERY method, reads included.
-// 2026-08-20 audit fix: this route is GET-only and used guardWriteStaff, which
-// returns `true` for GET without verifying anything - the full daily business
-// report (player counts, hours, tournament buy-ins and prize pools) was public
-// for any venue_id.
+function round1(n) {
+  return Math.round((Number(n) || 0) * 10) / 10;
+}
+
+function roundMoney(n) {
+  return Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+}
+
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const _authResult = await guardStaff(req, res);
-    if (!_authResult) return;
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
     if (req.method !== 'GET') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const { venue_id, date } = req.query;
+    const { date } = req.query;
+    const venueId = req.query.venue_id || staff.venue_id;
 
-    if (!venue_id) {
-      return res.status(400).json({ success: false, error: 'venue_id is required' });
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
     }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Daily Report')) return;
 
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-    }
-
-    // The report covers one VENUE business day: local midnight to local
-    // midnight. It was the UTC day, so a Central room's 6 PM - midnight (its
-    // busiest hours) counted toward the next day's report.
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
+    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const reportDate = isDateKey(date) ? date : businessDateKey(new Date(), timeZone);
     const day = businessDayRange(reportDate, timeZone);
+    if (!day) {
+      return res.status(400).json({ success: false, error: 'Invalid Report Date' });
+    }
     const startOfDay = day.start;
     const endOfDay = new Date(new Date(day.end).getTime() - 1).toISOString();
+    const windowEndMs = Math.min(Date.now(), new Date(day.end).getTime());
 
-    try {
-      // Fetch games that were active on this date
-      const { data: games, error: gamesError } = await getSupabase()
+    const [gamesRes, playerSessionsRes, tableSessionsRes, tournamentsRes, waitlistRes, compsRes] = await Promise.all([
+      getSupabase()
         .from('commander_games')
-        .select('*')
-        .eq('venue_id', venue_id)
+        .select('id, game_type, stakes, status, table_id, current_players, max_players, started_at, closed_at, created_at')
+        .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
-
-      if (gamesError) throw gamesError;
-
-      // Fetch sessions for this date
-      const { data: sessions, error: sessionsError } = await getSupabase()
+        .lte('created_at', endOfDay),
+      getSupabase()
         .from('commander_player_sessions')
-        .select('*')
-        .eq('venue_id', venue_id)
+        .select('id, player_id, check_in_at, check_out_at, total_time_minutes')
+        .eq('venue_id', venueId)
         .gte('check_in_at', startOfDay)
-        .lte('check_in_at', endOfDay)
-
-      if (sessionsError) throw sessionsError;
-
-      // Fetch tournaments for this date
-      const { data: tournaments, error: tournamentsError } = await getSupabase()
+        .lte('check_in_at', endOfDay),
+      getSupabase()
+        .from('commander_table_sessions')
+        .select('id, table_number, member_id, player_name, started_at, ended_at, status')
+        .eq('venue_id', venueId)
+        .gte('started_at', startOfDay)
+        .lte('started_at', endOfDay),
+      getSupabase()
         .from('commander_tournaments')
-        .select('*')
-        .eq('venue_id', venue_id)
+        .select('id, name, buyin_amount, buyin_fee, current_entries, actual_prizepool, guaranteed_pool, status, scheduled_start')
+        .eq('venue_id', venueId)
         .gte('scheduled_start', startOfDay)
-        .lte('scheduled_start', endOfDay)
-
-      if (tournamentsError) throw tournamentsError;
-
-      // Fetch waitlist entries for this date
-      const { data: waitlistEntries, error: waitlistError } = await getSupabase()
+        .lte('scheduled_start', endOfDay),
+      getSupabase()
         .from('commander_waitlist')
-        .select('*')
-        .eq('venue_id', venue_id)
+        .select('id, status, created_at')
+        .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay)
+        .lte('created_at', endOfDay),
+      getSupabase()
+        .from('commander_member_comp_log')
+        .select('id, type, amount')
+        .eq('venue_id', venueId)
+        .gte('created_at', startOfDay)
+        .lte('created_at', endOfDay),
+    ]);
 
-      if (waitlistError) throw waitlistError;
+    if (gamesRes.error) throw gamesRes.error;
+    if (playerSessionsRes.error) throw playerSessionsRes.error;
+    if (tableSessionsRes.error) throw tableSessionsRes.error;
+    if (tournamentsRes.error) throw tournamentsRes.error;
+    if (waitlistRes.error) throw waitlistRes.error;
 
-      // Calculate summary stats
-      const uniquePlayers = new Set(sessions.map(s => s.player_id)).size;
-      const totalHours = sessions.reduce((sum, s) => {
-        if (s.check_out_at) {
-          const duration = (new Date(s.check_out_at) - new Date(s.check_in_at)) / (1000 * 60 * 60);
-          return sum + duration;
+    const games = gamesRes.data || [];
+    const playerSessions = playerSessionsRes.data || [];
+    const tableSessions = tableSessionsRes.data || [];
+    const tournaments = tournamentsRes.data || [];
+    const waitlistEntries = waitlistRes.data || [];
+    const compTxns = (!compsRes.error && Array.isArray(compsRes.data)) ? compsRes.data : [];
+
+    // Combine unique player counts across player_sessions and table_sessions
+    const playerKeys = new Set();
+    playerSessions.forEach((s) => {
+      if (s.player_id) playerKeys.add(`p:${s.player_id}`);
+      else playerKeys.add(`ps:${s.id}`);
+    });
+    tableSessions.forEach((s) => {
+      if (s.member_id) playerKeys.add(`m:${s.member_id}`);
+      else if (s.player_name) playerKeys.add(`n:${String(s.player_name).toLowerCase()}`);
+      else playerKeys.add(`ts:${s.id}`);
+    });
+
+    // Total play hours (prefer tableSessions if playerSessions is empty)
+    let totalHours = 0;
+    if (playerSessions.length > 0) {
+      totalHours = playerSessions.reduce((sum, s) => {
+        if (s.check_out_at && s.check_in_at) {
+          const hrs = (new Date(s.check_out_at).getTime() - new Date(s.check_in_at).getTime()) / 3600000;
+          return sum + Math.max(0, hrs);
         }
+        if (s.total_time_minutes) return sum + (Number(s.total_time_minutes) / 60);
         return sum;
       }, 0);
-
-      // Group games by stakes
-      const gamesByStakes = {};
-      games.forEach(game => {
-        const stakes = game.stakes || 'Unknown';
-        if (!gamesByStakes[stakes]) {
-          gamesByStakes[stakes] = { count: 0, tables: 0 };
-        }
-        gamesByStakes[stakes].count++;
-        gamesByStakes[stakes].tables++;
-      });
-
-      // Calculate peak tables (max concurrent games)
-      const peakTables = games.length > 0 ? Math.max(...Object.values(gamesByStakes || {}).map(g => g.tables)) : 0;
-
-      // Get hourly breakdown
-      const hourlyData = {};
-      for (let i = 0; i < 24; i++) {
-        hourlyData[i] = { players: 0, tables: 0 };
-      }
-      sessions.forEach(s => {
-        // Hour of day at the venue (getHours() was the server's UTC hour).
-        const hour = zonedParts(new Date(s.check_in_at), timeZone)?.hour ?? 0;
-        hourlyData[hour].players++;
-      });
-
-      const report = {
-        date: reportDate,
-        venue_id,
-        summary: {
-          total_players: uniquePlayers,
-          total_sessions: sessions.length,
-          total_hours: Math.round(totalHours * 10) / 10,
-          peak_tables: peakTables,
-          active_games: games.filter(g => g.status === 'running').length,
-          tournaments_run: tournaments.length,
-          waitlist_joins: waitlistEntries.length
-        },
-        gamesByStakes: Object.entries(gamesByStakes || {}).map(([stakes, data]) => ({
-          stakes,
-          tables_run: data.tables,
-          sessions: data.count
-        })),
-        tournaments: tournaments.map(t => ({
-          id: t.id,
-          name: t.name,
-          buyin: t.buyin_amount,
-          entries: t.current_entries || 0,
-          prizepool: t.guaranteed_pool || 0,
-          status: t.status
-        })),
-        hourlyBreakdown: Object.entries(hourlyData || {}).map(([hour, data]) => ({
-          hour: parseInt(hour),
-          players: data.players,
-          tables: data.tables
-        }))
-      };
-
-      return res.status(200).json({ success: true, data: { report } });
-
-    } catch (error) {
-      console.warn('Daily report error:', error);
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    } else {
+      totalHours = tableSessions.reduce((sum, s) => {
+        if (!s.started_at) return sum;
+        const sMs = new Date(s.started_at).getTime();
+        const eMs = s.ended_at ? Math.min(new Date(s.ended_at).getTime(), windowEndMs) : windowEndMs;
+        if (!Number.isFinite(sMs) || !Number.isFinite(eMs) || eMs <= sMs) return sum;
+        return sum + ((eMs - sMs) / 3600000);
+      }, 0);
     }
 
+    // Group games by stakes
+    const gamesByStakes = {};
+    const activeTableIds = new Set();
+    games.forEach((game) => {
+      const label = `${game.game_type ? `${String(game.game_type).toUpperCase()} ` : ''}${game.stakes || 'Unknown'}`.trim();
+      if (!gamesByStakes[label]) {
+        gamesByStakes[label] = { count: 0, tables: new Set() };
+      }
+      gamesByStakes[label].count++;
+      if (game.table_id) {
+        gamesByStakes[label].tables.add(game.table_id);
+        activeTableIds.add(game.table_id);
+      }
+    });
+    tableSessions.forEach((s) => {
+      if (s.table_number !== null && s.table_number !== undefined) {
+        activeTableIds.add(`t:${s.table_number}`);
+      }
+    });
+
+    const peakTables = Math.max(activeTableIds.size, games.length);
+
+    // Hourly breakdown in VENUE TIMEZONE
+    const hourlyData = Array.from({ length: 24 }, (_, hour) => ({ hour, players: 0, tables: new Set() }));
+    const sessionFeed = tableSessions.length > 0 ? tableSessions : playerSessions;
+    sessionFeed.forEach((s) => {
+      const ts = s.started_at || s.check_in_at;
+      if (!ts) return;
+      const parts = zonedParts(new Date(ts), timeZone);
+      if (parts && parts.hour >= 0 && parts.hour < 24) {
+        hourlyData[parts.hour].players++;
+        if (s.table_number !== null && s.table_number !== undefined) {
+          hourlyData[parts.hour].tables.add(s.table_number);
+        }
+      }
+    });
+
+    // Comps summary
+    const compAwards = compTxns.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
+    const compVoids = compTxns.filter((c) => c.type === 'void');
+    const compsIssued = roundMoney(compAwards.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
+    const compsVoided = roundMoney(compVoids.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
+    const compsNet = roundMoney(Math.max(0, compsIssued - compsVoided));
+
+    const tournamentFeesEstimate = roundMoney(
+      tournaments.reduce((s, t) => s + ((Number(t.current_entries) || 0) * (Number(t.buyin_fee) || 0)), 0)
+    );
+
+    const report = {
+      date: reportDate,
+      venue_id: venueId,
+      timezone: timeZone,
+      summary: {
+        total_players: playerKeys.size,
+        total_sessions: Math.max(playerSessions.length, tableSessions.length),
+        total_hours: round1(totalHours),
+        peak_tables: peakTables,
+        active_games: games.filter((g) => g.status === 'running').length,
+        tournaments_run: tournaments.length,
+        tournament_fees: tournamentFeesEstimate,
+        waitlist_joins: waitlistEntries.length,
+        waitlist_seated: waitlistEntries.filter((w) => w.status === 'seated').length,
+        comps_issued: compsIssued,
+        comps_voided: compsVoided,
+        comps_net: compsNet,
+      },
+      gamesByStakes: Object.entries(gamesByStakes).map(([stakes, g]) => ({
+        stakes,
+        tables_run: Math.max(g.tables.size, g.count),
+        sessions: g.count,
+      })),
+      tournaments: tournaments.map((t) => ({
+        id: t.id,
+        name: t.name,
+        buyin: Number(t.buyin_amount) || 0,
+        fee: Number(t.buyin_fee) || 0,
+        entries: Number(t.current_entries) || 0,
+        prizepool: Number(t.actual_prizepool || t.guaranteed_pool || 0),
+        status: t.status,
+      })),
+      comps: {
+        issued: compsIssued,
+        voided: compsVoided,
+        net: compsNet,
+        award_count: compAwards.length,
+        void_count: compVoids.length,
+      },
+      hourlyBreakdown: hourlyData.map((h) => ({
+        hour: h.hour,
+        players: h.players,
+        tables: h.tables.size,
+      })),
+    };
+
+    return res.status(200).json({ success: true, data: { report } });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error] reports/daily:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
   }
 }

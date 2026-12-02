@@ -1,11 +1,9 @@
 /**
  * Commander Staff at Venue API - GET /api/commander/staff/venue/:venueId
- * Get all staff at a specific venue
+ * Get all staff at a specific venue (supports ?include_inactive=true)
  * Reference: API_REFERENCE.md - Staff Management section
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-// 2026-07-25 audit fix: use the HMAC-verified session guard instead of parsing
-// the raw x-staff-session header locally.
 import { guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -20,8 +18,18 @@ function getSupabase() {
     return _supabase;
 }
 
+function sanitizeStaffRow(row) {
+  if (!row || typeof row !== 'object') return row;
+  const { pin_code, pin_hash, ...rest } = row;
+  return {
+    ...rest,
+    has_pin: Boolean(pin_hash || pin_code),
+  };
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -31,7 +39,7 @@ export default async function handler(req, res) {
       });
     }
 
-    const { venueId } = req.query;
+    const { venueId, include_inactive } = req.query;
 
     if (!venueId) {
       return res.status(400).json({
@@ -41,15 +49,12 @@ export default async function handler(req, res) {
     }
 
     try {
-      // 2026-07-25 audit fix: the old inline check parsed the raw x-staff-session
-      // JSON with no signature verification and (Method 3) trusted the client-
-      // supplied role outright - any caller could read staff PINs, ID numbers,
-      // and dates of birth. guardManager verifies the HMAC-signed session,
-      // requires owner/manager role, and enforces venue scoping.
       const manager = await guardManager(req, res, venueId);
       if (!manager) return;
 
-      const { data: staff, error } = await getSupabase()
+      const includeInactive = include_inactive === 'true' || include_inactive === '1';
+
+      let query = getSupabase()
         .from('commander_staff')
         .select(`
           id,
@@ -58,6 +63,7 @@ export default async function handler(req, res) {
           is_active,
           display_name,
           pin_code,
+          pin_hash,
           email,
           phone,
           hired_at,
@@ -75,9 +81,13 @@ export default async function handler(req, res) {
             avatar_url
           )
         `)
-        .eq('venue_id', venueId)
-        .eq('is_active', true)
-        .order('role', { ascending: true });
+        .eq('venue_id', venueId);
+
+      if (!includeInactive) {
+        query = query.eq('is_active', true);
+      }
+
+      const { data: staff, error } = await query.order('role', { ascending: true });
 
       if (error) {
         console.warn('Commander venue staff query error:', error);
@@ -89,7 +99,7 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         success: true,
-        data: { staff: staff || [] }
+        data: { staff: (staff || []).map(sanitizeStaffRow) }
       });
     } catch (error) {
       console.warn('Commander venue staff API error:', error);
@@ -100,7 +110,7 @@ export default async function handler(req, res) {
     }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

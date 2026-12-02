@@ -25,6 +25,7 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
@@ -35,6 +36,13 @@ import {
   readStaffSession,
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
+
+// Lazy-loaded Forgot Password & Staff Quick-PIN modals so /commander/login
+// stays strictly inside its 164.8 kB (+5%) first-load JS budget.
+const LoginAuthModals = dynamic(
+  () => import('../../src/components/commander/auth/LoginAuthModals'),
+  { ssr: false }
+);
 
 const HUB_ORIGIN = process.env.NEXT_PUBLIC_MAIN_HUB_URL || 'https://smarter.poker';
 
@@ -80,6 +88,7 @@ export default function CommanderLogin() {
   const [rememberMe, setRememberMe] = useState(true);
   const [checkingSession, setCheckingSession] = useState(true);
   const [showReset, setShowReset] = useState(false);
+  const [activeAuthModal, setActiveAuthModal] = useState(null); // null | 'forgot' | 'pin'
 
   // SSO bridge state - set when a smarter.poker session is readable from
   // THIS origin's localStorage (same-origin /commander/* rewrite path).
@@ -469,7 +478,7 @@ export default function CommanderLogin() {
               src="/images/commander/login-bg-v2.jpg"
               className="absolute inset-0 w-full h-full object-fill pointer-events-none"
               alt="Login Background"
-              fetchpriority="high"
+              fetchPriority="high"
             />
           </picture>
 
@@ -598,37 +607,66 @@ export default function CommanderLogin() {
               )}
             </button>
 
-            {/* 6. Remember Me Checkbox overlay */}
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
+            {/* 6. Remember Me Checkbox overlay with crisp visible checked indicator */}
+            <label
               style={{
                 position: 'absolute',
-                top: '64.5%',
-                left: '25%',
-                width: '3%',
-                height: '2%',
+                top: '64.2%',
+                left: '24.8%',
+                width: '3.2%',
+                height: '2.6%',
                 cursor: 'pointer',
-                opacity: 0.01,
-                zIndex: 10
+                zIndex: 11,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
               title="Remember Me"
-            />
+            >
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                aria-label="Remember Me"
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                style={{
+                  width: '18px',
+                  height: '18px',
+                  borderRadius: '4px',
+                  border: rememberMe ? '2px solid #38BDF8' : '2px solid #7F97B0',
+                  backgroundColor: rememberMe ? '#0C55C0' : 'rgba(4, 13, 24, 0.85)',
+                  color: '#FFFFFF',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '12px',
+                  fontWeight: '700',
+                  lineHeight: 1,
+                }}
+              >
+                {rememberMe ? '✓' : ''}
+              </span>
+            </label>
 
-            {/* 7. Forgot Password Link overlay */}
-            <a
-              href="#"
+            {/* 7. Forgot Password Button overlay (opens lazy-loaded Password Reset modal) */}
+            <button
+              type="button"
+              onClick={() => setActiveAuthModal('forgot')}
               style={{
                 position: 'absolute',
-                top: '64.5%',
+                top: '64.3%',
                 left: '55%',
                 width: '19%',
-                height: '2%',
+                height: '2.6%',
                 background: 'transparent',
+                border: 'none',
                 cursor: 'pointer',
-                zIndex: 10
+                zIndex: 11
               }}
+              aria-label="Forgot Password"
               title="Forgot Password"
             />
 
@@ -668,9 +706,9 @@ export default function CommanderLogin() {
                 left: '26%',
                 width: '48%',
                 textAlign: 'center',
-                color: '#38BDF8',
-                backgroundColor: 'rgba(20, 0, 0, 0.95)',
-                border: '1px solid rgba(56, 189, 248, 0.3)',
+                color: '#FCA5A5',
+                backgroundColor: 'rgba(20, 4, 8, 0.95)',
+                border: '1px solid rgba(239, 68, 68, 0.5)',
                 padding: '8px',
                 borderRadius: '6px',
                 fontSize: '15px',
@@ -698,8 +736,35 @@ export default function CommanderLogin() {
             className="hover:bg-white/5 transition-colors rounded-lg"
             title="Sign Up"
           />
+
+          {/* 10. Staff Quick-PIN Login Launcher */}
+          <div
+            style={{
+              position: 'absolute',
+              bottom: '3.5%',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 15,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveAuthModal('pin')}
+              className="px-4 py-1.5 rounded-full bg-[#0A1829]/90 border border-[#445E77] hover:border-[#38BDF8] text-[#86DAFF] hover:text-white text-xs font-semibold tracking-wide transition-colors"
+            >
+              Staff Quick-PIN Login
+            </button>
+          </div>
         </div>
       </div>
+
+      {activeAuthModal && (
+        <LoginAuthModals
+          mode={activeAuthModal}
+          initialEmail={email}
+          onClose={() => setActiveAuthModal(null)}
+        />
+      )}
     </>
   );
 }

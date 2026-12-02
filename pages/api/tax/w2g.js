@@ -1,69 +1,117 @@
 /**
  * W-2G Tax Compliance API
- * GET /api/commander/tax/w2g - List tax events for venue
- * POST /api/commander/tax/w2g - Generate W-2G for a tax event
- * PATCH /api/commander/tax/w2g - Update tax event (SSN, acknowledge, notes)
+ * GET /api/commander/tax/w2g - List tax events for venue, YTD player summary & venue payer details
+ * POST /api/commander/tax/w2g - Generate W-2G for a tax event OR create manual reportable jackpot/promo event
+ * PATCH /api/commander/tax/w2g - Update tax event (acknowledge, notes, withholding status)
  *
- * IRS W-2G: Required for poker tournament winnings >= $5,000 (net of buy-in)
- * Federal withholding: 24% on reportable gambling winnings
+ * IRS W-2G: Required for poker tournament winnings > $5,000 (net of buy-in) and reportable jackpots.
+ * Backup Federal Withholding: 24% when winner does not furnish a TIN.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { yearOfKey } from '../../../src/lib/commander/businessDate';
+import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 const FEDERAL_WITHHOLDING_RATE = 0.24;
+const ALLOWED_EVENT_TYPES = [
+  'tournament_win',
+  'high_hand',
+  'bad_beat_jackpot',
+  'promotion',
+  'cash_jackpot',
+  'other',
+];
 
-// Auth: STAFF - requires valid staff session
+function roundMoney(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function formatVenueAddress(venue) {
+  if (!venue) return '';
+  const parts = [
+    venue.address,
+    venue.city,
+    [venue.state, venue.zip].filter(Boolean).join(' '),
+  ].filter(Boolean);
+  return parts.join(', ').trim();
+}
+
+function extractNotePlayerName(notes) {
+  if (!notes) return '';
+  const m = String(notes).match(/\[Player:\s*([^\]]+)\]/i);
+  return m ? m[1].trim() : '';
+}
+
+function wagerTypeLabel(eventType) {
+  switch (eventType) {
+    case 'high_hand': return 'High Hand Promotion';
+    case 'bad_beat_jackpot': return 'Bad Beat Jackpot';
+    case 'promotion': return 'Poker Room Promotion';
+    case 'cash_jackpot': return 'Cash Game Jackpot';
+    case 'other': return 'Gambling Winnings';
+    case 'tournament_win':
+    default:
+      return 'Poker Tournament';
+  }
+}
+
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    // Auth guard: require staff auth
-    const _staff = await guardStaff(req, res);
-    if (!_staff) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
-    // 2026-07-25 audit fix: pass the verified staff identity into each handler
-    // so tax events can be venue-scoped; updates additionally require manager role.
-    if (req.method === 'GET') return listTaxEvents(req, res, _staff);
-    if (req.method === 'POST') return generateW2G(req, res, _staff);
-    if (req.method === 'PATCH') return updateTaxEvent(req, res, _staff);
-    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED' } });
-
+    if (req.method === 'GET') return listTaxEvents(req, res, staff);
+    if (req.method === 'POST') {
+      if (req.body?.action === 'create_event') return createManualTaxEvent(req, res, staff);
+      return generateW2G(req, res, staff);
+    }
+    if (req.method === 'PATCH') return updateTaxEvent(req, res, staff);
+    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    console.warn('[API Error] tax/w2g:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
+    }
   }
 }
 
 async function listTaxEvents(req, res, staff) {
-  const { venue_id, year, w2g_generated, limit = 50 } = req.query;
+  const { year, w2g_generated, limit = 200 } = req.query;
+  const venueId = req.query.venue_id || staff.venue_id;
 
-  if (!venue_id) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id required' } });
+  if (!venueId) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Is Required' } });
   }
-
-  // 2026-07-25 audit fix: staff can only list tax events for their own venue.
-  if (String(venue_id) !== String(staff.venue_id)) {
-    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' } });
-  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Tax Events')) return;
 
   try {
-    const targetYear = year || new Date().getFullYear();
+    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
+    const currentYear = yearOfKey(businessDateKey(new Date(), timeZone)) || new Date().getFullYear();
+    const targetYear = parseInt(year, 10) || currentYear;
 
     let query = getSupabase()
       .from('commander_tax_events')
@@ -75,66 +123,209 @@ async function listTaxEvents(req, res, staff) {
         player_acknowledged, acknowledged_at,
         notes, created_at
       `)
-      .eq('venue_id', venue_id)
+      .eq('venue_id', venueId)
       .gte('event_date', `${targetYear}-01-01`)
       .lte('event_date', `${targetYear}-12-31`)
       .order('event_date', { ascending: false })
-      .limit(Math.min(parseInt(limit) || 50, 500));
+      .limit(Math.min(parseInt(limit, 10) || 200, 500));
 
     if (w2g_generated === 'true') query = query.eq('w2g_generated', true);
     if (w2g_generated === 'false') query = query.eq('w2g_generated', false);
 
-    const { data: events, error } = await query;
-    if (error) throw error;
+    const [eventsRes, venueRes, settingsRes] = await Promise.all([
+      query,
+      getSupabase()
+        .from('poker_venues')
+        .select('id, name, address, city, state, zip')
+        .eq('id', venueId)
+        .maybeSingle(),
+      getSupabase()
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venueId)
+        .maybeSingle(),
+    ]);
+
+    if (eventsRes.error) throw eventsRes.error;
+
+    const events = eventsRes.data || [];
+    const venue = venueRes.data || null;
+    const savedTaxConfig = settingsRes.data?.desk_customization?.tax_payer || {};
 
     // Enrich with player names
-    const playerIds = [...new Set((events || []).map(e => e.player_id).filter(Boolean))];
-    let playerMap = {};
+    const playerIds = [...new Set(events.map((e) => e.player_id).filter(Boolean))];
+    const playerMap = {};
     if (playerIds.length > 0) {
       const { data: profiles } = await getSupabase()
         .from('profiles')
         .select('id, display_name, full_name')
         .in('id', playerIds)
-            .limit(100);
-      (profiles || []).forEach(p => { playerMap[p.id] = p.display_name || p.full_name || 'Unknown'; });
+        .limit(500);
+      (profiles || []).forEach((p) => {
+        playerMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
+      });
     }
 
-    const enriched = (events || []).map(e => ({
+    const enriched = events.map((e) => ({
       ...e,
-      player_name: playerMap[e.player_id] || 'Unknown Player'
+      player_name: playerMap[e.player_id] || extractNotePlayerName(e.notes) || 'Unknown Player',
     }));
 
-    // Summary stats
+    // P0-45 FIX: Every reportable event not yet generated is W-2G pending,
+    // regardless of whether 24% backup withholding was triggered.
     const summary = {
       total_events: enriched.length,
-      total_gross: enriched.reduce((s, e) => s + parseFloat(e.gross_amount || 0), 0),
-      total_net: enriched.reduce((s, e) => s + parseFloat(e.net_amount || 0), 0),
-      total_withholding: enriched.reduce((s, e) => s + parseFloat(e.withholding_amount || 0), 0),
-      w2g_generated_count: enriched.filter(e => e.w2g_generated).length,
-      w2g_pending_count: enriched.filter(e => !e.w2g_generated && e.withholding_required).length
+      total_gross: roundMoney(enriched.reduce((s, e) => s + (parseFloat(e.gross_amount) || 0), 0)),
+      total_net: roundMoney(enriched.reduce((s, e) => s + (parseFloat(e.net_amount) || 0), 0)),
+      total_withholding: roundMoney(enriched.reduce((s, e) => s + (parseFloat(e.withholding_amount) || 0), 0)),
+      w2g_generated_count: enriched.filter((e) => e.w2g_generated).length,
+      w2g_pending_count: enriched.filter((e) => !e.w2g_generated).length,
+      acknowledged_count: enriched.filter((e) => e.player_acknowledged).length,
     };
 
-    return res.status(200).json({ success: true, data: { events: enriched, summary, year: targetYear } });
+    // P1-18: YTD per-player totals for 1096 / CPA summary
+    const ytdMap = new Map();
+    enriched.forEach((e) => {
+      const key = e.player_id ? `id:${e.player_id}` : `name:${String(e.player_name).toLowerCase()}`;
+      if (!ytdMap.has(key)) {
+        ytdMap.set(key, {
+          player_id: e.player_id || null,
+          player_name: e.player_name,
+          events_count: 0,
+          total_gross: 0,
+          total_buyin: 0,
+          total_net: 0,
+          total_withholding: 0,
+          filed_count: 0,
+          pending_count: 0,
+        });
+      }
+      const row = ytdMap.get(key);
+      row.events_count++;
+      row.total_gross = roundMoney(row.total_gross + (parseFloat(e.gross_amount) || 0));
+      row.total_buyin = roundMoney(row.total_buyin + (parseFloat(e.buy_in) || 0));
+      row.total_net = roundMoney(row.total_net + (parseFloat(e.net_amount) || 0));
+      row.total_withholding = roundMoney(row.total_withholding + (parseFloat(e.withholding_amount) || 0));
+      if (e.w2g_generated) row.filed_count++;
+      else row.pending_count++;
+    });
+
+    const ytdByPlayer = [...ytdMap.values()].sort((a, b) => b.total_net - a.total_net);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        events: enriched,
+        summary,
+        ytd_by_player: ytdByPlayer,
+        venue: {
+          id: venueId,
+          name: savedTaxConfig.payer_name || venue?.name || '',
+          address: savedTaxConfig.payer_address || formatVenueAddress(venue),
+          payer_ein: savedTaxConfig.payer_ein || '',
+        },
+        year: targetYear,
+      },
+    });
   } catch (error) {
     console.warn('List tax events error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Load Tax Events' } });
+  }
+}
+
+async function createManualTaxEvent(req, res, staff) {
+  if (!['owner', 'manager'].includes(staff.role)) {
+    return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
+  }
+
+  const {
+    venue_id,
+    player_id,
+    player_name,
+    event_type = 'high_hand',
+    event_date,
+    gross_amount,
+    buy_in = 0,
+    withholding_required = false,
+    notes = '',
+  } = req.body || {};
+
+  const resolvedVenueId = venue_id || staff.venue_id;
+  if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Tax Event')) return;
+
+  const gross = roundMoney(gross_amount);
+  const wager = Math.max(0, roundMoney(buy_in));
+  if (!(gross > 0)) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Gross Winnings Must Be Greater Than Zero' } });
+  }
+  if (!player_id && (!player_name || !String(player_name).trim())) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Winner Name Is Required' } });
+  }
+
+  const safeType = ALLOWED_EVENT_TYPES.includes(event_type) ? event_type : 'other';
+  const timeZone = await fetchVenueTimeZone(getSupabase(), resolvedVenueId);
+  const safeDate = isDateKey(String(event_date || ''))
+    ? String(event_date)
+    : businessDateKey(new Date(), timeZone);
+  const net = roundMoney(Math.max(0, gross - wager));
+  const withhold = Boolean(withholding_required);
+  const withholdAmt = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
+
+  const trimmedNotes = String(notes || '').trim();
+  const taggedNotes = !player_id && player_name
+    ? `[Player: ${String(player_name).trim()}]${trimmedNotes ? ` ${trimmedNotes}` : ''}`
+    : (trimmedNotes || null);
+
+  try {
+    const { data: created, error } = await getSupabase()
+      .from('commander_tax_events')
+      .insert({
+        venue_id: resolvedVenueId,
+        player_id: player_id || null,
+        event_type: safeType,
+        event_date: safeDate,
+        gross_amount: gross,
+        buy_in: wager,
+        net_amount: net,
+        withholding_required: withhold,
+        withholding_rate: withhold ? FEDERAL_WITHHOLDING_RATE : null,
+        withholding_amount: withhold ? withholdAmt : 0,
+        w2g_generated: false,
+        notes: taggedNotes,
+      })
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        event: {
+          ...created,
+          player_name: player_name ? String(player_name).trim() : 'Unknown Player',
+        },
+        message: 'Taxable Event Recorded',
+      },
+    });
+  } catch (error) {
+    console.warn('Create manual tax event error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Create Tax Event' } });
   }
 }
 
 async function generateW2G(req, res, staff) {
-  const { tax_event_id, payer_name, payer_ein, payer_address } = req.body;
+  const { tax_event_id, payer_name, payer_ein, payer_address, save_payer_info } = req.body || {};
 
   if (!tax_event_id) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'tax_event_id required' } });
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
 
-  // 2026-07-25 audit fix: generating a W-2G updates the tax event - manager role required.
   if (!['owner', 'manager'].includes(staff.role)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
 
   try {
-    // Get the tax event
     const { data: event, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
       .select('*')
@@ -144,111 +335,108 @@ async function generateW2G(req, res, staff) {
     if (fetchErr || !event) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
     }
+    if (denyCrossVenue(res, staff, event, 'Tax Event')) return;
 
-    // 2026-07-25 audit fix: staff can only act on tax events at their own venue.
-    if (String(event.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' } });
-    }
-
-    // Get player info
-    let playerName = 'Unknown';
-    let playerAddress = '';
+    let playerName = extractNotePlayerName(event.notes) || 'Unknown Player';
     if (event.player_id) {
       const { data: profile } = await getSupabase()
         .from('profiles')
         .select('display_name, full_name')
         .eq('id', event.player_id)
         .maybeSingle();
-      playerName = profile?.full_name || profile?.display_name || 'Unknown';
+      if (profile?.full_name || profile?.display_name) {
+        playerName = profile.full_name || profile.display_name;
+      }
     }
 
-    // Get venue info
-    const { data: venue } = await getSupabase()
-      .from('poker_venues')
-      .select('name, address, city, state, zip')
-      .eq('id', event.venue_id)
-      .maybeSingle();
+    const [venueRes, settingsRes] = await Promise.all([
+      getSupabase()
+        .from('poker_venues')
+        .select('name, address, city, state, zip')
+        .eq('id', event.venue_id)
+        .maybeSingle(),
+      getSupabase()
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', event.venue_id)
+        .maybeSingle(),
+    ]);
 
-    const venueAddress = venue
-      ? `${venue.address || ''}, ${venue.city || ''}, ${venue.state || ''} ${venue.zip || ''}`.trim()
-      : '';
+    const venue = venueRes.data || null;
+    const savedTaxConfig = settingsRes.data?.desk_customization?.tax_payer || {};
+    const venueAddress = formatVenueAddress(venue);
 
-    // ── The reportable figure ──
-    // 2026-08-20 fix. Box 1 of a poker tournament W-2G is the NET winnings
-    // (proceeds minus the wager), not the gross. The form used to print the
-    // gross in Box 1 and the net in Box 7, which is the wrong box for both
-    // numbers: Box 7 is "winnings from identical wagers", which does not apply
-    // to a poker tournament at all.
+    const resolvedPayerName = String(payer_name || savedTaxConfig.payer_name || venue?.name || 'Venue').trim();
+    const resolvedPayerEin = String(payer_ein || savedTaxConfig.payer_ein || '').trim();
+    const resolvedPayerAddress = String(payer_address || savedTaxConfig.payer_address || venueAddress).trim();
+
+    // Persist payer EIN / legal business name into venue settings JSONB if requested
+    if (save_payer_info && (resolvedPayerEin || resolvedPayerName || resolvedPayerAddress)) {
+      const nextCustomization = {
+        ...(settingsRes.data?.desk_customization && typeof settingsRes.data.desk_customization === 'object'
+          ? settingsRes.data.desk_customization
+          : {}),
+        tax_payer: {
+          payer_name: resolvedPayerName,
+          payer_ein: resolvedPayerEin,
+          payer_address: resolvedPayerAddress,
+        },
+      };
+      await getSupabase()
+        .from('commander_venue_settings')
+        .upsert({
+          venue_id: event.venue_id,
+          desk_customization: nextCustomization,
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'venue_id' });
+    }
+
     const grossAmount = parseFloat(event.gross_amount) || 0;
     const buyIn = parseFloat(event.buy_in || 0) || 0;
     const storedNet = event.net_amount === null || event.net_amount === undefined
       ? null
       : parseFloat(event.net_amount);
-    const netWinnings = Number.isFinite(storedNet) ? storedNet : (grossAmount - buyIn);
+    const netWinnings = Number.isFinite(storedNet) ? storedNet : roundMoney(grossAmount - buyIn);
 
-    // Withholding is BACKUP withholding, and only applies when the winner did
-    // not furnish a TIN. It is never assumed: it comes off the flag already
-    // recorded on the event (see src/lib/commander/taxEvents.js for why this
-    // system cannot determine TIN status on its own).
     const withholdingRequired = !!event.withholding_required;
     const withholdingRate = withholdingRequired
       ? (parseFloat(event.withholding_rate) || FEDERAL_WITHHOLDING_RATE)
       : 0;
     const withholdingAmount = withholdingRequired
-      ? Math.round(netWinnings * withholdingRate * 100) / 100
+      ? roundMoney(netWinnings * withholdingRate)
       : 0;
 
-    // Generate W-2G form data
+    const wagerLabel = wagerTypeLabel(event.event_type);
+
     const w2gData = {
-      // Box 1: Reportable winnings. For a poker tournament this is the NET.
       box1_gross_winnings: netWinnings,
       box1_reportable_winnings: netWinnings,
-      // Box 2: Date won
       box2_date_won: event.event_date,
-      // Box 3: Type of wager
-      box3_wager_type: 'Poker Tournament',
-      // Box 4: Federal income tax withheld (backup withholding only)
+      box3_wager_type: wagerLabel,
       box4_federal_withheld: withholdingAmount,
-      // Box 5: Transaction (tournament details)
-      box5_transaction: `Poker Tournament - Proceeds: $${grossAmount.toFixed(2)}, Wager: $${buyIn.toFixed(2)}`,
-      // Box 6: Race (N/A for poker)
+      box5_transaction: `${wagerLabel} - Proceeds: $${grossAmount.toFixed(2)}, Wager: $${buyIn.toFixed(2)}`,
       box6_race: '',
-      // Box 7: Winnings from identical wagers. Not applicable to a poker
-      // tournament, so it is reported as zero rather than duplicating Box 1.
       box7_identical_winnings: 0,
-      // Box 8: Cashier (N/A)
       box8_cashier: '',
-      // Context, not a form box.
       gross_proceeds: grossAmount,
       wager: buyIn,
       withholding_required: withholdingRequired,
-      // Payer info
-      payer_name: payer_name || venue?.name || 'Venue',
-      payer_ein: payer_ein || '',
-      payer_address: payer_address || venueAddress,
-      // Winner info
-      // 2026-07-25 audit fix: commander_tax_events has no player_ssn_last4 column;
-      // SSN data is not stored or echoed by this API.
+      payer_name: resolvedPayerName,
+      payer_ein: resolvedPayerEin,
+      payer_address: resolvedPayerAddress,
       winner_name: playerName,
-      // Meta
-      // event_date is a DATE: its year, read from the string (a Date reading
-      // depends on the server zone and is the previous year on Jan 1 in the US).
       tax_year: yearOfKey(event.event_date),
-      generated_at: new Date().toISOString()
+      generated_at: new Date().toISOString(),
     };
 
-    // Update the tax event
     const { data: updated, error: updateErr } = await getSupabase()
       .from('commander_tax_events')
       .update({
         w2g_generated: true,
-        // Only stamp a rate when withholding actually applies; a rate on an
-        // event with no withholding reads as money taken that never was.
         withholding_amount: withholdingAmount,
         withholding_rate: withholdingRequired ? withholdingRate : null,
         net_amount: netWinnings,
-        // 2026-07-25 audit fix: removed player_ssn_last4 write - column does not exist.
-        w2g_document_url: `w2g://${tax_event_id}` // Reference for retrieval
+        w2g_document_url: `w2g://${tax_event_id}`,
       })
       .eq('id', tax_event_id)
       .select()
@@ -261,49 +449,52 @@ async function generateW2G(req, res, staff) {
       data: {
         w2g: w2gData,
         tax_event: updated,
-        message: `W-2G Generated For ${playerName}. Reportable Net $${netWinnings.toFixed(2)} (Proceeds $${grossAmount.toFixed(2)} Less Wager $${buyIn.toFixed(2)}), $${withholdingAmount.toFixed(2)} Withheld.`
-      }
+        message: `W-2G Generated For ${playerName}. Reportable Net $${netWinnings.toFixed(2)} (Proceeds $${grossAmount.toFixed(2)} Less Wager $${buyIn.toFixed(2)}), $${withholdingAmount.toFixed(2)} Withheld.`,
+      },
     });
   } catch (error) {
     console.warn('Generate W2G error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Generate W-2G' } });
   }
 }
 
 async function updateTaxEvent(req, res, staff) {
-  // 2026-07-25 audit fix: removed player_ssn_last4 handling - the column does not
-  // exist and SSN data must not be written through this API.
-  const { tax_event_id, notes, player_acknowledged } = req.body;
+  const { tax_event_id, notes, player_acknowledged, withholding_required } = req.body || {};
 
   if (!tax_event_id) {
-    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'tax_event_id required' } });
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Tax Event ID Is Required' } });
   }
 
-  // 2026-07-25 audit fix: updates require manager role.
   if (!['owner', 'manager'].includes(staff.role)) {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Manager Role Required' } });
   }
 
   try {
-    // 2026-07-25 audit fix: fetch first and enforce venue scoping.
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
-      .select('id, venue_id')
+      .select('id, venue_id, gross_amount, buy_in, net_amount')
       .eq('id', tax_event_id)
       .maybeSingle();
 
     if (fetchErr || !existing) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tax Event Not Found' } });
     }
-    if (String(existing.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' } });
-    }
+    if (denyCrossVenue(res, staff, existing, 'Tax Event')) return;
 
     const updates = {};
     if (notes !== undefined) updates.notes = notes;
-    if (player_acknowledged) {
-      updates.player_acknowledged = true;
-      updates.acknowledged_at = new Date().toISOString();
+    if (player_acknowledged !== undefined) {
+      updates.player_acknowledged = Boolean(player_acknowledged);
+      updates.acknowledged_at = player_acknowledged ? new Date().toISOString() : null;
+    }
+    if (withholding_required !== undefined) {
+      const withhold = Boolean(withholding_required);
+      const net = Number.isFinite(parseFloat(existing.net_amount))
+        ? parseFloat(existing.net_amount)
+        : roundMoney((parseFloat(existing.gross_amount) || 0) - (parseFloat(existing.buy_in) || 0));
+      updates.withholding_required = withhold;
+      updates.withholding_rate = withhold ? FEDERAL_WITHHOLDING_RATE : null;
+      updates.withholding_amount = withhold ? roundMoney(net * FEDERAL_WITHHOLDING_RATE) : 0;
     }
 
     const { data: event, error } = await getSupabase()
@@ -315,10 +506,10 @@ async function updateTaxEvent(req, res, staff) {
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { event } });
+    return res.status(200).json({ success: true, data: { event, message: 'Tax Event Updated' } });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update tax event error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Update Tax Event' } });
   }
 }

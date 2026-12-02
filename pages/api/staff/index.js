@@ -22,8 +22,19 @@ function getSupabase() {
 
 const VALID_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'cashier', 'brush', 'dealer', 'security'];
 
+function sanitizeStaffRow(row, hadPin = false) {
+  if (!row || typeof row !== 'object') return row;
+  const { pin_code, pin_hash, ...rest } = row;
+  return {
+    ...rest,
+    has_pin: Boolean(pin_hash || pin_code || hadPin),
+  };
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -49,16 +60,15 @@ export default async function handler(req, res) {
 
 async function handleGet(req, res) {
   try {
-    const { venue_id } = req.query;
+    const { venue_id, include_inactive } = req.query;
 
     if (!venue_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'venue_id is required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Is Required' }
       });
     }
 
-    // Verify manager authentication
     const authResult = await verifyManagerSession(req, venue_id);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -67,7 +77,9 @@ async function handleGet(req, res) {
       });
     }
 
-    const { data: staff, error } = await getSupabase()
+    const includeInactive = include_inactive === 'true' || include_inactive === '1';
+
+    let query = getSupabase()
       .from('commander_staff')
       .select(`
         *,
@@ -77,9 +89,13 @@ async function handleGet(req, res) {
           avatar_url
         )
       `)
-      .eq('venue_id', venue_id)
-      .eq('is_active', true)
-      .order('role', { ascending: true });
+      .eq('venue_id', venue_id);
+
+    if (!includeInactive) {
+      query = query.eq('is_active', true);
+    }
+
+    const { data: staff, error } = await query.order('role', { ascending: true });
 
     if (error) {
       console.warn('Commander staff list error:', error);
@@ -91,7 +107,7 @@ async function handleGet(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: { staff: staff || [] }
+      data: { staff: (staff || []).map((row) => sanitizeStaffRow(row)) }
     });
   } catch (error) {
     console.warn('Commander staff GET error:', error);
@@ -104,12 +120,9 @@ async function handleGet(req, res) {
 
 async function handlePost(req, res) {
   try {
-    const { venue_id: bodyVenueId } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { venue_id: bodyVenueId } = body;
 
-    // 2026-07-25 audit fix (P0): this handler shipped with its auth deleted
-    // behind a comment claiming middleware covered it - middleware.ts only
-    // PIN-gates /api/admin/*, NOT /api/staff. Anyone could create an
-    // owner-role staff member with a chosen PIN and take over a venue.
     const authResult = await verifyManagerSession(req, bodyVenueId);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -134,17 +147,16 @@ async function handlePost(req, res) {
       id_expiry,
       photo_url,
       date_of_birth,
-    } = req.body;
+    } = body;
 
-    const display_name = _displayName || name;
+    const display_name = (_displayName || name || '').trim();
 
-    // Validation - require venue_id, role, and either user_id or display_name
     if (!venue_id || !role) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'venue_id and role are required'
+          message: 'Venue ID And Role Are Required'
         }
       });
     }
@@ -154,7 +166,7 @@ async function handlePost(req, res) {
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'Either user_id Or display_name (Or Name) Is Required'
+          message: 'Employee Name Is Required'
         }
       });
     }
@@ -169,7 +181,17 @@ async function handlePost(req, res) {
       });
     }
 
-    // Verify venue exists
+    const cleanPin = pin_code ? String(pin_code).trim() : '';
+    if (cleanPin && !/^\d{4}$/.test(cleanPin)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'PIN Must Be Exactly 4 Digits'
+        }
+      });
+    }
+
     const { data: venue, error: venueError } = await getSupabase()
       .from('poker_venues')
       .select('id, name')
@@ -183,7 +205,6 @@ async function handlePost(req, res) {
       });
     }
 
-    // If user_id provided, verify user exists and check for duplicates
     if (user_id) {
       const { data: user, error: userError } = await getSupabase()
         .from('profiles')
@@ -213,15 +234,11 @@ async function handlePost(req, res) {
       }
     }
 
-    // Create staff record - user_id is optional for name-only employees
-    // Check for duplicate PIN at this venue
-    if (pin_code) {
-      // Duplicate-PIN check happens in the database via fn_staff_pin_taken, which
-      // compares the bcrypt pin_hash rather than reading the plaintext pin_code column.
+    if (cleanPin) {
       const { data: pinTaken, error: pinCheckError } = await getSupabase()
         .rpc('fn_staff_pin_taken', {
           p_venue_id: String(venue_id),
-          p_pin: String(pin_code),
+          p_pin: cleanPin,
           p_exclude_id: null
         });
       if (pinCheckError) {
@@ -235,10 +252,8 @@ async function handlePost(req, res) {
       }
     }
 
-    // Generate unique QR code for this staff member
     const qrCode = `STAFF-${venue_id}-${crypto.randomUUID().split('-')[0]}`;
 
-    // Auto-create a member record (dual-registration: staff = player)
     let memberId = null;
     try {
       const prefix = (venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase();
@@ -248,7 +263,7 @@ async function handlePost(req, res) {
         .eq('venue_id', venue_id);
       const memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
 
-      const nameParts = (display_name || '').trim().split(' ');
+      const nameParts = display_name.split(' ');
       const firstName = nameParts[0] || '';
       const lastName = nameParts.slice(1).join(' ') || '';
 
@@ -282,12 +297,12 @@ async function handlePost(req, res) {
     const staffRecord = {
       venue_id,
       role,
-      permissions,
-      pin_code: pin_code || null,
+      permissions: permissions && typeof permissions === 'object' ? permissions : {},
+      pin_code: cleanPin || null,
       is_active: true,
       display_name: display_name || null,
-      email: email || null,
-      phone: phone || null,
+      email: email?.trim() || null,
+      phone: phone?.trim() || null,
       qr_code: qrCode,
       member_id: memberId,
       id_type: id_type || null,
@@ -315,9 +330,6 @@ async function handlePost(req, res) {
       });
     }
 
-    // 2026-07-25 audit fix: reuse the manager session verified at the top of
-    // this handler (previously this was the ONLY auth call - used solely for
-    // audit logging, never to block the write).
     if (authResult.staff) {
       await logAction(AuditActions.STAFF_CREATE, {
         venueId: venue_id,
@@ -331,10 +343,10 @@ async function handlePost(req, res) {
 
     return res.status(201).json({
       success: true,
-      data: { staff }
+      data: { staff: sanitizeStaffRow(staff, Boolean(cleanPin)) }
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander staff POST error:', error);
     return res.status(500).json({
       success: false,
