@@ -35,6 +35,7 @@ import ClubArenaTableFelt, {
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData } from '../../../src/lib/commander/apiShape';
+import { playSeatCall } from '../../../src/lib/commander/soundEngine';
 
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
@@ -230,6 +231,8 @@ export default function WaitlistDesk() {
   const [sourceFilter, setSourceFilter] = useState('all');
   const searchInputRef = useRef(null);
   const preSettingsCustomRef = useRef(null);
+  const waitlistsRef = useRef([]);
+  const handleCallRef = useRef(null);
 
   // Hydration-safe 1-second live clock for Call-In & Hold countdowns
   const [nowMs, setNowMs] = useState(null);
@@ -426,10 +429,20 @@ export default function WaitlistDesk() {
         setSelectedPlayer(null);
         return;
       }
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === '/') {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (String(e.key || '').toLowerCase() === 'n') {
+        e.preventDefault();
+        setShowAddWalkIn(true);
+      } else if (String(e.key || '').toLowerCase() === 'c') {
+        const nextWaiting = waitlistsRef.current?.find((w) => w && w.status === 'waiting');
+        if (nextWaiting && handleCallRef.current) {
+          e.preventDefault();
+          handleCallRef.current(nextWaiting);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -474,6 +487,7 @@ export default function WaitlistDesk() {
       } else {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
       }
+      playSeatCall();
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
@@ -486,6 +500,8 @@ export default function WaitlistDesk() {
       setActionLock(null);
     }
   };
+  waitlistsRef.current = waitlists;
+  handleCallRef.current = handleCall;
 
   const handleHoldExtend = async (entry, extraMinutes = 5) => {
     if (actionLock) return;

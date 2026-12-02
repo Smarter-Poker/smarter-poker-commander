@@ -1,0 +1,811 @@
+/**
+ * Commander Power Host — Lazy-Loaded Global Staff Productivity Layer
+ *
+ * Mounted via next/dynamic({ ssr: false }) in pages/_app.js on authenticated
+ * staff routes only (zero First-Load JS impact on login, kiosk, or TV displays).
+ *
+ * Provides:
+ *  1. Global Command Palette (Cmd+K / Ctrl+K) with instant fuzzy navigation
+ *     across all Commander staff screens, live Member search, live Open Table
+ *     jump, 1-tap Floor Call dispatch, and Global Audio Mute toggle.
+ *  2. Live Urgent Floor Call Alert Pill (bottom-right) whenever a high/urgent
+ *     floor call is pending while staff work on another screen, with 1-tap
+ *     Acknowledge and sound alert via shared soundEngine.
+ *  3. Keyboard Shortcuts Cheat Sheet ('?' key) for Global, Waitlist Desk,
+ *     Tables, and Cashier power shortcuts.
+ */
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useRouter } from 'next/router';
+import {
+  Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
+  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles,
+} from 'lucide-react';
+import { getStaffSession } from '../../../lib/commander/clientAuth';
+import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
+import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
+import {
+  isAudioMuted,
+  toggleAudioMuted,
+  playUrgentFloorCall,
+  playSuccess,
+} from '../../../lib/commander/soundEngine';
+
+export const COMMANDER_ROUTE_CATALOG = [
+  // Floor & Waitlist Operations
+  { label: 'Command Center Dashboard', href: '/commander/dashboard', group: 'Floor Operations', keywords: 'home main hub overview' },
+  { label: 'Waitlist Desk', href: '/commander/waitlist/desk', group: 'Floor Operations', keywords: 'list queue call seat walkin' },
+  { label: 'Tables & Games', href: '/commander/tables', group: 'Floor Operations', keywords: 'open game seats felt live' },
+  { label: 'Floor Map', href: '/commander/floor', group: 'Floor Operations', keywords: 'layout visual room positions' },
+  { label: 'Must-Move Games', href: '/commander/must-move', group: 'Floor Operations', keywords: 'feeder main game transfer' },
+  { label: 'Floor Calls', href: '/commander/floor-calls', group: 'Floor Operations', keywords: 'brush chip runner security supervisor alert' },
+  { label: 'Open New Game', href: '/commander/open-game', group: 'Floor Operations', keywords: 'start table stakes' },
+  { label: 'Game Types', href: '/commander/game-types', group: 'Floor Operations', keywords: 'nlh plo mixed stakes config' },
+  { label: 'Table Assignments', href: '/commander/table-assignments', group: 'Floor Operations', keywords: 'seat map' },
+  { label: 'Dealer Rotation', href: '/commander/dealer-rotation', group: 'Floor Operations', keywords: 'push string downs breaks' },
+  { label: 'Dealers Roster', href: '/commander/dealers', group: 'Floor Operations', keywords: 'staff dealer roster' },
+  { label: 'Room Presets', href: '/commander/room-presets', group: 'Floor Operations', keywords: 'opening templates layouts' },
+
+  // Cage, Members & Comps
+  { label: 'Cashier & Cage', href: '/commander/cashier', group: 'Cage & Members', keywords: 'buyin cashout chips fill credit time' },
+  { label: 'Members Directory', href: '/commander/members', group: 'Cage & Members', keywords: 'players cards profiles scan' },
+  { label: 'Member Import', href: '/commander/member-import', group: 'Cage & Members', keywords: 'csv bulk upload' },
+  { label: 'Membership Plans', href: '/commander/membership-plans', group: 'Cage & Members', keywords: 'daily monthly annual tiers' },
+  { label: 'Time Billing', href: '/commander/time-billing', group: 'Cage & Members', keywords: 'seat timer hourly rake prepaid' },
+  { label: 'Comps & Rewards', href: '/commander/comps', group: 'Cage & Members', keywords: 'points food free time balance' },
+  { label: 'Responsible Gaming', href: '/commander/responsible-gaming', group: 'Cage & Members', keywords: 'self exclusion ban limits rg' },
+  { label: 'Arena Ledger', href: '/commander/arena-ledger', group: 'Cage & Members', keywords: 'accounting journal drops' },
+  { label: 'Player Reputation', href: '/commander/reputation', group: 'Cage & Members', keywords: 'notes conduct flags' },
+
+  // Tournaments & Leagues
+  { label: 'Tournament Manager', href: '/commander/tournaments', group: 'Tournaments', keywords: 'events mtt sng create' },
+  { label: 'Tournament Controls', href: '/commander/tournament-controls', group: 'Tournaments', keywords: 'clock td live' },
+  { label: 'Tournament Templates', href: '/commander/tournament-templates', group: 'Tournaments', keywords: 'structures reusable' },
+  { label: 'Clock Setup & Themes', href: '/commander/clock-setup', group: 'Tournaments', keywords: 'blinds colors sounds presets' },
+  { label: 'Tournament Leaderboards', href: '/commander/tournament-leaderboards', group: 'Tournaments', keywords: 'poy points standings' },
+  { label: 'Leagues & Series', href: '/commander/leagues', group: 'Tournaments', keywords: 'season standings' },
+  { label: 'Tournament Settings', href: '/commander/tournament-settings', group: 'Tournaments', keywords: 'rules defaults receipts' },
+
+  // Displays, Promotions & Comms
+  { label: 'TV Displays Hub', href: '/commander/displays', group: 'Displays & Comms', keywords: 'screens monitors signage' },
+  { label: 'Waitlist TV Display', href: '/commander/displays/waitlist', group: 'Displays & Comms', keywords: 'board tv screen' },
+  { label: 'Tables TV Display', href: '/commander/displays/tables', group: 'Displays & Comms', keywords: 'live tables board obs' },
+  { label: 'High Hands', href: '/commander/high-hands', group: 'Displays & Comms', keywords: 'jackpot bbj splash' },
+  { label: 'Promotions', href: '/commander/promotions', group: 'Displays & Comms', keywords: 'bonuses specials' },
+  { label: 'Announcements', href: '/commander/announcements', group: 'Displays & Comms', keywords: 'pa broadcast alerts' },
+  { label: 'Notifications & SMS', href: '/commander/notifications', group: 'Displays & Comms', keywords: 'text push twilio' },
+  { label: 'Print Station', href: '/commander/print-station', group: 'Displays & Comms', keywords: 'thermal receipts tickets w2g' },
+  { label: 'QR Code & Check-In Poster', href: '/commander/qr-code', group: 'Displays & Comms', keywords: 'scan lobby kiosk' },
+  { label: 'Table Vibes & Ratings', href: '/commander/table-vibes', group: 'Displays & Comms', keywords: 'atmosphere action pace' },
+  { label: 'Table Tablets Manager', href: '/commander/table-tablets', group: 'Displays & Comms', keywords: 'ipads dealer screen' },
+  { label: 'Streaming & RFID Overlay', href: '/commander/streaming', group: 'Displays & Comms', keywords: 'obs broadcast delay' },
+
+  // Staff, Ops, Reports & Admin
+  { label: 'Close Day & Reconciliation', href: '/commander/close-day', group: 'Operations & Reports', keywords: 'eod drop count shift close' },
+  { label: 'Staff & Permissions', href: '/commander/staff', group: 'Operations & Reports', keywords: 'employees pins roles' },
+  { label: 'Time Clock', href: '/commander/time-clock', group: 'Operations & Reports', keywords: 'punch in out breaks payroll' },
+  { label: 'Staff Schedule', href: '/commander/schedule', group: 'Operations & Reports', keywords: 'shifts calendar' },
+  { label: 'Shift Handoff', href: '/commander/shift-handoff', group: 'Operations & Reports', keywords: 'notes log passdown' },
+  { label: 'Incident Log', href: '/commander/incidents', group: 'Operations & Reports', keywords: 'security disputes reports' },
+  { label: 'Reports Hub', href: '/commander/reports', group: 'Operations & Reports', keywords: 'revenue daily analytics' },
+  { label: 'Daily Summary Report', href: '/commander/reports/daily-summary', group: 'Operations & Reports', keywords: 'totals revenue drop' },
+  { label: 'Tax & W-2G Compliance', href: '/commander/reports/tax-compliance', group: 'Operations & Reports', keywords: 'irs jackpot 1099' },
+  { label: 'Analytics & Insights', href: '/commander/analytics', group: 'Operations & Reports', keywords: 'charts trends traffic' },
+  { label: 'Activity Audit Log', href: '/commander/activity', group: 'Operations & Reports', keywords: 'history events trail' },
+  { label: 'Data Exports', href: '/commander/exports', group: 'Operations & Reports', keywords: 'csv download backup' },
+  { label: 'Room Settings', href: '/commander/settings', group: 'Operations & Reports', keywords: 'timezone billing sms rules' },
+  { label: 'System Info & Health', href: '/commander/system-info', group: 'Operations & Reports', keywords: 'diagnostics printers displays' },
+  { label: 'Admin Portal', href: '/commander/admin', group: 'Operations & Reports', keywords: 'multi venue api keys' },
+];
+
+const QUICK_CALL_TYPES = [
+  { id: 'floor_assistance', label: 'Floor Assist' },
+  { id: 'chip_fill', label: 'Chip Fill' },
+  { id: 'buyin', label: 'Buy-In / Cash' },
+  { id: 'dealer_relief', label: 'Dealer Relief' },
+  { id: 'security', label: 'Security' },
+];
+
+export const KEYBOARD_SHORTCUT_GROUPS = [
+  {
+    title: 'Global Commander Shortcuts',
+    items: [
+      { keys: 'Cmd / Ctrl + K', desc: 'Open Global Command Palette & Member Search' },
+      { keys: '?', desc: 'Open Keyboard Shortcuts Cheat Sheet' },
+      { keys: 'Esc', desc: 'Close Active Dialog Or Palette' },
+    ],
+  },
+  {
+    title: 'Waitlist Desk Shortcuts',
+    items: [
+      { keys: 'N', desc: 'Add Walk-In Player To Waitlist' },
+      { keys: 'C', desc: 'Call Next Waiting Player' },
+      { keys: '/', desc: 'Focus Waitlist Search Bar' },
+    ],
+  },
+  {
+    title: 'Cashier & Cage Shortcuts',
+    items: [
+      { keys: 'B', desc: 'Open Chip Buy-In Modal' },
+      { keys: 'O', desc: 'Open Cash-Out / Chip Fill Modal' },
+      { keys: 'T', desc: 'Open Add Seat Time Modal' },
+      { keys: '/', desc: 'Open Quick Member Search' },
+    ],
+  },
+  {
+    title: 'Tables & Floor Shortcuts',
+    items: [
+      { keys: 'N', desc: 'Add New Table Or Bulk Provision' },
+      { keys: '/', desc: 'Focus Table Search Bar' },
+    ],
+  },
+];
+
+export function isTypingTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+  if (target.isContentEditable) return true;
+  return false;
+}
+
+export function filterRouteCatalog(catalog, query, staffRole) {
+  const q = String(query || '').trim().toLowerCase();
+  return catalog.filter((item) => {
+    if (staffRole && !canRoleAccessRoute(staffRole, item.href)) return false;
+    if (!q) return true;
+    const hay = `${item.label} ${item.group} ${item.keywords || ''} ${item.href}`.toLowerCase();
+    return q.split(/\s+/).every((tok) => hay.includes(tok));
+  });
+}
+
+function formatAgeShort(iso) {
+  if (!iso) return 'Now';
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  return `${Math.floor(min / 60)}h`;
+}
+
+export default function CommanderPowerHost() {
+  const router = useRouter();
+  const [staff, setStaff] = useState(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [muted, setMuted] = useState(false);
+
+  // Live palette data (fetched only when palette opens)
+  const [memberResults, setMemberResults] = useState([]);
+  const [memberSearching, setMemberSearching] = useState(false);
+  const [liveTables, setLiveTables] = useState([]);
+  const [callTableNum, setCallTableNum] = useState('');
+  const [dispatchingCall, setDispatchingCall] = useState('');
+  const [bannerToast, setBannerToast] = useState(null);
+
+  // Global urgent floor calls pill
+  const [urgentCalls, setUrgentCalls] = useState([]);
+  const [ackingId, setAckingId] = useState(null);
+  const seenUrgentIdsRef = useRef(new Set());
+  const inputRef = useRef(null);
+
+  const venueId = staff?.venue_id || null;
+  const staffRole = staff?.role || 'staff';
+  const onFloorCallsPage = router.pathname === '/commander/floor-calls';
+
+  // Read staff session safely (never triggers redirects)
+  const syncStaffFromStorage = useCallback(() => {
+    try {
+      const raw = getStaffSession();
+      if (!raw) {
+        setStaff(null);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.venue_id) {
+        setStaff(parsed);
+      } else {
+        setStaff(null);
+      }
+    } catch {
+      setStaff(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncStaffFromStorage();
+    setMuted(isAudioMuted());
+    const onMute = (e) => setMuted(Boolean(e?.detail?.muted));
+    window.addEventListener('commander-audio-mute-change', onMute);
+    window.addEventListener('storage', syncStaffFromStorage);
+    return () => {
+      window.removeEventListener('commander-audio-mute-change', onMute);
+      window.removeEventListener('storage', syncStaffFromStorage);
+    };
+  }, [syncStaffFromStorage, router.pathname]);
+
+  useEffect(() => {
+    if (!bannerToast) return undefined;
+    const t = setTimeout(() => setBannerToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [bannerToast]);
+
+  // Global keyboard listener: Cmd/Ctrl+K for Palette, '?' for Shortcuts, Escape to close
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && String(e.key || '').toLowerCase() === 'k') {
+        e.preventDefault();
+        setShortcutsOpen(false);
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (paletteOpen) {
+          e.preventDefault();
+          setPaletteOpen(false);
+          return;
+        }
+        if (shortcutsOpen) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+          return;
+        }
+      }
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault();
+        setPaletteOpen(false);
+        setShortcutsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [venueId, paletteOpen, shortcutsOpen]);
+
+  // Focus search box when palette opens and fetch open tables snapshot
+  useEffect(() => {
+    if (!paletteOpen) {
+      setQuery('');
+      setActiveIndex(0);
+      setMemberResults([]);
+      return undefined;
+    }
+    const timer = setTimeout(() => inputRef.current?.focus(), 20);
+    const controller = new AbortController();
+    if (venueId) {
+      commanderFetchJSON(`/api/commander/tables?venue_id=${encodeURIComponent(venueId)}`, { signal: controller.signal })
+        .then((json) => {
+          if (json?.success) {
+            const d = apiData(json);
+            const list = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data);
+            setLiveTables(list.filter((t) => t && t.status === 'in_use').slice(0, 20));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [paletteOpen, venueId]);
+
+  // Debounced live member search when query >= 2 chars
+  useEffect(() => {
+    if (!paletteOpen || !venueId) return undefined;
+    const q = query.trim();
+    if (q.length < 2) {
+      setMemberResults([]);
+      setMemberSearching(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setMemberSearching(true);
+    const t = setTimeout(() => {
+      commanderFetchJSON(
+        `/api/commander/members/search?venue_id=${encodeURIComponent(venueId)}&q=${encodeURIComponent(q)}&limit=5`,
+        { signal: controller.signal }
+      )
+        .then((json) => {
+          if (json?.success) {
+            const d = apiData(json);
+            const list = asArray(d.members).length > 0 ? asArray(d.members) : asArray(json.data);
+            setMemberResults(list.slice(0, 5));
+          } else {
+            setMemberResults([]);
+          }
+        })
+        .catch(() => setMemberResults([]))
+        .finally(() => setMemberSearching(false));
+    }, 180);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [paletteOpen, venueId, query]);
+
+  // Background check for urgent/high pending floor calls (only when authenticated & not on /commander/floor-calls)
+  const fetchUrgentFloorCalls = useCallback(async (signal) => {
+    if (!venueId || onFloorCallsPage) return;
+    try {
+      const opts = signal ? { signal } : {};
+      const json = await commanderFetchJSON(
+        `/api/commander/floor-calls?venue_id=${encodeURIComponent(venueId)}&status=pending`,
+        opts
+      ).catch(() => null);
+      if (!json?.success) return;
+      const d = apiData(json);
+      const list = asArray(d.floor_calls).length > 0
+        ? asArray(d.floor_calls)
+        : asArray(d.calls).length > 0
+          ? asArray(d.calls)
+          : asArray(json.data);
+      const urgent = list.filter((c) => c && (c.priority === 'urgent' || c.priority === 'high') && c.status === 'pending');
+      let hasBrandNew = false;
+      for (const c of urgent) {
+        if (c.id && !seenUrgentIdsRef.current.has(c.id)) {
+          seenUrgentIdsRef.current.add(c.id);
+          hasBrandNew = true;
+        }
+      }
+      if (hasBrandNew) {
+        playUrgentFloorCall();
+      }
+      setUrgentCalls(urgent.slice(0, 3));
+    } catch {
+      // non-fatal background check
+    }
+  }, [venueId, onFloorCallsPage]);
+
+  useEffect(() => {
+    if (!venueId || onFloorCallsPage) {
+      setUrgentCalls([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    fetchUrgentFloorCalls(controller.signal);
+    const interval = setInterval(() => fetchUrgentFloorCalls(controller.signal), 45000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [venueId, onFloorCallsPage, fetchUrgentFloorCalls]);
+
+  useCommanderSync(venueId || '', () => {
+    if (!onFloorCallsPage) fetchUrgentFloorCalls();
+  }, { entities: ['floor_calls'] });
+
+  const filteredRoutes = useMemo(
+    () => filterRouteCatalog(COMMANDER_ROUTE_CATALOG, query, staffRole).slice(0, 12),
+    [query, staffRole]
+  );
+
+  const filteredTables = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return liveTables.slice(0, 4);
+    return liveTables.filter((t) => {
+      const label = `table ${t.table_number} ${t.table_name || ''} ${t.game_type || ''} ${t.stakes || ''}`.toLowerCase();
+      return label.includes(q);
+    }).slice(0, 4);
+  }, [liveTables, query]);
+
+  const navItems = useMemo(() => {
+    const items = [];
+    for (const m of memberResults) {
+      const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.member_number || 'Member';
+      items.push({
+        key: `member-${m.id}`,
+        kind: 'member',
+        label: name,
+        sub: m.member_number ? `Member #${m.member_number}` : 'Member Profile',
+        href: `/commander/members/${m.id}`,
+        cashierHref: `/commander/cashier?member_id=${encodeURIComponent(m.id)}&member=${encodeURIComponent(name)}`,
+      });
+    }
+    for (const t of filteredTables) {
+      items.push({
+        key: `table-${t.id}`,
+        kind: 'table',
+        label: `Table ${t.table_number}${t.table_name ? ` — ${t.table_name}` : ''}`,
+        sub: [t.game_type, t.stakes].filter(Boolean).join(' ') || 'Active Table',
+        href: `/commander/table/${t.id}`,
+      });
+    }
+    for (const r of filteredRoutes) {
+      items.push({
+        key: `route-${r.href}`,
+        kind: 'route',
+        label: r.label,
+        sub: r.group,
+        href: r.href,
+      });
+    }
+    return items;
+  }, [memberResults, filteredTables, filteredRoutes]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  const navigateTo = useCallback((href) => {
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+    router.push(href).catch(() => {});
+  }, [router]);
+
+  const handlePaletteKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((prev) => (navItems.length > 0 ? (prev + 1) % navItems.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((prev) => (navItems.length > 0 ? (prev - 1 + navItems.length) % navItems.length : 0));
+    } else if (e.key === 'Enter' && navItems[activeIndex]) {
+      e.preventDefault();
+      navigateTo(navItems[activeIndex].href);
+    }
+  };
+
+  const handleQuickFloorCall = async (callType) => {
+    if (!venueId || dispatchingCall) return;
+    setDispatchingCall(callType);
+    try {
+      const tableNum = callTableNum ? parseInt(callTableNum, 10) : null;
+      const res = await commanderFetch('/api/commander/floor-calls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          table_number: Number.isFinite(tableNum) && tableNum > 0 ? tableNum : null,
+          reason: callType,
+          priority: callType === 'security' ? 'urgent' : 'high',
+          description: `Quick Dispatch From Command Palette`,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        playSuccess();
+        broadcastChange(venueId, 'floor_calls');
+        setBannerToast({ type: 'success', text: `Dispatched ${callType.replace('_', ' ').toUpperCase()} Call` });
+        setCallTableNum('');
+        setPaletteOpen(false);
+      } else {
+        setBannerToast({ type: 'error', text: 'Could Not Dispatch Floor Call' });
+      }
+    } catch {
+      setBannerToast({ type: 'error', text: 'Network Error Dispatching Floor Call' });
+    } finally {
+      setDispatchingCall('');
+    }
+  };
+
+  const handleAckUrgent = async (callId) => {
+    if (!venueId || !callId || ackingId) return;
+    setAckingId(callId);
+    try {
+      const res = await commanderFetch('/api/commander/floor-calls', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: callId, status: 'acknowledged' }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        playSuccess();
+        setUrgentCalls((prev) => prev.filter((c) => c.id !== callId));
+        broadcastChange(venueId, 'floor_calls');
+      }
+    } catch {
+      // ignore
+    } finally {
+      setAckingId(null);
+    }
+  };
+
+  const handleToggleMute = () => {
+    const next = toggleAudioMuted();
+    setMuted(next);
+    if (!next) playSuccess({ force: true });
+  };
+
+  if (!venueId) return null;
+
+  return (
+    <>
+      {/* Subtle Desktop Quick-Jump Trigger Pill (bottom-left) */}
+      <div className="hidden md:flex fixed bottom-4 left-4 z-40 items-center gap-1.5 print:hidden">
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Open Command Palette (Cmd+K)"
+          className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#86DAFF] shadow-lg text-xs font-semibold transition-colors"
+        >
+          <Command className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+          <span>Quick Jump</span>
+          <kbd className="px-1.5 py-0.5 rounded bg-[#040D18] border border-[#2A4560] text-[#86DAFF] font-mono text-xs">
+            ⌘K
+          </kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => setShortcutsOpen(true)}
+          aria-label="Keyboard Shortcuts (?)"
+          title="Keyboard Shortcuts (?)"
+          className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF] hover:border-[#86DAFF] shadow-lg transition-colors"
+        >
+          <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleMute}
+          aria-label={muted ? 'Unmute Commander Audio Alerts' : 'Mute Commander Audio Alerts'}
+          title={muted ? 'Unmute Audio Alerts' : 'Mute Audio Alerts'}
+          className={`p-2 rounded-xl bg-[#0A1829]/95 border shadow-lg transition-colors ${
+            muted
+              ? 'border-[#EF4444]/60 text-[#FCA5A5]'
+              : 'border-[#445E77] text-[#86DAFF] hover:border-[#86DAFF]'
+          }`}
+        >
+          {muted ? <VolumeX className="w-3.5 h-3.5" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />}
+        </button>
+      </div>
+
+      {/* Live Urgent Floor Call Floating Pill (bottom-right, only off /commander/floor-calls) */}
+      {!onFloorCallsPage && urgentCalls.length > 0 && (
+        <div
+          role="alert"
+          className="fixed bottom-4 right-4 z-40 w-[min(92vw,340px)] space-y-2 print:hidden"
+        >
+          {urgentCalls.map((call) => (
+            <div
+              key={call.id}
+              className="rounded-xl bg-[#0A1829] border-2 border-[#EF4444] p-3 shadow-2xl flex items-start justify-between gap-2.5"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#FCA5A5] uppercase tracking-wider">
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" aria-hidden="true" />
+                  <span>{call.priority === 'urgent' ? 'Urgent Floor Call' : 'Priority Floor Call'}</span>
+                  <span className="text-[#9FB3C8] font-mono">· {formatAgeShort(call.created_at)}</span>
+                </div>
+                <p className="text-sm font-bold text-[#F2F7FF] truncate mt-0.5">
+                  {call.table_number ? `Table ${call.table_number} — ` : ''}
+                  {String(call.reason || 'Floor Assistance').replace(/_/g, ' ')}
+                </p>
+                {call.description && (
+                  <p className="text-xs text-[#BDD0E2] truncate mt-0.5">{call.description}</p>
+                )}
+              </div>
+              <div className="flex flex-col gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={ackingId === call.id}
+                  onClick={() => handleAckUrgent(call.id)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#31A24C] text-white text-xs font-bold hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Ack</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/commander/floor-calls')}
+                  className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-semibold hover:border-[#86DAFF]"
+                >
+                  Open
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Command Palette Toast */}
+      {bannerToast && (
+        <div
+          role="status"
+          className="fixed top-16 right-4 z-[70] px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
+          style={{ background: bannerToast.type === 'success' ? '#31A24C' : '#EF4444' }}
+        >
+          <span>{bannerToast.text}</span>
+          <button type="button" onClick={() => setBannerToast(null)} aria-label="Dismiss Notice" className="p-0.5">
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Global Command Palette Modal (Cmd/Ctrl+K) */}
+      {paletteOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/75 flex items-start justify-center pt-[10vh] px-4 print:hidden"
+          onClick={() => setPaletteOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Commander Command Palette"
+            className="w-full max-w-2xl rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Search Input Bar */}
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-[#2A4560] bg-[#040D18]">
+              <Search className="w-5 h-5 text-[#86DAFF] shrink-0" aria-hidden="true" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handlePaletteKeyDown}
+                placeholder="Jump To Any Screen, Search Members, Or Filter Open Tables..."
+                className="flex-1 bg-transparent text-[#F2F7FF] placeholder-[#9FB3C8] text-sm font-medium outline-none"
+              />
+              {memberSearching && (
+                <span className="text-xs text-[#86DAFF] font-semibold">Searching...</span>
+              )}
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(false)}
+                aria-label="Close Command Palette"
+                className="p-1.5 rounded-lg text-[#BDD0E2] hover:text-white hover:bg-[#132A42]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Results List */}
+            <div className="max-h-[48vh] overflow-y-auto p-2 space-y-1">
+              {navItems.length === 0 ? (
+                <div className="py-10 text-center text-sm text-[#BDD0E2]">
+                  No Matching Screens, Members, Or Tables Found.
+                </div>
+              ) : (
+                navItems.map((item, idx) => {
+                  const isActive = idx === activeIndex;
+                  return (
+                    <div
+                      key={item.key}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-colors ${
+                        isActive ? 'bg-[#132A42] border border-[#86DAFF]/50' : 'border border-transparent hover:bg-[#132A42]/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(item.href)}
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-center shrink-0">
+                          {item.kind === 'member' ? (
+                            <Users className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
+                          ) : item.kind === 'table' ? (
+                            <Table2 className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                          ) : (
+                            <Sparkles className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#F2F7FF] truncate">{item.label}</div>
+                          <div className="text-xs text-[#9FB3C8] truncate">{item.sub}</div>
+                        </div>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {item.cashierHref && (
+                          <button
+                            type="button"
+                            onClick={() => navigateTo(item.cashierHref)}
+                            className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-bold hover:bg-[#1981EC]"
+                          >
+                            Cashier
+                          </button>
+                        )}
+                        <ArrowRight className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* 1-Tap Floor Call Dispatch Strip */}
+            <div className="px-4 py-3 border-t border-[#2A4560] bg-[#040D18] space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider inline-flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5" aria-hidden="true" /> Instant Floor Call Dispatch
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max="250"
+                    value={callTableNum}
+                    onChange={(e) => setCallTableNum(e.target.value)}
+                    placeholder="Table #"
+                    aria-label="Floor Call Table Number"
+                    className="w-24 h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-[#F2F7FF] placeholder-[#9FB3C8] outline-none focus:border-[#86DAFF]"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    className="h-8 px-2.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-[#BDD0E2] hover:text-white inline-flex items-center gap-1.5"
+                  >
+                    {muted ? <VolumeX className="w-3.5 h-3.5 text-[#EF4444]" aria-hidden="true" /> : <Volume2 className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />}
+                    <span>{muted ? 'Audio Muted' : 'Audio On'}</span>
+                  </button>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {QUICK_CALL_TYPES.map((ct) => (
+                  <button
+                    key={ct.id}
+                    type="button"
+                    disabled={Boolean(dispatchingCall)}
+                    onClick={() => handleQuickFloorCall(ct.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors disabled:opacity-50 ${
+                      ct.id === 'security'
+                        ? 'bg-[#EF4444]/20 border border-[#EF4444]/60 text-[#FCA5A5] hover:bg-[#EF4444]/30'
+                        : 'bg-[#132A42] border border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                    }`}
+                  >
+                    {dispatchingCall === ct.id ? 'Sending...' : ct.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Cheat Sheet Modal ('?') */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4 print:hidden"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Commander Keyboard Shortcuts"
+            className="w-full max-w-xl rounded-2xl bg-[#0A1829] border border-[#445E77] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2A4560] bg-[#040D18]">
+              <div className="flex items-center gap-2">
+                <Keyboard className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+                <h2 className="text-base font-bold text-[#F2F7FF]">Commander Keyboard Shortcuts</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label="Close Keyboard Shortcuts"
+                className="p-1.5 rounded-lg text-[#BDD0E2] hover:text-white hover:bg-[#132A42]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+              {KEYBOARD_SHORTCUT_GROUPS.map((group) => (
+                <div key={group.title} className="space-y-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                    {group.title}
+                  </h3>
+                  <div className="space-y-1.5">
+                    {group.items.map((item) => (
+                      <div
+                        key={`${group.title}-${item.keys}`}
+                        className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-[#040D18] border border-[#2A4560]"
+                      >
+                        <span className="text-sm text-[#BDD0E2]">{item.desc}</span>
+                        <kbd className="px-2 py-1 rounded-md bg-[#132A42] border border-[#445E77] text-xs font-mono font-bold text-[#F2F7FF] shrink-0">
+                          {item.keys}
+                        </kbd>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
