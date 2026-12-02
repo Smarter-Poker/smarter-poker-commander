@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -83,16 +84,7 @@ export default async function handler(req, res) {
       }
 
       // Fail-closed venue check for waitlist entry
-      if (
-        staff.venue_id === undefined || staff.venue_id === null ||
-        entry.venue_id === undefined || entry.venue_id === null ||
-        String(staff.venue_id) !== String(entry.venue_id)
-      ) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Staff Is Not Authorized For This Venue' }
-        });
-      }
+      if (denyCrossVenue(res, staff, entry, 'Waitlist Entry')) return;
 
       // Verify game exists, belongs to same venue, and is running/waiting
       const { data: game, error: gameError } = await getSupabase()
@@ -108,12 +100,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (String(game.venue_id) !== String(entry.venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Game Belongs To A Different Venue' }
-        });
-      }
+      if (denyCrossVenue(res, staff, game, 'Game')) return;
 
       if (!['waiting', 'running'].includes(game.status)) {
         return res.status(400).json({
@@ -122,24 +109,44 @@ export default async function handler(req, res) {
         });
       }
 
-      // Resolve table_number for commander_table_seats sync
+      // Resolve table_number and validate seat capacity BEFORE mutating anything
       let resolvedTableNumber = null;
+      let maxSeats = game.max_players || 9;
       if (game.table_id) {
-        const { data: tableRow } = await getSupabase()
+        const { data: tableRow, error: tableErr } = await getSupabase()
           .from('commander_tables')
           .select('table_number, max_seats')
           .eq('id', game.table_id)
           .maybeSingle();
+        if (tableErr) {
+          console.warn('Waitlist seat table lookup warning:', tableErr?.message || tableErr);
+        }
         resolvedTableNumber = tableRow?.table_number ?? null;
+        if (tableRow?.max_seats) maxSeats = tableRow.max_seats;
+      }
+
+      if (seatNum > maxSeats) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_SEAT', message: `Seat ${seatNum} Exceeds Table Capacity (${maxSeats})` }
+        });
       }
 
       // Verify seat is available in commander_seats (and commander_table_seats if table exists)
-      const { data: existingSeat } = await getSupabase()
+      const { data: existingSeat, error: seatLookupErr } = await getSupabase()
         .from('commander_seats')
         .select('id, status')
         .eq('game_id', game_id)
         .eq('seat_number', seatNum)
         .maybeSingle();
+
+      if (seatLookupErr) {
+        console.warn('Waitlist seat occupancy lookup error:', seatLookupErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Seat Availability' }
+        });
+      }
 
       if (existingSeat && existingSeat.status === 'occupied') {
         return res.status(409).json({
@@ -149,13 +156,20 @@ export default async function handler(req, res) {
       }
 
       if (resolvedTableNumber !== null) {
-        const { data: existingTableSeat } = await getSupabase()
+        const { data: existingTableSeat, error: tsLookupErr } = await getSupabase()
           .from('commander_table_seats')
           .select('id, status')
           .eq('venue_id', entry.venue_id)
           .eq('table_number', resolvedTableNumber)
           .eq('seat_number', seatNum)
           .maybeSingle();
+        if (tsLookupErr) {
+          console.warn('Waitlist table seat lookup error:', tsLookupErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Table Seat Availability' }
+          });
+        }
         if (existingTableSeat && existingTableSeat.status === 'occupied') {
           return res.status(409).json({
             success: false,
@@ -202,7 +216,7 @@ export default async function handler(req, res) {
           }, { onConflict: 'venue_id,table_number,seat_number' });
 
         if (tsErr) {
-          await getSupabase()
+          const { error: retryTsErr } = await getSupabase()
             .from('commander_table_seats')
             .upsert({
               venue_id: entry.venue_id,
@@ -212,8 +226,30 @@ export default async function handler(req, res) {
               player_name: entry.player_name || 'Player',
               seated_at: now
             }, { onConflict: 'venue_id,table_number,seat_number' });
+          if (retryTsErr) {
+            console.warn('Waitlist seat commander_table_seats sync warning:', retryTsErr?.message || retryTsErr);
+          }
         }
       }
+
+      const rollbackSeatedSlot = async () => {
+        const { error: rbSeatErr } = await getSupabase()
+          .from('commander_seats')
+          .update({ status: 'empty', player_id: null, player_name: null, buyin_amount: null, seated_at: null })
+          .eq('game_id', game_id)
+          .eq('seat_number', seatNum);
+        if (rbSeatErr) console.warn('Waitlist seat rollback commander_seats warning:', rbSeatErr?.message || rbSeatErr);
+
+        if (resolvedTableNumber !== null) {
+          const { error: rbTsErr } = await getSupabase()
+            .from('commander_table_seats')
+            .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+            .eq('venue_id', entry.venue_id)
+            .eq('table_number', resolvedTableNumber)
+            .eq('seat_number', seatNum);
+          if (rbTsErr) console.warn('Waitlist seat rollback commander_table_seats warning:', rbTsErr?.message || rbTsErr);
+        }
+      };
 
       // Update waitlist entry to seated
       const { data: updatedEntry, error: entryUpdateError } = await getSupabase()
@@ -228,6 +264,7 @@ export default async function handler(req, res) {
 
       if (entryUpdateError) {
         console.warn('Commander waitlist update error:', entryUpdateError);
+        await rollbackSeatedSlot();
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Update Waitlist Entry' }
@@ -237,12 +274,16 @@ export default async function handler(req, res) {
       // Recompute exact game player count from commander_seats
       let currentPlayers = (game.current_players || 0) + 1;
       try {
-        const { count: occupiedCount } = await getSupabase()
+        const { count: occupiedCount, error: countErr } = await getSupabase()
           .from('commander_seats')
           .select('id', { count: 'exact', head: true })
           .eq('game_id', game_id)
           .eq('status', 'occupied');
-        if (typeof occupiedCount === 'number') currentPlayers = occupiedCount;
+        if (countErr) {
+          console.warn('Waitlist seat count warning:', countErr?.message || countErr);
+        } else if (typeof occupiedCount === 'number') {
+          currentPlayers = occupiedCount;
+        }
       } catch { /* fallback */ }
 
       const gameUpdates = { current_players: currentPlayers };
@@ -257,6 +298,12 @@ export default async function handler(req, res) {
 
       if (gameUpdateError) {
         console.warn('Commander game update error:', gameUpdateError);
+        await rollbackSeatedSlot();
+        const { error: rbWlErr } = await getSupabase()
+          .from('commander_waitlist')
+          .update({ status: entry.status, seated_at: null })
+          .eq('id', id);
+        if (rbWlErr) console.warn('Waitlist rollback warning:', rbWlErr?.message || rbWlErr);
         return res.status(500).json({
           success: false,
           error: { code: 'DATABASE_ERROR', message: 'Failed To Update Game' }
@@ -269,7 +316,7 @@ export default async function handler(req, res) {
         : 0;
 
       try {
-        await getSupabase()
+        const { error: histErr } = await getSupabase()
           .from('commander_waitlist_history')
           .insert({
             venue_id: entry.venue_id,
@@ -280,6 +327,7 @@ export default async function handler(req, res) {
             was_seated: true,
             signup_method: entry.signup_method
           });
+        if (histErr) console.warn('Waitlist seat history warning:', histErr?.message || histErr);
       } catch { /* non-critical */ }
 
       // Award XP to player (non-blocking)
@@ -287,7 +335,7 @@ export default async function handler(req, res) {
         try {
           const XP_FOR_SEATED = 25;
           const DIAMOND_FOR_SEATED = 1;
-          const { data: existingSession } = await getSupabase()
+          const { data: existingSession, error: sessErr } = await getSupabase()
             .from('commander_player_sessions')
             .select('id, metadata, games_played')
             .eq('venue_id', entry.venue_id)
@@ -295,9 +343,11 @@ export default async function handler(req, res) {
             .is('check_out_at', null)
             .maybeSingle();
 
-          if (existingSession) {
+          if (sessErr) {
+            console.warn('Waitlist seat XP lookup warning:', sessErr?.message || sessErr);
+          } else if (existingSession) {
             const currentMetadata = existingSession.metadata || {};
-            await getSupabase()
+            const { error: updSessErr } = await getSupabase()
               .from('commander_player_sessions')
               .update({
                 games_played: (existingSession.games_played || 0) + 1,
@@ -308,8 +358,9 @@ export default async function handler(req, res) {
                 }
               })
               .eq('id', existingSession.id);
+            if (updSessErr) console.warn('Waitlist seat XP update warning:', updSessErr?.message || updSessErr);
           } else {
-            await getSupabase()
+            const { error: insSessErr } = await getSupabase()
               .from('commander_player_sessions')
               .insert({
                 venue_id: entry.venue_id,
@@ -321,6 +372,7 @@ export default async function handler(req, res) {
                   diamonds_earned: DIAMOND_FOR_SEATED
                 }
               });
+            if (insSessErr) console.warn('Waitlist seat XP insert warning:', insSessErr?.message || insSessErr);
           }
         } catch { /* XP non-critical */ }
       }

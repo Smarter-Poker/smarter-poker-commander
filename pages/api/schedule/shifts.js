@@ -200,15 +200,31 @@ async function handlePost(req, res) {
   try {
     const sb = getSupabase();
 
+    // Verify staff_id belongs to this venue (blocks cross-venue staff injection)
+    const { data: staffMember, error: staffLookupErr } = await sb
+      .from('commander_staff')
+      .select('id, venue_id, display_name, role')
+      .eq('id', staff_id)
+      .maybeSingle();
+    if (staffLookupErr) throw staffLookupErr;
+    if (!staffMember) {
+      return res.status(400).json({
+        success: false,
+        error: { message: 'Staff Member Not Found' },
+      });
+    }
+    if (denyCrossVenue(res, { venue_id }, staffMember, 'Staff Member')) return;
+
     // Check overlap against existing shifts for this employee on the same day
     if (!allow_overlap) {
-      const { data: sameDayShifts } = await sb
+      const { data: sameDayShifts, error: overlapErr } = await sb
         .from('commander_staff_shifts')
         .select('id, start_time, end_time')
         .eq('venue_id', venue_id)
         .eq('staff_id', staff_id)
         .eq('shift_date', shift_date)
         .limit(50);
+      if (overlapErr) throw overlapErr;
 
       const conflict = (sameDayShifts || []).find((s) =>
         shiftsOverlap(start_time, end_time, s.start_time, s.end_time)
@@ -229,8 +245,8 @@ async function handlePost(req, res) {
       .insert({
         venue_id,
         staff_id,
-        staff_name: staff_name || '',
-        staff_role: staff_role || 'staff',
+        staff_name: staff_name || staffMember.display_name || '',
+        staff_role: staff_role || staffMember.role || 'staff',
         shift_date,
         start_time,
         end_time,
@@ -416,6 +432,22 @@ async function handlePatch(req, res) {
     const nextStart = start_time || existing.start_time;
     const nextEnd = end_time || existing.end_time;
 
+    if (staff_id && String(staff_id) !== String(existing.staff_id)) {
+      const { data: staffMember, error: staffLookupErr } = await sb
+        .from('commander_staff')
+        .select('id, venue_id')
+        .eq('id', staff_id)
+        .maybeSingle();
+      if (staffLookupErr) throw staffLookupErr;
+      if (!staffMember) {
+        return res.status(400).json({
+          success: false,
+          error: { message: 'Staff Member Not Found' },
+        });
+      }
+      if (denyCrossVenue(res, { venue_id }, staffMember, 'Staff Member')) return;
+    }
+
     if (!isDateKey(String(nextDate))) {
       return res.status(400).json({
         success: false,
@@ -430,7 +462,7 @@ async function handlePatch(req, res) {
     }
 
     if (!allow_overlap) {
-      const { data: sameDayShifts } = await sb
+      const { data: sameDayShifts, error: overlapErr } = await sb
         .from('commander_staff_shifts')
         .select('id, start_time, end_time')
         .eq('venue_id', venue_id)
@@ -438,6 +470,7 @@ async function handlePatch(req, res) {
         .eq('shift_date', nextDate)
         .neq('id', id)
         .limit(50);
+      if (overlapErr) throw overlapErr;
 
       const conflict = (sameDayShifts || []).find((s) =>
         shiftsOverlap(nextStart, nextEnd, s.start_time, s.end_time)

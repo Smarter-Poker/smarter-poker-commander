@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -25,6 +26,8 @@ function getSupabase() {
 // by venue id.
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     const _authResult = await guardStaff(req, res);
@@ -46,13 +49,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, _authResult, { venue_id: venueId }, 'Venue Games')) return;
 
     try {
       // Get games - try with joins first, fallback to simple query
@@ -77,13 +74,20 @@ export default async function handler(req, res) {
         games = result.data || [];
       } catch {
         // Fallback: simple query without FK joins
-        const result = await getSupabase()
+        const { data: fallbackData, error: fallbackErr } = await getSupabase()
           .from('commander_games')
           .select('*')
           .eq('venue_id', venueId)
           .in('status', ['waiting', 'running', 'breaking'])
-          .order('created_at', { ascending: false })
-        games = result.data || [];
+          .order('created_at', { ascending: false });
+        if (fallbackErr) {
+          console.warn('Commander venue games fallback query error:', fallbackErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Fetch Games' }
+          });
+        }
+        games = fallbackData || [];
       }
 
       // Get all tables at venue

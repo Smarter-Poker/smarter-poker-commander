@@ -544,11 +544,12 @@ export default function TimeBilling() {
     try {
       const payload = {
         player_name: startForm.player_name.trim(),
-        member_id: startForm.member_id || undefined,
+        member_id: startForm.member_id && !String(startForm.member_id).startsWith('wl-') ? startForm.member_id : undefined,
         table_number: startForm.table_number ? parseInt(startForm.table_number, 10) : null,
         seat_number: startForm.seat_number ? parseInt(startForm.seat_number, 10) : null,
         rate_per_hour: pricing.time_billing_rate > 0 ? pricing.time_billing_rate : undefined,
         time_allocated_minutes: startForm.allocate_minutes ? parseInt(startForm.allocate_minutes, 10) : undefined,
+        deduct_prepaid: Boolean(startForm.member_id && startForm.allocate_minutes),
       };
       const res = await commanderFetch('/api/commander/time-billing/sessions', {
         method: 'POST',
@@ -655,15 +656,18 @@ export default function TimeBilling() {
     setPaying(true);
     try {
       const idemKey = payIdemKey || makeIdempotencyKey('tb_pay', payModal.id);
+      const headers = { 'Content-Type': 'application/json' };
+      if (staff && typeof staff === 'object' && staff.sig) {
+        headers['x-staff-override'] = JSON.stringify(staff);
+      }
       const res = await commanderFetch(`/api/commander/time-billing/sessions/${payModal.id}/payment`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           amount: numericAmount,
           payment_method: payMethod,
           idempotency_key: idemKey,
-          staff_name: staff?.display_name || 'Staff',
-          pin_verified_by: staff?.id || null,
+          override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
       const json = await readJson(res);
@@ -780,22 +784,25 @@ export default function TimeBilling() {
     [memberPlans]
   );
 
-  // Save membership plan price
+  // Save membership plan price (empty string saves null instead of $0)
   const saveMemberPrice = async (plan, field, value) => {
     setMemberSaving(plan.id);
     try {
       const venueId = getVenueId();
+      const parsedVal = (value === null || value === undefined || value === '')
+        ? null
+        : (Number.isFinite(parseFloat(value)) ? parseFloat(value) : null);
       const res = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}&id=${plan.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: parseFloat(value) || 0 }),
+        body: JSON.stringify({ [field]: parsedVal }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setToast({ type: 'error', text: extractError(json, `Failed To Save Plan (${res.status})`) });
         return;
       }
-      setMemberPlans(prev => prev.map(p => p.id === plan.id ? { ...p, [field]: parseFloat(value) || 0 } : p));
+      setMemberPlans(prev => prev.map(p => p.id === plan.id ? { ...p, [field]: parsedVal } : p));
       setMemberDirty(prev => ({ ...prev, [plan.id]: false }));
       setToast({ type: 'success', text: 'Membership Plan Updated' });
       broadcastChange('settings');
@@ -927,11 +934,12 @@ export default function TimeBilling() {
                         type="button"
                         onClick={() => {
                           const fullName = `${m.first_name || ''} ${m.last_name || ''}`.trim() || m.display_name || 'Member';
+                          const isSyntheticWaitlist = String(m.id || '').startsWith('wl-');
                           setStartForm(f => ({
                             ...f,
                             player_name: fullName,
-                            member_id: m.id,
-                            member_time_balance: asNumber(m.time_balance_minutes, 0),
+                            member_id: isSyntheticWaitlist ? null : m.id,
+                            member_time_balance: isSyntheticWaitlist ? 0 : asNumber(m.time_balance_minutes, 0),
                           }));
                           setShowMemberDropdown(false);
                           setMemberResults([]);
@@ -1187,7 +1195,10 @@ export default function TimeBilling() {
                           )}
 
                           <button
-                            onClick={() => handleSessionAction(s, 'add_time', { minutes: 60 })}
+                            onClick={() => handleSessionAction(s, 'add_time', {
+                              minutes: 60,
+                              deduct_prepaid: Boolean(s.member_id && (Number(s.time_allocated_minutes) > 0 || Number(s.member_time_balance_minutes) > 0)),
+                            })}
                             disabled={isBusy}
                             className="flex items-center justify-center gap-1 px-2.5 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#22D3EE] text-xs font-medium disabled:opacity-50"
                           >
@@ -1445,7 +1456,17 @@ export default function TimeBilling() {
                       ? 'price_weekly'
                       : plan.tier === 'monthly'
                         ? 'price_monthly'
-                        : 'price_yearly';
+                        : plan.tier === 'yearly'
+                          ? 'price_yearly'
+                          : (plan.price_monthly != null
+                            ? 'price_monthly'
+                            : plan.price_yearly != null
+                              ? 'price_yearly'
+                              : plan.price_weekly != null
+                                ? 'price_weekly'
+                                : plan.price_daily != null
+                                  ? 'price_daily'
+                                  : 'price_monthly');
                   const price = plan[priceField];
                   const isDirty = memberDirty[plan.id];
                   return (

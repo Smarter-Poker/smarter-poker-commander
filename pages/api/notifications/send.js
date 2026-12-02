@@ -12,6 +12,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { escapeHtml } from '../../../src/lib/commander/reportExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -99,16 +100,32 @@ async function resolveBroadcastRecipients(venueId, target, gameType) {
       if (row.player_id) addRecipient(row.player_id, null, 'seated');
     }
 
-    // Source 2: active commander_table_sessions (walk-ins & time-billed players)
+    // Source 2: active/paused/meal_break commander_table_sessions (NO nonexistent player_id column!)
+    // Resolve commander_members.user_id + phone so we never insert member UUIDs into profiles FK player_id.
     const { data: tableSessRows, error: tsError } = await getSupabase()
       .from('commander_table_sessions')
-      .select('member_id, player_id')
+      .select('member_id')
       .eq('venue_id', venueId)
-      .eq('status', 'active');
-    if (!tsError) {
-      for (const row of tableSessRows || []) {
-        const pid = row.player_id || row.member_id || null;
-        if (pid) addRecipient(pid, null, 'seated');
+      .in('status', ['active', 'paused', 'meal_break']);
+    if (tsError) {
+      console.warn('Announcement table sessions query error:', tsError.message || tsError);
+    } else if (Array.isArray(tableSessRows) && tableSessRows.length > 0) {
+      const memberIds = [...new Set(tableSessRows.map(r => r.member_id).filter(Boolean))];
+      if (memberIds.length > 0) {
+        const { data: seatedMembers, error: memErr } = await getSupabase()
+          .from('commander_members')
+          .select('id, user_id, phone')
+          .eq('venue_id', venueId)
+          .in('id', memberIds);
+        if (memErr) {
+          console.warn('Announcement seated members lookup error:', memErr.message || memErr);
+        } else {
+          for (const m of seatedMembers || []) {
+            if (m.user_id || m.phone) {
+              addRecipient(m.user_id || null, m.phone || null, 'seated');
+            }
+          }
+        }
       }
     }
 
@@ -387,12 +404,12 @@ export default async function handler(req, res) {
               rowsToDispatch,
               DISPATCH_CONCURRENCY,
               async (row) => {
-                await processNotification(row, row.channel, row.metadata?.phone || null);
-                return row.id;
+                const outcome = await processNotification(row, row.channel, row.metadata?.phone || null);
+                return { id: row.id, ok: Boolean(outcome?.ok), status: outcome?.status || 'failed' };
               }
             );
             for (const r of dispatchResults) {
-              if (r.status === 'fulfilled') sent_count++;
+              if (r.status === 'fulfilled' && r.value?.ok) sent_count++;
               else failed_count++;
             }
           }
@@ -423,6 +440,7 @@ export default async function handler(req, res) {
       // Direct notification to a specific player/phone across requested channels
       const notifications = [];
       const errors = [];
+      let directSentCount = 0;
 
       for (const channel of requestedChannels) {
         const { data: notification, error } = await getSupabase()
@@ -445,10 +463,15 @@ export default async function handler(req, res) {
 
         if (error) {
           console.warn(`Commander notification insert error (${channel}):`, error);
-          errors.push({ channel, error: error.message });
+          errors.push({ channel, error: 'Failed To Queue Notification' });
         } else if (notification) {
-          notifications.push(notification);
-          await processNotification(notification, channel, phone);
+          const outcome = await processNotification(notification, channel, phone);
+          notifications.push({ ...notification, status: outcome?.status || notification.status });
+          if (outcome?.ok) {
+            directSentCount++;
+          } else {
+            errors.push({ channel, error: outcome?.error || 'Notification Delivery Failed' });
+          }
         }
       }
 
@@ -456,7 +479,7 @@ export default async function handler(req, res) {
         success: true,
         data: {
           notifications,
-          sent_count: notifications.length,
+          sent_count: directSentCount,
           failed_count: errors.length,
           errors: errors.length > 0 ? errors : undefined
         }
@@ -492,26 +515,28 @@ async function processNotification(notification, channel, phone) {
   try {
     switch (channel) {
       case 'sms':
-        await sendSmsNotification(notification, phone);
-        break;
+        return await sendSmsNotification(notification, phone);
 
       case 'push':
-        await sendPushNotification(notification);
-        break;
+        return await sendPushNotification(notification);
 
-      case 'in_app':
-        await getSupabase()
+      case 'in_app': {
+        const { error: inAppUpdateErr } = await getSupabase()
           .from('commander_notifications')
           .update({
             status: 'sent',
             sent_at: new Date().toISOString()
           })
           .eq('id', notification.id);
-        break;
+        if (inAppUpdateErr) throw inAppUpdateErr;
+        return { ok: true, status: 'sent' };
+      }
 
       case 'email':
-        await sendEmailNotification(notification);
-        break;
+        return await sendEmailNotification(notification);
+
+      default:
+        return { ok: false, status: 'failed', error: 'Unsupported Channel' };
     }
   } catch (error) {
     console.warn(`Error processing ${channel} notification:`, error);
@@ -519,9 +544,10 @@ async function processNotification(notification, channel, phone) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...(notification.metadata || {}), error: error.message }
+        metadata: { ...(notification.metadata || {}), error: error?.message || 'Dispatch Failed' }
       })
       .eq('id', notification.id);
+    return { ok: false, status: 'failed', error: error?.message || 'Dispatch Failed' };
   }
 }
 
@@ -531,7 +557,7 @@ async function sendSmsNotification(notification, phone) {
       .from('commander_notifications')
       .update({ status: 'pending' })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
   }
 
   let toPhone = phone;
@@ -563,7 +589,7 @@ async function sendSmsNotification(notification, phone) {
         metadata: { ...(notification.metadata || {}), error: 'No Phone Number Available' }
       })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'failed', error: 'No Phone Number Available' };
   }
 
   try {
@@ -576,7 +602,7 @@ async function sendSmsNotification(notification, phone) {
           metadata: { ...(notification.metadata || {}), error: 'Invalid Phone Number Format' }
         })
         .eq('id', notification.id);
-      return;
+      return { ok: false, status: 'failed', error: 'Invalid Phone Number Format' };
     }
 
     const smsResult = await twilioSendSMS(normalizedPhone, notification.message);
@@ -590,6 +616,7 @@ async function sendSmsNotification(notification, phone) {
           metadata: { ...(notification.metadata || {}), message_sid: smsResult.messageId }
         })
         .eq('id', notification.id);
+      return { ok: true, status: 'sent' };
     } else {
       await getSupabase()
         .from('commander_notifications')
@@ -598,6 +625,7 @@ async function sendSmsNotification(notification, phone) {
           metadata: { ...(notification.metadata || {}), error: smsResult.reason }
         })
         .eq('id', notification.id);
+      return { ok: false, status: 'failed', error: smsResult.reason || 'SMS Send Failed' };
     }
   } catch (error) {
     console.warn('Twilio SMS error:', error);
@@ -608,6 +636,7 @@ async function sendSmsNotification(notification, phone) {
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
+    return { ok: false, status: 'failed', error: error.message || 'SMS Send Failed' };
   }
 }
 
@@ -623,7 +652,7 @@ async function sendEmailNotification(notification) {
         metadata: { ...(notification.metadata || {}), email_pending: true }
       })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'pending', error: 'Email Provider Not Configured' };
   }
 
   let toEmail = notification.metadata?.email;
@@ -644,10 +673,13 @@ async function sendEmailNotification(notification) {
         metadata: { ...(notification.metadata || {}), error: 'No Email Address Available' }
       })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'failed', error: 'No Email Address Available' };
   }
 
   try {
+    const safeTitle = escapeHtml(notification.title || 'Notification');
+    const safeMessage = escapeHtml(notification.message || '').replace(/\r?\n/g, '<br />');
+
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -664,11 +696,11 @@ async function sendEmailNotification(notification) {
               <h1 style="color: white; margin: 0; font-size: 24px;">Club Commander</h1>
             </div>
             <div style="padding: 30px; background: #F9FAFB;">
-              <h2 style="color: #1F2937; margin-top: 0;">${notification.title || 'Notification'}</h2>
-              <p style="color: #4B5563; font-size: 16px; line-height: 1.6;">${notification.message}</p>
+              <h2 style="color: #1F2937; margin-top: 0;">${safeTitle}</h2>
+              <p style="color: #4B5563; font-size: 16px; line-height: 1.6;">${safeMessage}</p>
             </div>
             <div style="padding: 20px; text-align: center; color: #9CA3AF; font-size: 12px;">
-              <p>Sent by Club Commander - Poker Room Management</p>
+              <p>Sent By Club Commander - Poker Room Management</p>
             </div>
           </div>
         `
@@ -687,6 +719,7 @@ async function sendEmailNotification(notification) {
           metadata: { ...(notification.metadata || {}), resend_id: result.id }
         })
         .eq('id', notification.id);
+      return { ok: true, status: 'sent' };
     } else {
       await getSupabase()
         .from('commander_notifications')
@@ -695,6 +728,7 @@ async function sendEmailNotification(notification) {
           metadata: { ...(notification.metadata || {}), error: result.message || 'Email Send Failed' }
         })
         .eq('id', notification.id);
+      return { ok: false, status: 'failed', error: result.message || 'Email Send Failed' };
     }
   } catch (error) {
     console.warn('Resend email error:', error);
@@ -705,6 +739,7 @@ async function sendEmailNotification(notification) {
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
+    return { ok: false, status: 'failed', error: error.message || 'Email Send Failed' };
   }
 }
 
@@ -714,7 +749,7 @@ async function sendPushNotification(notification) {
       .from('commander_notifications')
       .update({ status: 'pending' })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
   }
 
   if (!notification.player_id) {
@@ -725,7 +760,7 @@ async function sendPushNotification(notification) {
         metadata: { ...(notification.metadata || {}), error: 'No Player Account For Push' }
       })
       .eq('id', notification.id);
-    return;
+    return { ok: false, status: 'failed', error: 'No Player Account For Push' };
   }
 
   const appId = process.env.ONESIGNAL_APP_ID;
@@ -771,6 +806,7 @@ async function sendPushNotification(notification) {
             metadata: { ...(notification.metadata || {}), onesignal_id: result.id }
           })
           .eq('id', notification.id);
+        return { ok: true, status: 'sent' };
       } else {
         await getSupabase()
           .from('commander_notifications')
@@ -779,6 +815,7 @@ async function sendPushNotification(notification) {
             metadata: { ...(notification.metadata || {}), error: result.errors?.[0] || 'No Recipients' }
           })
           .eq('id', notification.id);
+        return { ok: false, status: 'failed', error: result.errors?.[0] || 'No Recipients' };
       }
     } catch (error) {
       console.warn('OneSignal push error:', error);
@@ -789,8 +826,8 @@ async function sendPushNotification(notification) {
           metadata: { ...(notification.metadata || {}), error: error.message }
         })
         .eq('id', notification.id);
+      return { ok: false, status: 'failed', error: error.message || 'Push Send Failed' };
     }
-    return;
   }
 
   try {
@@ -838,6 +875,9 @@ async function sendPushNotification(notification) {
         }
       })
       .eq('id', notification.id);
+    return result.id
+      ? { ok: true, status: 'sent' }
+      : { ok: false, status: 'failed', error: result.errors?.[0] || 'Push Send Failed' };
   } catch (error) {
     try { reportApiError(error, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('OneSignal push error:', error);
@@ -848,5 +888,6 @@ async function sendPushNotification(notification) {
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
+    return { ok: false, status: 'failed', error: error.message || 'Push Send Failed' };
   }
 }

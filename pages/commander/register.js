@@ -553,7 +553,10 @@ export default function RegisterPage() {
         try {
           const promoRes = await fetch('/api/promo/redeem-promo-code', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+            },
             body: JSON.stringify({ code: promoCode.trim(), userId: data.userId }),
           });
           if (!promoRes.ok) console.warn('Promo redemption failed');

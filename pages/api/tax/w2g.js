@@ -127,7 +127,7 @@ async function listTaxEvents(req, res, staff) {
       .gte('event_date', `${targetYear}-01-01`)
       .lte('event_date', `${targetYear}-12-31`)
       .order('event_date', { ascending: false })
-      .limit(Math.min(parseInt(limit, 10) || 200, 500));
+      .limit(Math.min(parseInt(limit, 10) || 200, 5000));
 
     if (w2g_generated === 'true') query = query.eq('w2g_generated', true);
     if (w2g_generated === 'false') query = query.eq('w2g_generated', false);
@@ -147,6 +147,8 @@ async function listTaxEvents(req, res, staff) {
     ]);
 
     if (eventsRes.error) throw eventsRes.error;
+    if (venueRes.error) throw venueRes.error;
+    if (settingsRes.error) throw settingsRes.error;
 
     const events = eventsRes.data || [];
     const venue = venueRes.data || null;
@@ -156,11 +158,12 @@ async function listTaxEvents(req, res, staff) {
     const playerIds = [...new Set(events.map((e) => e.player_id).filter(Boolean))];
     const playerMap = {};
     if (playerIds.length > 0) {
-      const { data: profiles } = await getSupabase()
+      const { data: profiles, error: profilesErr } = await getSupabase()
         .from('profiles')
         .select('id, display_name, full_name')
         .in('id', playerIds)
-        .limit(500);
+        .limit(5000);
+      if (profilesErr) throw profilesErr;
       (profiles || []).forEach((p) => {
         playerMap[p.id] = p.full_name || p.display_name || 'Unknown Player';
       });
@@ -229,7 +232,7 @@ async function listTaxEvents(req, res, staff) {
     });
   } catch (error) {
     console.warn('List tax events error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Load Tax Events' } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Tax Events' } });
   }
 }
 
@@ -310,7 +313,7 @@ async function createManualTaxEvent(req, res, staff) {
     });
   } catch (error) {
     console.warn('Create manual tax event error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Create Tax Event' } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Create Tax Event' } });
   }
 }
 
@@ -382,13 +385,14 @@ async function generateW2G(req, res, staff) {
           payer_address: resolvedPayerAddress,
         },
       };
-      await getSupabase()
+      const { error: savePayerErr } = await getSupabase()
         .from('commander_venue_settings')
         .upsert({
           venue_id: event.venue_id,
           desk_customization: nextCustomization,
           updated_at: new Date().toISOString(),
         }, { onConflict: 'venue_id' });
+      if (savePayerErr) throw savePayerErr;
     }
 
     const grossAmount = parseFloat(event.gross_amount) || 0;
@@ -454,7 +458,7 @@ async function generateW2G(req, res, staff) {
     });
   } catch (error) {
     console.warn('Generate W2G error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Generate W-2G' } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Generate W-2G' } });
   }
 }
 
@@ -472,7 +476,7 @@ async function updateTaxEvent(req, res, staff) {
   try {
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_tax_events')
-      .select('id, venue_id, gross_amount, buy_in, net_amount')
+      .select('id, venue_id, player_id, gross_amount, buy_in, net_amount, notes')
       .eq('id', tax_event_id)
       .maybeSingle();
 
@@ -482,7 +486,15 @@ async function updateTaxEvent(req, res, staff) {
     if (denyCrossVenue(res, staff, existing, 'Tax Event')) return;
 
     const updates = {};
-    if (notes !== undefined) updates.notes = notes;
+    if (notes !== undefined) {
+      const incoming = String(notes ?? '').trim();
+      const existingPlayerTag = !existing.player_id ? extractNotePlayerName(existing.notes) : '';
+      if (existingPlayerTag && !/\[Player:\s*[^\]]+\]/i.test(incoming)) {
+        updates.notes = incoming ? `[Player: ${existingPlayerTag}] ${incoming}` : `[Player: ${existingPlayerTag}]`;
+      } else {
+        updates.notes = incoming || null;
+      }
+    }
     if (player_acknowledged !== undefined) {
       updates.player_acknowledged = Boolean(player_acknowledged);
       updates.acknowledged_at = player_acknowledged ? new Date().toISOString() : null;
@@ -510,6 +522,6 @@ async function updateTaxEvent(req, res, staff) {
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update tax event error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message || 'Failed To Update Tax Event' } });
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Update Tax Event' } });
   }
 }

@@ -90,10 +90,22 @@ const FLOOR_ANNOUNCEMENTS = [
 
 // Approximate wall-clock time late registration closes: remaining seconds of
 // the current level plus the full duration of every structure row (breaks
-// included, since they delay it) up to and including the late-reg cutoff index.
+// included, since they delay it) up to and including the lateRegLevels-th play level.
 function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels) {
   if (!Array.isArray(blindStructure) || blindStructure.length === 0) return null;
-  const cutoff = Math.min(Number(lateRegLevels) || 0, blindStructure.length - 1);
+  const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
+  if (targetPlayLevels <= 0) return null;
+  let playCount = 0;
+  let cutoff = blindStructure.length - 1;
+  for (let i = 0; i < blindStructure.length; i++) {
+    if (!blindStructure[i]?.is_break) {
+      playCount += 1;
+      if (playCount === targetPlayLevels) {
+        cutoff = i;
+        break;
+      }
+    }
+  }
   const idx = Number(currentLevelIdx) || 0;
   if (idx > cutoff) return null;
   let secs = Math.max(0, Number(remainingSeconds) || 0);
@@ -139,6 +151,46 @@ export default function TDClock() {
   const timerRef = useRef(null);
   const shotTimerRef = useRef(null);
   const containerRef = useRef(null);
+  const audioCtxRef = useRef(null);
+
+  // Single reusable AudioContext closed cleanly on unmount (prevents hitting the browser 6-context cap)
+  const getAudioContext = useCallback(() => {
+    if (typeof window === 'undefined') return null;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
+      audioCtxRef.current = new Ctor();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      audioCtxRef.current.resume().catch(() => {});
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, []);
+
+  const playTone = useCallback((freq = 880, dur = 0.25, delay = 0, volume = 0.25) => {
+    try {
+      const ctx = getAudioContext();
+      if (!ctx) return;
+      const startAt = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.frequency.setValueAtTime(freq, startAt);
+      gain.gain.setValueAtTime(volume, startAt);
+      osc.start(startAt);
+      osc.stop(startAt + dur);
+    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+  }, [getAudioContext]);
 
   const fetchFloor = useCallback(async (signal) => {
     if (!router.isReady) return null;
@@ -175,36 +227,16 @@ export default function TDClock() {
       timerRef.current = setInterval(() => {
         setClockSeconds(prev => {
           if (prev === 1) {
-            // Play alert sound when level ends
-            try {
-              const ctx = new (window.AudioContext || window.webkitAudioContext)();
-              const osc = ctx.createOscillator();
-              const gain = ctx.createGain();
-              osc.connect(gain);
-              gain.connect(ctx.destination);
-              osc.frequency.value = 880;
-              gain.gain.value = 0.3;
-              osc.start();
-              osc.stop(ctx.currentTime + 0.5);
-              // Second beep
-              setTimeout(() => {
-                const osc2 = ctx.createOscillator();
-                const gain2 = ctx.createGain();
-                osc2.connect(gain2);
-                gain2.connect(ctx.destination);
-                osc2.frequency.value = 1100;
-                gain2.gain.value = 0.3;
-                osc2.start();
-                osc2.stop(ctx.currentTime + 0.5);
-              }, 600);
-            } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+            // Play two-tone level-end alert using the shared AudioContext
+            playTone(880, 0.5, 0, 0.3);
+            playTone(1100, 0.5, 0.6, 0.3);
           }
           return prev > 0 ? prev - 1 : 0;
         });
       }, 1000);
     }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [floor?.clock?.clock_state?.status]);
+  }, [floor?.clock?.clock_state?.status, playTone]);
 
   // ── Seat Change Cards ──
   // Shared template module: identical paper on every screen and at the floor
@@ -217,20 +249,6 @@ export default function TDClock() {
       setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });
     }
     return printed;
-  };
-
-  const playTone = (freq = 880, dur = 0.25) => {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.frequency.value = freq;
-      gain.gain.value = 0.25;
-      osc.start();
-      osc.stop(ctx.currentTime + dur);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
   };
 
   // Optional Shot Clock countdown
@@ -249,7 +267,7 @@ export default function TDClock() {
       });
     }, 1000);
     return () => { if (shotTimerRef.current) clearInterval(shotTimerRef.current); };
-  }, [shotClockRunning]);
+  }, [shotClockRunning, playTone]);
 
   const clockAction = useCallback(async (action, extra = {}) => {
     setActionLoading(action);
@@ -272,7 +290,7 @@ export default function TDClock() {
         // Another display already advanced the level, just refresh state
         await fetchFloor();
         broadcastChange('tournaments');
-        return;
+        return true;
       }
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
@@ -283,14 +301,20 @@ export default function TDClock() {
         }
         await fetchFloor();
         broadcastChange('tournaments');
-      } else {
-        setToast({
-          type: 'error',
-          text: extractErrorMessage(json?.error, 'Clock Action Failed. Please Try Again.')
-        });
+        return true;
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Clock Action Failed. Check Console.' }); }
-    finally { setActionLoading(null); }
+      setToast({
+        type: 'error',
+        text: extractErrorMessage(json?.error, 'Clock Action Failed. Please Try Again.')
+      });
+      return false;
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Clock Action Failed. Check Console.' });
+      return false;
+    } finally {
+      setActionLoading(null);
+    }
   }, [floor?.clock?.current_level, tournamentId, fetchFloor]);
 
   const handleSetTimeSubmit = async (e) => {
@@ -300,9 +324,11 @@ export default function TDClock() {
       setToast({ type: 'error', text: 'Enter Time As MM:SS (For Example 12:30).' });
       return;
     }
-    await clockAction('set_time', { seconds: secs });
-    setSetTimeInput('');
-    setToast({ type: 'success', text: `Clock Set To ${formatClock(secs)}.` });
+    const ok = await clockAction('set_time', { seconds: secs });
+    if (ok) {
+      setSetTimeInput('');
+      setToast({ type: 'success', text: `Clock Set To ${formatClock(secs)}.` });
+    }
   };
 
   // Keyboard shortcuts for fast desk/tablet operation:

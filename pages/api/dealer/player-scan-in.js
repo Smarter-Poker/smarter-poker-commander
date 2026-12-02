@@ -12,7 +12,8 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -24,8 +25,10 @@ function getSupabase() {
     return _supabase;
 }
 
+// Auth: STAFF - requires valid staff session scoped to venue
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
           if (!applyRateLimit(req, res, LIMITS.write)) return;
       }
@@ -34,100 +37,92 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const { qr_code, table_number, seat_number, venue_id } = req.body;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
 
-      if (!qr_code || !table_number) {
-          return res.status(400).json({ success: false, error: 'qr_code and table_number are required' });
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { qr_code, table_number, seat_number, venue_id } = body;
+
+      if (!qr_code || typeof qr_code !== 'string' || !table_number) {
+          return res.status(400).json({ success: false, error: 'QR Code And Table Number Are Required' });
       }
 
-      const tableNum = parseInt(table_number);
-      if (isNaN(tableNum)) {
-          return res.status(400).json({ success: false, error: 'table_number must be a number' });
+      // Fail-closed venue isolation before any DB read/write
+      const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
+          ? venue_id
+          : staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Player Scan-In')) return;
+
+      const tableNum = parseInt(table_number, 10);
+      if (!Number.isInteger(tableNum) || tableNum < 1) {
+          return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
       }
 
       try {
-          // ── 1. Look up member by QR code (safe sequential, no .or()) ──
-          let lookupCode = qr_code;
-          if (qr_code.includes('/check-in/')) {
-              const parts = qr_code.split('/');
-              lookupCode = parts[parts.length - 1];
+          // ── 1. Look up member scoped strictly to staff.venue_id (safe sequential, no .or()) ──
+          let lookupCode = qr_code.trim();
+          if (lookupCode.includes('/check-in/')) {
+              const parts = lookupCode.split('/');
+              lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
           }
 
-          // Try QR code first
-          let { data: members } = await getSupabase()
+          if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
+              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
+          }
+
+          // Try QR code first (venue-scoped)
+          let { data: members, error: qrErr } = await getSupabase()
               .from('commander_members')
               .select('*')
+              .eq('venue_id', resolvedVenueId)
               .eq('qr_code', lookupCode)
               .limit(1);
+          if (qrErr) throw qrErr;
 
-          // Fallback to member_number - 2026-07-29 (decision B): member numbers are
-          // sequential (JAQK-00001, 00002, ...), so an open member_number lookup would
-          // let anyone seat a member by guessing - and scanning a member in claims and
-          // zeroes their prepaid time balance. The QR path keeps its entropy and stays
-          // open for player self-scan; the typed-number fallback now requires a verified
-          // staff session (the "card won't scan, staff types the number" case). When no
-          // staff session is present and the QR did not match, we fall through to the
-          // generic 404 below and never reveal that a member_number lookup exists.
+          // Fallback to member_number (staff already verified and venue-scoped)
           if (!members?.length) {
-              const staffCheck = await verifyStaffSession(req);
-              if (!staffCheck.error) {
-                  const { data: byNumber } = await getSupabase()
-                      .from('commander_members')
-                      .select('*')
-                      .eq('member_number', lookupCode)
-                      .limit(1);
-                  members = byNumber;
-              }
+              const { data: byNumber, error: numErr } = await getSupabase()
+                  .from('commander_members')
+                  .select('*')
+                  .eq('venue_id', resolvedVenueId)
+                  .eq('member_number', lookupCode)
+                  .limit(1);
+              if (numErr) throw numErr;
+              members = byNumber;
           }
 
           const member = members?.[0];
           if (!member) {
               return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
           }
+          if (denyCrossVenue(res, staff, member, 'Member')) return;
 
-          // ── 2. Get venue settings to determine mode ──
-          // Priority: explicit venue_id > table's venue_id > member's venue_id
-          let resolvedVenueId = venue_id || null;
-
-          // Always look up the table's venue to ensure session venue_id matches tablet queries
-          if (!resolvedVenueId) {
-              const { data: tableInfo } = await getSupabase()
-                  .from('commander_tables')
-                  .select('venue_id')
-                  .eq('table_number', tableNum)
-                  .limit(1)
-                  .maybeSingle();
-              resolvedVenueId = tableInfo?.venue_id || member.venue_id;
+          // ── 2. Verify table belongs to staff venue & load venue settings ──
+          const { data: tableRow, error: tableErr } = await getSupabase()
+              .from('commander_tables')
+              .select('id, venue_id, max_seats, mode, table_purpose')
+              .eq('table_number', tableNum)
+              .eq('venue_id', resolvedVenueId)
+              .maybeSingle();
+          if (tableErr) throw tableErr;
+          if (!tableRow) {
+              return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
+          if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
 
           let venueType = 'texas'; // default
+          const { data: settings } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('venue_type, time_billing_rate')
+              .eq('venue_id', resolvedVenueId)
+              .maybeSingle();
 
-          if (resolvedVenueId) {
-              const { data: settings } = await getSupabase()
-                  .from('commander_venue_settings')
-                  .select('venue_type, time_billing_rate')
-                  .eq('venue_id', resolvedVenueId)
-                  .maybeSingle();
-
-              if (settings?.venue_type) {
-                  venueType = settings.venue_type;
-              }
+          if (settings?.venue_type) {
+              venueType = settings.venue_type;
           }
 
           const isTimeBilledVenue = venueType === 'texas';
-
-          // ── 2b. Tournament table check - NEVER bill time for tournaments ──
-          // Tournaments use a one-time seat fee (rake), not time-based billing.
-          let isTournamentTable = false;
-          {
-              const { data: tableRow } = await getSupabase()
-                  .from('commander_tables')
-                  .select('mode, table_purpose')
-                  .eq('table_number', tableNum)
-                  .eq('venue_id', resolvedVenueId)
-                  .maybeSingle();
-              isTournamentTable = tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament';
-          }
+          const isTournamentTable = tableRow.mode === 'tournament' || tableRow.table_purpose === 'tournament';
 
           // Final billing decision: time-billed only if venue is texas AND table is NOT tournament
           const isTimeBilled = isTimeBilledVenue && !isTournamentTable;
@@ -183,30 +178,20 @@ export default async function handler(req, res) {
               }
           } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
 
-          // ── 5. Determine seat number ──
-          let seatNum = seat_number ? parseInt(seat_number) : null;
+          // ── 5. Determine seat number (strictly venue-scoped) ──
+          const maxSeats = tableRow.max_seats || 9;
+          let seatNum = seat_number ? parseInt(seat_number, 10) : null;
 
           if (!seatNum) {
-              // Auto-assign: find first available seat at this table
-              const { data: table } = await getSupabase()
-                  .from('commander_tables')
-                  .select('max_seats')
+              // Auto-assign: find first available seat at this venue's table
+              const { data: activeSessions, error: occErr } = await getSupabase()
+                  .from('commander_table_sessions')
+                  .select('seat_number')
+                  .eq('venue_id', resolvedVenueId)
                   .eq('table_number', tableNum)
-                  .limit(1)
-                  .maybeSingle();
-
-              const maxSeats = table?.max_seats || 9;
-
-              // Get occupied seats
-              let occupiedSeats = [];
-              try {
-                  const { data: activeSessions } = await getSupabase()
-                      .from('commander_table_sessions')
-                      .select('seat_number')
-                      .eq('table_number', tableNum)
-                      .in('status', ['active', 'paused', 'meal_break']);
-                  occupiedSeats = (activeSessions || []).map(s => s.seat_number);
-              } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+                  .in('status', ['active', 'paused', 'meal_break']);
+              if (occErr) throw occErr;
+              const occupiedSeats = (activeSessions || []).map(s => s.seat_number);
 
               // Find first open seat
               for (let s = 1; s <= maxSeats; s++) {
@@ -220,23 +205,26 @@ export default async function handler(req, res) {
                   return res.status(400).json({ success: false, error: 'Table Is Full - No Seats Available.' });
               }
           } else {
-              // Check if requested seat is occupied
-              try {
-                  const { data: seatTaken } = await getSupabase()
-                      .from('commander_table_sessions')
-                      .select('id, player_name')
-                      .eq('table_number', tableNum)
-                      .eq('seat_number', seatNum)
-                      .in('status', ['active', 'paused', 'meal_break'])
-                      .limit(1);
+              if (!Number.isInteger(seatNum) || seatNum < 1 || seatNum > maxSeats) {
+                  return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${maxSeats}` });
+              }
+              // Check if requested seat is occupied at THIS venue
+              const { data: seatTaken, error: seatErr } = await getSupabase()
+                  .from('commander_table_sessions')
+                  .select('id, player_name')
+                  .eq('venue_id', resolvedVenueId)
+                  .eq('table_number', tableNum)
+                  .eq('seat_number', seatNum)
+                  .in('status', ['active', 'paused', 'meal_break'])
+                  .limit(1);
+              if (seatErr) throw seatErr;
 
-                  if (seatTaken?.length > 0) {
-                      return res.status(400).json({
-                          success: false,
-                          error: `Seat ${seatNum} Is Occupied By ${seatTaken[0].player_name}`
-                      });
-                  }
-              } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+              if (seatTaken?.length > 0) {
+                  return res.status(400).json({
+                      success: false,
+                      error: `Seat ${seatNum} Is Occupied By ${seatTaken[0].player_name}`
+                  });
+              }
           }
 
           // ── 6. Create session ──

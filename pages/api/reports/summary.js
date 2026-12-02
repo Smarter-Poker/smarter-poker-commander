@@ -90,19 +90,22 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
       .select('id, status, buyin_amount, buyin_fee, actual_prizepool, guaranteed_pool, scheduled_start')
       .eq('venue_id', venueId)
       .gte('scheduled_start', startIso)
-      .lte('scheduled_start', endIso),
+      .lte('scheduled_start', endIso)
+      .limit(5000),
     supabase
       .from('commander_table_sessions')
       .select('id, table_number, member_id, player_name, started_at, ended_at, status')
       .eq('venue_id', venueId)
       .gte('started_at', startIso)
-      .lte('started_at', endIso),
+      .lte('started_at', endIso)
+      .limit(5000),
     supabase
       .from('commander_cash_transactions')
       .select('id, type, amount, payment_method, voided_at')
       .eq('venue_id', venueId)
       .gte('created_at', startIso)
-      .lte('created_at', endIso),
+      .lte('created_at', endIso)
+      .limit(5000),
   ]);
 
   if (tournamentsRes.error) throw tournamentsRes.error;
@@ -124,7 +127,8 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
     const { data: entryRows, error: entriesErr } = await supabase
       .from('commander_tournament_entries')
       .select('id, tournament_id, player_id, player_name, rebuy_count, addon_taken')
-      .in('tournament_id', tournamentIds);
+      .in('tournament_id', tournamentIds)
+      .limit(5000);
     if (entriesErr) throw entriesErr;
     entries = entryRows || [];
   }

@@ -17,8 +17,14 @@ function getSupabase() {
     return _supabase;
 }
 
+function normalizeStakes(stakes) {
+    return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -62,11 +68,6 @@ export default async function handler(req, res) {
         query = query.ilike('game_type', game_type);
       }
 
-      // Filter by stakes
-      if (stakes) {
-        query = query.eq('stakes', stakes);
-      }
-
       const { data, error } = await query;
 
       if (error) {
@@ -77,19 +78,29 @@ export default async function handler(req, res) {
         });
       }
 
-      // Get waitlist counts for each game
-      const games = await Promise.all((data || []).map(async (game) => {
-        const { count } = await getSupabase()
+      const normStakesFilter = stakes ? normalizeStakes(stakes) : null;
+      const matchedGames = normStakesFilter
+        ? (data || []).filter(g => normalizeStakes(g.stakes) === normStakesFilter)
+        : (data || []);
+
+      // Get waitlist counts per game using normalized stakes ("$1/$3" == "1/3")
+      const games = await Promise.all(matchedGames.map(async (game) => {
+        const { data: wlRows, error: wlErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('id', { count: 'exact', head: true })
+          .select('id, stakes')
           .eq('venue_id', game.venue_id)
-          .ilike('game_type', game.game_type) // 2026-07-25 audit fix: waitlist rows may differ in case from lowercase games
-          .eq('stakes', game.stakes)
-          .eq('status', 'waiting')
+          .ilike('game_type', game.game_type || '')
+          .in('status', ['waiting', 'called']);
+
+        if (wlErr) {
+          console.warn('Commander live games waitlist count warning:', wlErr?.message || wlErr);
+        }
+        const targetStakes = normalizeStakes(game.stakes);
+        const count = (wlRows || []).filter(w => normalizeStakes(w.stakes) === targetStakes).length;
 
         return {
           ...game,
-          waitlist_count: count || 0
+          waitlist_count: count
         };
       }));
 

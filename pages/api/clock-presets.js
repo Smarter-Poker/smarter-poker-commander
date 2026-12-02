@@ -109,14 +109,29 @@ export default async function handler(req, res) {
                   return res.status(400).json({ success: false, error: { code: 'VALIDATION', message: 'Name Is Required' } });
               }
 
+              // Verify target preset exists and belongs to this venue BEFORE clearing
+              // is_default on other presets so a 404 can never wipe the venue's default.
+              const { data: existingPreset, error: lookupErr } = await getSupabase()
+                  .from('commander_clock_presets')
+                  .select('id')
+                  .eq('id', presetId)
+                  .eq('venue_id', venueId)
+                  .maybeSingle();
+
+              if (lookupErr) throw lookupErr;
+              if (!existingPreset) {
+                  return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Clock Preset Not Found' } });
+              }
+
               // If setting as default, unset other defaults for this venue
               if (is_default) {
-                  await getSupabase()
+                  const { error: clearErr } = await getSupabase()
                       .from('commander_clock_presets')
                       .update({ is_default: false })
                       .eq('venue_id', venueId)
                       .eq('is_default', true)
                       .neq('id', presetId);
+                  if (clearErr) throw clearErr;
               }
 
               const updates = { updated_at: new Date().toISOString() };

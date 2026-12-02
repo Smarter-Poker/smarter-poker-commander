@@ -41,29 +41,7 @@ export default async function handler(req, res) {
     const _g = await guardManager(req, res); if (!_g) return;
 
     try {
-      let venueId = _g.venue_id;
-
-      // Optional fallback: Bearer token only when verified session has no venue_id
-      if (!venueId && req.headers.authorization) {
-        try {
-          const token = String(req.headers.authorization).replace(/^Bearer\s+/i, '').trim();
-          if (token) {
-            const { data: authData } = await getSupabase().auth.getUser(token);
-            const user = authData?.user;
-            if (user) {
-              const { data: staff } = await getSupabase()
-                .from('commander_staff')
-                .select('venue_id')
-                .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-                .eq('is_active', true)
-                .limit(1)
-                .maybeSingle();
-              venueId = staff?.venue_id;
-            }
-          }
-        } catch (e) { console.warn('[App] Handled exception:', e); }
-      }
-
+      const venueId = _g.venue_id;
       if (!venueId) return res.status(403).json({ success: false, error: 'Could Not Determine Venue' });
 
       const staffUserId = _g.user_id || _g.linked_user_id || _g.id || null;
@@ -94,26 +72,29 @@ async function handleGet(req, res, venueId) {
 
   if (error) return res.status(500).json({ success: false, error: 'Failed To Fetch Tables' });
 
-  const { data: games } = await getSupabase()
+  const { data: games, error: gamesErr } = await getSupabase()
     .from('commander_games')
     .select('id, table_id, game_type, stakes, current_players, max_players, status, started_at')
     .eq('venue_id', venueId)
     .in('status', ['waiting', 'running', 'active']);
+  if (gamesErr) console.warn('[table-assignments] games fetch warning:', gamesErr?.message || gamesErr);
 
-  const { data: tournaments } = await getSupabase()
+  const { data: tournaments, error: tournErr } = await getSupabase()
     .from('commander_tournaments')
     .select('id, name, status, game_type, buyin_amount, max_entries')
     .eq('venue_id', venueId)
     .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'hand_for_hand', 'late_registration'])
     .order('created_at', { ascending: false });
+  if (tournErr) console.warn('[table-assignments] tournaments fetch warning:', tournErr?.message || tournErr);
 
-  // Raise session cap to 5000 so large rooms never undercount seated players
-  const { data: sessions } = await getSupabase()
+  // Count all live sessions (active, paused, meal_break) with 5000 limit
+  const { data: sessions, error: sessErr } = await getSupabase()
     .from('commander_table_sessions')
     .select('table_number')
     .eq('venue_id', venueId)
-    .eq('status', 'active')
+    .in('status', ['active', 'paused', 'meal_break'])
     .limit(5000);
+  if (sessErr) console.warn('[table-assignments] sessions fetch warning:', sessErr?.message || sessErr);
 
   const sessionCounts = {};
   (sessions || []).forEach(s => {
@@ -175,6 +156,53 @@ async function handleGet(req, res, venueId) {
       tournaments: tournaments || [],
     },
   });
+}
+
+/**
+ * Synchronously close active cash games, vacate commander_seats, clear commander_table_seats,
+ * and end ALL active/paused/meal_break commander_table_sessions for a physical table.
+ */
+async function teardownTableCashState({ venueId, tableId, tableNumber, closedGameIds = [], nowIso }) {
+  const { error: closeGameErr } = await getSupabase()
+    .from('commander_games')
+    .update({ status: 'closed', closed_at: nowIso, current_players: 0 })
+    .eq('table_id', tableId)
+    .eq('venue_id', venueId)
+    .in('status', ['waiting', 'running', 'active']);
+  if (closeGameErr) {
+    console.warn('[table-assignments] close games warning:', closeGameErr?.message || closeGameErr);
+  }
+
+  if (closedGameIds.length > 0) {
+    const { error: seatErr } = await getSupabase()
+      .from('commander_seats')
+      .update({ status: 'empty', player_id: null, player_name: null, buyin_amount: null, seated_at: null })
+      .in('game_id', closedGameIds);
+    if (seatErr) {
+      console.warn('[table-assignments] vacate seats warning:', seatErr?.message || seatErr);
+    }
+  }
+
+  if (tableNumber !== null && tableNumber !== undefined) {
+    const { error: sessErr } = await getSupabase()
+      .from('commander_table_sessions')
+      .update({ status: 'ended', ended_at: nowIso })
+      .eq('venue_id', venueId)
+      .eq('table_number', tableNumber)
+      .in('status', ['active', 'paused', 'meal_break']);
+    if (sessErr) {
+      console.warn('[table-assignments] end sessions warning:', sessErr?.message || sessErr);
+    }
+
+    const { error: tsErr } = await getSupabase()
+      .from('commander_table_seats')
+      .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+      .eq('venue_id', venueId)
+      .eq('table_number', tableNumber);
+    if (tsErr) {
+      console.warn('[table-assignments] clear table_seats warning:', tsErr?.message || tsErr);
+    }
+  }
 }
 
 async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId, venueId }) {
@@ -267,14 +295,16 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
       // Preserve the running game without closing or recreating it
       updates.current_game_id = matchingGame.id;
     } else {
-      // Close any existing games of a different game/stakes on this table first
+      const nowIso = new Date().toISOString();
+      // Close any existing games of a different game/stakes on this table + end sessions & vacate seats
       if ((existingGames || []).length > 0) {
-        await getSupabase()
-          .from('commander_games')
-          .update({ status: 'closed', closed_at: new Date().toISOString() })
-          .eq('table_id', tableId)
-          .eq('venue_id', venueId)
-          .in('status', ['waiting', 'running', 'active']);
+        await teardownTableCashState({
+          venueId,
+          tableId,
+          tableNumber: table.table_number,
+          closedGameIds: existingGames.map(g => g.id).filter(Boolean),
+          nowIso,
+        });
       }
 
       // Create new game and verify insert succeeded BEFORE mutating commander_tables
@@ -288,7 +318,7 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
           max_players: table.max_seats || 9,
           status: 'waiting',
           current_players: 0,
-          started_at: new Date().toISOString(),
+          started_at: nowIso,
         })
         .select()
         .maybeSingle();
@@ -310,18 +340,29 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
       for (let i = 1; i <= maxSeats; i++) {
         emptySeats.push({ game_id: newGame.id, seat_number: i, status: 'empty' });
       }
-      await getSupabase().from('commander_seats').insert(emptySeats);
+      const { error: initSeatsErr } = await getSupabase().from('commander_seats').insert(emptySeats);
+      if (initSeatsErr) {
+        console.warn('[table-assignments] init seats warning:', initSeatsErr?.message || initSeatsErr);
+      }
 
       updates.current_game_id = newGame.id;
     }
   } else {
-    // Switching to inactive or tournament: close any active cash games & clear current_game_id
-    await getSupabase()
+    // Switching to inactive or tournament: close active cash games, vacate seats, clear table_seats, end ALL sessions
+    const nowIso = new Date().toISOString();
+    const { data: openGames } = await getSupabase()
       .from('commander_games')
-      .update({ status: 'closed', closed_at: new Date().toISOString() })
+      .select('id')
       .eq('table_id', tableId)
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'running', 'active']);
+    await teardownTableCashState({
+      venueId,
+      tableId,
+      tableNumber: table.table_number,
+      closedGameIds: (openGames || []).map(g => g.id).filter(Boolean),
+      nowIso,
+    });
     updates.current_game_id = null;
   }
 
@@ -484,25 +525,21 @@ async function handleClose(req, res, venueId) {
     }
   }
 
-  await getSupabase()
+  const nowIso = new Date().toISOString();
+  const { data: openGames } = await getSupabase()
     .from('commander_games')
-    .update({ status: 'closed', closed_at: new Date().toISOString() })
+    .select('id')
     .eq('table_id', table_id)
     .eq('venue_id', venueId)
     .in('status', ['waiting', 'running', 'active']);
 
-  await getSupabase()
-    .from('commander_table_sessions')
-    .update({ status: 'ended', ended_at: new Date().toISOString() })
-    .eq('venue_id', venueId)
-    .eq('table_number', table.table_number)
-    .eq('status', 'active');
-
-  await getSupabase()
-    .from('commander_table_seats')
-    .delete()
-    .eq('venue_id', venueId)
-    .eq('table_number', table.table_number);
+  await teardownTableCashState({
+    venueId,
+    tableId: table_id,
+    tableNumber: table.table_number,
+    closedGameIds: (openGames || []).map(g => g.id).filter(Boolean),
+    nowIso,
+  });
 
   const { data: updated, error: updateErr } = await getSupabase()
     .from('commander_tables')

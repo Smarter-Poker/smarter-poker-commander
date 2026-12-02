@@ -69,6 +69,17 @@ export default async function handler(req, res) {
       ? overlay_config
       : {};
 
+    // Restrict disabling hole-card security lock to owners and managers
+    if (safeOverlay.holeCardSecurityLock === false && !['owner', 'manager'].includes(_staff.role)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Owner Or Manager Role Required To Disable Hole-Card Security Lock'
+        }
+      });
+    }
+
     // Hole-card security lock enforcement (ST-P1-2)
     if ((safeOverlay.showHoleCards || safeOverlay.rfidEnabled) && safeOverlay.holeCardSecurityLock !== false && parsedDelay < 15) {
       return res.status(400).json({

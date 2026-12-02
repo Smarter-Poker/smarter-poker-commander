@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
@@ -57,21 +58,13 @@ export default async function handler(req, res) {
 async function listJackpots(req, res, staff) {
   try {
     const { venue_id } = req.query;
-    if (venue_id && staff && staff !== true
-        && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' },
-      });
-    }
-    const resolvedVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
-      ? staff.venue_id
-      : venue_id;
+    const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
 
     if (!resolvedVenueId) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
+
+    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Jackpots')) return;
 
     const { data, error } = await getSupabase()
       .from('commander_progressive_jackpots')
@@ -81,13 +74,14 @@ async function listJackpots(req, res, staff) {
       .limit(50);
 
     if (error) {
-      // Graceful fallback if table is unavailable in an environment
-      console.warn('List jackpots warning:', error.message || error);
-      return res.status(200).json({
-        success: true,
-        jackpots: [],
-        data: { jackpots: [] },
-      });
+      if (error.code === '42P01' || error.code === 'PGRST205') {
+        return res.status(200).json({
+          success: true,
+          jackpots: [],
+          data: { jackpots: [] },
+        });
+      }
+      throw error;
     }
 
     const jackpots = data || [];
@@ -112,17 +106,13 @@ async function handleJackpotMutation(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    if (!staff || staff === true || String(staff.venue_id) !== String(resolvedVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: 'You Are Not Authorized To Manage Jackpots For This Venue',
-      });
+    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Jackpot')) return;
+
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
     }
 
     if (action === 'create_jackpot') {
-      if (!['owner', 'manager'].includes(staff.role)) {
-        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
-      }
       const name = String(body.name || 'Bad Beat Jackpot').trim();
       const seedAmount = Math.max(0, Number(body.seed_amount || 0));
       const currentAmount = Math.max(0, Number(body.current_amount ?? seedAmount));
@@ -156,26 +146,47 @@ async function handleJackpotMutation(req, res, staff) {
       .eq('id', jackpot_id)
       .maybeSingle();
 
-    if (fetchErr || !existing) {
+    if (fetchErr) throw fetchErr;
+    if (!existing) {
       return res.status(404).json({ success: false, error: 'Jackpot Not Found' });
     }
-    if (String(existing.venue_id) !== String(resolvedVenueId)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-    }
+    if (denyCrossVenue(res, staff, existing, 'Jackpot')) return;
 
     if (action === 'add_drop') {
       const dropAmount = Number(body.drop_amount);
-      if (!Number.isFinite(dropAmount) || dropAmount <= 0) {
+      if (!Number.isFinite(dropAmount) || dropAmount <= 0 || dropAmount > 100000) {
         return res.status(400).json({ success: false, error: 'Valid Drop Amount Required' });
       }
-      const nextAmount = Number(existing.current_amount || 0) + dropAmount;
-      const { data: updated, error } = await getSupabase()
-        .from('commander_progressive_jackpots')
-        .update({ current_amount: nextAmount })
-        .eq('id', jackpot_id)
-        .select('*')
-        .maybeSingle();
-      if (error) throw error;
+      // Optimistic compare-and-swap loop so concurrent jackpot drops are never lost
+      let updated = null;
+      let baseAmount = Number(existing.current_amount || 0);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const nextAmount = baseAmount + dropAmount;
+        const { data: casRow, error: casErr } = await getSupabase()
+          .from('commander_progressive_jackpots')
+          .update({ current_amount: nextAmount })
+          .eq('id', jackpot_id)
+          .eq('venue_id', existing.venue_id)
+          .eq('current_amount', baseAmount)
+          .select('*')
+          .maybeSingle();
+        if (casErr) throw casErr;
+        if (casRow) {
+          updated = casRow;
+          break;
+        }
+        const { data: latest, error: reloadErr } = await getSupabase()
+          .from('commander_progressive_jackpots')
+          .select('current_amount')
+          .eq('id', jackpot_id)
+          .maybeSingle();
+        if (reloadErr) throw reloadErr;
+        if (!latest) break;
+        baseAmount = Number(latest.current_amount || 0);
+      }
+      if (!updated) {
+        return res.status(409).json({ success: false, error: 'Jackpot Changed Concurrently - Please Retry' });
+      }
       return res.status(200).json({
         success: true,
         jackpot: updated,
@@ -185,9 +196,6 @@ async function handleJackpotMutation(req, res, staff) {
     }
 
     if (action === 'update_jackpot') {
-      if (!['owner', 'manager'].includes(staff.role)) {
-        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
-      }
       const updates = {};
       if (body.name !== undefined) updates.name = String(body.name).trim();
       if (body.current_amount !== undefined) updates.current_amount = Math.max(0, Number(body.current_amount) || 0);
@@ -200,6 +208,7 @@ async function handleJackpotMutation(req, res, staff) {
         .from('commander_progressive_jackpots')
         .update(updates)
         .eq('id', jackpot_id)
+        .eq('venue_id', existing.venue_id)
         .select('*')
         .maybeSingle();
       if (error) throw error;
@@ -212,15 +221,34 @@ async function handleJackpotMutation(req, res, staff) {
     }
 
     if (action === 'payout_jackpot') {
-      if (!['owner', 'manager'].includes(staff.role)) {
-        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required' });
-      }
       const totalPayout = Number(body.payout_amount ?? existing.current_amount ?? 0);
+      if (!Number.isFinite(totalPayout) || totalPayout <= 0) {
+        return res.status(400).json({ success: false, error: 'Positive Payout Amount Required' });
+      }
       const loserPct = Number(body.loser_pct ?? 50);
       const winnerPct = Number(body.winner_pct ?? 25);
       const tablePct = Number(body.table_pct ?? 25);
+      if (!Number.isFinite(loserPct) || !Number.isFinite(winnerPct) || !Number.isFinite(tablePct)
+          || loserPct < 0 || winnerPct < 0 || tablePct < 0
+          || Math.round(loserPct + winnerPct + tablePct) !== 100) {
+        return res.status(400).json({ success: false, error: 'Payout Split Percentages Must Total 100%' });
+      }
       const tableSeats = Math.max(1, parseInt(body.table_seats, 10) || 6);
       const resetAmount = Math.max(0, Number(body.reset_amount ?? existing.seed_amount ?? 0));
+
+      // Validate linked promotion_id belongs to this venue before updating jackpot
+      if (body.promotion_id) {
+        const { data: promoRow, error: promoErr } = await getSupabase()
+          .from('commander_promotions')
+          .select('id, venue_id')
+          .eq('id', body.promotion_id)
+          .maybeSingle();
+        if (promoErr) throw promoErr;
+        if (!promoRow) {
+          return res.status(404).json({ success: false, error: 'Linked Promotion Not Found' });
+        }
+        if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
+      }
 
       const loserShare = Math.round((totalPayout * loserPct) / 100);
       const winnerShare = Math.round((totalPayout * winnerPct) / 100);
@@ -231,14 +259,15 @@ async function handleJackpotMutation(req, res, staff) {
         .from('commander_progressive_jackpots')
         .update({ current_amount: resetAmount })
         .eq('id', jackpot_id)
+        .eq('venue_id', existing.venue_id)
         .select('*')
         .maybeSingle();
       if (error) throw error;
 
-      // Optionally record award under linked bad_beat promotion
+      // Optionally record award under verified venue bad_beat promotion
       if (body.promotion_id) {
         const nowIso = new Date().toISOString();
-        await getSupabase()
+        const { error: awardErr } = await getSupabase()
           .from('commander_promotion_awards')
           .insert({
             promotion_id: body.promotion_id,
@@ -253,6 +282,9 @@ async function handleJackpotMutation(req, res, staff) {
             paid_at: nowIso,
             notes: body.notes || `Winner: ${body.winner_name || 'TBD'} | Table ${body.table_number || 'N/A'}`,
           });
+        if (awardErr) {
+          console.warn('[promotions] BBJ award insert warning:', awardErr.message || awardErr);
+        }
       }
 
       const split = {

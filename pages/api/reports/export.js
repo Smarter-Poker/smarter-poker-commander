@@ -93,35 +93,41 @@ export default async function handler(req, res) {
         `)
         .eq('venue_id', venueId)
         .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay),
+        .lte('started_at', endOfDay)
+        .limit(5000),
       // Real integer venue_id table (replaces legacy commander_sessions UUID mismatch)
       getSupabase()
         .from('commander_table_sessions')
         .select('id, member_id, player_name, table_number, started_at, ended_at')
         .eq('venue_id', venueId)
         .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay),
+        .lte('started_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_member_comp_log')
         .select('id, amount, type')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay),
+        .lte('created_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_cash_transactions')
         .select('id, type, amount, payment_method, voided_at')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay),
+        .lte('created_at', endOfDay)
+        .limit(5000),
     ]);
 
     if (gamesRes.error) throw gamesRes.error;
     if (tableSessionsRes.error) throw tableSessionsRes.error;
+    if (compsRes.error) throw compsRes.error;
+    if (cashRes.error) throw cashRes.error;
 
     const games = gamesRes.data || [];
     const sessions = tableSessionsRes.data || [];
-    const comps = (!compsRes.error && Array.isArray(compsRes.data)) ? compsRes.data : [];
-    const cashTxns = (!cashRes.error && Array.isArray(cashRes.data)) ? cashRes.data : [];
+    const comps = Array.isArray(compsRes.data) ? compsRes.data : [];
+    const cashTxns = Array.isArray(cashRes.data) ? cashRes.data : [];
 
     const totalGames = games.length;
     const playerKeys = new Set();
@@ -140,12 +146,13 @@ export default async function handler(req, res) {
       return sum;
     }, 0);
 
-    const totalComps = roundMoney(
-      comps.reduce(
-        (sum, c) => sum + (c.type === 'award' || c.type === 'auto_hourly' || !c.type ? Math.abs(parseFloat(c.amount) || 0) : 0),
-        0
-      )
-    );
+    const compsIssued = comps
+      .filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type)
+      .reduce((sum, c) => sum + Math.abs(parseFloat(c.amount) || 0), 0);
+    const compsVoided = comps
+      .filter((c) => c.type === 'void')
+      .reduce((sum, c) => sum + Math.abs(parseFloat(c.amount) || 0), 0);
+    const totalComps = roundMoney(Math.max(0, compsIssued - compsVoided));
 
     const activeCash = cashTxns.filter((t) => !t.voided_at && t.type !== 'void');
     const timeRevenue = roundMoney(

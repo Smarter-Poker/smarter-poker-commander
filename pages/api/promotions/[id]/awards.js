@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -58,17 +59,14 @@ async function listAwards(req, res, promotionId, staff) {
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 200);
     const offset = Math.max(parseInt(rawOffset, 10) || 0, 0);
 
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
-      const { data: promo } = await getSupabase()
-        .from('commander_promotions')
-        .select('id, venue_id')
-        .eq('id', promotionId)
-        .maybeSingle();
-      if (!promo) return res.status(404).json({ success: false, error: 'Promotion Not Found' });
-      if (String(promo.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-      }
-    }
+    const { data: promo, error: promoErr } = await getSupabase()
+      .from('commander_promotions')
+      .select('id, venue_id')
+      .eq('id', promotionId)
+      .maybeSingle();
+    if (promoErr) throw promoErr;
+    if (!promo) return res.status(404).json({ success: false, error: 'Promotion Not Found' });
+    if (denyCrossVenue(res, staff, promo, 'Promotion')) return;
 
     let query = getSupabase()
       .from('commander_promotion_awards')
@@ -109,19 +107,21 @@ async function listAwards(req, res, promotionId, staff) {
 
 async function createAward(req, res, promotionId, staff) {
   try {
-    const { data: promotion } = await getSupabase()
+    const { data: promotion, error: promoErr } = await getSupabase()
       .from('commander_promotions')
       .select('id, venue_id, name, promotion_type, prize_type, prize_value, total_awarded, total_value_awarded')
       .eq('id', promotionId)
       .maybeSingle();
 
+    if (promoErr) throw promoErr;
     if (!promotion) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
-    if (!staff || staff === true || String(staff.venue_id) !== String(promotion.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Create Awards' });
+    if (denyCrossVenue(res, staff, promotion, 'Promotion')) return;
+
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Create Awards' });
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};

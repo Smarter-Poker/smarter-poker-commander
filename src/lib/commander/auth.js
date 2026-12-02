@@ -303,6 +303,9 @@ export async function getUser(req, res) {
 }
 
 export async function guardUser(req, res) {
+  if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   const user = await getUser(req, res);
   if (!user) {
     res.status(401).json({
@@ -359,11 +362,11 @@ export async function requireStaff(req, res, venueId, allowedRoles = null) {
 }
 
 export async function requireManager(req, res, venueId) {
-  return requireStaff(req, res, venueId, ['owner', 'manager']);
+  return requireStaff(req, res, venueId, ['owner', 'manager', 'admin']);
 }
 
 export async function requireFloor(req, res, venueId) {
-  return requireStaff(req, res, venueId, ['owner', 'manager', 'dualrate', 'floor']);
+  return requireStaff(req, res, venueId, ['owner', 'manager', 'admin', 'dualrate', 'floor']);
 }
 
 export async function isStaffAnywhere(userId) {
@@ -505,7 +508,7 @@ export async function verifyManagerSession(req, venueId = null) {
   if (venueId && String(result.staff.venue_id) !== String(venueId)) {
     return { error: { status: 403, code: 'FORBIDDEN', message: 'Not Authorized For This Venue' } };
   }
-  if (!['owner', 'manager'].includes(result.staff.role)) {
+  if (!['owner', 'manager', 'admin'].includes(result.staff.role)) {
     return { error: { status: 403, code: 'FORBIDDEN', message: 'Manager Role Required' } };
   }
   return result;
@@ -516,6 +519,9 @@ export async function verifyManagerSession(req, venueId = null) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function guardStaff(req, res) {
+  if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   const result = await verifyStaffSession(req);
   if (result.error) {
     res.status(result.error.status || 401).json({ success: false, error: result.error });
@@ -525,6 +531,9 @@ export async function guardStaff(req, res) {
 }
 
 export async function guardManager(req, res, venueId = null) {
+  if (res && typeof res.setHeader === 'function' && !res.headersSent) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   const result = await verifyManagerSession(req, venueId);
   if (result.error) {
     res.status(result.error.status || 401).json({ success: false, error: result.error });
@@ -571,7 +580,7 @@ export async function guardOwnerStaff(req, res) {
     return null;
   }
 
-  if (!['owner', 'manager'].includes(staff.role)) {
+  if (!['owner', 'manager', 'admin'].includes(staff.role)) {
     res.status(403).json({
       success: false,
       error: { code: 'FORBIDDEN', message: 'Owner Or Manager Role Required' },

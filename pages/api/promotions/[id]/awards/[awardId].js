@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
@@ -55,20 +56,22 @@ export default async function handler(req, res) {
 
 async function updateAward(req, res, promotionId, awardId, staff) {
   try {
-    const { data: award } = await getSupabase()
+    const { data: award, error: awardErr } = await getSupabase()
       .from('commander_promotion_awards')
-      .select('id, venue_id, status, prize_value')
+      .select('id, venue_id, status, prize_value, approved_at, approved_by, metadata')
       .eq('id', awardId)
       .eq('promotion_id', promotionId)
       .maybeSingle();
 
+    if (awardErr) throw awardErr;
     if (!award) {
       return res.status(404).json({ success: false, error: 'Award Not Found' });
     }
 
-    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
-    if (!staff || staff === true || String(staff.venue_id) !== String(award.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Update Awards' });
+    if (denyCrossVenue(res, staff, award, 'Promotion Award')) return;
+
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Update Awards' });
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -80,7 +83,8 @@ async function updateAward(req, res, promotionId, awardId, staff) {
 
     const actorId = staff.id || staff.user_id || null;
     const nowIso = new Date().toISOString();
-    const updates = { metadata: { updated_by: actorId, updated_at: nowIso } };
+    const existingMeta = award.metadata && typeof award.metadata === 'object' ? award.metadata : {};
+    const updates = { metadata: { ...existingMeta, updated_by: actorId, updated_at: nowIso } };
 
     if (action === 'approve') {
       if (award.status !== 'pending') {

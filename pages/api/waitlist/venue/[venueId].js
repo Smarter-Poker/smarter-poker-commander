@@ -28,8 +28,14 @@ function publicAlias(name) {
   return `${parts[0]} ${lastInitial.toUpperCase()}.`;
 }
 
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -52,7 +58,7 @@ export default async function handler(req, res) {
       // ═══ Auto-cleanup: delete expired web entries (>1 hour, not checked in) ═══
       try {
         const expiryTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        await getSupabase()
+        const { error: cleanupErr } = await getSupabase()
           .from('commander_waitlist')
           .delete()
           .eq('venue_id', venueId)
@@ -60,6 +66,7 @@ export default async function handler(req, res) {
           .eq('status', 'waiting')
           .is('checked_in_at', null)
           .lt('created_at', expiryTime);
+        if (cleanupErr) console.warn('[App] Waitlist cleanup warning:', cleanupErr?.message || cleanupErr);
       } catch (cleanupErr) { console.warn('[App] Handled exception:', cleanupErr?.message || cleanupErr); }
 
       // Get all waiting entries at venue. Sanitized column list - no player_id
@@ -80,11 +87,10 @@ export default async function handler(req, res) {
         });
       }
 
-      // Group by game type and stakes, assigning a 1-based position within each
-      // group (entries already sorted by created_at ascending).
+      // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
       const waitlistMap = {};
       (entries || []).forEach(entry => {
-        const key = `${entry.game_type}-${entry.stakes}`;
+        const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
         if (!waitlistMap[key]) {
           waitlistMap[key] = {
             game_type: entry.game_type,

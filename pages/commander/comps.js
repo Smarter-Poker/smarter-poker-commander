@@ -10,7 +10,7 @@
  * - Full CRUD UI for per-game/tier Comp Rates
  * - Server-aggregated KPI totals, Top Earners, and full-venue void tracking
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -51,6 +51,7 @@ import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
@@ -203,6 +204,7 @@ export default function CompSystem() {
   const [pinCode, setPinCode] = useState('');
   const [pinError, setPinError] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const verifyingRef = useRef(false);
 
   // ─── Comp Log state ───
   const [compLog, setCompLog] = useState([]);
@@ -240,16 +242,16 @@ export default function CompSystem() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // ─── Deep-link support: /commander/comps?member=<id> or ?member_id=<id>&tab=issue|redeem (CP-P0-4) ───
+  // ─── Deep-link support: /commander/comps?member_id=<uuid>&member=<name>&tab=issue|redeem (CP-P0-4) ───
   useEffect(() => {
     if (!router.isReady) return undefined;
-    const targetMemberId = router.query.member || router.query.member_id;
+    const targetMemberId = router.query.member_id || router.query.member;
     const requestedTab = router.query.tab;
 
     if (requestedTab && ['dashboard', 'issue', 'redeem', 'log', 'rates'].includes(String(requestedTab))) {
       setTab(String(requestedTab));
     }
-    if (!targetMemberId || !getStaffSession()) return undefined;
+    if (!targetMemberId || String(targetMemberId).startsWith('wl-') || !getStaffSession()) return undefined;
 
     let cancelled = false;
     const loadLinkedMember = async () => {
@@ -410,7 +412,7 @@ export default function CompSystem() {
       );
       const json = await readJson(res);
       if (res.ok && json?.success) {
-        setSearchResults(asArray(json.data));
+        setSearchResults(asArray(json.data).filter(m => m && !String(m.id || '').startsWith('wl-')));
       } else {
         setSearchResults([]);
       }
@@ -602,21 +604,24 @@ export default function CompSystem() {
     }
   };
 
-  // ─── Open Unified PIN Modal ───
+  // ─── Open Unified PIN Modal (generates stable per-submission idempotency key once) ───
   const openPinModal = (mode, payload = null) => {
     setPinCode('');
     setPinError('');
-    setPinContext({ mode, payload });
+    const targetKey = selectedMember?.id || payload?.logEntry?.id || payload?.id || 'op';
+    const idempotencyKey = `${mode}_${targetKey}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    setPinContext({ mode, payload, idempotencyKey });
   };
 
-  // ─── Unified PIN Verification & Execution (fixes CP-P0-1 & CP-P0-2) ───
+  // ─── Unified PIN Verification & Execution (double-Enter locked + stable idempotency key) ───
   const handlePinAuthorize = async () => {
-    if (!pinContext) return;
+    if (!pinContext || verifyingRef.current) return;
     if (!pinCode || pinCode.length !== 4) {
       setPinError('Enter Your 4-Digit Staff PIN');
       return;
     }
 
+    verifyingRef.current = true;
     setVerifying(true);
     setPinError('');
     try {
@@ -650,9 +655,9 @@ export default function CompSystem() {
       setPinCode('');
 
       if (ctx.mode === 'award') {
-        await executeAwardComp(authorizer, authorizerName);
+        await executeAwardComp(authorizer, authorizerName, ctx.idempotencyKey);
       } else if (ctx.mode === 'redeem') {
-        await executeRedeemComp(authorizer, authorizerName);
+        await executeRedeemComp(authorizer, authorizerName, ctx.idempotencyKey);
       } else if (ctx.mode === 'void') {
         await executeVoidComp(ctx.payload, authorizer, authorizerName);
       } else if (ctx.mode === 'rate_save') {
@@ -666,13 +671,20 @@ export default function CompSystem() {
       console.warn('PIN authorization error:', err);
       setPinError('Network Error. Please Try Again.');
     } finally {
+      verifyingRef.current = false;
       setVerifying(false);
     }
   };
 
   // ─── Execute Award Comp with Signed Manager Override ───
-  const executeAwardComp = async (authorizer, authorizerName) => {
+  const executeAwardComp = async (authorizer, authorizerName, stableIdempotencyKey) => {
     if (!selectedMember || !selectedCategory) return;
+    if (String(selectedMember.id || '').startsWith('wl-')) {
+      const msg = 'Waitlist Guest Must Be Registered As A Member Before Receiving Comps';
+      setAwardError(msg);
+      setToast({ type: 'error', text: msg });
+      return;
+    }
     setAwarding(true);
     setAwardError('');
     try {
@@ -705,7 +717,7 @@ export default function CompSystem() {
         authorized_by: authorizerName,
         authorized_pin: true,
         override_staff_session: authorizer,
-        idempotency_key: `award_${selectedMember.id}_${Date.now()}`,
+        idempotency_key: stableIdempotencyKey || `award_${selectedMember.id}_${Date.now()}`,
       };
       if (isMembership) body.membership_days = parseInt(compAmount, 10);
       if (isFreeTime && timeMinutes) body.time_minutes = parseInt(timeMinutes, 10);
@@ -773,8 +785,14 @@ export default function CompSystem() {
   };
 
   // ─── Execute Comp Redemption Desk (CP-P1-1) ───
-  const executeRedeemComp = async (authorizer, authorizerName) => {
+  const executeRedeemComp = async (authorizer, authorizerName, stableIdempotencyKey) => {
     if (!selectedMember || !redeemCategory) return;
+    if (String(selectedMember.id || '').startsWith('wl-')) {
+      const msg = 'Waitlist Guest Must Be Registered As A Member Before Redeeming Comps';
+      setRedeemError(msg);
+      setToast({ type: 'error', text: msg });
+      return;
+    }
     setRedeeming(true);
     setRedeemError('');
     try {
@@ -798,7 +816,7 @@ export default function CompSystem() {
           authorized_by: authorizerName,
           authorized_pin: true,
           override_staff_session: authorizer,
-          idempotency_key: `redeem_${selectedMember.id}_${Date.now()}`,
+          idempotency_key: stableIdempotencyKey || `redeem_${selectedMember.id}_${Date.now()}`,
         }),
       });
       const json = await readJson(res);
@@ -982,11 +1000,11 @@ export default function CompSystem() {
     resetRedeemFlow();
   };
 
-  // Export current Comp Log rows to CSV
+  // Export current Comp Log rows to CSV (formula-injection protected)
   const exportLogCsv = () => {
     if (compLog.length === 0) return;
     const headers = ['Date', 'Member', 'Type', 'Category', 'Amount', 'Reason', 'Authorized By', 'Status'];
-    const csvRows = [headers.join(',')];
+    const csvRows = [headers.map(escapeCsvCell).join(',')];
     compLog.forEach(t => {
       const isVoided = t.is_voided || t.type === 'void' || voidedIdsSet.has(String(t.id));
       const row = [
@@ -998,7 +1016,7 @@ export default function CompSystem() {
         t.reason || '',
         t.authorized_by || '',
         t.type === 'void' ? 'Void Entry' : isVoided ? 'Voided' : 'Active',
-      ].map(v => `"${String(v).replace(/"/g, '""')}"`);
+      ].map(escapeCsvCell);
       csvRows.push(row.join(','));
     });
     const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -1135,7 +1153,7 @@ export default function CompSystem() {
                     maxLength={4}
                     value={pinCode}
                     onChange={e => { setPinCode(e.target.value.replace(/\D/g, '')); setPinError(''); }}
-                    onKeyDown={e => { if (e.key === 'Enter') handlePinAuthorize(); }}
+                    onKeyDown={e => { if (e.key === 'Enter' && !verifying) handlePinAuthorize(); }}
                     placeholder="Enter 4-Digit PIN"
                     autoFocus
                     className="w-full px-4 py-4 bg-[#040D18] border border-[#5A7590] rounded-xl text-white text-center text-2xl tracking-[0.5em] placeholder:text-[#93A9C0] placeholder:tracking-normal placeholder:text-base focus:outline-none focus:border-[#1981EC]"

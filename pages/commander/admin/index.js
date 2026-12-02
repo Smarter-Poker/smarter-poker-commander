@@ -31,6 +31,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import { mintStaffSession, currentAccessToken } from '../../../src/lib/commander/staffSession';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
+import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
 
 const API_KEY_PERMISSIONS = [
   { id: 'waitlist:read', label: 'Waitlist Read' },
@@ -42,11 +43,6 @@ const API_KEY_PERMISSIONS = [
   { id: 'displays:read', label: 'Displays Read' },
   { id: 'reports:read', label: 'Reports Read' },
 ];
-
-function csvCell(val) {
-  const s = String(val ?? '');
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
 
 // API Keys Modal
 function ApiKeysModal({ isOpen, onClose, venues, initialVenueId, requestConfirm, onSuccess }) {
@@ -807,14 +803,54 @@ export default function AdminDashboard() {
     return data.export;
   };
 
-  const handleDownloadExport = (exportJob) => {
-    if (exportJob?.file_url) {
+  const handleDownloadExport = async (exportJob) => {
+    if (!exportJob) return;
+    const fallbackName = `${exportJob.export_type || 'commander'}_export.${exportJob.format || 'csv'}`;
+
+    // Local client-generated fallback (e.g. Promotions export) carries a data: URL
+    if (exportJob.file_url) {
       const link = document.createElement('a');
       link.href = exportJob.file_url;
-      link.download = `${exportJob.export_type || 'commander'}_export.${exportJob.format || 'csv'}`;
+      link.download = fallbackName;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      return;
+    }
+
+    const downloadUrl =
+      exportJob.download_url ||
+      (exportJob.id ? `/api/commander/exports/${encodeURIComponent(exportJob.id)}/download` : null);
+    if (!downloadUrl) return;
+
+    try {
+      setError(null);
+      const res = await commanderFetch(downloadUrl);
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        const msg = typeof errJson?.error === 'string'
+          ? errJson.error
+          : (errJson?.error?.message || `Failed To Download Export (${res.status})`);
+        setError(msg);
+        return;
+      }
+      const blob = await res.blob();
+      const cd = res.headers.get('content-disposition') || '';
+      const nameMatch = /filename="?([^";]+)"?/i.exec(cd);
+      const filename = nameMatch ? nameMatch[1] : fallbackName;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }, 1000);
+    } catch {
+      setError('Failed To Download Export');
     }
   };
 

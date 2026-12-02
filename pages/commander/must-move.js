@@ -186,73 +186,69 @@ export default function MustMoveManager() {
   };
 
   // Unlink must-move (persists cleanly because GET never auto-relinks!)
-  const unlinkMustMove = async (gameId, tableNumber) => {
+  const unlinkMustMove = (gameId, tableNumber) => {
     if (actionLoading) return;
-    const ok = await requestConfirm({
-      title: 'Unlink Must-Move Table',
-      message: `Unlink Table ${tableNumber} From The Must-Move Chain? It Will Operate Independently Until Re-Linked.`,
-      confirmText: 'Unlink Table',
-      cancelText: 'Cancel'
-    });
-    if (!ok) return;
-
-    setActionLoading(gameId);
-    try {
-      const res = await commanderFetch(`/api/commander/games/${gameId}/must-move`, {
-        method: 'DELETE'
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setMessage({ type: 'error', text: extractApiError(json, `Failed To Unlink Table (${res.status})`) });
-        return;
-      }
-      setMessage({ type: 'success', text: `Table ${tableNumber} Unlinked From Chain` });
-      await fetchData(undefined, true);
-      broadcastChange('games');
-    } catch (err) {
-      console.warn(err);
-      setMessage({ type: 'error', text: 'Network Error Unlinking Table' });
-    } finally {
-      setActionLoading(null);
-    }
+    requestConfirm(
+      `Unlink Table ${tableNumber} From The Must-Move Chain? It Will Operate Independently Until Re-Linked.`,
+      async () => {
+        setActionLoading(gameId);
+        try {
+          const res = await commanderFetch(`/api/commander/games/${gameId}/must-move`, {
+            method: 'DELETE'
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) {
+            setMessage({ type: 'error', text: extractApiError(json, `Failed To Unlink Table (${res.status})`) });
+            return;
+          }
+          setMessage({ type: 'success', text: `Table ${tableNumber} Unlinked From Chain` });
+          await fetchData(undefined, true);
+          broadcastChange('games');
+        } catch (err) {
+          console.warn(err);
+          setMessage({ type: 'error', text: 'Network Error Unlinking Table' });
+        } finally {
+          setActionLoading(null);
+        }
+      },
+      { confirmLabel: 'Unlink Table', cancelLabel: 'Cancel', variant: 'warning' }
+    );
   };
 
   // Promote a table in the group to Main
-  const promoteMain = async (newMainGame, oldMainGame) => {
+  const promoteMain = (newMainGame, oldMainGame) => {
     if (actionLoading || !newMainGame || !oldMainGame) return;
-    const ok = await requestConfirm({
-      title: 'Promote Main Table',
-      message: `Promote Table ${newMainGame.table_number} To Main Game And Set Table ${oldMainGame.table_number} As Feeder?`,
-      confirmText: 'Promote To Main',
-      cancelText: 'Cancel'
-    });
-    if (!ok) return;
-
-    setActionLoading(newMainGame.id);
-    try {
-      const res = await commanderFetch('/api/commander/games/must-move-status', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'promote_main',
-          new_main_game_id: newMainGame.id,
-          old_main_game_id: oldMainGame.id
-        })
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setMessage({ type: 'error', text: extractApiError(json, 'Failed To Promote Main Table') });
-        return;
-      }
-      setMessage({ type: 'success', text: `Table ${newMainGame.table_number} Is Now Main Game` });
-      await fetchData(undefined, true);
-      broadcastChange('games');
-    } catch (err) {
-      console.warn(err);
-      setMessage({ type: 'error', text: 'Network Error Promoting Table' });
-    } finally {
-      setActionLoading(null);
-    }
+    requestConfirm(
+      `Promote Table ${newMainGame.table_number} To Main Game And Set Table ${oldMainGame.table_number} As Feeder?`,
+      async () => {
+        setActionLoading(newMainGame.id);
+        try {
+          const res = await commanderFetch('/api/commander/games/must-move-status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'promote_main',
+              new_main_game_id: newMainGame.id,
+              old_main_game_id: oldMainGame.id
+            })
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok || !json.success) {
+            setMessage({ type: 'error', text: extractApiError(json, 'Failed To Promote Main Table') });
+            return;
+          }
+          setMessage({ type: 'success', text: `Table ${newMainGame.table_number} Is Now Main Game` });
+          await fetchData(undefined, true);
+          broadcastChange('games');
+        } catch (err) {
+          console.warn(err);
+          setMessage({ type: 'error', text: 'Network Error Promoting Table' });
+        } finally {
+          setActionLoading(null);
+        }
+      },
+      { confirmLabel: 'Promote To Main', cancelLabel: 'Cancel', variant: 'info' }
+    );
   };
 
   // Move player (longest-seated or selected) to target table (specific open seat or auto)

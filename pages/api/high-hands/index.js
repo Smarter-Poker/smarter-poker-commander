@@ -6,10 +6,14 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+
+export { normalizeHandRank, comparableHandScore };
 
 let _supabase = null;
 function getSupabase() {
@@ -21,65 +25,15 @@ function getSupabase() {
   return _supabase;
 }
 
-const RANK_NAME_TO_SCORE = {
-  'royal flush': 10,
-  'straight flush': 9,
-  'four of a kind': 8,
-  'quads': 8,
-  'full house': 7,
-  'flush': 6,
-  'straight': 5,
-  'three of a kind': 4,
-  'trips': 4,
-  'set': 4,
-  'two pair': 3,
-  'one pair': 2,
-  'pair': 2,
-  'high card': 1,
-};
-
-/**
- * Normalize hand_rank (numeric score, numeric string, or category name like
- * "Four of a Kind") into a clean numeric score for storage and sorting.
- * Exact evaluator scores (> 10, e.g. 7_141_300 for Aces full of Kings) are
- * preserved verbatim; legacy 1..10 scores and category names map to 1..10.
- */
-export function normalizeHandRank(rawRank) {
-  if (rawRank === null || rawRank === undefined || rawRank === '') return null;
-  const num = Number(rawRank);
-  if (Number.isFinite(num) && num > 0) {
-    return Math.round(num);
-  }
-  const key = String(rawRank).trim().toLowerCase();
-  if (RANK_NAME_TO_SCORE[key]) {
-    return RANK_NAME_TO_SCORE[key];
-  }
-  for (const [label, score] of Object.entries(RANK_NAME_TO_SCORE)) {
-    if (key.startsWith(label)) return score;
-  }
-  return null;
-}
-
-/**
- * Convert stored hand_rank (legacy 1..10 OR 7-digit evaluator score like
- * category * 1_000_000 + tiebreakers) onto a single comparable integer scale.
- * This guarantees Aces Full of Kings (7_141_300) beats Tens Full of Twos
- * (7_100_200), while legacy Four of a Kind (8 -> 8_000_000) still beats any
- * Full House.
- */
-export function comparableHandScore(rawRank) {
-  const n = normalizeHandRank(rawRank);
-  if (!n) return 0;
-  return n <= 10 ? n * 1000000 : n;
-}
-
 function enrichHighHandRow(row) {
   if (!row) return null;
-  const notesText = row.notes || '';
-  const isPaid = Boolean(row.paid_at || (typeof notesText === 'string' && notesText.includes('[PAID')));
+  const rawNotes = row.notes || '';
+  const isPaid = Boolean(row.paid_at || (typeof rawNotes === 'string' && rawNotes.includes('[PAID')));
+  const cleanNotes = stripPaidTag(rawNotes);
   return {
     ...row,
-    hand_description: row.hand_description || notesText || '',
+    notes: cleanNotes,
+    hand_description: stripPaidTag(row.hand_description || '') || cleanNotes || '',
     hand_cards: row.hand_cards || row.cards || null,
     is_paid: isPaid,
   };
@@ -107,13 +61,11 @@ export default async function handler(req, res) {
     res.setHeader('Allow', ['GET', 'POST']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
-    console.warn('[high-hands API Error]', err?.message || err, err?.code || '', err?.details || '', err?.hint || '');
+    console.warn('[high-hands API Error]', err?.message || err, err?.code || '');
     if (!res.headersSent) {
       return res.status(500).json({
         success: false,
-        error: err?.message || 'Internal Server Error',
-        details: err?.details || null,
-        hint: err?.hint || null,
+        error: 'Internal Server Error',
       });
     }
   }
@@ -137,13 +89,7 @@ async function listHighHands(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(resolvedVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' },
-      });
-    }
+    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'High Hands')) return;
 
     let query = getSupabase()
       .from('commander_high_hands')
@@ -173,29 +119,55 @@ async function listHighHands(req, res, staff) {
     const { data, error, count } = await query;
     if (error) throw error;
 
-    // Get current high hand (highest exact comparable score today).
-    // hand_rank is TEXT holding a numeric score, so ordering in SQL sorts
-    // lexicographically ("10" < "2"). Fetch today's verified hands and pick
-    // the max by exact comparable score in JS.
+    // Get current high hand scoped to the active interval (after last_period_closed_at / period_started_at,
+    // floored at today's venue business day start) and excluding already-paid winning hands.
     const todayStart = businessDayStartISO(new Date(), timeZone);
+    let intervalStart = todayStart;
+    try {
+      let promoQuery = getSupabase()
+        .from('commander_promotions')
+        .select('id, settings')
+        .eq('venue_id', resolvedVenueId)
+        .eq('promotion_type', 'high_hand')
+        .eq('status', 'active')
+        .limit(1);
+      if (promotion_id) {
+        promoQuery = getSupabase()
+          .from('commander_promotions')
+          .select('id, settings')
+          .eq('venue_id', resolvedVenueId)
+          .eq('id', promotion_id)
+          .limit(1);
+      }
+      const { data: activePromoRows } = await promoQuery;
+      const promoSettings = activePromoRows?.[0]?.settings;
+      const periodCutoff = promoSettings?.period_started_at || promoSettings?.last_period_closed_at || null;
+      if (periodCutoff && !Number.isNaN(new Date(periodCutoff).getTime()) && new Date(periodCutoff).getTime() > new Date(todayStart).getTime()) {
+        intervalStart = new Date(periodCutoff).toISOString();
+      }
+    } catch { /* fallback to business day start */ }
+
     let verifiedQuery = getSupabase()
       .from('commander_high_hands')
       .select('*')
       .eq('venue_id', resolvedVenueId)
-      .gte('created_at', todayStart)
+      .gte('created_at', intervalStart)
       .not('verified_at', 'is', null);
     if (promotion_id) {
       verifiedQuery = verifiedQuery.eq('promotion_id', promotion_id);
     }
-    const { data: verifiedToday } = await verifiedQuery;
+    const { data: verifiedToday, error: verifiedErr } = await verifiedQuery;
+    if (verifiedErr) throw verifiedErr;
 
-    const currentHigh = (verifiedToday || []).reduce((best, h) => {
-      if (!best) return h;
-      const hScore = comparableHandScore(h.hand_rank);
-      const bestScore = comparableHandScore(best.hand_rank);
-      if (hScore > bestScore) return h;
-      return best;
-    }, null);
+    const currentHigh = (verifiedToday || [])
+      .filter(h => !h.paid_at && !(typeof h.notes === 'string' && h.notes.includes('[PAID')))
+      .reduce((best, h) => {
+        if (!best) return h;
+        const hScore = comparableHandScore(h.hand_rank);
+        const bestScore = comparableHandScore(best.hand_rank);
+        if (hScore > bestScore) return h;
+        return best;
+      }, null);
 
     const enrichedList = (data || []).map(enrichHighHandRow);
     const enrichedCurrent = enrichHighHandRow(currentHigh);
@@ -204,22 +176,22 @@ async function listHighHands(req, res, staff) {
       success: true,
       high_hands: enrichedList,
       current_high: enrichedCurrent,
+      interval_start: intervalStart,
       total: count ?? enrichedList.length,
       limit,
       offset,
       data: {
         high_hands: enrichedList,
         current_high: enrichedCurrent,
+        interval_start: intervalStart,
         total: count ?? enrichedList.length,
       },
     });
   } catch (error) {
-    console.warn('List high hands error:', error?.message || error, error?.code || '', error?.details || '', error?.hint || '');
+    console.warn('List high hands error:', error?.message || error, error?.code || '');
     return res.status(500).json({
       success: false,
-      error: error?.message || 'Internal Server Error',
-      details: error?.details || null,
-      hint: error?.hint || null,
+      error: 'Failed To Load High Hands',
     });
   }
 }
@@ -256,11 +228,20 @@ async function createHighHand(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Player Name Or ID Required' });
     }
 
-    if (!staff || staff === true || String(staff.venue_id) !== String(resolvedVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: 'You Are Not Authorized To Record High Hands For This Venue',
-      });
+    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'High Hand')) return;
+
+    // Validate promotion_id belongs to this venue when supplied
+    if (promotion_id) {
+      const { data: promoRow, error: promoErr } = await getSupabase()
+        .from('commander_promotions')
+        .select('id, venue_id')
+        .eq('id', promotion_id)
+        .maybeSingle();
+      if (promoErr) throw promoErr;
+      if (!promoRow) {
+        return res.status(404).json({ success: false, error: 'Promotion Not Found' });
+      }
+      if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
     }
 
     const normalizedRank = normalizeHandRank(hand_rank);
@@ -306,7 +287,7 @@ async function createHighHand(req, res, staff) {
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('Create high hand error:', error?.message || error, error?.code || '', error?.details || '');
-    return res.status(500).json({ success: false, error: error?.message || 'Internal Server Error' });
+    console.warn('Create high hand error:', error?.message || error, error?.code || '');
+    return res.status(500).json({ success: false, error: 'Failed To Record High Hand' });
   }
 }

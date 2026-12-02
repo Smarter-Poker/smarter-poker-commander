@@ -199,7 +199,8 @@ export async function buildReconciliation(tournamentId, staff) {
     .from('commander_tournament_entries')
     .select(columns)
     .eq('tournament_id', tournamentId)
-    .order('registered_at', { ascending: true });
+    .order('registered_at', { ascending: true })
+    .limit(5000);
 
   // bounty_value / bounty_winnings / is_reentry arrived in later migrations;
   // fall back so a deploy that lands first still reconciles.

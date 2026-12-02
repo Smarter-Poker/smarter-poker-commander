@@ -52,6 +52,7 @@ export default async function handler(req, res) {
     }
 
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id: tournamentId } = req.query;
     if (!tournamentId) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Required' } });
@@ -122,7 +123,8 @@ async function getTableData(tournamentId, venueId) {
     // saw as a phantom "another device filled it first". 'bagged' holds none.
         .in('status', LIVE_SEAT_STATUSES)
     .order('table_number')
-    .order('seat_number');
+    .order('seat_number')
+    .limit(5000);
 
   if (entriesError) {
     console.error('[tournaments/auto-break] commander_tournament_entries read failed', {
@@ -187,11 +189,43 @@ async function handleCheck(req, res, tournament) {
   }
 
   // If the TD explicitly requests to break a specific table (manual break),
-  // use THAT table as the break candidate - not the auto-detected smallest table.
-  const forceTableNum = req.query.force_table ? parseInt(req.query.force_table) : null;
-  const breakCandidate = forceTableNum
-    ? tableStats.find(t => t.table_number === forceTableNum) || tableStats[0]
-    : tableStats[0]; // default: smallest table (auto-break)
+  // use THAT table as the break candidate - never silently substitute a different table.
+  const hasForceParam = req.query.force_table !== undefined && req.query.force_table !== '';
+  const forceTableNum = hasForceParam ? parseInt(req.query.force_table, 10) : null;
+  if (hasForceParam && (!Number.isInteger(forceTableNum) || forceTableNum < 1)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Valid Table Number Required For force_table' }
+    });
+  }
+
+  let breakCandidate = null;
+  let breakOrderUsed = false;
+  if (forceTableNum !== null) {
+    breakCandidate = tableStats.find(t => t.table_number === forceTableNum) || null;
+    if (!breakCandidate) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'TABLE_NOT_FOUND', message: `Table ${forceTableNum} Has No Active Seated Players To Break` }
+      });
+    }
+  } else {
+    // Honor TD-configured settings.break_order first; fall back to smallest active table.
+    const breakOrder = Array.isArray(tournament.settings?.break_order)
+      ? tournament.settings.break_order.map(Number).filter(Number.isFinite)
+      : [];
+    for (const orderedTableNum of breakOrder) {
+      const match = tableStats.find(t => t.table_number === orderedTableNum);
+      if (match) {
+        breakCandidate = match;
+        breakOrderUsed = true;
+        break;
+      }
+    }
+    if (!breakCandidate) {
+      breakCandidate = tableStats[0]; // default: smallest table (auto-break)
+    }
+  }
 
   const otherTables = tableStats.filter(t => t.table_number !== breakCandidate.table_number);
 
@@ -211,11 +245,12 @@ async function handleCheck(req, res, tournament) {
     data: {
       should_break: shouldBreak,
       break_table: breakCandidate.table_number,
+      break_order_used: breakOrderUsed,
       players_to_move: playersToMove,
       open_seats_available: totalOpenSeats,
       reason: shouldBreak
         ? `Table ${breakCandidate.table_number} Has ${playersToMove} Players, ${totalOpenSeats} Open Seats Available On Other Tables`
-        : `Need ${playersToMove} Open Seats But Only ${totalOpenSeats} Available`,
+        : `Need ${playersToMove} Open Seats For Table ${breakCandidate.table_number} But Only ${totalOpenSeats} Available`,
       assignments,
       tables_active: tableStats.length,
       total_players: entries.length,

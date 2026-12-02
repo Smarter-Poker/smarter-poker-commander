@@ -1,6 +1,6 @@
 /**
  * apiShape - read a Commander API answer without trusting its shape
- * (2026-11-28).
+ * (2026-11-28, hardened Round 2A).
  *
  * Staff pages used to read `json.data.entries || []` straight off the
  * response. An API can legitimately answer with an error body, an empty
@@ -17,6 +17,7 @@
  *   asNumber(v, fallback)    a finite number, else fallback
  *   apiFailed(res, json)     true for a non-2xx answer or an error body
  *   apiError(res, json, what) "Could Not Load <what>" with the server's reason
+ *   apiError(json, fallback)  unwraps string or `{ code, message }` error object
  */
 
 export function isPlainObject(v) {
@@ -46,10 +47,55 @@ export function apiFailed(res, json) {
   return json.success === false || (json.error != null && json.success !== true);
 }
 
-export function apiError(res, json, what = 'This Page') {
-  const reason = isPlainObject(json) && typeof json.error === 'string' && json.error.trim() ? json.error.trim() : '';
+/**
+ * Extract a human-readable error message from a Commander API JSON payload.
+ * Handles both `{ error: 'String' }`, `{ error: { code, message } }`, and
+ * `{ message: 'String' }` envelopes cleanly.
+ */
+export function extractErrorMessage(json, fallback = '') {
+  if (isPlainObject(json)) {
+    if (typeof json.error === 'string' && json.error.trim()) {
+      return json.error.trim();
+    }
+    if (isPlainObject(json.error) && typeof json.error.message === 'string' && json.error.message.trim()) {
+      return json.error.message.trim();
+    }
+    if (typeof json.message === 'string' && json.message.trim()) {
+      return json.message.trim();
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Format an API error message.
+ * Supports two call signatures:
+ *  1) 2-arg unwrap: `apiError(json, fallback)` -> returns unwrapped error message
+ *     (from string `json.error`, structured `{ code, message }` object, or `json.message`),
+ *     falling back to `fallback`.
+ *  2) 3-arg page banner: `apiError(res, json, what = 'This Page')` ->
+ *     returns `"Could Not Load <what> (<status>): <reason>"`.
+ */
+export function apiError(res, json, what) {
+  if (what === undefined && typeof json === 'string') {
+    return extractErrorMessage(res, json);
+  }
+  const label = what || 'This Page';
+  let reason = '';
+  if (isPlainObject(json)) {
+    if (typeof json.error === 'string' && json.error.trim()) {
+      reason = json.error.trim();
+    } else if (
+      isPlainObject(json.error) &&
+      typeof json.error.code === 'string' &&
+      typeof json.error.message === 'string' &&
+      json.error.message.trim()
+    ) {
+      reason = json.error.message.trim();
+    }
+  }
   const status = res && res.status && !res.ok ? ` (${res.status})` : '';
-  return `Could Not Load ${what}${status}${reason ? `: ${reason}` : ''}`;
+  return `Could Not Load ${label}${status}${reason ? `: ${reason}` : ''}`;
 }
 
 /** res.json() that never throws: a broken or empty body reads as null. */

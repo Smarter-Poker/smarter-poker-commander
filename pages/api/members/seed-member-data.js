@@ -8,7 +8,8 @@
  * Body: { venue_id }
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -81,23 +82,35 @@ function generateEmail(firstName, lastName) {
     return randomPick(styles);
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: MANAGER_ONLY & NON-PRODUCTION ONLY
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({
+        success: false,
+        error: 'Member Data Seeding Is Disabled In Production',
+      });
+    }
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-      const _g = await guardWriteStaff(req, res); if (!_g) return;
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
 
-      if (req.method !== 'POST') {
-          return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-      }
+    const { venue_id } = req.body || {};
+    if (!venue_id) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
 
-      const { venue_id } = req.body;
-      if (!venue_id) {
-          return res.status(400).json({ success: false, error: 'venue_id required' });
-      }
+    const staff = await guardManager(req, res, venue_id);
+    if (!staff) return;
+
+    if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
       try {
           // Get all members for this venue
@@ -177,7 +190,7 @@ export default async function handler(req, res) {
           });
       } catch (err) {
           console.warn('Seed member data error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
 
   } catch (err) {

@@ -12,7 +12,7 @@
  *  - Returns real 500 on GET DB errors instead of swallowing them as empty settings.
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardManager, getUser } from '../../../../../src/lib/commander/auth';
+import { resolveAdminScope, isVenueAllowedInScope } from '../../../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../../../src/lib/commander/sdPalette';
@@ -68,72 +68,32 @@ const NUMERIC_BOUNDS = {
   default_wait_time_per_player: { min: 1, max: 120, integer: true },
 };
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
+function authorizeVenueAccess(scope, targetVenueId) {
+  if (!isVenueAllowedInScope(scope, targetVenueId)) {
+    return { authorized: false, isOwnerOrAdmin: false };
+  }
+  const venueRole = scope.roleByVenue?.[String(targetVenueId)] || scope.staff?.role;
+  return {
+    authorized: true,
+    isOwnerOrAdmin: scope.isSuperAdmin || venueRole === 'owner' || venueRole === 'admin',
+  };
 }
 
-async function authorizeVenueAccess(supabase, req, res, staff, targetVenueId) {
-  const user = await getUser(req, res).catch(() => null);
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  const userId = user?.id || staff.user_id || staff.linked_user_id || null;
-  const appMeta = user?.app_metadata || {};
-
-  const isPlatformAdmin = Boolean(
-    staff.role === 'admin' ||
-      (user?.email && emailAllowlist.has(user.email.toLowerCase())) ||
-      (userId && idAllowlist.has(String(userId).toLowerCase())) ||
-      appMeta.role === 'super_admin' ||
-      appMeta.is_platform_admin === true ||
-      appMeta.platform_admin === true
-  );
-
-  if (isPlatformAdmin) return { authorized: true, isOwnerOrAdmin: true };
-
-  if (String(staff.venue_id) === String(targetVenueId)) {
-    return { authorized: true, isOwnerOrAdmin: staff.role === 'owner' };
-  }
-
-  if (userId) {
-    const [{ data: staffRow }, { data: subRow }] = await Promise.all([
-      supabase
-        .from('commander_staff')
-        .select('role')
-        .eq('venue_id', targetVenueId)
-        .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-        .in('role', ['owner', 'manager', 'admin'])
-        .eq('is_active', true)
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from('commander_subscriptions')
-        .select('id')
-        .eq('venue_id', targetVenueId)
-        .eq('owner_id', userId)
-        .in('status', ['active', 'trialing'])
-        .limit(1)
-        .maybeSingle(),
-    ]);
-
-    if (subRow) return { authorized: true, isOwnerOrAdmin: true };
-    if (staffRow) {
-      return {
-        authorized: true,
-        isOwnerOrAdmin: staffRow.role === 'owner' || staffRow.role === 'admin',
-      };
+function redactVenueSettingsRow(row) {
+  if (!row || typeof row !== 'object') return {};
+  const out = { ...row };
+  if (out.desk_customization && typeof out.desk_customization === 'object') {
+    const desk = { ...out.desk_customization };
+    if (desk.tc_config && typeof desk.tc_config === 'object') {
+      const tc = { ...desk.tc_config };
+      const hasPin = Boolean(tc.kiosk_exit_pin);
+      delete tc.kiosk_exit_pin;
+      desk.tc_config = tc;
+      out.has_kiosk_exit_pin = hasPin;
     }
+    out.desk_customization = desk;
   }
-
-  return { authorized: false, isOwnerOrAdmin: false };
+  return out;
 }
 
 export default async function handler(req, res) {
@@ -146,16 +106,19 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
+    const supabase = getSupabase();
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (!scope.ok) {
+      return res.status(scope.status || 401).json({ success: false, error: scope.error });
+    }
+    const staff = scope.staff;
 
     const { id } = req.query;
     if (!id) {
       return res.status(400).json({ success: false, error: 'Venue ID Required' });
     }
 
-    const supabase = getSupabase();
-    const { authorized, isOwnerOrAdmin } = await authorizeVenueAccess(supabase, req, res, staff, id);
+    const { authorized, isOwnerOrAdmin } = authorizeVenueAccess(scope, id);
     if (!authorized) {
       return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
     }
@@ -169,7 +132,7 @@ export default async function handler(req, res) {
       if (error) {
         return res.status(500).json({ success: false, error: 'Failed To Load Venue Settings' });
       }
-      return res.status(200).json({ success: true, data: { settings: data || {} } });
+      return res.status(200).json({ success: true, data: { settings: redactVenueSettingsRow(data) } });
     }
 
     if (req.method === 'PATCH') {
@@ -200,8 +163,42 @@ export default async function handler(req, res) {
         }
       }
 
+      // Deep-merge desk_customization so existing tc_config & tax_payer keys are NEVER wiped
       if (filtered.desk_customization && typeof filtered.desk_customization === 'object') {
-        filtered.desk_customization = normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS);
+        const { data: existingRow, error: existingErr } = await supabase
+          .from('commander_venue_settings')
+          .select('desk_customization')
+          .eq('venue_id', id)
+          .maybeSingle();
+        if (existingErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+        }
+        const existingDesk =
+          existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
+            ? existingRow.desk_customization
+            : {};
+        const incomingDesk = normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS);
+        const mergedTcConfig =
+          existingDesk.tc_config || incomingDesk.tc_config
+            ? {
+                ...(existingDesk.tc_config && typeof existingDesk.tc_config === 'object' ? existingDesk.tc_config : {}),
+                ...(incomingDesk.tc_config && typeof incomingDesk.tc_config === 'object' ? incomingDesk.tc_config : {}),
+              }
+            : undefined;
+        const mergedTaxPayer =
+          existingDesk.tax_payer || incomingDesk.tax_payer
+            ? {
+                ...(existingDesk.tax_payer && typeof existingDesk.tax_payer === 'object' ? existingDesk.tax_payer : {}),
+                ...(incomingDesk.tax_payer && typeof incomingDesk.tax_payer === 'object' ? incomingDesk.tax_payer : {}),
+              }
+            : undefined;
+
+        filtered.desk_customization = {
+          ...existingDesk,
+          ...incomingDesk,
+          ...(mergedTcConfig !== undefined ? { tc_config: mergedTcConfig } : {}),
+          ...(mergedTaxPayer !== undefined ? { tax_payer: mergedTaxPayer } : {}),
+        };
       }
 
       // Put venue_id: id AFTER allowlisted fields so req.body can NEVER override the URL param
@@ -221,7 +218,7 @@ export default async function handler(req, res) {
 
       if (error) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
       if (!data) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
-      return res.status(200).json({ success: true, data: { settings: data } });
+      return res.status(200).json({ success: true, data: { settings: redactVenueSettingsRow(data) } });
     }
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });

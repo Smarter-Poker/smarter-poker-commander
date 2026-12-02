@@ -6,8 +6,11 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+
+const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
 let _supabase = null;
 function getSupabase() {
@@ -167,18 +170,25 @@ async function createTransaction(req, res, terminalStaff) {
       if (!overrideResult?.staff) {
         return res.status(403).json({ success: false, error: 'Invalid Or Expired Manager Override Session' });
       }
+      if (staff && String(overrideResult.staff.venue_id) !== String(staff.venue_id)) {
+        return res.status(403).json({ success: false, error: 'Override Staff Is Not Authorized For This Venue' });
+      }
       staff = overrideResult.staff;
     }
 
     if (!staff) {
       return res.status(403).json({ success: false, error: 'Staff Access Required To Issue Comps' });
     }
-    if (String(staff.venue_id) !== String(venue_id)) {
-      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) {
+      return;
     }
 
-    if (parsedAmount < 0 && !['owner', 'manager', 'dualrate'].includes(staff.role)) {
-      return res.status(403).json({ success: false, error: 'Dual Rate Role Or Higher Required For Adjustments' });
+    // Enforce COMP_ROLES (owner, manager, dualrate) on ALL manual comp issuances and adjustments
+    if (!staff.role || !COMP_ROLES.includes(String(staff.role).toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: 'Comp Issuance Requires Owner, Manager, Or Dual Rate Role',
+      });
     }
 
     const { data, error } = await getSupabase().rpc('issue_manual_comp', {

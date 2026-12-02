@@ -248,6 +248,7 @@ async function handleGet(req, res, authStaff) {
 
     const [rangeResult, openResult] = await Promise.all([rangeQuery, openQuery]);
     if (rangeResult.error) throw rangeResult.error;
+    if (openResult.error) throw openResult.error;
 
     const mergedMap = new Map();
     for (const row of openResult.data || []) {
@@ -471,7 +472,7 @@ async function handlePost(req, res, authStaff) {
     const staffName = staff.display_name || 'Unknown';
     const sb = getSupabase();
 
-    const { data: openShifts } = await sb
+    const { data: openShifts, error: openShiftsErr } = await sb
       .from('commander_time_clock')
       .select('*')
       .eq('staff_id', staffId)
@@ -479,6 +480,7 @@ async function handlePost(req, res, authStaff) {
       .is('clock_out', null)
       .order('clock_in', { ascending: false })
       .limit(1);
+    if (openShiftsErr) throw openShiftsErr;
 
     const openShift = openShifts?.[0] || null;
     const now = new Date();
@@ -537,7 +539,10 @@ async function handlePost(req, res, authStaff) {
           error: `${staffName} Is Not Currently On Break`,
         });
       }
-      const addedMins = Math.max(1, Math.round((now.getTime() - new Date(meta.break_start).getTime()) / 60000));
+      const breakStartMs = new Date(meta.break_start).getTime();
+      const addedMins = Number.isFinite(breakStartMs)
+        ? Math.max(1, Math.round((now.getTime() - breakStartMs) / 60000))
+        : 0;
       const totalBreakMins = meta.break_minutes + addedMins;
       const nextNotes = encodeNotesWithBreak(meta.clean_notes, null, totalBreakMins);
 
@@ -576,7 +581,10 @@ async function handlePost(req, res, authStaff) {
       const meta = parseBreakMeta(openShift);
       let totalBreakMins = meta.break_minutes;
       if (meta.on_break && meta.break_start) {
-        const openBreakMins = Math.max(0, Math.round((now.getTime() - new Date(meta.break_start).getTime()) / 60000));
+        const breakStartMs = new Date(meta.break_start).getTime();
+        const openBreakMins = Number.isFinite(breakStartMs)
+          ? Math.max(0, Math.round((now.getTime() - breakStartMs) / 60000))
+          : 0;
         totalBreakMins += openBreakMins;
       }
 
@@ -692,7 +700,10 @@ async function handlePatch(req, res) {
     if (action === 'force_clock_out') {
       nextClockOut = new Date().toISOString();
       if (meta.on_break && meta.break_start) {
-        const added = Math.max(0, Math.round((new Date(nextClockOut).getTime() - new Date(meta.break_start).getTime()) / 60000));
+        const breakStartMs = new Date(meta.break_start).getTime();
+        const added = Number.isFinite(breakStartMs)
+          ? Math.max(0, Math.round((new Date(nextClockOut).getTime() - breakStartMs) / 60000))
+          : 0;
         nextBreakMins += added;
       }
       nextBreakStart = null;

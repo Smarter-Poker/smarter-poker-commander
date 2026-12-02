@@ -24,6 +24,8 @@ import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/s
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import useClientNow from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
+import { stripPaidTag } from '../../../src/lib/commander/handScore';
 
 const GAMES_PER_PAGE = 4;
 const ROTATE_INTERVAL = 10000;
@@ -62,6 +64,7 @@ export default function WaitlistDisplay() {
   const [pixelShift, setPixelShift] = useState({ x: 0, y: 0 });
   const [now] = useClientNow({ intervalMs: 30000 });
   useWakeLock();
+  useDisplayHeartbeat({ venueId, currentScreen: 'waitlist' });
 
   // Resolve venueId & venueName on mount / router ready
   useEffect(() => {
@@ -121,11 +124,12 @@ export default function WaitlistDisplay() {
     }
     const opts = signal ? { signal } : {};
     try {
-      const [tabRes, wlRes, hhRes, promoRes] = await Promise.all([
+      const [tabRes, wlRes, hhRes, promoRes, bbjRes] = await Promise.all([
         commanderFetch(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
         commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, opts).catch(() => null),
         commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null),
         commanderFetch(`/api/commander/promotions?venue_id=${vid}&status=active`, opts).catch(() => null),
+        commanderFetch(`/api/commander/promotions?venue_id=${vid}&resource=jackpots`, opts).catch(() => null),
       ]);
 
       let anyCoreOk = false;
@@ -164,13 +168,29 @@ export default function WaitlistDisplay() {
         }
       }
 
-      if (promoRes?.ok) {
+      let resolvedBbj = null;
+      if (bbjRes?.ok) {
+        const bbjJson = await bbjRes.json().catch(() => null);
+        const bd = apiData(bbjJson);
+        const jackpots = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
+        const activeJackpot = jackpots.find(j => j && (j.status === 'active' || !j.status) && Number(j.current_amount) > 0) || jackpots[0];
+        if (activeJackpot) {
+          resolvedBbj = {
+            name: activeJackpot.name || 'Bad Beat Jackpot',
+            prize_value: Number(activeJackpot.current_amount ?? activeJackpot.seed_amount ?? 0),
+            prize_description: activeJackpot.qualifying_hand || '',
+          };
+        }
+      }
+
+      if (!resolvedBbj && promoRes?.ok) {
         const promoJson = await promoRes.json().catch(() => null);
         const d = apiData(promoJson);
         const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(promoJson?.data);
-        const bbj = promos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active');
-        setBadBeatJackpot(bbj || null);
+        resolvedBbj = promos.find(p => p.promotion_type === 'bad_beat' && p.status === 'active') || null;
       }
+
+      setBadBeatJackpot(resolvedBbj);
 
       if (!anyCoreOk) {
         setFetchError('Live Waitlist Feed Temporarily Unavailable - Retrying Automatically');
@@ -398,7 +418,7 @@ export default function WaitlistDisplay() {
                     Live High Hand
                   </div>
                   <div style={{ fontSize: '15px', fontWeight: 800, color: '#F2F7FF' }}>
-                    {highHand.notes || highHand.hand_description || highHand.hand_rank}
+                    {stripPaidTag(highHand.hand_description || highHand.notes || '') || highHand.hand_rank}
                     {Number(highHand.prize_amount) > 0 ? ` · $${Number(highHand.prize_amount).toLocaleString()}` : ''}
                   </div>
                 </div>

@@ -19,6 +19,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
@@ -36,6 +37,7 @@ function escapeIlike(s) { return (s || '').replace(/[%_\\]/g, c => '\\' + c); }
 
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
           if (!applyRateLimit(req, res, LIMITS.write)) return;
       }
@@ -51,29 +53,58 @@ export default async function handler(req, res) {
       const staff = await guardStaff(req, res);
       if (!staff) return;
 
-      const { qr_code, table_number, venue_id } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { qr_code, table_number, venue_id } = body;
 
-      if (!qr_code || !table_number) {
+      if (!qr_code || typeof qr_code !== 'string' || !table_number) {
           return res.status(400).json({
               success: false,
-              error: 'qr_code and table_number are required'
+              error: 'QR Code And Table Number Are Required'
           });
       }
 
+      // Fail-closed venue isolation before any DB read/write
+      const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
+          ? venue_id
+          : staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Dealer Scan-In')) return;
+
+      const tableNum = parseInt(table_number, 10);
+      if (!Number.isInteger(tableNum) || tableNum < 1) {
+          return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
+      }
+
       try {
-          // Extract QR code if it's a URL
-          let lookupCode = qr_code;
-          if (qr_code.includes('/check-in/')) {
-              const parts = qr_code.split('/');
-              lookupCode = parts[parts.length - 1];
+          // Verify table exists at this venue
+          const { data: tableRow, error: tableErr } = await getSupabase()
+              .from('commander_tables')
+              .select('id, venue_id')
+              .eq('venue_id', resolvedVenueId)
+              .eq('table_number', tableNum)
+              .maybeSingle();
+          if (tableErr) throw tableErr;
+          if (!tableRow) {
+              return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
           }
 
-          // Look up member by QR code first, then by member number
+          // Extract QR code if it's a URL
+          let lookupCode = qr_code.trim();
+          if (lookupCode.includes('/check-in/')) {
+              const parts = lookupCode.split('/');
+              lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
+          }
+
+          if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
+              return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
+          }
+
+          // Look up member scoped to staff.venue_id by QR code first, then by member number
           let member = null;
 
           const { data: byQr, error: qrError } = await getSupabase()
               .from('commander_members')
               .select('*')
+              .eq('venue_id', resolvedVenueId)
               .eq('qr_code', lookupCode)
               .limit(1);
 
@@ -82,12 +113,12 @@ export default async function handler(req, res) {
 
           // If not found by QR code, try member number
           if (!member) {
-              let mnQuery = getSupabase()
+              const { data: byMn, error: mnError } = await getSupabase()
                   .from('commander_members')
                   .select('*')
+                  .eq('venue_id', resolvedVenueId)
                   .eq('member_number', lookupCode)
-              if (venue_id) mnQuery = mnQuery.eq('venue_id', venue_id);
-              const { data: byMn, error: mnError } = await mnQuery.limit(1);
+                  .limit(1);
               if (mnError) throw mnError;
               member = byMn?.[0];
           }
@@ -99,11 +130,13 @@ export default async function handler(req, res) {
               });
           }
 
+          if (denyCrossVenue(res, staff, member, 'Employee')) return;
+
           // Verify this is an employee (dealer/staff), not a player
           if (member.member_type !== 'employee' && member.member_type !== 'admin') {
               return res.status(403).json({
                   success: false,
-                  error: 'This card belongs to a player, not an employee. Only employees can scan in as dealer.'
+                  error: 'This Card Belongs To A Player, Not An Employee. Only Employees Can Scan In As Dealer.'
               });
           }
 
@@ -116,20 +149,18 @@ export default async function handler(req, res) {
           }
 
           const dealerName = `${member.first_name} ${member.last_name}`.trim();
-          const tableNum = parseInt(table_number);
-          if (isNaN(tableNum)) {
-              return res.status(400).json({ success: false, error: 'table_number must be a number' });
-          }
-          const venueId = venue_id || member.venue_id;
+          const venueId = resolvedVenueId;
 
           // Resolve the dealer record in commander_dealers (FK target)
           // Try to find by name match or staff linkage
           let dealerId = null;
+          const safeFirst = escapeIlike(member.first_name);
+          const safeLast = escapeIlike(member.last_name);
           const { data: existingDealer } = await getSupabase()
               .from('commander_dealers')
               .select('id')
               .eq('venue_id', venueId)
-              .ilike('name', `%${member.first_name}%${member.last_name}%`)
+              .ilike('name', `%${safeFirst}%${safeLast}%`)
               .limit(1);
 
           if (existingDealer?.[0]) {

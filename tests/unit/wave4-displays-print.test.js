@@ -30,14 +30,14 @@ describe('Wave 4A — Display & Print API Route Fixes', () => {
     expect(src).toContain('handleGet(req, res, _staff)');
     expect(src).toContain('handlePost(req, res, _staff)');
     expect(src).not.toContain('updated_at: new Date().toISOString()');
-    expect(src).toContain('Not Authorized For This Venue');
+    expect(src).toContain('denyCrossVenue(');
   });
 
   it('displays/[deviceId]/config.js enforces venue ownership on GET, PATCH, and DELETE', () => {
     const src = read('pages/api/displays/[deviceId]/config.js');
     expect(src).toContain("res.setHeader('Cache-Control', 'private, no-store')");
     expect(src).toContain('handleGet(req, res, deviceId, _staff)');
-    const matches = src.match(/Not Authorized For This Venue/g) || [];
+    const matches = src.match(/denyCrossVenue\(/g) || [];
     expect(matches.length).toBeGreaterThanOrEqual(3);
   });
 
@@ -212,7 +212,7 @@ describe('Wave 4A — Print Station, QR Code & Table Vibes Fixes', () => {
     expect(src).not.toContain("background: '#F0F2F5'");
     expect(src).toContain('Hottest Action Table');
     expect(src).toContain('Export CSV');
-    expect(src).toContain('commander_show_vibe_badges');
+    expect(src).toContain('show_vibe_badges');
     // Zero raw emoji in table-vibes.js
     expect(src).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
   });

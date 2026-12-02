@@ -14,6 +14,7 @@ import twilio from 'twilio';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { addDaysToKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
+import { escapeHtml } from '../../../src/lib/commander/reportExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -138,6 +139,13 @@ export default async function handler(req, res) {
         return res.status(503).json({
           success: false,
           error: { message: 'Email Delivery Is Not Configured For This Environment' },
+        });
+      }
+
+      if (channel === 'both' && (!smsClient || !twilioFrom) && !resendKey) {
+        return res.status(503).json({
+          success: false,
+          error: { message: 'Neither SMS Nor Email Delivery Is Configured For This Environment' },
         });
       }
 
@@ -270,15 +278,6 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function formatTime12(timeStr) {

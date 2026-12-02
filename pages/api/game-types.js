@@ -69,47 +69,12 @@ export default async function handler(req, res) {
     if (!_g) return;
 
     try {
-      let staff = {
+      const staff = {
         id: _g.id || _g.user_id || _g.linked_user_id || null,
         venue_id: _g.venue_id,
         role: _g.role,
         name: _g.display_name || _g.name || 'Staff',
       };
-
-      // Optional legacy Bearer fallback ONLY when the verified session carries no venue_id
-      if (!staff.venue_id && req.headers.authorization) {
-        try {
-          const token = String(req.headers.authorization).replace(/^Bearer\s+/i, '').trim();
-          if (token) {
-            const { data: authData } = await getSupabase().auth.getUser(token);
-            const user = authData?.user;
-            if (user) {
-              const { data: staffRow } = await getSupabase()
-                .from('commander_staff')
-                .select('id, venue_id, role, name:display_name')
-                .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-                .eq('is_active', true)
-                .limit(1)
-                .maybeSingle();
-              if (staffRow) {
-                staff = { ...staffRow, id: staffRow.id || user.id };
-              } else {
-                const { data: sub } = await getSupabase()
-                  .from('commander_subscriptions')
-                  .select('id, venue_id, owner_id')
-                  .eq('owner_id', user.id)
-                  .in('status', ['active', 'trialing'])
-                  .order('created_at', { ascending: false })
-                  .limit(1)
-                  .maybeSingle();
-                if (sub) staff = { id: user.id, venue_id: sub.venue_id, role: 'owner', name: 'Owner' };
-              }
-            }
-          }
-        } catch (fallbackErr) {
-          console.warn('[game-types] Bearer fallback error:', fallbackErr?.message || fallbackErr);
-        }
-      }
 
       if (!staff?.venue_id) {
         return res.status(403).json({ success: false, error: 'Staff Access Required' });
@@ -196,13 +161,14 @@ export default async function handler(req, res) {
 
         // Non-blocking audit log (safe for PIN sessions without Supabase user_id)
         try {
-          await getSupabase().from('commander_system_log').insert({
+          const { error: logErr } = await getSupabase().from('commander_system_log').insert({
             venue_id: venueId,
             action: 'game_type_created',
             details: { game_type_id: data.id, name, short_code, stakes },
             performed_by: staff.id || null,
             performed_by_name: staff.name,
           });
+          if (logErr) console.warn('[game-types] system log warning:', logErr?.message || logErr);
         } catch (logErr) {
           console.warn('[game-types] system log warning:', logErr?.message || logErr);
         }
@@ -244,9 +210,31 @@ export default async function handler(req, res) {
         const id = req.query.id;
         if (!id) return res.status(400).json({ success: false, error: 'Game Type ID Required' });
 
+        if (body.rake_type !== undefined && !['pot', 'time', 'none'].includes(body.rake_type)) {
+          return res.status(400).json({ success: false, error: 'Rake Type Must Be Pot, Time, Or None' });
+        }
+
+        // Load existing row to validate cross-field min_buyin <= max_buyin on partial updates
+        const { data: existingRow, error: existingErr } = await getSupabase()
+          .from('commander_game_types')
+          .select('id, min_buyin, max_buyin')
+          .eq('id', id)
+          .eq('venue_id', venueId)
+          .maybeSingle();
+
+        if (existingErr) {
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+        if (!existingRow) {
+          return res.status(404).json({ success: false, error: 'Game Type Not Found' });
+        }
+
+        const effectiveMinBuyin = body.min_buyin !== undefined ? body.min_buyin : existingRow.min_buyin;
+        const effectiveMaxBuyin = body.max_buyin !== undefined ? body.max_buyin : existingRow.max_buyin;
+
         const validationErr = validateGameTypeNumbers({
-          min_buyin: body.min_buyin,
-          max_buyin: body.max_buyin,
+          min_buyin: effectiveMinBuyin,
+          max_buyin: effectiveMaxBuyin,
           max_players: body.max_players,
           rake_percent: body.rake_percent,
           rake_cap: body.rake_cap,

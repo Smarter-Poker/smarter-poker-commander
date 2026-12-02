@@ -6,6 +6,8 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { structureRejection, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -52,9 +54,7 @@ async function loadOwnedTemplate(res, id, staff) {
         return null;
     }
 
-    const staffVenue = (staff && staff !== true) ? staff.venue_id : undefined;
-    if (staffVenue !== undefined && staffVenue !== null && String(staffVenue) !== String(data.venue_id)) {
-        res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Template Belongs To A Different Venue' } });
+    if (denyCrossVenue(res, staff, data, 'Template')) {
         return null;
     }
 
@@ -101,7 +101,7 @@ function hydrateTemplate(row) {
 function isMissingBountyColumnError(err) {
     if (!err) return false;
     const msg = String(err.message || '');
-    return err.code === 'PGRST204' || /bounty_amount/i.test(msg);
+    return (err.code === 'PGRST204' || err.code === '42703') && /bounty_amount/i.test(msg);
 }
 
 async function getTemplate(req, res, id, staff) {
@@ -150,6 +150,22 @@ async function updateTemplate(req, res, id, staff) {
                 return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' } });
             }
             updates.buyin_fee = f;
+        }
+        if (updates.bounty_amount !== undefined && updates.bounty_amount !== null && updates.bounty_amount !== '') {
+            const b = Number(updates.bounty_amount);
+            if (!Number.isFinite(b) || b < 0) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Bounty Amount Must Be Zero Or Greater' } });
+            }
+            updates.bounty_amount = b;
+        } else if (updates.bounty_amount === '') {
+            updates.bounty_amount = null;
+        }
+        if (updates.blind_structure !== undefined && updates.blind_structure !== null) {
+            const blindErr = structureRejection(updates.blind_structure);
+            if (blindErr) {
+                return res.status(400).json({ success: false, error: blindErr });
+            }
+            updates.blind_structure = normalizeStructure(updates.blind_structure);
         }
 
         // A template must never carry live clock state.

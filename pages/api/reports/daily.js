@@ -67,37 +67,43 @@ export default async function handler(req, res) {
         .select('id, game_type, stakes, status, table_id, current_players, max_players, started_at, closed_at, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay),
+        .lte('created_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_player_sessions')
         .select('id, player_id, check_in_at, check_out_at, total_time_minutes')
         .eq('venue_id', venueId)
         .gte('check_in_at', startOfDay)
-        .lte('check_in_at', endOfDay),
+        .lte('check_in_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_table_sessions')
         .select('id, table_number, member_id, player_name, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', startOfDay)
-        .lte('started_at', endOfDay),
+        .lte('started_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, current_entries, actual_prizepool, guaranteed_pool, status, scheduled_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', startOfDay)
-        .lte('scheduled_start', endOfDay),
+        .lte('scheduled_start', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_waitlist')
         .select('id, status, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay),
+        .lte('created_at', endOfDay)
+        .limit(5000),
       getSupabase()
         .from('commander_member_comp_log')
         .select('id, type, amount')
         .eq('venue_id', venueId)
         .gte('created_at', startOfDay)
-        .lte('created_at', endOfDay),
+        .lte('created_at', endOfDay)
+        .limit(5000),
     ]);
 
     if (gamesRes.error) throw gamesRes.error;
@@ -105,13 +111,14 @@ export default async function handler(req, res) {
     if (tableSessionsRes.error) throw tableSessionsRes.error;
     if (tournamentsRes.error) throw tournamentsRes.error;
     if (waitlistRes.error) throw waitlistRes.error;
+    if (compsRes.error) throw compsRes.error;
 
     const games = gamesRes.data || [];
     const playerSessions = playerSessionsRes.data || [];
     const tableSessions = tableSessionsRes.data || [];
     const tournaments = tournamentsRes.data || [];
     const waitlistEntries = waitlistRes.data || [];
-    const compTxns = (!compsRes.error && Array.isArray(compsRes.data)) ? compsRes.data : [];
+    const compTxns = Array.isArray(compsRes.data) ? compsRes.data : [];
 
     // Combine unique player counts across player_sessions and table_sessions
     const playerKeys = new Set();
@@ -146,9 +153,10 @@ export default async function handler(req, res) {
       }, 0);
     }
 
-    // Group games by stakes
+    // Group games by stakes (track game table_ids and session table_numbers separately to avoid 2x peak_tables inflation)
     const gamesByStakes = {};
-    const activeTableIds = new Set();
+    const gameTableIds = new Set();
+    const sessionTableNums = new Set();
     games.forEach((game) => {
       const label = `${game.game_type ? `${String(game.game_type).toUpperCase()} ` : ''}${game.stakes || 'Unknown'}`.trim();
       if (!gamesByStakes[label]) {
@@ -157,16 +165,16 @@ export default async function handler(req, res) {
       gamesByStakes[label].count++;
       if (game.table_id) {
         gamesByStakes[label].tables.add(game.table_id);
-        activeTableIds.add(game.table_id);
+        gameTableIds.add(String(game.table_id));
       }
     });
     tableSessions.forEach((s) => {
       if (s.table_number !== null && s.table_number !== undefined) {
-        activeTableIds.add(`t:${s.table_number}`);
+        sessionTableNums.add(String(s.table_number));
       }
     });
 
-    const peakTables = Math.max(activeTableIds.size, games.length);
+    const peakTables = Math.max(gameTableIds.size, sessionTableNums.size, games.filter((g) => g.status === 'running').length);
 
     // Hourly breakdown in VENUE TIMEZONE
     const hourlyData = Array.from({ length: 24 }, (_, hour) => ({ hour, players: 0, tables: new Set() }));

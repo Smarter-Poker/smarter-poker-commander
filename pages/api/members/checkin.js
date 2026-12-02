@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -43,7 +44,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, total_visits, membership_status, first_name, last_name')
+        .select('id, user_id, venue_id, total_visits, membership_status, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -59,9 +60,8 @@ export default async function handler(req, res) {
       }
 
       // Venue ownership check
-      if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-          && String(currentMember.venue_id) !== String(_authResult.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      if (denyCrossVenue(res, _authResult, currentMember, 'Member')) {
+        return;
       }
 
       const status = (currentMember.membership_status || '').toLowerCase();
@@ -70,6 +70,40 @@ export default async function handler(req, res) {
       }
       if (status === 'suspended') {
         return res.status(403).json({ success: false, code: 'MEMBER_SUSPENDED', error: 'Member Account Is Suspended' });
+      }
+
+      // Fail-closed responsible gaming self-exclusion check (both member.id and user_id)
+      const candidateIds = Array.from(new Set([currentMember.id, currentMember.user_id].filter(Boolean).map(String)));
+      const { data: exclusions, error: exErr } = await getSupabase()
+        .from('commander_self_exclusions')
+        .select('id, venue_id, scope, expires_at, lifted_at, exclusion_status')
+        .in('player_id', candidateIds)
+        .is('lifted_at', null)
+        .limit(20);
+
+      if (exErr) {
+        console.warn('[members/checkin] self-exclusion lookup failed:', exErr);
+        return res.status(500).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
+      }
+
+      const nowMs = Date.now();
+      const hasActiveExclusion = (exclusions || []).some((ex) => {
+        if (!ex || ex.lifted_at) return false;
+        if (ex.exclusion_status === 'lifted' || ex.exclusion_status === 'expired') return false;
+        if (ex.expires_at) {
+          const expMs = new Date(ex.expires_at).getTime();
+          if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+        }
+        if (ex.venue_id === null || ex.venue_id === undefined || ex.scope === 'network') return true;
+        return String(ex.venue_id) === String(currentMember.venue_id);
+      });
+
+      if (hasActiveExclusion) {
+        return res.status(403).json({
+          success: false,
+          code: 'SELF_EXCLUDED',
+          error: 'Member Is Self-Excluded - Cannot Check In',
+        });
       }
 
       const { data: member, error: memberError } = await getSupabase()

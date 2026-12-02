@@ -19,7 +19,9 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { formatDateKey } from '../../src/lib/commander/businessDate';
+import { formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
 const STATUS_COLORS = {
@@ -75,27 +77,28 @@ function extractError(json, fallback) {
   return fallback;
 }
 
-function escapeCsvCell(v) {
-  const s = String(v ?? '');
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+function triggerCsvDownload(filename, headers, rows) {
+  downloadCsv({ filename, headers, rows });
 }
 
-function triggerCsvDownload(filename, headers, rows) {
-  const csv = [headers, ...rows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+function formatFreerollDate(raw, venueTz) {
+  if (!raw) return 'TBD';
+  const str = String(raw);
+  if (str.length <= 10 && isDateKey(str)) {
+    return formatDateKey(str, { month: 'short', day: 'numeric' });
+  }
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return 'TBD';
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(venueTz ? { timeZone: venueTz } : {})
+  });
 }
 
 export default function LeaguesAndFreerollsManagement() {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const venueTz = useVenueTimeZone();
 
   useEffect(() => { busEmit.sessionStart('commander-leagues'); }, []);
   const router = useRouter();
@@ -504,7 +507,7 @@ export default function LeaguesAndFreerollsManagement() {
   const handleRemovePlayer = (freerollId, q) => {
     const queryParam = q.player_id
       ? `player_id=${encodeURIComponent(q.player_id)}`
-      : (q.id ? `id=${encodeURIComponent(q.id)}` : '');
+      : (q.id ? `qualification_id=${encodeURIComponent(q.id)}` : '');
     if (!queryParam) return;
     requestConfirm(
       `Remove ${q.player_name || 'This Player'} From Qualifications?`,
@@ -1122,7 +1125,7 @@ export default function LeaguesAndFreerollsManagement() {
                                 <div className="bg-[#0D192E] rounded-lg p-3 text-center">
                                   <p className="text-xs text-[#9FB3C8] font-semibold uppercase">Date</p>
                                   <p className="text-sm font-bold text-white">
-                                    {fr.scheduled_date ? new Date(fr.scheduled_date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'TBD'}
+                                    {formatFreerollDate(fr.scheduled_date, venueTz)}
                                   </p>
                                 </div>
                               </div>
@@ -1201,7 +1204,7 @@ export default function LeaguesAndFreerollsManagement() {
                                               key={m.id || m.user_id}
                                               type="button"
                                               onClick={() => {
-                                                setAddPlayerForm(prev => ({ ...prev, player_id: m.user_id || m.id, player_name: mName }));
+                                                setAddPlayerForm(prev => ({ ...prev, player_id: m.user_id ?? null, player_name: mName }));
                                                 setMemberResults([]);
                                               }}
                                               className="w-full px-3 py-2 text-left hover:bg-[#132A42] flex items-center justify-between text-xs"

@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -26,6 +27,7 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -38,10 +40,17 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const { member_id, table_number, seat_number, time_minutes } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { member_id, table_number, seat_number } = body;
 
     if (!member_id || !table_number || !seat_number) {
-      return res.status(400).json({ success: false, error: 'member_id, table_number, and seat_number are required' });
+      return res.status(400).json({ success: false, error: 'Member ID, Table Number, And Seat Number Are Required' });
+    }
+
+    const tableNum = parseInt(table_number, 10);
+    const seatNum = parseInt(seat_number, 10);
+    if (!Number.isInteger(tableNum) || tableNum < 1 || !Number.isInteger(seatNum) || seatNum < 1) {
+      return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
     }
 
     try {
@@ -52,8 +61,27 @@ export default async function handler(req, res) {
         .eq('id', member_id)
         .maybeSingle();
 
-      if (memberError || !member) {
+      if (memberError) throw memberError;
+      if (!member) {
         return res.status(404).json({ success: false, error: 'Member Not Found' });
+      }
+
+      // Fail-closed venue isolation before any checks or balance claims
+      if (denyCrossVenue(res, _staff, member, 'Member')) return;
+
+      // Verify table belongs to this venue and seat is in range
+      const { data: tableRow, error: tableErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, venue_id, max_seats')
+        .eq('venue_id', member.venue_id)
+        .eq('table_number', tableNum)
+        .maybeSingle();
+      if (tableErr) throw tableErr;
+      if (!tableRow) {
+        return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
+      }
+      if (tableRow.max_seats && seatNum > tableRow.max_seats) {
+        return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${tableRow.max_seats}` });
       }
 
       // Verify membership is active
@@ -71,12 +99,14 @@ export default async function handler(req, res) {
       }
 
       // Check if member already has an active session
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existErr } = await getSupabase()
         .from('commander_table_sessions')
         .select('id, table_number, seat_number')
+        .eq('venue_id', member.venue_id)
         .eq('member_id', member_id)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
+      if (existErr) throw existErr;
 
       if (existing?.length > 0) {
         return res.status(400).json({
@@ -85,19 +115,21 @@ export default async function handler(req, res) {
         });
       }
 
-      // Check if seat is already occupied
-      const { data: seatTaken } = await getSupabase()
+      // Check if seat is already occupied (strictly venue-scoped)
+      const { data: seatTaken, error: seatErr } = await getSupabase()
         .from('commander_table_sessions')
         .select('id, player_name')
-        .eq('table_number', table_number)
-        .eq('seat_number', seat_number)
+        .eq('venue_id', member.venue_id)
+        .eq('table_number', tableNum)
+        .eq('seat_number', seatNum)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
+      if (seatErr) throw seatErr;
 
       if (seatTaken?.length > 0) {
         return res.status(400).json({
           success: false,
-          error: `Seat ${seat_number} Already Occupied By ${seatTaken[0].player_name}`
+          error: `Seat ${seatNum} Already Occupied By ${seatTaken[0].player_name}`
         });
       }
 
@@ -214,8 +246,8 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
-      console.warn('Dealer seat error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      console.warn('Dealer seat error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Failed To Seat Player' });
     }
 
   } catch (err) {

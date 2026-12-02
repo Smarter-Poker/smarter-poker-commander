@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager, requireAuth } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -23,6 +24,14 @@ function getSupabase() {
 const VALID_EXCLUSION_TYPES = ['self', 'cooling_off', 'venue_ban'];
 const VALID_SCOPES = ['venue', 'network'];
 const MIN_SELF_COOLING_DAYS = 7;
+const PLATFORM_SUPER_ADMIN_ROLES = ['super_admin', 'platform_admin'];
+const MANAGER_OR_ADMIN_ROLES = ['owner', 'manager', 'super_admin', 'platform_admin'];
+
+function isPlatformSuperAdmin(staff) {
+  return Boolean(
+    staff && typeof staff === 'object' && PLATFORM_SUPER_ADMIN_ROLES.includes(String(staff.role || '').toLowerCase())
+  );
+}
 
 function sanitizeId(raw) {
   if (raw === undefined || raw === null) return '';
@@ -82,11 +91,8 @@ async function handleList(req, res) {
     ? staff.venue_id
     : null;
 
-  if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
-    return res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-    });
+  if (req.query.venue_id && denyCrossVenue(res, staff, { venue_id: req.query.venue_id }, 'Venue')) {
+    return;
   }
 
   const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
@@ -267,14 +273,18 @@ async function handleCreate(req, res) {
       ? staff.venue_id
       : null;
 
-    if (req.body?.venue_id && staffVenueId !== null && String(req.body.venue_id) !== String(staffVenueId)) {
+    if (req.body?.venue_id && denyCrossVenue(res, staff, { venue_id: req.body.venue_id }, 'Exclusion')) {
+      return;
+    }
+
+    const venueId = staffVenueId !== null ? staffVenueId : null;
+    if (venueId === null && !isPlatformSuperAdmin(staff)) {
       return res.status(403).json({
         success: false,
-        error: { code: 'FORBIDDEN', message: 'Cannot Create Exclusion For Another Venue' }
+        error: { code: 'FORBIDDEN', message: 'Valid Venue Session Required' }
       });
     }
 
-    const venueId = staffVenueId !== null ? staffVenueId : req.body?.venue_id || null;
     const rawTargetId = sanitizeId(req.body?.member_id || req.body?.player_id);
     if (!rawTargetId) {
       return res.status(400).json({
@@ -287,6 +297,26 @@ async function handleCreate(req, res) {
       ? req.body.exclusion_type
       : 'self';
     const scope = VALID_SCOPES.includes(req.body?.scope) ? req.body.scope : 'venue';
+
+    if (scope === 'network' && !isPlatformSuperAdmin(staff)) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Network-Wide Exclusions Require Platform Super-Admin Authority'
+        }
+      });
+    }
+
+    if (exclusionType === 'venue_ban' && !MANAGER_OR_ADMIN_ROLES.includes(String(staff.role || '').toLowerCase())) {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Manager Role Required To Issue Venue Ban'
+        }
+      });
+    }
     const rawDuration = req.body?.duration_days;
     const isPermanent = rawDuration === null || rawDuration === undefined || rawDuration === '' || rawDuration === 'permanent' || Number(rawDuration) <= 0;
     const days = isPermanent ? null : parseInt(rawDuration, 10);
@@ -322,7 +352,14 @@ async function handleCreate(req, res) {
         memberRecord = matchedMembers.find((m) => String(m.id) === rawTargetId) || matchedMembers[0];
       }
 
-      const canonicalPlayerId = memberRecord?.user_id || req.body?.player_id || memberRecord?.id || rawTargetId;
+      if (!memberRecord && !isPlatformSuperAdmin(staff)) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found At This Venue' }
+        });
+      }
+
+      const canonicalPlayerId = memberRecord?.user_id || memberRecord?.id || rawTargetId;
 
       let expires_at = null;
       if (!isPermanent) {
@@ -482,14 +519,20 @@ async function handlePatch(req, res) {
       });
     }
 
-    // Strict venue ownership check
-    if (exclusion.venue_id !== null && exclusion.venue_id !== undefined
-      && manager.venue_id !== null && manager.venue_id !== undefined
-      && String(exclusion.venue_id) !== String(manager.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Cannot Modify Exclusion From Another Venue' }
-      });
+    // Global / network exclusions (venue_id === null or scope === 'network') can ONLY
+    // be lifted or modified by a platform super-admin — never a single-venue manager.
+    if (exclusion.scope === 'network' || exclusion.venue_id === null || exclusion.venue_id === undefined) {
+      if (!isPlatformSuperAdmin(manager)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Only Platform Super-Admin Can Modify Network-Wide Exclusions'
+          }
+        });
+      }
+    } else if (denyCrossVenue(res, manager, exclusion, 'Exclusion')) {
+      return;
     }
 
     if (exclusion.lifted_at || exclusion.exclusion_status === 'lifted') {
@@ -535,11 +578,12 @@ async function handlePatch(req, res) {
       if (exclusion.exclusion_type === 'venue_ban') {
         const targetId = sanitizeId(member_id || exclusion.player_id);
         if (targetId && manager.venue_id !== null && manager.venue_id !== undefined) {
-          await supabase
+          const { error: reinstateErr } = await supabase
             .from('commander_members')
             .update({ membership_status: 'active' })
             .eq('venue_id', manager.venue_id)
             .or(`id.eq.${targetId},user_id.eq.${targetId}`);
+          if (reinstateErr) throw reinstateErr;
         }
       }
 
@@ -623,12 +667,14 @@ async function handleRemove(req, res) {
 
   try {
     const supabase = getSupabase();
-    const { data: exclusion } = await supabase
+    const { data: exclusion, error: fetchErr } = await supabase
       .from('commander_self_exclusions')
       .select('*')
       .eq('id', exclusion_id)
       .eq('player_id', user.id)
       .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
 
     if (!exclusion) {
       return res.status(404).json({

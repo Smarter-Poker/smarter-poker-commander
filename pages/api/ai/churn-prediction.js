@@ -170,26 +170,31 @@ export default async function handler(req, res) {
           .select('player_id, check_in_at, total_time_minutes, total_buyin')
           .eq('venue_id', venue_id)
           .gte('check_in_at', ninetyDaysAgo)
-          .order('check_in_at', { ascending: false }),
+          .order('check_in_at', { ascending: false })
+          .limit(5000),
         sb.from('commander_table_sessions')
           .select('member_id, player_name, started_at, ended_at, time_allocated_minutes, time_added_minutes')
           .eq('venue_id', venue_id)
           .gte('started_at', ninetyDaysAgo)
-          .order('started_at', { ascending: false }),
+          .order('started_at', { ascending: false })
+          .limit(5000),
         sb.from('commander_members')
           .select('id, user_id, first_name, last_name, phone, email, membership_tier')
           .eq('venue_id', venue_id)
-          .limit(2000),
+          .limit(5000),
         sb.from('commander_activity_log')
           .select('member_id, event_type, created_at, metadata')
           .eq('venue_id', venue_id)
           .in('event_type', ['win_back_outreach', 'churn_snoozed'])
           .gte('created_at', ninetyDaysAgo)
           .order('created_at', { ascending: false })
-          .limit(500),
+          .limit(1000),
       ]);
 
       if (playerSessionsRes.error) throw playerSessionsRes.error;
+      if (tableSessionsRes.error) throw tableSessionsRes.error;
+      if (membersRes.error) throw membersRes.error;
+      if (outreachRes.error) throw outreachRes.error;
 
       const playerSessions = Array.isArray(playerSessionsRes.data) ? playerSessionsRes.data : [];
       const tableSessions = Array.isArray(tableSessionsRes?.data) ? tableSessionsRes.data : [];

@@ -10,7 +10,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { requireAuth } from '../../../../src/lib/commander/auth';
+import { guardUser } from '../../../../src/lib/commander/auth';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 // Matches entries/[entryId]/chips.js: the staff-side writer of the same column.
@@ -34,32 +34,18 @@ export default async function handler(req, res) {
     }
 
 
-    // Auth guard
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      const _staff = await requireAuth(req, res);
-      if (!_staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (!['GET', 'POST'].includes(req.method)) {
+      res.setHeader('Allow', ['GET', 'POST']);
+      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
     }
 
-      if (!['GET', 'POST'].includes(req.method)) {
-          res.setHeader('Allow', ['GET', 'POST']);
-          return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
-      }
+    const { id: tournamentId } = req.query;
 
-      const { id: tournamentId } = req.query;
-
-      // Authenticate player
-      const authHeader = req.headers.authorization;
-      if (!authHeader) {
-          return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
-      }
-
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-          return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Invalid Or Expired Token' } });
-      }
+    // Authenticate player (supports both Bearer JWT and cookie-based sessions)
+    const user = await guardUser(req, res);
+    if (!user) return;
 
       // GET returns the player's own live status, including their place in the
       // alternates queue. The hub page cannot compute that itself because RLS

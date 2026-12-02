@@ -85,20 +85,25 @@ async function getLeaderboard(req, res, id, staff) {
         // Get all points for this leaderboard. commander_tournament_points has no
         // FK to commander_tournaments, so tournament name/date are fetched separately
         // (a PostgREST embed here errors PGRST200).
-        const { data: points } = await getSupabase()
+        const { data: points, error: ptsErr } = await getSupabase()
             .from('commander_tournament_points')
             .select('*')
             .eq('leaderboard_id', id)
-            .order('created_at', { ascending: false });
+            .order('created_at', { ascending: false })
+            .limit(5000);
+
+        if (ptsErr) throw ptsErr;
 
         // Build tournament_id -> { name, scheduled_start } map for enrichment
         const tournamentIds = [...new Set((points || []).map(p => p.tournament_id).filter(Boolean))];
         const tournamentMap = {};
         if (tournamentIds.length > 0) {
-            const { data: tournaments } = await getSupabase()
+            const { data: tournaments, error: tErr } = await getSupabase()
                 .from('commander_tournaments')
                 .select('id, name, scheduled_start')
-                .in('id', tournamentIds);
+                .in('id', tournamentIds)
+                .limit(2000);
+            if (tErr) throw tErr;
             (tournaments || []).forEach(t => { tournamentMap[t.id] = t; });
         }
 
@@ -131,7 +136,11 @@ async function getLeaderboard(req, res, id, staff) {
         });
 
         const standings = Object.values(playerMap || {})
-            .sort((a, b) => b.total_points - a.total_points)
+            .sort((a, b) =>
+                b.total_points - a.total_points ||
+                (a.best_finish || 9999) - (b.best_finish || 9999) ||
+                b.events_played - a.events_played
+            )
             .map((player, index) => ({ ...player, rank: index + 1 }));
 
         return res.status(200).json({ success: true, data: { leaderboard: lb, standings } });

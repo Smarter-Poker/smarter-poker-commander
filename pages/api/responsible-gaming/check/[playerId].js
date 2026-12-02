@@ -12,6 +12,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -73,11 +74,8 @@ export default async function handler(req, res) {
       ? staff.venue_id
       : null;
 
-    if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-      });
+    if (req.query.venue_id && denyCrossVenue(res, staff, { venue_id: req.query.venue_id }, 'Venue')) {
+      return;
     }
 
     const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
@@ -166,7 +164,7 @@ export default async function handler(req, res) {
 
       const activeLimits = (limitRows || []).find((l) => l && l.enabled !== false) || null;
 
-      // 4. Evaluate spending & time limits accurately (daily, weekly, monthly, session, time).
+      // 4. Evaluate spending, loss & time limits accurately (daily, weekly, monthly, session, loss, time).
       let limitReached = false;
       let limitType = null;
       let dailyTotal = 0;
@@ -174,15 +172,18 @@ export default async function handler(req, res) {
       let monthlyTotal = 0;
       let latestSessionBuyin = 0;
       let dailyMinutes = 0;
+      let dailyCashOuts = 0;
+      let dailyNetLoss = 0;
 
       if (activeLimits) {
         const thirtyDaysAgo = new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString();
         const oneDayMs = 24 * 60 * 60 * 1000;
         const sevenDaysMs = 7 * oneDayMs;
+        const oneDayAgoIso = new Date(nowMs - oneDayMs).toISOString();
 
         const { data: sessions, error: sessionsErr } = await supabase
           .from('commander_player_sessions')
-          .select('total_buyin, check_in_at, check_out_at, duration_minutes')
+          .select('id, total_buyin, check_in_at, check_out_at, total_time_minutes')
           .in('player_id', candidateIds)
           .gte('check_in_at', thirtyDaysAgo)
           .order('check_in_at', { ascending: false })
@@ -191,6 +192,7 @@ export default async function handler(req, res) {
         if (sessionsErr) throw sessionsErr;
 
         const rows = sessions || [];
+        const todaySessionIds = [];
         if (rows.length > 0) {
           latestSessionBuyin = Number(rows[0].total_buyin) || 0;
         }
@@ -204,8 +206,10 @@ export default async function handler(req, res) {
           if (ageMs <= sevenDaysMs) weeklyTotal += buyin;
           if (ageMs <= oneDayMs) {
             dailyTotal += buyin;
-            if (Number.isFinite(Number(s.duration_minutes)) && Number(s.duration_minutes) > 0) {
-              dailyMinutes += Number(s.duration_minutes);
+            if (s.id) todaySessionIds.push(s.id);
+            const recordedMinutes = Number(s.total_time_minutes);
+            if (Number.isFinite(recordedMinutes) && recordedMinutes > 0) {
+              dailyMinutes += recordedMinutes;
             } else if (checkInMs > 0) {
               const endMs = s.check_out_at ? new Date(s.check_out_at).getTime() : nowMs;
               if (endMs > checkInMs) {
@@ -214,6 +218,68 @@ export default async function handler(req, res) {
             }
           }
         }
+
+        let dailyCashBuyins = 0;
+        if (Number(activeLimits.loss_limit) > 0) {
+          const memberFullName = memberRecord
+            ? `${memberRecord.first_name || ''} ${memberRecord.last_name || ''}`.trim()
+            : '';
+          const cashTxRows = [];
+          const seenTxIds = new Set();
+
+          if (todaySessionIds.length > 0) {
+            let sessTxQuery = supabase
+              .from('commander_cash_transactions')
+              .select('id, type, amount, notes')
+              .in('session_id', todaySessionIds)
+              .is('voided_at', null)
+              .gte('created_at', oneDayAgoIso)
+              .limit(500);
+            if (venueId !== null && venueId !== undefined) {
+              sessTxQuery = sessTxQuery.eq('venue_id', venueId);
+            }
+            const { data: sessTx, error: sessTxErr } = await sessTxQuery;
+            if (sessTxErr) throw sessTxErr;
+            for (const tx of sessTx || []) {
+              if (!tx?.id || !seenTxIds.has(tx.id)) {
+                if (tx?.id) seenTxIds.add(tx.id);
+                cashTxRows.push(tx);
+              }
+            }
+          }
+
+          if (memberFullName && venueId !== null && venueId !== undefined) {
+            const { data: nameTx, error: nameTxErr } = await supabase
+              .from('commander_cash_transactions')
+              .select('id, type, amount, notes')
+              .eq('venue_id', venueId)
+              .eq('player_name', memberFullName)
+              .is('voided_at', null)
+              .gte('created_at', oneDayAgoIso)
+              .limit(500);
+            if (nameTxErr) throw nameTxErr;
+            for (const tx of nameTx || []) {
+              if (!tx?.id || !seenTxIds.has(tx.id)) {
+                if (tx?.id) seenTxIds.add(tx.id);
+                cashTxRows.push(tx);
+              }
+            }
+          }
+
+          for (const tx of cashTxRows) {
+            const notes = String(tx?.notes || '');
+            if (notes.startsWith('[CHIP FILL]') || notes.startsWith('[TABLE CREDIT]')) continue;
+            const amt = Number(tx?.amount) || 0;
+            if (tx?.type === 'buy_in' || tx?.type === 'add_on') {
+              dailyCashBuyins += amt;
+            } else if (tx?.type === 'cash_out') {
+              dailyCashOuts += amt;
+            }
+          }
+        }
+
+        const effectiveDailyBuyin = Math.max(dailyTotal, dailyCashBuyins);
+        dailyNetLoss = Math.max(0, Math.round((effectiveDailyBuyin - dailyCashOuts) * 100) / 100);
 
         if (Number(activeLimits.daily_limit) > 0 && dailyTotal >= Number(activeLimits.daily_limit)) {
           limitReached = true;
@@ -227,6 +293,9 @@ export default async function handler(req, res) {
         } else if (Number(activeLimits.session_limit) > 0 && latestSessionBuyin >= Number(activeLimits.session_limit)) {
           limitReached = true;
           limitType = 'session';
+        } else if (Number(activeLimits.loss_limit) > 0 && dailyNetLoss >= Number(activeLimits.loss_limit)) {
+          limitReached = true;
+          limitType = 'loss';
         } else if (Number(activeLimits.time_limit_hours) > 0 && dailyMinutes >= Number(activeLimits.time_limit_hours) * 60) {
           limitReached = true;
           limitType = 'time';
@@ -253,6 +322,8 @@ export default async function handler(req, res) {
             weekly_total: weeklyTotal,
             monthly_total: monthlyTotal,
             latest_session_buyin: latestSessionBuyin,
+            daily_cash_outs: dailyCashOuts,
+            daily_net_loss: dailyNetLoss,
             daily_hours: Math.round((dailyMinutes / 60) * 100) / 100
           },
           can_play: !isExcluded && !limitReached

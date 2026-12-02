@@ -9,6 +9,8 @@
  * No auth guard - tablet is unauthenticated (same as other tablet endpoints).
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -22,6 +24,7 @@ function getSupabase() {
     return _supabase;
 }
 
+// Auth: STAFF - requires valid staff session scoped to venue
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -31,27 +34,32 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const { table, venue_id } = req.query;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
-    if (!table || !venue_id) {
-      return res.status(400).json({ success: false, error: 'table and venue_id parameters are required' });
+    const { table, venue_id } = req.query;
+    const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
+
+    if (!table || !resolvedVenueId) {
+      return res.status(400).json({ success: false, error: 'Table And Venue ID Parameters Are Required' });
     }
 
-    const tableNum = parseInt(table);
-    if (isNaN(tableNum)) {
-      return res.status(400).json({ success: false, error: 'table must be a number' });
+    if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Table Sessions')) return;
+
+    const tableNum = parseInt(table, 10);
+    if (!Number.isInteger(tableNum) || tableNum < 1) {
+      return res.status(400).json({ success: false, error: 'Table Must Be A Positive Integer' });
     }
 
     try {
-      let query = getSupabase()
+      const { data: sessions, error } = await getSupabase()
         .from('commander_table_sessions')
         .select('*')
-        .eq('venue_id', venue_id)
+        .eq('venue_id', resolvedVenueId)
         .eq('table_number', tableNum)
         .in('status', ['active', 'paused', 'meal_break'])
         .order('seat_number', { ascending: true });
 
-      const { data: sessions, error } = await query;
       if (error) throw error;
 
       const now = new Date();
@@ -60,10 +68,12 @@ export default async function handler(req, res) {
       const memberIds = [...new Set((sessions || []).filter(s => s.member_id).map(s => s.member_id))];
       let memberMap = {};
       if (memberIds.length > 0) {
-        const { data: members } = await getSupabase()
+        const { data: members, error: membersErr } = await getSupabase()
           .from('commander_members')
           .select('id, time_balance_minutes, membership_tier, membership_status, membership_expires')
+          .eq('venue_id', resolvedVenueId)
           .in('id', memberIds);
+        if (membersErr) throw membersErr;
         if (members) {
           memberMap = Object.fromEntries(members.map(m => [m.id, m]));
         }
@@ -73,12 +83,12 @@ export default async function handler(req, res) {
       const tableNums = [...new Set((sessions || []).map(s => s.table_number))];
       let tournamentTableNums = new Set();
       if (tableNums.length > 0) {
-        let tableQuery = getSupabase()
+        const { data: tables, error: tablesErr } = await getSupabase()
           .from('commander_tables')
           .select('table_number, mode, table_purpose')
           .in('table_number', tableNums)
-          .eq('venue_id', venue_id);
-        const { data: tables } = await tableQuery;
+          .eq('venue_id', resolvedVenueId);
+        if (tablesErr) throw tablesErr;
         (tables || []).forEach(t => {
           if (t.mode === 'tournament' || t.table_purpose === 'tournament') {
             tournamentTableNums.add(t.table_number);

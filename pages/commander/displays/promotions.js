@@ -19,8 +19,10 @@ import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { stripPaidTag } from '../../../src/lib/commander/handScore';
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
@@ -50,6 +52,7 @@ export default function PromotionsDisplay() {
   const isPreview = router.query.preview === '1';
 
   const [promotions, setPromotions] = useState([]);
+  const [jackpots, setJackpots] = useState([]);
   const [highHand, setHighHand] = useState(null);
   const [recentHighHands, setRecentHighHands] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -58,6 +61,7 @@ export default function PromotionsDisplay() {
   const [now, setNow] = useClientNow();
   const [venueId, setVenueId] = useState(null);
   useWakeLock();
+  useDisplayHeartbeat({ venueId, currentScreen: 'promotions' });
 
   useEffect(() => {
     try {
@@ -70,16 +74,17 @@ export default function PromotionsDisplay() {
 
   const fetchData = useCallback(async (signal) => {
     const vid = venueId;
+    if (!vid) {
+      setLoading(false);
+      return;
+    }
     const opts = signal ? { signal } : {};
     try {
-      const promoUrl = vid
-        ? `/api/commander/promotions?venue_id=${vid}&status=active`
-        : '/api/commander/promotions?status=active';
-      const requests = [
-        commanderFetch(promoUrl, opts).catch(() => null),
-        vid ? commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null) : Promise.resolve(null),
-      ];
-      const [promoRes, hhRes] = await Promise.all(requests);
+      const [promoRes, hhRes, bbjRes] = await Promise.all([
+        commanderFetch(`/api/commander/promotions?venue_id=${vid}&status=active`, opts).catch(() => null),
+        commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null),
+        commanderFetch(`/api/commander/promotions?venue_id=${vid}&resource=jackpots`, opts).catch(() => null),
+      ]);
 
       let anyOk = false;
 
@@ -96,6 +101,16 @@ export default function PromotionsDisplay() {
         }
       }
 
+      if (bbjRes?.ok) {
+        const bbjJson = await bbjRes.json().catch(() => null);
+        if (bbjJson?.success) {
+          const bd = apiData(bbjJson);
+          const list = asArray(bd.jackpots).length > 0 ? asArray(bd.jackpots) : asArray(bbjJson?.jackpots);
+          setJackpots(list.filter(j => j && (j.status === 'active' || !j.status)));
+          anyOk = true;
+        }
+      }
+
       if (hhRes?.ok) {
         const hhJson = await hhRes.json().catch(() => null);
         const current = hhJson?.current_high || apiData(hhJson).current_high || null;
@@ -107,7 +122,7 @@ export default function PromotionsDisplay() {
         anyOk = true;
       }
 
-      if (!anyOk && vid) {
+      if (!anyOk) {
         setFetchError('Live Promotions Feed Unavailable - Retrying Automatically');
       } else {
         setFetchError('');
@@ -123,43 +138,74 @@ export default function PromotionsDisplay() {
     setNow(new Date());
   }, [venueId, setNow]);
 
-  // Build combined slide deck: Live High Hand Hero Slide (when present) + active promotions
+  const activeJackpot = useMemo(() => {
+    if (jackpots.length === 0) return null;
+    return jackpots.find(j => Number(j.current_amount) > 0) || jackpots[0];
+  }, [jackpots]);
+
+  // Build combined slide deck: Live High Hand Hero Slide + Progressive BBJ Slide + active promotions
   const slides = useMemo(() => {
     const deck = [];
     if (highHand) {
       deck.push({ kind: 'high_hand', id: `hh-${highHand.id || 'live'}`, highHand, recent: recentHighHands });
     }
+    if (activeJackpot) {
+      deck.push({
+        kind: 'promo',
+        id: `bbj-${activeJackpot.id || 'live'}`,
+        promo: {
+          id: activeJackpot.id,
+          name: activeJackpot.name || 'Progressive Bad Beat Jackpot',
+          promotion_type: 'bad_beat',
+          prize_type: 'cash',
+          prize_value: Number(activeJackpot.current_amount ?? activeJackpot.seed_amount ?? 0),
+          description: activeJackpot.description || 'Live Progressive Bad Beat Jackpot Pool',
+          qualifying_hands: activeJackpot.qualifying_hand || '',
+        },
+      });
+    }
     promotions.forEach(p => {
       deck.push({ kind: 'promo', id: p.id || p.name, promo: p });
     });
     return deck;
-  }, [highHand, recentHighHands, promotions]);
+  }, [highHand, recentHighHands, activeJackpot, promotions]);
 
   const badBeatPromo = useMemo(() => {
+    if (activeJackpot) {
+      return {
+        name: activeJackpot.name || 'Bad Beat Jackpot',
+        promotion_type: 'bad_beat',
+        prize_type: 'cash',
+        prize_value: Number(activeJackpot.current_amount ?? activeJackpot.seed_amount ?? 0),
+        prize_description: activeJackpot.qualifying_hand || '',
+      };
+    }
     return promotions.find(p => p.promotion_type === 'bad_beat') || null;
-  }, [promotions]);
+  }, [activeJackpot, promotions]);
 
   useEffect(() => {
     setCurrentIndex(prev => (slides.length === 0 ? 0 : prev >= slides.length ? 0 : prev));
   }, [slides.length]);
 
   useEffect(() => {
+    if (!venueId) return undefined;
     const _c = new AbortController();
     fetchData(_c.signal);
     const poll = setInterval(() => fetchData(_c.signal), 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => { _c.abort(); clearInterval(poll); clearInterval(clock); };
-  }, [fetchData, setNow]);
+  }, [venueId, fetchData, setNow]);
 
   // Commander Data Bus — sync promotions, high_hands, settings
   useCommanderSync(venueId, () => fetchData(), { entities: ['promotions', 'high_hands', 'settings'] });
 
-  // Supabase realtime for promotions + high hands
+  // Supabase realtime for promotions + high hands + progressive jackpots
   useEffect(() => {
-    if (!venueId || !supabase) return;
+    if (!venueId || !supabase) return undefined;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
+    let reconnectTimer = null;
 
     function connectChannel() {
       if (currentChannel) {
@@ -168,13 +214,14 @@ export default function PromotionsDisplay() {
       const channel = supabase.channel(`display-promotions-realtime-${venueId}-${Date.now()}`)
         .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_progressive_jackpots', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); })
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
-              setTimeout(connectChannel, 3000 * reconnects);
+              reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
             }
           }
         });
@@ -182,7 +229,10 @@ export default function PromotionsDisplay() {
     }
 
     connectChannel();
-    return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
+    return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (currentChannel) supabase.removeChannel(currentChannel);
+    };
   }, [venueId, fetchData]);
 
   // Auto-rotate every 8 seconds
@@ -343,7 +393,7 @@ export default function PromotionsDisplay() {
               </div>
 
               <h2 style={{ fontSize: 'clamp(40px, 5.5vw, 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
-                {currentSlide.highHand.notes || currentSlide.highHand.hand_description || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
+                {stripPaidTag(currentSlide.highHand.hand_description || currentSlide.highHand.notes || '') || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
               </h2>
 
               {Number(currentSlide.highHand.prize_amount) > 0 && (

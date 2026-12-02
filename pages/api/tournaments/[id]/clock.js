@@ -83,6 +83,9 @@ const CARRIED_CLOCK_FIELDS = [
   'current_message',
   'on_break',
   'break_started_at',
+  // Final-table metadata written by final-table.js must survive subsequent clock actions.
+  'final_table',
+  'final_table_started_at',
   // Which running state to return to when the break ends ('running' or
   // 'final_table'). Without it here, any timer action taken DURING a break -
   // a pause, a level change - rebuilds clockState without it, and ending the
@@ -485,6 +488,18 @@ async function handleClockAction(req, res, tournamentId, staff) {
 
     switch (action) {
       case 'start':
+        if (['completed', 'cancelled'].includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Cannot Start A Completed Or Cancelled Tournament' }
+          });
+        }
+        if (tournament.status === 'paused') {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Paused. Use Resume Instead.' }
+          });
+        }
         if (isCurrentlyRunning) {
           return res.status(400).json({
             success: false,
@@ -633,6 +648,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'set_level': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
         const { level } = req.body;
         // next_level and prev_level are both bounded by the structure;
         // set_level was not, so POST {level: 999} was accepted. current_level
@@ -701,6 +722,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'add_time': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
         // ADD time = move levelStartedAt LATER.
         //
         // remaining = levelDuration - (now - levelStartedAt - pausedDuration)
@@ -720,6 +747,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'subtract_time': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
         // REMOVE time = move levelStartedAt EARLIER (more elapsed, less left).
         // See add_time above: these two were transposed.
         //
@@ -805,6 +838,12 @@ async function handleClockAction(req, res, tournamentId, staff) {
       }
 
       case 'break': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
         // Toggle on_break in the settings JSONB (same path all other clock state uses)
         // This keeps on_break + isRunning in one place so floor-view.js reads it correctly
         const isCurrentlyOnBreak = clockState?.on_break || false;
@@ -906,7 +945,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
       console.warn('[clock.js] Update error:', JSON.stringify(updateError, null, 2));
       return res.status(500).json({
         success: false,
-        error: { code: 'DB_ERROR', message: updateError.message }
+        error: { code: 'DB_ERROR', message: 'Failed To Update Clock State' }
       });
     }
 
@@ -1012,7 +1051,7 @@ async function fireTournamentStartNotification(tournamentId, tournamentName) {
     // players who need "the tournament is starting, take your seat" MOST are
     // the ones who bagged the night before.
     .in('status', ['registered', 'seated', 'active', 'bagged'])
-    .limit(100);
+    .limit(5000);
 
   const playerIds = (entries || []).map(e => e.player_id).filter(Boolean);
   if (playerIds.length === 0) return;

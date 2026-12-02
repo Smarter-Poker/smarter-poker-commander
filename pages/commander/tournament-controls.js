@@ -20,6 +20,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import useClientNow from '../../src/hooks/useClientNow';
+import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 
 const LIVE_STATUSES = ['running', 'break', 'final_table', 'hand_for_hand'];
 const CURRENT_STATUSES = ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering'];
@@ -120,6 +121,7 @@ const TD_STEPS = [
 export default function TournamentDirector() {
     const router = useRouter();
     const [now] = useClientNow({ intervalMs: 1000 });
+    const venueTz = useVenueTimeZone();
 
     useEffect(() => { busEmit.sessionStart('commander-tournament-controls'); }, []);
 
@@ -349,9 +351,15 @@ export default function TournamentDirector() {
                                                         <span className={`px-2 py-0.5 rounded text-xs font-medium ${sc.bg} ${sc.text}`}>{sc.label}</span>
                                                         {t.scheduled_start && (
                                                             <span className="text-xs text-[#BDD0E2]">
-                                                                {new Date(t.scheduled_start).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                                                {new Date(t.scheduled_start).toLocaleDateString('en-US', {
+                                                                    month: 'short', day: 'numeric',
+                                                                    ...(venueTz ? { timeZone: venueTz } : {})
+                                                                })}
                                                                 {' '}
-                                                                {new Date(t.scheduled_start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                                                                {new Date(t.scheduled_start).toLocaleTimeString('en-US', {
+                                                                    hour: 'numeric', minute: '2-digit',
+                                                                    ...(venueTz ? { timeZone: venueTz } : {})
+                                                                })}
                                                             </span>
                                                         )}
                                                         <span className="text-xs text-[#BDD0E2] flex items-center gap-1">

@@ -24,6 +24,7 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 
 const REQUIRED_FIELDS = ['first_name', 'last_name'];
 const FIELD_OPTIONS = [
@@ -121,12 +122,6 @@ export function guessMapping(header) {
   if (h.includes('state') || h.includes('province')) return 'state';
   if (h.includes('zip') || h.includes('postal')) return 'zip';
   return '';
-}
-
-function csvCell(val) {
-  const s = val == null ? '' : String(val);
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 function extractErrText(json, fallback) {
@@ -253,7 +248,7 @@ export default function MemberImport() {
       'yearly', 'active', '1991-11-02', '60', '10.50',
       '200 Oak Ave', 'Dallas', 'TX', '75201', 'Prefers 2/5 NLH',
     ];
-    const csv = [headers, sample1, sample2].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const csv = [headers, sample1, sample2].map((r) => r.map(escapeCsvCell).join(',')).join('\r\n');
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -396,7 +391,7 @@ export default function MemberImport() {
   const downloadErrorReportCSV = () => {
     if (!results.errors.length) return;
     const headers = ['Row', 'Name', 'Error Reason', 'Email', 'Phone', 'Member Number'];
-    const lines = [headers.map(csvCell).join(',')];
+    const lines = [headers.map(escapeCsvCell).join(',')];
     for (const err of results.errors) {
       const raw = err.raw || {};
       lines.push([
@@ -406,7 +401,7 @@ export default function MemberImport() {
         raw.email || '',
         raw.phone || '',
         raw.member_number || '',
-      ].map(csvCell).join(','));
+      ].map(escapeCsvCell).join(','));
     }
     const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

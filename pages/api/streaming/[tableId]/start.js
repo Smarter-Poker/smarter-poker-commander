@@ -91,14 +91,57 @@ export default async function handler(req, res) {
       // Preserve saved config (platforms/delay_minutes/overlay_config) on existing rows
       const { data: existingRow, error: existingError } = await getSupabase()
         .from('commander_streams')
-        .select('id')
+        .select('id, delay_minutes, overlay_config')
         .eq('table_id', tableId)
         .eq('venue_id', targetVenueId)
         .maybeSingle();
 
       if (existingError) throw existingError;
 
-      const resolvedDelay = delay_minutes !== undefined && delay_minutes !== null ? Number(delay_minutes) : 15;
+      const resolvedDelay = delay_minutes !== undefined && delay_minutes !== null && delay_minutes !== ''
+        ? Number(delay_minutes)
+        : 15;
+      if (!Number.isFinite(resolvedDelay) || resolvedDelay < 0 || resolvedDelay > 120) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Stream Delay Must Be Between 0 And 120 Minutes' }
+        });
+      }
+
+      const safeOverlay = overlay_config && typeof overlay_config === 'object' && !Array.isArray(overlay_config)
+        ? overlay_config
+        : {};
+
+      // Only owners/managers may disable the RFID / hole-card security delay lock
+      const effectiveOverlay = existingRow
+        ? (existingRow.overlay_config && typeof existingRow.overlay_config === 'object' ? existingRow.overlay_config : {})
+        : safeOverlay;
+      const effectiveDelay = existingRow && existingRow.delay_minutes != null
+        ? Number(existingRow.delay_minutes)
+        : resolvedDelay;
+
+      if (!existingRow && safeOverlay.holeCardSecurityLock === false && !['owner', 'manager'].includes(_staff.role)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Owner Or Manager Role Required To Disable Hole-Card Security Lock'
+          }
+        });
+      }
+
+      // Enforce 15-minute RFID / hole-card delay lock on stream start
+      if ((effectiveOverlay.showHoleCards || effectiveOverlay.rfidEnabled)
+          && effectiveOverlay.holeCardSecurityLock !== false
+          && effectiveDelay < 15) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'SECURITY_DELAY_REQUIRED',
+            message: 'Hole-Card Security Lock Requires At Least 15 Minutes Delay'
+          }
+        });
+      }
 
       let stream;
       if (existingRow) {
@@ -123,8 +166,8 @@ export default async function handler(req, res) {
             table_id: tableId,
             status: 'live',
             platforms: Array.isArray(platforms) ? platforms : ['youtube'],
-            delay_minutes: Number.isFinite(resolvedDelay) ? resolvedDelay : 15,
-            overlay_config: overlay_config && typeof overlay_config === 'object' ? overlay_config : {},
+            delay_minutes: resolvedDelay,
+            overlay_config: safeOverlay,
             started_at: new Date().toISOString(),
             viewer_count: 0
           })

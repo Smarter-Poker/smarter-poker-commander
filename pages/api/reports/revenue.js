@@ -26,19 +26,29 @@ function roundMoney(n) {
   return Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
 }
 
+function parseSafeIsoBound(raw, timeZone, bound) {
+  if (!raw) return null;
+  if (isDateKey(String(raw))) {
+    const r = businessDayRange(String(raw), timeZone);
+    return r ? r[bound] : null;
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return undefined; // explicitly invalid
+  return d.toISOString();
+}
+
 function getDateRange(range, customStart, customEnd, timeZone) {
   const now = new Date();
   if (range === 'custom') {
-    const startRange = isDateKey(customStart) ? businessDayRange(customStart, timeZone) : null;
-    const endRange = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone) : null;
-    const start = startRange ? startRange.start : (customStart ? new Date(customStart).toISOString() : reportRangeStartISO('month', timeZone, now));
-    const end = endRange ? endRange.end : (customEnd ? new Date(customEnd).toISOString() : now.toISOString());
-    return { start, end };
+    const parsedStart = customStart ? parseSafeIsoBound(customStart, timeZone, 'start') : reportRangeStartISO('month', timeZone, now);
+    const parsedEnd = customEnd ? parseSafeIsoBound(customEnd, timeZone, 'end') : now.toISOString();
+    if (parsedStart === undefined || parsedEnd === undefined || !parsedStart || !parsedEnd) return null;
+    if (new Date(parsedStart).getTime() > new Date(parsedEnd).getTime()) return null;
+    return { start: parsedStart, end: parsedEnd };
   }
-  const end = customEnd
-    ? (isDateKey(customEnd) ? businessDayRange(customEnd, timeZone).end : new Date(customEnd).toISOString())
-    : now.toISOString();
-  return { start: reportRangeStartISO(range, timeZone, now), end };
+  const parsedEnd = customEnd ? parseSafeIsoBound(customEnd, timeZone, 'end') : now.toISOString();
+  if (parsedEnd === undefined || !parsedEnd) return null;
+  return { start: reportRangeStartISO(range, timeZone, now), end: parsedEnd };
 }
 
 export default async function handler(req, res) {
@@ -62,7 +72,11 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Revenue Report')) return;
 
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
+    const dateRange = getDateRange(range, customStart, customEnd, timeZone);
+    if (!dateRange) {
+      return res.status(400).json({ success: false, error: 'Invalid Custom Date Range' });
+    }
+    const { start, end } = dateRange;
 
     // 1. Cashier revenue transactions: time_purchase + membership (exclude voided)
     const [cashRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
@@ -72,25 +86,29 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .in('type', ['time_purchase', 'membership'])
         .gte('created_at', start)
-        .lte('created_at', end),
+        .lte('created_at', end)
+        .limit(5000),
       getSupabase()
         .from('commander_table_sessions')
         .select('time_allocated_minutes, time_added_minutes, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', start)
-        .lte('started_at', end),
+        .lte('started_at', end)
+        .limit(5000),
       getSupabase()
         .from('commander_tournaments')
         .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, status, scheduled_start, actual_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', start)
-        .lte('scheduled_start', end),
+        .lte('scheduled_start', end)
+        .limit(5000),
       getSupabase()
         .from('commander_member_comp_log')
         .select('type, amount, comp_category, created_at, notes')
         .eq('venue_id', venueId)
         .gte('created_at', start)
-        .lte('created_at', end),
+        .lte('created_at', end)
+        .limit(5000),
     ]);
 
     if (cashRes.error) throw cashRes.error;
@@ -139,7 +157,8 @@ export default async function handler(req, res) {
       const { data: entryRows, error: entriesErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id, tournament_id, rebuy_count, addon_taken')
-        .in('tournament_id', tournamentIds);
+        .in('tournament_id', tournamentIds)
+        .limit(5000);
       if (entriesErr) throw entriesErr;
       allEntries = entryRows || [];
     }
@@ -218,11 +237,19 @@ export default async function handler(req, res) {
       const cat = c.comp_category || 'cash_bonus';
       compsByCategory[cat] = roundMoney((compsByCategory[cat] || 0) + Math.abs(parseFloat(c.amount) || 0));
     });
+    compVoids.forEach((c) => {
+      const cat = c.comp_category || 'cash_bonus';
+      compsByCategory[cat] = roundMoney(Math.max(0, (compsByCategory[cat] || 0) - Math.abs(parseFloat(c.amount) || 0)));
+    });
 
     const compByDay = {};
     compAwards.forEach((c) => {
       const day = c.created_at ? businessDateKey(new Date(c.created_at), timeZone) : null;
       if (day) compByDay[day] = roundMoney((compByDay[day] || 0) + Math.abs(parseFloat(c.amount) || 0));
+    });
+    compVoids.forEach((c) => {
+      const day = c.created_at ? businessDateKey(new Date(c.created_at), timeZone) : null;
+      if (day) compByDay[day] = roundMoney(Math.max(0, (compByDay[day] || 0) - Math.abs(parseFloat(c.amount) || 0)));
     });
 
     // 4. Venue-timezone daily revenue chart

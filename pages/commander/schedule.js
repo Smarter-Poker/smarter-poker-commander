@@ -50,6 +50,7 @@ import {
 } from '../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 
 // ═══════════════════════════════════════════════════════════════
 // HELPERS
@@ -118,12 +119,6 @@ function extractError(json, fallback) {
     return json.error.message.trim();
   }
   return fallback;
-}
-
-function escapeCsvCell(v) {
-  const s = String(v ?? '');
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 const ROLE_LABELS = {
@@ -269,11 +264,11 @@ export default function StaffSchedule() {
     }
   };
 
+  // Align with backend verifyManagerSession (owner or manager role only)
   const isManager = Boolean(
     currentStaff && (
       currentStaff.role === 'owner' ||
-      currentStaff.role === 'manager' ||
-      currentStaff.permissions?.manage_staff === true
+      currentStaff.role === 'manager'
     )
   );
 

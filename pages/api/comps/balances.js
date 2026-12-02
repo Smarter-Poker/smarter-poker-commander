@@ -7,8 +7,17 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  addDaysToKey,
+  businessDateKey,
+  businessDayRange,
+  isDateKey,
+  zonedDayStart,
+} from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -220,27 +229,15 @@ async function awardComp(req, res, terminalStaff) {
     }
 
     // Verify staff is at the same venue as the member
-    if (String(staffRecord.venue_id) !== String(member.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Staff Not Authorized For This Venue' });
+    if (denyCrossVenue(res, staffRecord, member, 'Member')) {
+      return;
     }
 
-    const authorizerDisplayName = authorized_by || staffRecord.display_name || 'Staff';
+    const authorizerDisplayName = staffRecord.display_name || authorized_by || 'Staff';
 
-    // ═══ MEMBERSHIP COMP: Extend membership_expires ═══
+    // ═══ MEMBERSHIP COMP: Check idempotency via RPC BEFORE extending membership_expires ═══
     if (parsedMembershipDays > 0) {
       const compCost = Math.max(0, parseFloat(amount) || 0);
-      const now = new Date();
-      const currentExpiry = member.membership_expires ? new Date(member.membership_expires) : null;
-      const startDate = (currentExpiry && currentExpiry > now) ? currentExpiry : now;
-      const newExpiry = new Date(startDate);
-      newExpiry.setDate(newExpiry.getDate() + parsedMembershipDays);
-
-      const { error: updateErr } = await getSupabase()
-        .from('commander_members')
-        .update({ membership_status: 'active', membership_expires: newExpiry.toISOString() })
-        .eq('id', member.id);
-
-      if (updateErr) throw updateErr;
 
       const { data: compResult, error: compErr } = await getSupabase()
         .rpc('commander_txn_award_comp', {
@@ -260,7 +257,33 @@ async function awardComp(req, res, terminalStaff) {
           p_notes: notes || null,
           p_idempotency_key: idempotencyKey,
         });
-      if (compErr) console.warn('Comp log insert failed:', compErr);
+
+      if (compErr) {
+        if (compErr.code === 'P0001') {
+          return res.status(400).json({ success: false, error: compErr.message || 'Comp Rejected' });
+        }
+        throw compErr;
+      }
+
+      const isReplayed = compResult?.replayed === true;
+      let finalExpiryIso = member.membership_expires || null;
+
+      if (!isReplayed) {
+        const now = new Date();
+        const currentExpiry = member.membership_expires ? new Date(member.membership_expires) : null;
+        const startDate = (currentExpiry && currentExpiry > now) ? currentExpiry : now;
+        const newExpiry = new Date(startDate);
+        newExpiry.setDate(newExpiry.getDate() + parsedMembershipDays);
+        finalExpiryIso = newExpiry.toISOString();
+
+        const { error: updateErr } = await getSupabase()
+          .from('commander_members')
+          .update({ membership_status: 'active', membership_expires: finalExpiryIso })
+          .eq('id', member.id)
+          .eq('venue_id', member.venue_id);
+
+        if (updateErr) throw updateErr;
+      }
 
       return res.json({
         success: true,
@@ -268,15 +291,15 @@ async function awardComp(req, res, terminalStaff) {
           member_id: member.id,
           amount: compCost,
           membership_days: parsedMembershipDays,
-          membership_expires: newExpiry.toISOString(),
+          membership_expires: finalExpiryIso,
           new_balance: compResult?.member?.comp_balance ?? (member.comp_balance || 0),
           authorized_by: authorizerDisplayName,
-          replayed: compResult?.replayed === true,
+          replayed: isReplayed,
         },
       });
     }
 
-    // ═══ FREE TIME COMP: Add time_balance_minutes (values via venue time_billing_rate) ═══
+    // ═══ FREE TIME COMP: Add time_balance_minutes ONLY (never double-credit comp_balance!) ═══
     if (isFreeTimeComp) {
       let dollarValue = (amount !== null && amount !== undefined && amount !== '') ? Number(amount) : NaN;
       if (!Number.isFinite(dollarValue) || dollarValue < 0) {
@@ -298,7 +321,7 @@ async function awardComp(req, res, terminalStaff) {
           p_member_id: member.id,
           p_venue_id: member.venue_id,
           p_log_amount: dollarValue,
-          p_comp_delta: dollarValue > 0 ? dollarValue : 0,
+          p_comp_delta: 0,
           p_time_delta: parsedTimeMinutes,
           p_earned_delta: dollarValue > 0 ? dollarValue : 0,
           p_redeemed_delta: 0,
@@ -400,18 +423,16 @@ async function getBalances(req, res) {
           error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' },
         });
       }
-      if (historySession.staff.venue_id !== undefined && historySession.staff.venue_id !== null
-          && String(historySession.staff.venue_id) !== String(venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' },
-        });
+      if (denyCrossVenue(res, historySession.staff, { venue_id }, 'Venue')) {
+        return;
       }
 
       const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 500);
       const offset = Math.max(parseInt(rawOffset, 10) || 0, 0);
+      const searchTerm = search && String(search).trim() ? String(search).trim().toLowerCase() : '';
+      const venueTz = await fetchVenueTimeZone(getSupabase(), venue_id);
 
-      // 1. Filtered log page query
+      // 1. Filtered log query
       let logQuery = getSupabase()
         .from('commander_member_comp_log')
         .select('*', { count: 'exact' })
@@ -421,16 +442,41 @@ async function getBalances(req, res) {
       if (member_id) logQuery = logQuery.eq('member_id', member_id);
       if (comp_category && comp_category !== 'all') logQuery = logQuery.eq('comp_category', comp_category);
       if (type && type !== 'all') logQuery = logQuery.eq('type', type);
-      if (date_from) logQuery = logQuery.gte('created_at', new Date(date_from).toISOString());
-      if (date_to) {
-        const endDate = new Date(date_to);
-        if (!Number.isNaN(endDate.getTime())) {
-          endDate.setHours(23, 59, 59, 999);
-          logQuery = logQuery.lte('created_at', endDate.toISOString());
+
+      if (date_from) {
+        const rawFrom = String(date_from).trim();
+        if (isDateKey(rawFrom)) {
+          const range = businessDayRange(rawFrom, venueTz);
+          if (range?.start) logQuery = logQuery.gte('created_at', range.start);
+        } else {
+          const parsedFrom = new Date(rawFrom);
+          if (Number.isNaN(parsedFrom.getTime())) {
+            return res.status(400).json({ success: false, error: 'Invalid Start Date' });
+          }
+          logQuery = logQuery.gte('created_at', parsedFrom.toISOString());
         }
       }
 
-      logQuery = logQuery.range(offset, offset + limit - 1);
+      if (date_to) {
+        const rawTo = String(date_to).trim();
+        if (isDateKey(rawTo)) {
+          const range = businessDayRange(rawTo, venueTz);
+          if (range?.end) logQuery = logQuery.lt('created_at', range.end);
+        } else {
+          const parsedTo = new Date(rawTo);
+          if (Number.isNaN(parsedTo.getTime())) {
+            return res.status(400).json({ success: false, error: 'Invalid End Date' });
+          }
+          logQuery = logQuery.lte('created_at', parsedTo.toISOString());
+        }
+      }
+
+      // If text search is active, fetch a wider window BEFORE slicing so pagination and total are accurate
+      if (searchTerm) {
+        logQuery = logQuery.limit(1000);
+      } else {
+        logQuery = logQuery.range(offset, offset + limit - 1);
+      }
 
       // 2. Server-side KPI aggregation across ALL venue comp rows (never truncated to 50)
       const [pageResult, aggResult, topEarnersResult] = await Promise.all([
@@ -450,22 +496,20 @@ async function getBalances(req, res) {
       ]);
 
       if (pageResult.error) {
-        return res.json({
-          success: true,
-          data: {
-            transactions: [],
-            total: 0,
-            limit,
-            offset,
-            summary: { today: 0, week: 0, all_time: 0, total_redeemed: 0, total_count: 0, today_count: 0, week_count: 0 },
-            top_earners: [],
-            voided_ids: [],
-          },
-        });
+        console.warn('Comp history query error:', pageResult.error);
+        return res.status(500).json({ success: false, error: 'Failed To Load Comp History' });
+      }
+      if (aggResult.error) {
+        console.warn('Comp summary aggregation error:', aggResult.error);
+        return res.status(500).json({ success: false, error: 'Failed To Load Comp Summary' });
+      }
+      if (topEarnersResult.error) {
+        console.warn('Comp top earners query error:', topEarnersResult.error);
+        return res.status(500).json({ success: false, error: 'Failed To Load Top Comp Earners' });
       }
 
       const logs = Array.isArray(pageResult.data) ? pageResult.data : [];
-      const aggRows = Array.isArray(aggResult?.data) ? aggResult.data : logs;
+      const aggRows = Array.isArray(aggResult.data) ? aggResult.data : logs;
 
       // Build complete set of voided original comp IDs across venue
       const voidedSet = new Set();
@@ -476,11 +520,12 @@ async function getBalances(req, res) {
         }
       });
 
-      // Compute accurate KPI totals excluding void rows and voided awards
+      // Compute accurate KPI totals in venue timezone excluding void rows and voided awards
       const now = new Date();
-      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const weekStart = new Date(todayStart);
-      weekStart.setDate(weekStart.getDate() - 7);
+      const todayKey = businessDateKey(now, venueTz);
+      const todayStart = zonedDayStart(todayKey, venueTz) || new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const weekKey = addDaysToKey(todayKey, -7);
+      const weekStart = zonedDayStart(weekKey, venueTz) || new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
 
       let today = 0;
       let week = 0;
@@ -522,14 +567,16 @@ async function getBalances(req, res) {
         week_count: weekCount,
       };
 
-      // Enrich page rows with member names
+      // Enrich rows with member names
       const memberIds = [...new Set(logs.map(l => l.member_id).filter(Boolean))];
       let memberMap = {};
       if (memberIds.length > 0) {
-        const { data: members } = await getSupabase()
+        const { data: members, error: membersErr } = await getSupabase()
           .from('commander_members')
           .select('id, first_name, last_name')
+          .eq('venue_id', venue_id)
           .in('id', memberIds);
+        if (membersErr) throw membersErr;
         (members || []).forEach(m => {
           memberMap[m.id] = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
         });
@@ -541,25 +588,27 @@ async function getBalances(req, res) {
         is_voided: l.type === 'void' || voidedSet.has(String(l.id)),
       }));
 
-      if (search && String(search).trim()) {
-        const q = String(search).trim().toLowerCase();
-        enriched = enriched.filter(l =>
-          (l.member_name || '').toLowerCase().includes(q)
-          || (l.reason || '').toLowerCase().includes(q)
-          || (l.authorized_by || '').toLowerCase().includes(q)
-          || (l.notes || '').toLowerCase().includes(q)
+      let totalCountOut = pageResult.count ?? enriched.length;
+      if (searchTerm) {
+        const matched = enriched.filter(l =>
+          (l.member_name || '').toLowerCase().includes(searchTerm)
+          || (l.reason || '').toLowerCase().includes(searchTerm)
+          || (l.authorized_by || '').toLowerCase().includes(searchTerm)
+          || (l.notes || '').toLowerCase().includes(searchTerm)
         );
+        totalCountOut = matched.length;
+        enriched = matched.slice(offset, offset + limit);
       }
 
       return res.json({
         success: true,
         data: {
           transactions: enriched,
-          total: pageResult.count ?? enriched.length,
+          total: totalCountOut,
           limit,
           offset,
           summary,
-          top_earners: Array.isArray(topEarnersResult?.data) ? topEarnersResult.data : [],
+          top_earners: Array.isArray(topEarnersResult.data) ? topEarnersResult.data : [],
           voided_ids: [...voidedSet],
         },
       });
@@ -755,8 +804,8 @@ async function voidComp(req, res, terminalStaff) {
 
     if (memberErr || !member) return res.status(404).json({ success: false, error: 'Member Not Found' });
 
-    if (String(staffAuth.venue_id) !== String(logEntry.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Staff Not Authorized For This Venue' });
+    if (denyCrossVenue(res, staffAuth, logEntry, 'Comp Entry')) {
+      return;
     }
 
     const compCategory = logEntry.comp_category || 'cash_bonus';
@@ -769,19 +818,26 @@ async function voidComp(req, res, terminalStaff) {
     let membershipUpdate = null;
 
     if (isRedeemReversal) {
-      // Reversing a redemption restores the comp balance
+      // Reversing a redemption restores the comp balance AND reclaims credited time on cash_time redemptions
       compDelta = originalAmount;
       redeemedDelta = -originalAmount;
+      if (compCategory === 'cash_time') {
+        const timeCreditMatch = String(logEntry.notes || '').match(/\+(\d+)m\s*Time Credit/i)
+          || String(logEntry.notes || '').match(/(\d+)\s*minutes/i);
+        if (timeCreditMatch) {
+          const creditedMinutes = parseInt(timeCreditMatch[1], 10);
+          if (Number.isFinite(creditedMinutes) && creditedMinutes > 0) {
+            timeDelta = -creditedMinutes;
+          }
+        }
+      }
     } else if (compCategory === 'free_membership') {
       membershipUpdate = { membership_status: 'expired', membership_expires: new Date().toISOString() };
       if (originalAmount > 0) redeemedDelta = originalAmount;
     } else if (compCategory === 'free_time') {
-      const minuteMatch = (logEntry.notes || '').match(/^(\d+)\s*minutes/);
+      // Free time comps credit ONLY time_balance_minutes (never comp_balance), so void deducts time only
+      const minuteMatch = String(logEntry.notes || '').match(/^(\d+)\s*minutes/i);
       if (minuteMatch) timeDelta = -parseInt(minuteMatch[1], 10);
-      if (originalAmount > 0) {
-        compDelta = -originalAmount;
-        redeemedDelta = originalAmount;
-      }
     } else if (originalAmount > 0) {
       compDelta = -originalAmount;
       redeemedDelta = originalAmount;
@@ -791,11 +847,12 @@ async function voidComp(req, res, terminalStaff) {
       const { error: membershipErr } = await getSupabase()
         .from('commander_members')
         .update(membershipUpdate)
-        .eq('id', member.id);
+        .eq('id', member.id)
+        .eq('venue_id', logEntry.venue_id);
       if (membershipErr) throw membershipErr;
     }
 
-    const authorizerDisplayName = authorized_by || staffAuth.display_name || 'Staff';
+    const authorizerDisplayName = staffAuth.display_name || authorized_by || 'Staff';
 
     const { data: voidResult, error: voidErr } = await getSupabase()
       .rpc('commander_txn_award_comp', {

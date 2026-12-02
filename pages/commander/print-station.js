@@ -122,14 +122,21 @@ export function buildCashSeatReceiptHtml(data = {}) {
   return wrapThermalDoc('Cash Seat Receipt', body);
 }
 
+function safeImageUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  if (!/^(https?:\/\/|\/|data:image\/)/i.test(raw)) return '';
+  return escapeHtml(raw);
+}
+
 export function buildMemberCardReceiptHtml(data = {}) {
   const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
   const memberName = data.member_name || `${data.first_name || ''} ${data.last_name || ''}`.trim() || 'Member';
   const memberNumber = data.member_number || data.id || '';
   const tier = data.membership_tier || 'Member';
   const qrValue = data.qr_code || memberNumber || data.id || memberName;
-  const qrSrc = data.qrCodeUrl
-    || `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
+  const fallbackQrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
+  const qrSrcEscaped = safeImageUrl(data.qrCodeUrl) || safeImageUrl(fallbackQrSrc);
   const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
 
   const body = `<div class="slip">
@@ -138,7 +145,7 @@ export function buildMemberCardReceiptHtml(data = {}) {
     <div class="big-name">${escapeHtml(memberName)}</div>
     <div class="row"><span>Member ID:</span><span class="b">${escapeHtml(memberNumber || '--')}</span></div>
     <div class="row"><span>Tier:</span><span class="b">${escapeHtml(String(tier).toUpperCase())}</span></div>
-    <div class="qr-wrap"><img src="${escapeHtml(qrSrc)}" alt="Member QR Code" /></div>
+    <div class="qr-wrap">${qrSrcEscaped ? `<img src="${qrSrcEscaped}" alt="Member QR Code" />` : ''}</div>
     <div class="c" style="font-family:monospace;font-size:11px;">${escapeHtml(qrValue)}</div>
     <div class="divider"></div>
     <div class="foot">Scan At Kiosk, Brush Desk, Or Table Tablet</div>
@@ -519,10 +526,11 @@ export default function PrintStation() {
 
   // Supabase Realtime
   useEffect(() => {
-    if (!supabase || !venueId) return;
+    if (!supabase || !venueId) return undefined;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
+    let reconnectTimer = null;
 
     function connectChannel() {
       if (currentChannel) {
@@ -542,7 +550,7 @@ export default function PrintStation() {
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
-              setTimeout(connectChannel, 3000 * reconnects);
+              reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
             }
           }
         });
@@ -550,7 +558,10 @@ export default function PrintStation() {
     }
 
     connectChannel();
-    return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
+    return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (currentChannel) supabase.removeChannel(currentChannel);
+    };
   }, [venueId, fetchJobs]);
 
   /* ─── Job State Transitions ────────────────────────────────── */

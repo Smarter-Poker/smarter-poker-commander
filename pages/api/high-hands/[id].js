@@ -7,9 +7,10 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { normalizeHandRank } from './index';
+import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
 
 let _supabase = null;
 function getSupabase() {
@@ -23,11 +24,13 @@ function getSupabase() {
 
 function enrichHighHandRow(row) {
   if (!row) return null;
-  const notesText = row.notes || '';
-  const isPaid = Boolean(row.paid_at || (typeof notesText === 'string' && notesText.includes('[PAID')));
+  const rawNotes = row.notes || '';
+  const isPaid = Boolean(row.paid_at || (typeof rawNotes === 'string' && rawNotes.includes('[PAID')));
+  const cleanNotes = stripPaidTag(rawNotes);
   return {
     ...row,
-    hand_description: row.hand_description || notesText || '',
+    notes: cleanNotes,
+    hand_description: stripPaidTag(row.hand_description || '') || cleanNotes || '',
     hand_cards: row.hand_cards || row.cards || null,
     is_paid: isPaid,
   };
@@ -64,9 +67,9 @@ export default async function handler(req, res) {
     res.setHeader('Allow', ['GET', 'PUT', 'PATCH', 'DELETE']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
-    console.warn('[high-hands/id API Error]', err?.message || err, err?.code || '', err?.details || '');
+    console.warn('[high-hands/id API Error]', err?.message || err, err?.code || '');
     if (!res.headersSent) {
-      return res.status(500).json({ success: false, error: err?.message || 'Internal Server Error' });
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   }
 }
@@ -85,10 +88,7 @@ async function getHighHand(req, res, id, staff) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(highHand.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-    }
+    if (denyCrossVenue(res, staff, highHand, 'High Hand')) return;
 
     const enriched = enrichHighHandRow(highHand);
     return res.status(200).json({
@@ -110,16 +110,12 @@ async function updateHighHand(req, res, id, staff) {
       .eq('id', id)
       .maybeSingle();
 
-    if (getError || !existing) {
+    if (getError) throw getError;
+    if (!existing) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: 'You Are Not Authorized To Update High Hands For This Venue',
-      });
-    }
+    if (denyCrossVenue(res, staff, existing, 'High Hand')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
@@ -154,10 +150,37 @@ async function updateHighHand(req, res, id, staff) {
         }
       }
     } else if (action === 'pay') {
+      if (!['owner', 'manager'].includes(staff.role)) {
+        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Mark High Hand Paid' });
+      }
+
       const existingNotes = existing.notes || '';
       const alreadyPaid = Boolean(existing.paid_at || existingNotes.includes('[PAID'));
       if (alreadyPaid) {
         return res.status(400).json({ success: false, error: 'High Hand Already Marked Paid' });
+      }
+
+      const targetPromoId = promotion_id || existing.promotion_id || null;
+      // Validate promotion_id belongs to this venue before any write
+      if (promotion_id) {
+        const { data: promoRow, error: promoErr } = await getSupabase()
+          .from('commander_promotions')
+          .select('id, venue_id')
+          .eq('id', promotion_id)
+          .maybeSingle();
+        if (promoErr) throw promoErr;
+        if (!promoRow) {
+          return res.status(404).json({ success: false, error: 'Promotion Not Found' });
+        }
+        if (denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
+      } else if (existing.promotion_id) {
+        const { data: promoRow, error: promoErr } = await getSupabase()
+          .from('commander_promotions')
+          .select('id, venue_id')
+          .eq('id', existing.promotion_id)
+          .maybeSingle();
+        if (promoErr) throw promoErr;
+        if (promoRow && denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
       }
 
       const finalPrize = prize_amount !== undefined && prize_amount !== null && prize_amount !== ''
@@ -172,11 +195,16 @@ async function updateHighHand(req, res, id, staff) {
         baseUpdates.prize_amount = finalPrize;
       }
 
-      // Try setting paid_at if the column exists; gracefully fall back to tagging notes
-      const { data: paidRow, error: paidErr } = await getSupabase()
+      // Atomic transition: only update if paid_at IS NULL (prevents concurrent double-payout)
+      let paidQuery = getSupabase()
         .from('commander_high_hands')
         .update({ ...baseUpdates, paid_at: nowIso })
         .eq('id', id)
+        .eq('venue_id', existing.venue_id);
+      if (typeof paidQuery.is === 'function') {
+        paidQuery = paidQuery.is('paid_at', null);
+      }
+      const { data: paidRow, error: paidErr } = await paidQuery
         .select('*')
         .maybeSingle();
 
@@ -186,41 +214,63 @@ async function updateHighHand(req, res, id, staff) {
         if (paidErr.code === 'PGRST204' || paidErr.code === '42703' || msg.includes('paid_at')) {
           const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
           const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
+          // Atomic guard on notes matching existingNotes to prevent concurrent double-pay
           const { data: fallbackRow, error: fallbackErr } = await getSupabase()
             .from('commander_high_hands')
             .update({ ...baseUpdates, notes: taggedNotes })
             .eq('id', id)
+            .eq('venue_id', existing.venue_id)
+            .eq('notes', existingNotes)
             .select('*')
             .maybeSingle();
           if (fallbackErr) throw fallbackErr;
+          if (!fallbackRow) {
+            return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
+          }
           finalRow = fallbackRow;
         } else {
           throw paidErr;
         }
+      } else if (!paidRow) {
+        return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
       }
 
-      // Log linked payout in commander_promotion_awards if a promotion_id is known
-      const targetPromoId = promotion_id || existing.promotion_id || null;
+      // Log linked payout in commander_promotion_awards if a promotion_id is known (deduped by High Hand ID)
       if (targetPromoId) {
-        const { data: awardRow } = await getSupabase()
+        const awardNoteKey = `High Hand ID ${existing.id}`;
+        const { data: dupAward } = await getSupabase()
           .from('commander_promotion_awards')
-          .insert({
-            promotion_id: targetPromoId,
-            venue_id: existing.venue_id,
-            player_id: existing.player_id || null,
-            player_name: existing.player_name || 'Walk-In Player',
-            award_type: 'high_hand',
-            prize_value: Number.isFinite(finalPrize) && finalPrize > 0 ? finalPrize : 0,
-            prize_description: existingNotes || 'High Hand Winner',
-            status: 'paid',
-            approved_by: staff.id || null,
-            approved_at: nowIso,
-            paid_at: nowIso,
-            notes: `High Hand ID ${existing.id}`,
-          })
-          .select('*')
+          .select('id')
+          .eq('venue_id', existing.venue_id)
+          .eq('promotion_id', targetPromoId)
+          .eq('notes', awardNoteKey)
           .maybeSingle();
-        if (awardRow) createdAward = awardRow;
+
+        if (!dupAward) {
+          const { data: awardRow, error: awardErr } = await getSupabase()
+            .from('commander_promotion_awards')
+            .insert({
+              promotion_id: targetPromoId,
+              venue_id: existing.venue_id,
+              player_id: existing.player_id || null,
+              player_name: existing.player_name || 'Walk-In Player',
+              award_type: 'high_hand',
+              prize_value: Number.isFinite(finalPrize) && finalPrize > 0 ? finalPrize : 0,
+              prize_description: stripPaidTag(existingNotes) || 'High Hand Winner',
+              status: 'paid',
+              approved_by: staff.id || null,
+              approved_at: nowIso,
+              paid_at: nowIso,
+              notes: awardNoteKey,
+            })
+            .select('*')
+            .maybeSingle();
+          if (awardErr) {
+            console.warn('[high-hands/id] Linked award insert warning:', awardErr.message || awardErr);
+          } else if (awardRow) {
+            createdAward = awardRow;
+          }
+        }
       }
 
       const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
@@ -289,16 +339,12 @@ async function deleteHighHand(req, res, id, staff) {
       .eq('id', id)
       .maybeSingle();
 
-    if (getError || !existing) {
+    if (getError) throw getError;
+    if (!existing) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: 'You Are Not Authorized To Delete High Hands For This Venue',
-      });
-    }
+    if (denyCrossVenue(res, staff, existing, 'High Hand')) return;
 
     if (!['owner', 'manager'].includes(staff.role)) {
       return res.status(403).json({ success: false, error: 'Only Managers Can Delete High Hands' });

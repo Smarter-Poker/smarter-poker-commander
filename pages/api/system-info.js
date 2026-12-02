@@ -77,13 +77,13 @@ export default async function handler(req, res) {
         supabase.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId),
         supabase
           .from('commander_table_displays')
-          .select('id, device_name, device_type, status, last_heartbeat, table_number')
+          .select('id, device_name, device_type, is_online, last_heartbeat, table_id, commander_tables ( table_number, table_name )')
           .eq('venue_id', venueId)
           .order('last_heartbeat', { ascending: false })
           .limit(50),
         supabase
           .from('commander_print_jobs')
-          .select('id, status, created_at, completed_at')
+          .select('id, status, created_at, updated_at')
           .eq('venue_id', venueId)
           .order('created_at', { ascending: false })
           .limit(50),
@@ -100,12 +100,15 @@ export default async function handler(req, res) {
       const rawDisplays = Array.isArray(displaysRes.data) ? displaysRes.data : [];
       const displays = rawDisplays.map((d) => {
         const hb = d.last_heartbeat ? new Date(d.last_heartbeat).getTime() : 0;
-        const isOnline = Number.isFinite(hb) && hb > 0 && nowMs - hb <= DISPLAY_HEARTBEAT_MS;
+        const isOnline = Boolean(
+          d.is_online !== false && Number.isFinite(hb) && hb > 0 && nowMs - hb <= DISPLAY_HEARTBEAT_MS
+        );
+        const tblNum = d.commander_tables?.table_number ?? null;
         return {
           id: d.id,
-          device_name: d.device_name || `Display ${d.table_number || d.id}`,
+          device_name: d.device_name || `Display ${tblNum || d.id}`,
           device_type: d.device_type || 'display',
-          table_number: d.table_number || null,
+          table_number: tblNum,
           online: isOnline,
           last_heartbeat: d.last_heartbeat || null,
         };
@@ -125,16 +128,16 @@ export default async function handler(req, res) {
         detail: `${onlineDisplays}/${displays.length} Online`,
       };
 
-      // Print station queue health
+      // Print station queue health (real commander_print_jobs statuses: queued, printing, printed, voided)
       const rawPrints = Array.isArray(printJobsRes.data) ? printJobsRes.data : [];
-      const pendingPrints = rawPrints.filter((j) => j.status === 'pending' || j.status === 'printing').length;
-      const failedPrints = rawPrints.filter((j) => j.status === 'failed' || j.status === 'error').length;
-      const lastCompletedPrint = rawPrints.find((j) => j.status === 'completed' || j.completed_at);
+      const pendingPrints = rawPrints.filter((j) => j.status === 'queued' || j.status === 'printing').length;
+      const failedPrints = rawPrints.filter((j) => j.status === 'voided').length;
+      const lastCompletedPrint = rawPrints.find((j) => j.status === 'printed');
 
       healthChecks.print_queue = {
         status: printJobsRes.error ? 'warning' : failedPrints > 0 ? 'warning' : 'healthy',
         latency_ms: 0,
-        detail: `${pendingPrints} Pending, ${failedPrints} Failed`,
+        detail: `${pendingPrints} Queued, ${failedPrints} Voided`,
       };
 
       // Twilio SMS configuration status
@@ -199,7 +202,7 @@ export default async function handler(req, res) {
           print_queue: {
             pending: pendingPrints,
             failed: failedPrints,
-            last_printed_at: lastCompletedPrint?.completed_at || lastCompletedPrint?.created_at || null,
+            last_printed_at: lastCompletedPrint?.updated_at || lastCompletedPrint?.created_at || null,
           },
           recent_log: recentLogRes.data || [],
           server_time: new Date().toISOString(),

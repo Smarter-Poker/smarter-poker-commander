@@ -83,13 +83,15 @@ export default async function handler(req, res) {
         .eq('venue_id', venueId)
         .gte('created_at', start)
         .lte('created_at', end)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false })
+        .limit(5000),
       getSupabase()
         .from('commander_waitlist_history')
         .select('id, game_type, stakes, wait_time_minutes, was_seated, signup_method, created_at')
         .eq('venue_id', venueId)
         .gte('created_at', start)
-        .lte('created_at', end),
+        .lte('created_at', end)
+        .limit(5000),
     ]);
 
     if (entriesRes.error) {
@@ -100,10 +102,11 @@ export default async function handler(req, res) {
       });
       throw entriesRes.error;
     }
+    if (historyRes.error) throw historyRes.error;
 
     const all = entriesRes.data || [];
     // History rows include entries that were deleted from commander_waitlist when removed/abandoned
-    const historyRows = (!historyRes.error && Array.isArray(historyRes.data)) ? historyRes.data : [];
+    const historyRows = Array.isArray(historyRes.data) ? historyRes.data : [];
     const removedHistory = historyRows.filter((h) => h.was_seated === false);
 
     const seated = all.filter((e) => e.status === 'seated');

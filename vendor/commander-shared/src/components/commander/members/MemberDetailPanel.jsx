@@ -60,6 +60,42 @@ function sanitizeOptionalText(value) {
     return trimmed ? trimmed : null;
 }
 
+function toDateInputValue(value) {
+    if (!value) return '';
+    const str = String(value).trim();
+    if (!str) return '';
+    const dateOnly = str.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (dateOnly) return dateOnly[1];
+    const parsed = new Date(str);
+    if (Number.isNaN(parsed.getTime())) return '';
+    const yyyy = parsed.getUTCFullYear();
+    const mm = String(parsed.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(parsed.getUTCDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function formatDateOfBirth(value) {
+    if (!value) return 'No DOB On File';
+    const str = String(value).trim();
+    if (!str) return 'No DOB On File';
+    const dateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const parsed = dateOnly
+        ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+        : new Date(str);
+    if (Number.isNaN(parsed.getTime())) return 'No DOB On File';
+    return parsed.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+}
+
+// Defined at module scope so React never remounts inputs on every keystroke
+function Field({ label, children }) {
+    return (
+        <div>
+            <label className="block text-xs text-[#BDD0E2] mb-1 font-medium">{label}</label>
+            {children}
+        </div>
+    );
+}
+
 export default function MemberDetailPanel({ member, venueName, onClose, onUpdate }) {
     const [fullMember, setFullMember] = useState(member || null);
     const [detailLoaded, setDetailLoaded] = useState(false);
@@ -109,7 +145,10 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
     if (!member) return null;
 
     const activeMember = fullMember || member;
-    const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(activeMember.qr_code || '')}&bgcolor=ffffff&color=000000`;
+    const qrPayload = activeMember.qr_code || activeMember.member_number || '';
+    const qrCodeUrl = qrPayload
+        ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrPayload)}&bgcolor=ffffff&color=000000`
+        : '';
 
     const startEdit = () => {
         const addr = activeMember.address || {};
@@ -118,11 +157,11 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
             last_name: activeMember.last_name || '',
             email: activeMember.email || '',
             phone: activeMember.phone || '',
-            date_of_birth: activeMember.date_of_birth || '',
+            date_of_birth: toDateInputValue(activeMember.date_of_birth),
             id_type: activeMember.id_type || 'drivers_license',
             id_number: activeMember.id_number || '',
             id_state: activeMember.id_state || '',
-            id_expiry: activeMember.id_expiry || '',
+            id_expiry: toDateInputValue(activeMember.id_expiry),
             address_street: addr.street || '',
             address_city: addr.city || '',
             address_state: addr.state || '',
@@ -262,14 +301,6 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
 
     const addr = activeMember.address || {};
     const fullAddress = [addr.street, addr.city, addr.state, addr.zip].filter(Boolean).join(', ');
-
-    // Input field component for edit form
-    const Field = ({ label, children }) => (
-        <div>
-            <label className="block text-xs text-[#BDD0E2] mb-1 font-medium">{label}</label>
-            {children}
-        </div>
-    );
 
     const inputClass = "w-full px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none";
     const selectClass = inputClass;
@@ -448,7 +479,7 @@ export default function MemberDetailPanel({ member, venueName, onClose, onUpdate
                             {/* Personal Info */}
                             <div className="bg-[#040D18] rounded-xl p-4 space-y-2.5 text-sm">
                                 <h4 className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider mb-2">Personal Details</h4>
-                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.date_of_birth ? new Date(activeMember.date_of_birth + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'No DOB On File'}</span></div>
+                                <div className="flex items-center gap-3 text-[#BDD0E2]"><Calendar className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{formatDateOfBirth(activeMember.date_of_birth)}</span></div>
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><CreditCard className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">{activeMember.id_number ? `${(activeMember.id_type || 'ID').replace('_', ' ')} - ${activeMember.id_number}${activeMember.id_state ? ` (${activeMember.id_state})` : ''}` : 'No ID On File'}</span></div>
                                 {activeMember.notes && <div className="flex items-start gap-3 text-[#BDD0E2]"><FileText className="w-4 h-4 flex-shrink-0 mt-0.5" /><span className="text-[#F2F7FF]">{activeMember.notes}</span></div>}
                                 <div className="flex items-center gap-3 text-[#BDD0E2]"><Clock className="w-4 h-4 flex-shrink-0" /><span className="text-[#F2F7FF]">Joined {activeMember.created_at ? new Date(activeMember.created_at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '--'}</span></div>

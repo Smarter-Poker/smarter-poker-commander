@@ -4,7 +4,8 @@
  * Reference: Phase 2 - Service Requests
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, guardUser } from '../../../src/lib/commander/auth';
+import { guardStaff, guardUser, getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -68,6 +69,27 @@ export default async function handler(req, res) {
 
 async function handleGet(req, res, requestId) {
   try {
+    // Require either verified staff session (venue-scoped) or authenticated player (owner-only)
+    let staff = null;
+    let user = null;
+    try {
+      const staffRes = await verifyStaffSession(req);
+      if (!staffRes.error && staffRes.staff) staff = staffRes.staff;
+    } catch { /* fall through to player auth */ }
+
+    if (!staff) {
+      try {
+        user = await getUser(req, res);
+      } catch { /* unauthenticated */ }
+    }
+
+    if (!staff && !user) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
+      });
+    }
+
     const { data: request, error } = await getSupabase()
       .from('commander_service_requests')
       .select(`
@@ -95,10 +117,27 @@ async function handleGet(req, res, requestId) {
       .eq('id', requestId)
       .maybeSingle();
 
-    if (error || !request) {
+    if (error) {
+      console.warn('Commander service GET query error:', error.message || error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Service Request' }
+      });
+    }
+
+    if (!request) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Service Request Not Found' }
+      });
+    }
+
+    if (staff) {
+      if (denyCrossVenue(res, staff, request, 'Service Request')) return;
+    } else if (!request.player_id || String(request.player_id) !== String(user.id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Can Only View Your Own Service Requests' }
       });
     }
 
@@ -126,7 +165,8 @@ async function handlePatch(req, res, requestId, staff) {
       });
     }
 
-    const { status, assigned_to, notes } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { status, assigned_to, notes } = body;
 
     // Get current request
     const { data: request, error: fetchError } = await getSupabase()
@@ -135,12 +175,23 @@ async function handlePatch(req, res, requestId, staff) {
       .eq('id', requestId)
       .maybeSingle();
 
-    if (fetchError || !request) {
+    if (fetchError) {
+      console.warn('Commander service PATCH fetch error:', fetchError.message || fetchError);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Service Request' }
+      });
+    }
+
+    if (!request) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Service Request Not Found' }
       });
     }
+
+    // Fail-closed cross-venue write protection
+    if (denyCrossVenue(res, staff, request, 'Service Request')) return;
 
     const updates = {};
 

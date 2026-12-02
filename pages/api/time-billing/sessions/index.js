@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -35,10 +36,8 @@ export default async function handler(req, res) {
         const { venue_id, member_id, status, table_number, limit: rawLimit } = req.query;
 
         // Enforce venue ownership if venue_id query param is supplied
-        if (venue_id !== undefined && venue_id !== ''
-            && staff.venue_id !== undefined && staff.venue_id !== null
-            && String(venue_id) !== String(staff.venue_id)) {
-          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+        if (venue_id !== undefined && venue_id !== '' && denyCrossVenue(res, staff, { venue_id }, 'Venue')) {
+          return;
         }
 
         const parsedLimit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 200);
@@ -74,7 +73,8 @@ export default async function handler(req, res) {
         const { data: sessions, error } = await query;
 
         if (error) {
-          return res.status(200).json({ success: true, data: [] });
+          console.warn('Time sessions list error:', error);
+          return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Sessions' });
         }
 
         const rows = Array.isArray(sessions) ? sessions : [];
@@ -128,26 +128,68 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Player Name Required' });
         }
 
-        // Optional member verification scoped to staff's venue
+        // Optional member verification scoped to staff's venue (banned, suspended, and self-excluded check)
         let resolvedMemberId = null;
         let memberNumber = null;
         let membershipTier = null;
         if (member_id) {
+          if (String(member_id).startsWith('wl-')) {
+            return res.status(400).json({ success: false, error: 'Waitlist Guest Must Be Registered As A Member First' });
+          }
           const { data: memberRow, error: memberErr } = await getSupabase()
             .from('commander_members')
-            .select('id, venue_id, member_number, membership_tier, membership_status')
+            .select('id, user_id, venue_id, member_number, membership_tier, membership_status, time_balance_minutes')
             .eq('id', member_id)
             .maybeSingle();
 
-          if (memberErr || !memberRow) {
+          if (memberErr) {
+            console.warn('Time session member lookup error:', memberErr);
+            return res.status(500).json({ success: false, error: 'Failed To Verify Member' });
+          }
+          if (!memberRow) {
             return res.status(404).json({ success: false, error: 'Member Not Found' });
           }
-          if (String(memberRow.venue_id) !== String(staff.venue_id)) {
-            return res.status(403).json({ success: false, error: 'Member Does Not Belong To This Venue' });
+          if (denyCrossVenue(res, staff, memberRow, 'Member')) {
+            return;
           }
-          if ((memberRow.membership_status || '').toLowerCase() === 'banned') {
+          const statusLower = String(memberRow.membership_status || '').toLowerCase();
+          if (statusLower === 'banned') {
             return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Start Session' });
           }
+          if (statusLower === 'suspended') {
+            return res.status(403).json({ success: false, error: 'Member Is Suspended - Cannot Start Session' });
+          }
+
+          // Fail-closed responsible gaming self-exclusion check (checks both member.id and user_id)
+          const candidateIds = Array.from(new Set([memberRow.id, memberRow.user_id].filter(Boolean).map(String)));
+          const { data: exclusions, error: exErr } = await getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, venue_id, scope, expires_at, lifted_at, exclusion_status')
+            .in('player_id', candidateIds)
+            .is('lifted_at', null)
+            .limit(20);
+
+          if (exErr) {
+            console.warn('Time session self-exclusion check error:', exErr);
+            return res.status(500).json({ success: false, error: 'Failed To Verify Responsible Gaming Status' });
+          }
+
+          const nowMs = Date.now();
+          const hasActiveExclusion = (exclusions || []).some((ex) => {
+            if (!ex || ex.lifted_at) return false;
+            if (ex.exclusion_status === 'lifted' || ex.exclusion_status === 'expired') return false;
+            if (ex.expires_at) {
+              const expMs = new Date(ex.expires_at).getTime();
+              if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+            }
+            if (ex.venue_id === null || ex.venue_id === undefined || ex.scope === 'network') return true;
+            return String(ex.venue_id) === String(staff.venue_id);
+          });
+
+          if (hasActiveExclusion) {
+            return res.status(403).json({ success: false, error: 'Member Is Self-Excluded - Cannot Start Session' });
+          }
+
           resolvedMemberId = memberRow.id;
           memberNumber = memberRow.member_number || null;
           membershipTier = memberRow.membership_tier || null;
@@ -196,20 +238,56 @@ export default async function handler(req, res) {
           insertPayload.time_allocated_minutes = parsedAllocated;
         }
 
+        let deductedPrepaidMinutes = 0;
+        if (resolvedMemberId && Number.isFinite(parsedAllocated) && parsedAllocated > 0 && req.body?.deduct_prepaid !== false) {
+          const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
+            p_member_id: resolvedMemberId,
+            p_comp_delta: 0,
+            p_time_delta: -parsedAllocated,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0,
+          });
+          if (deductErr) {
+            if (deductErr.code === 'P0001') {
+              return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
+            }
+            console.warn('Start session prepaid deduction error:', deductErr);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          deductedPrepaidMinutes = parsedAllocated;
+        }
+
         const { data: session, error } = await getSupabase()
           .from('commander_table_sessions')
           .insert(insertPayload)
           .select()
           .maybeSingle();
 
-        if (error) {
-          console.warn('Time session create error:', error);
-          return res.status(500).json({ success: false, error: 'Internal Server Error' });
-        }
-        if (!session) {
+        if (error || !session) {
+          if (deductedPrepaidMinutes > 0 && resolvedMemberId) {
+            try {
+              await getSupabase().rpc('commander_adjust_member_balances', {
+                p_member_id: resolvedMemberId,
+                p_comp_delta: 0,
+                p_time_delta: deductedPrepaidMinutes,
+                p_earned_delta: 0,
+                p_redeemed_delta: 0,
+              });
+            } catch (rbErr) {
+              console.warn('Start session prepaid rollback failed:', rbErr?.message || rbErr);
+            }
+          }
+          if (error) {
+            console.warn('Time session create error:', error);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
           return res.status(500).json({ success: false, error: 'Failed To Create Session' });
         }
-        return res.status(201).json({ success: true, data: session });
+        return res.status(201).json({
+          success: true,
+          data: session,
+          deducted_prepaid_minutes: deductedPrepaidMinutes,
+        });
       }
 
       res.setHeader('Allow', ['GET', 'POST']);

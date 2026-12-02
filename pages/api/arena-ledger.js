@@ -12,9 +12,11 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -27,6 +29,15 @@ function getSupabase() {
 }
 
 const VALID_CATEGORIES = new Set(['all', 'cashier', 'time_billing', 'comps', 'audit']);
+
+// Decode legacy CHECK-constraint fallback prefixes written by /api/cashier (S2-P1-01)
+function classifyCashTxType(row) {
+  const rawType = String(row?.type || 'buy_in').toLowerCase();
+  const notes = String(row?.notes || '');
+  if (rawType === 'chip_fill' || notes.startsWith('[CHIP FILL]')) return 'chip_fill';
+  if (rawType === 'table_credit' || notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  return rawType;
+}
 
 function parseStartIso(raw, timeZone) {
   if (!raw) return null;
@@ -90,11 +101,8 @@ export default async function handler(req, res) {
       ? staff.venue_id
       : null;
 
-    if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-      });
+    if (req.query.venue_id && denyCrossVenue(res, staff, { venue_id: req.query.venue_id }, 'Venue Ledger')) {
+      return;
     }
 
     const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
@@ -105,16 +113,33 @@ export default async function handler(req, res) {
       });
     }
 
+    const supabase = getSupabase();
+    const venueTimeZone = await fetchVenueTimeZone(supabase, venueId);
+
     const rawCategory = String(req.query.category || 'all').toLowerCase();
     const category = VALID_CATEGORIES.has(rawCategory) ? rawCategory : 'all';
     const typeFilter = String(req.query.type || '').trim().toLowerCase();
     const search = String(req.query.search || '').trim().toLowerCase();
-    const fromIso = parseStartIso(req.query.from || req.query.date_from);
-    const toIso = parseEndIso(req.query.to || req.query.date_to);
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
-    const perSourceLimit = Math.min(limit, 250);
+    const rawFrom = req.query.from || req.query.date_from;
+    const rawTo = req.query.to || req.query.date_to;
+    const fromIso = parseStartIso(rawFrom, venueTimeZone);
+    const toIso = parseEndIso(rawTo, venueTimeZone);
 
-    const supabase = getSupabase();
+    if (rawFrom && !fromIso) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Invalid Start Date Format' }
+      });
+    }
+    if (rawTo && !toIso) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'INVALID_DATE', message: 'Invalid End Date Format' }
+      });
+    }
+
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+    const perSourceLimit = 500;
 
     // Fetch all four venue streams in parallel so KPIs stay accurate regardless of active category tab.
     const [cashierRes, sessionsRes, compsRes, auditsRes] = await Promise.all([
@@ -171,33 +196,73 @@ export default async function handler(req, res) {
       auditsRes.warning
     ].filter(Boolean);
 
-    // Enrich comp entries with member names in a single batch query
+    // Enrich comp entries with member names and resolve staff names from real processed_by / authorized_by / staff_id columns
     const compMemberIds = Array.from(
       new Set((compsRes.data || []).map((c) => c.member_id).filter(Boolean).map(String))
     );
+    const staffIds = Array.from(
+      new Set([
+        ...(cashierRes.data || []).map((r) => r.processed_by),
+        ...(compsRes.data || []).map((r) => r.authorized_by),
+        ...(auditsRes.data || []).map((r) => r.staff_id)
+      ].filter(Boolean).map(String))
+    );
     const memberNameMap = {};
-    if (compMemberIds.length > 0) {
-      const membersRes = await safeQuery('Members', () =>
-        supabase
-          .from('commander_members')
-          .select('id, first_name, last_name, member_number')
-          .eq('venue_id', venueId)
-          .in('id', compMemberIds)
-          .limit(500)
-      );
-      for (const m of membersRes.data || []) {
-        const full = `${m.first_name || ''} ${m.last_name || ''}`.trim();
-        memberNameMap[String(m.id)] = full || (m.member_number ? `Member #${m.member_number}` : 'Club Member');
+    const staffNameMap = {};
+
+    const [membersRes, staffRes] = await Promise.all([
+      compMemberIds.length > 0
+        ? safeQuery('Members', () =>
+            supabase
+              .from('commander_members')
+              .select('id, first_name, last_name, member_number')
+              .eq('venue_id', venueId)
+              .in('id', compMemberIds)
+              .limit(500)
+          )
+        : Promise.resolve({ data: [] }),
+      staffIds.length > 0
+        ? safeQuery('Staff', () =>
+            supabase
+              .from('commander_staff')
+              .select('id, display_name, role')
+              .eq('venue_id', venueId)
+              .in('id', staffIds)
+              .limit(500)
+          )
+        : Promise.resolve({ data: [] })
+    ]);
+
+    for (const m of membersRes.data || []) {
+      const full = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+      memberNameMap[String(m.id)] = full || (m.member_number ? `Member #${m.member_number}` : 'Club Member');
+    }
+    for (const s of staffRes.data || []) {
+      const label = s.display_name || null;
+      if (label && s.id) staffNameMap[String(s.id)] = label;
+    }
+
+    // Collect comp awards that have been voided via VOID-REF:<original_id> reversal rows (S2-P1-14)
+    const voidedCompIds = new Set();
+    for (const row of compsRes.data || []) {
+      const notes = String(row.notes || '');
+      const match = notes.match(/VOID-REF:([a-zA-Z0-9_-]+)/);
+      if (match && match[1]) {
+        voidedCompIds.add(String(match[1]));
       }
     }
 
-    // Normalize Cashier transactions
+    // Normalize Cashier transactions (decoding [CHIP FILL] / [TABLE CREDIT] prefixes)
     const cashierEntries = (cashierRes.data || []).map((row) => {
-      const actionType = String(row.type || 'buy_in').toLowerCase();
+      const actionType = classifyCashTxType(row);
       const amount = Number(row.amount);
       const safeAmount = Number.isFinite(amount) ? amount : 0;
       const isVoided = Boolean(row.voided_at) || actionType === 'void';
-      const direction = actionType === 'cash_out' ? 'out' : isVoided ? 'neutral' : 'in';
+      const direction = (actionType === 'cash_out' || actionType === 'chip_fill')
+        ? 'out'
+        : (isVoided || actionType === 'table_credit')
+          ? 'neutral'
+          : 'in';
 
       return {
         id: `cash-${row.id}`,
@@ -207,7 +272,7 @@ export default async function handler(req, res) {
         action_label: titleCaseToken(actionType),
         created_at: row.created_at || null,
         actor_name: row.player_name || 'Guest',
-        staff_name: row.staff_name || row.pin_verified_by || null,
+        staff_name: row.processed_by ? (staffNameMap[String(row.processed_by)] || String(row.processed_by)) : null,
         table_label: row.table_number != null ? `Table ${row.table_number}` : 'Cage',
         seat_number: row.seat_number ?? null,
         amount: safeAmount,
@@ -278,6 +343,7 @@ export default async function handler(req, res) {
             : 'comp_award';
       const rawAmt = Number(row.amount);
       const amount = Number.isFinite(rawAmt) ? Math.abs(rawAmt) : 0;
+      const isVoided = compType === 'void' || voidedCompIds.has(String(row.id));
 
       return {
         id: `comp-${row.id}`,
@@ -287,12 +353,12 @@ export default async function handler(req, res) {
         action_label: titleCaseToken(actionType),
         created_at: row.created_at || null,
         actor_name: memberNameMap[String(row.member_id)] || 'Club Member',
-        staff_name: null,
+        staff_name: row.authorized_by ? (staffNameMap[String(row.authorized_by)] || String(row.authorized_by)) : null,
         table_label: 'Comps Desk',
         seat_number: null,
         amount,
-        direction: compType === 'void' ? 'neutral' : compType === 'redeem' ? 'out' : 'in',
-        voided: compType === 'void',
+        direction: isVoided ? 'neutral' : compType === 'redeem' ? 'out' : 'in',
+        voided: isVoided,
         payment_method: row.comp_category ? titleCaseToken(row.comp_category) : 'Comp',
         details: {
           comp_category: row.comp_category ? titleCaseToken(row.comp_category) : 'General',
@@ -312,7 +378,7 @@ export default async function handler(req, res) {
         action_label: titleCaseToken(actionType),
         created_at: row.created_at || null,
         actor_name: row.actor_name || row.target_name || titleCaseToken(row.actor_type || 'Staff'),
-        staff_name: row.staff_id ? String(row.staff_id) : null,
+        staff_name: row.staff_id ? (staffNameMap[String(row.staff_id)] || String(row.staff_id)) : null,
         table_label: row.target_type ? titleCaseToken(row.target_type) : 'Venue',
         seat_number: null,
         amount: null,
@@ -327,7 +393,7 @@ export default async function handler(req, res) {
       };
     });
 
-    // Compute accurate KPI summary across active non-voided venue records
+    // Compute accurate KPI summary across active non-voided venue records (excluding chip_fill / table_credit & voided comps)
     const activeCashier = cashierEntries.filter((e) => !e.voided && e.action_type !== 'void');
     const totalBuyIns = activeCashier
       .filter((e) => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(e.action_type))
@@ -335,12 +401,18 @@ export default async function handler(req, res) {
     const totalCashOuts = activeCashier
       .filter((e) => e.action_type === 'cash_out')
       .reduce((sum, e) => sum + e.amount, 0);
+    const totalChipFills = activeCashier
+      .filter((e) => e.action_type === 'chip_fill')
+      .reduce((sum, e) => sum + e.amount, 0);
+    const totalTableCredits = activeCashier
+      .filter((e) => e.action_type === 'table_credit')
+      .reduce((sum, e) => sum + e.amount, 0);
     const timeBillingCollected = sessionEntries.reduce(
       (sum, e) => sum + (Number(e.details?.amount_paid) || 0),
       0
     );
     const compsIssued = compEntries
-      .filter((e) => !e.voided && e.action_type !== 'comp_redeem')
+      .filter((e) => !e.voided && e.action_type !== 'comp_redeem' && e.action_type !== 'comp_void')
       .reduce((sum, e) => sum + e.amount, 0);
 
     // Combine, deduplicate, sort newest-first, and filter
@@ -384,6 +456,8 @@ export default async function handler(req, res) {
       total_entries: filtered.length,
       total_buy_ins: Math.round(totalBuyIns * 100) / 100,
       total_cash_outs: Math.round(totalCashOuts * 100) / 100,
+      total_chip_fills: Math.round(totalChipFills * 100) / 100,
+      total_table_credits: Math.round(totalTableCredits * 100) / 100,
       net_drop: Math.round((totalBuyIns - totalCashOuts) * 100) / 100,
       time_billing_collected: Math.round(timeBillingCollected * 100) / 100,
       comps_issued: Math.round(compsIssued * 100) / 100,

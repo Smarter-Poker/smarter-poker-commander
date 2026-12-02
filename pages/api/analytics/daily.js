@@ -250,38 +250,61 @@ async function calculateDailyAnalytics(req, res, staff) {
         .select('player_id, check_in_at, total_time_minutes, total_buyin, game_type')
         .eq('venue_id', venue_id)
         .gte('check_in_at', day.start)
-        .lt('check_in_at', day.end),
+        .lt('check_in_at', day.end)
+        .limit(5000),
       sb.from('commander_table_sessions')
         .select('id, member_id, table_number, started_at, ended_at, time_allocated_minutes, time_added_minutes, status')
         .eq('venue_id', venue_id)
         .gte('started_at', day.start)
-        .lt('started_at', day.end),
+        .lt('started_at', day.end)
+        .limit(5000),
       sb.from('commander_cash_transactions')
         .select('type, amount, voided_at, notes')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end),
+        .lt('created_at', day.end)
+        .limit(5000),
       sb.from('commander_tournaments')
         .select('id, current_entries, buyin_fee, buyin_amount')
         .eq('venue_id', venue_id)
         .gte('scheduled_start', day.start)
-        .lt('scheduled_start', day.end),
+        .lt('scheduled_start', day.end)
+        .limit(5000),
       sb.from('commander_promotion_awards')
         .select('id, prize_value')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end),
+        .lt('created_at', day.end)
+        .limit(5000),
       sb.from('commander_waitlist')
         .select('id, status')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end),
+        .lt('created_at', day.end)
+        .limit(5000),
       sb.from('commander_incidents')
         .select('id')
         .eq('venue_id', venue_id)
         .gte('created_at', day.start)
-        .lt('created_at', day.end),
+        .lt('created_at', day.end)
+        .limit(5000),
     ]);
+
+    // Never swallow source query errors before upserting (would overwrite historical day with zeros)
+    for (const [label, qRes] of [
+      ['player_sessions', sessionsRes],
+      ['table_sessions', tableSessionsRes],
+      ['cash_transactions', cashierRes],
+      ['tournaments', tournamentsRes],
+      ['promotion_awards', awardsRes],
+      ['waitlist', waitlistRes],
+      ['incidents', incidentsRes],
+    ]) {
+      if (qRes?.error) {
+        console.warn(`[analytics/daily] ${label} query error:`, qRes.error.message || qRes.error);
+        throw qRes.error;
+      }
+    }
 
     const playerSessions = Array.isArray(sessionsRes?.data) ? sessionsRes.data : [];
     const tableSessions = Array.isArray(tableSessionsRes?.data) ? tableSessionsRes.data : [];
@@ -422,8 +445,12 @@ async function calculateDailyAnalytics(req, res, staff) {
       .maybeSingle();
 
     if (upsertErr) {
-      // If production table lacks optional extended columns (42703), persist core columns cleanly
-      const isMissingCol = upsertErr.code === '42703' || /column .* does not exist/i.test(String(upsertErr.message || ''));
+      // If production table lacks optional extended columns (42703 / PGRST204), persist core columns honestly
+      // without fabricating unpersisted extended fields into the returned DB record.
+      const isMissingCol =
+        upsertErr.code === '42703' ||
+        upsertErr.code === 'PGRST204' ||
+        /column .* does not exist/i.test(String(upsertErr.message || ''));
       if (!isMissingCol) throw upsertErr;
 
       const { data: fallbackUpserted, error: fallbackErr } = await sb
@@ -432,7 +459,7 @@ async function calculateDailyAnalytics(req, res, staff) {
         .select()
         .maybeSingle();
       if (fallbackErr) throw fallbackErr;
-      result = { ...(fallbackUpserted || coreRecord), ...extendedFields };
+      result = fallbackUpserted || coreRecord;
     } else {
       result = upserted || fullPayload;
     }

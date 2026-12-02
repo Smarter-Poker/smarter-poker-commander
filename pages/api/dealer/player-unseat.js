@@ -11,6 +11,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -42,103 +43,74 @@ export default async function handler(req, res) {
       const staff = await guardStaff(req, res);
       if (!staff) return;
 
-      const { session_id, table_number, seat_number, venue_id } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { session_id, table_number, seat_number, venue_id } = body;
 
       if (!session_id && (!table_number || !seat_number)) {
           return res.status(400).json({
               success: false,
-              error: 'session_id or (table_number + seat_number) required'
+              error: 'Session ID Or Table Number And Seat Number Are Required'
           });
       }
 
-      // 2026-07-28 audit fix (revised): venue_id is OPTIONAL, deliberately.
-      //
-      // Making it mandatory would buy no security here: this route is
-      // unauthenticated, so an attacker simply supplies whatever venue_id they
-      // like and reaches any venue either way. The real defect is the ACCIDENTAL
-      // case - table_number/seat_number are not globally unique, so two clubs
-      // both have a table 1 seat 1 and an unscoped match silently ends whichever
-      // session the planner happened to return first. That matters here because
-      // this route has financial side effects (credits time_balance_minutes,
-      // awards comps, writes commander_member_comp_log).
-      //
-      // So: scope by venue when we are given one, and otherwise require the
-      // table+seat pair to resolve to exactly ONE session - refusing with 409 if
-      // it genuinely collides across venues. That fails loudly in precisely the
-      // case that used to be silently wrong, and breaks no caller. (An earlier
-      // revision today made this a hard 400 and broke three callers that had
-      // never sent venue_id.)
-      const venueId = Number(venue_id);
-      const hasVenueId = Number.isInteger(venueId) && venueId >= 1;
+      // Fail-closed venue isolation before ANY DB read or fallback seat clear
+      const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
+          ? venue_id
+          : staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Player Unseat')) return;
 
       try {
-          // Find the active session
+          // Find the active session strictly scoped to staff.venue_id
           let sessionQuery = getSupabase()
               .from('commander_table_sessions')
               .select('*')
-              .in('status', ['active', 'paused', 'meal_break'])
-                  .limit(100);
-
-          if (hasVenueId) sessionQuery = sessionQuery.eq('venue_id', venueId);
+              .eq('venue_id', resolvedVenueId)
+              .in('status', ['active', 'paused', 'meal_break']);
 
           if (session_id) {
-              sessionQuery = sessionQuery.eq('id', session_id)
-                  .limit(100);
+              sessionQuery = sessionQuery.eq('id', session_id);
           } else {
+              const tNum = parseInt(table_number, 10);
+              const sNum = parseInt(seat_number, 10);
+              if (!Number.isInteger(tNum) || tNum < 1 || !Number.isInteger(sNum) || sNum < 1) {
+                  return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
+              }
               sessionQuery = sessionQuery
-                  .eq('table_number', parseInt(table_number))
-                  .eq('seat_number', parseInt(seat_number))
-                      .limit(100);
+                  .eq('table_number', tNum)
+                  .eq('seat_number', sNum);
           }
 
-          // Fetch 2, not 1, so a genuine cross-venue collision is detectable.
-          const { data: sessions, error: fetchError } = await sessionQuery.limit(2);
+          const { data: sessions, error: fetchError } = await sessionQuery.limit(1);
           if (fetchError) throw fetchError;
-
-          // Ambiguity guard. Only reachable on the unscoped table+seat path:
-          // session_id is a primary key, so it can never match twice.
-          if (!hasVenueId && !session_id && sessions?.length > 1) {
-              return res.status(409).json({
-                  success: false,
-                  error: 'table_number/seat_number matches sessions at more than one venue - supply venue_id to disambiguate'
-              });
-          }
 
           const session = sessions?.[0];
           if (!session) {
-              // Fallback: no session record, but seat might still be occupied (legacy/seeded data)
+              // Fallback: no session record, but seat might still be occupied at THIS venue only
               if (table_number && seat_number) {
-                  try {
-                      // Follow-up A: this fallback CLEARS the seat it finds, so an
-                      // unscoped table+seat match here is a cross-venue WRITE - it can
-                      // empty another club's occupied seat. Same rule as above: scope
-                      // when we have a venue, otherwise demand an unambiguous match.
-                      let seatQuery = getSupabase()
+                  const tNum = parseInt(table_number, 10);
+                  const sNum = parseInt(seat_number, 10);
+                  if (Number.isInteger(tNum) && tNum >= 1 && Number.isInteger(sNum) && sNum >= 1) {
+                      const { data: seatRows, error: seatErr } = await getSupabase()
                           .from('commander_table_seats')
                           .select('*')
-                          .eq('table_number', parseInt(table_number))
-                          .eq('seat_number', parseInt(seat_number))
-                          .eq('status', 'occupied');
-
-                      if (hasVenueId) seatQuery = seatQuery.eq('venue_id', venueId);
-
-                      const { data: seatRows } = await seatQuery.limit(2);
-
-                      if (!hasVenueId && seatRows?.length > 1) {
-                          return res.status(409).json({
-                              success: false,
-                              error: 'table_number/seat_number matches occupied seats at more than one venue - supply venue_id to disambiguate'
-                          });
-                      }
+                          .eq('venue_id', resolvedVenueId)
+                          .eq('table_number', tNum)
+                          .eq('seat_number', sNum)
+                          .eq('status', 'occupied')
+                          .limit(1);
+                      if (seatErr) throw seatErr;
 
                       if (seatRows?.[0]) {
                           const seatRow = seatRows[0];
-                          await getSupabase()
+                          if (denyCrossVenue(res, staff, seatRow, 'Table Seat')) return;
+
+                          const { error: clearErr } = await getSupabase()
                               .from('commander_table_seats')
                               .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
-                              .eq('venue_id', seatRow.venue_id)
+                              .eq('venue_id', resolvedVenueId)
                               .eq('table_number', seatRow.table_number)
                               .eq('seat_number', seatRow.seat_number);
+                          if (clearErr) throw clearErr;
 
                           return res.status(200).json({
                               success: true,
@@ -151,16 +123,12 @@ export default async function handler(req, res) {
                               }
                           });
                       }
-                  } catch (e) {
-                      console.warn('Fallback seat clear failed:', e.message);
                   }
               }
               return res.status(404).json({ success: false, error: 'No Active Session Found' });
           }
 
-          if (staff.venue_id && session.venue_id && String(session.venue_id) !== String(staff.venue_id)) {
-              return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-          }
+          if (denyCrossVenue(res, staff, session, 'Table Session')) return;
 
           const now = new Date();
           const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
@@ -325,8 +293,8 @@ export default async function handler(req, res) {
               }
           });
       } catch (err) {
-          console.warn('Player unseat error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          console.warn('Player unseat error:', err?.message || err);
+          return res.status(500).json({ success: false, error: 'Failed To Unseat Player' });
       }
 
   } catch (err) {

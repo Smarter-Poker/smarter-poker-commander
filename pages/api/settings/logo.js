@@ -7,7 +7,7 @@
  * Client sends: { data: "base64string...", filename: "logo.png", contentType: "image/png" }
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -27,14 +27,26 @@ export const config = {
 };
 
 const BUCKET = 'club-logos';
+const MIME_TO_EXT = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/svg+xml': 'svg',
+    'image/gif': 'gif',
+};
 
 // Ensure bucket exists (idempotent)
 async function ensureBucket() {
     try {
-        const { data: buckets } = await getSupabase().storage.listBuckets();
+        const { data: buckets, error: listErr } = await getSupabase().storage.listBuckets();
+        if (listErr) {
+            console.warn('Bucket list error:', listErr?.message || listErr);
+            return;
+        }
         const exists = buckets?.some(b => b.name === BUCKET);
         if (!exists) {
-            await getSupabase().storage.createBucket(BUCKET, { public: true });
+            const { error: createErr } = await getSupabase().storage.createBucket(BUCKET, { public: true });
+            if (createErr) console.warn('Bucket create error:', createErr?.message || createErr);
         }
     } catch (err) {
         console.warn('Bucket check error:', err);
@@ -43,26 +55,35 @@ async function ensureBucket() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-      const staff = await guardManager(req, res);
+      // Allow authenticated floor/brush/manager/owner staff (Waitlist Desk Settings is accessible to floor/brush)
+      const staff = await guardWriteStaff(req, res);
       if (!staff) return;
+
+      if (!staff.venue_id) {
+          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      }
 
       try {
           // ── DELETE: Remove logo ──────────────────────────────────────
           if (req.method === 'DELETE') {
-              const { data: settings } = await getSupabase()
+              const { data: settings, error: fetchErr } = await getSupabase()
                   .from('commander_venue_settings')
                   .select('club_logo_url')
                   .eq('venue_id', staff.venue_id)
                   .maybeSingle();
+              if (fetchErr) console.warn('Logo fetch error:', fetchErr?.message || fetchErr);
 
               if (settings?.club_logo_url) {
                   const urlParts = settings.club_logo_url.split(`/${BUCKET}/`);
                   if (urlParts[1]) {
-                      await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                      if (rmErr) console.warn('Logo storage delete warning:', rmErr?.message || rmErr);
                   }
               }
 
@@ -81,15 +102,15 @@ export default async function handler(req, res) {
 
           // ── POST: Upload logo (base64 JSON body) ─────────────────────
           if (req.method === 'POST') {
-              const { data: base64Data, filename, contentType } = req.body || {};
+              const { data: base64Data, contentType } = req.body || {};
 
               if (!base64Data || !contentType) {
-                  return res.status(400).json({ success: false, error: 'Missing logo data. Send { data, filename, contentType }.' });
+                  return res.status(400).json({ success: false, error: 'Missing Logo Data Or Content Type' });
               }
 
-              // Validate content type
-              const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml', 'image/gif'];
-              if (!allowedTypes.includes(contentType)) {
+              // Derive extension strictly from validated MIME type (never trust client filename extension)
+              const safeExt = MIME_TO_EXT[String(contentType).toLowerCase()];
+              if (!safeExt) {
                   return res.status(400).json({ success: false, error: 'Invalid File Type. Use PNG, JPG, WebP, SVG, Or GIF.' });
               }
 
@@ -104,20 +125,21 @@ export default async function handler(req, res) {
               // Ensure bucket exists
               await ensureBucket();
 
-              const ext = (filename || 'logo.png').split('.').pop() || 'png';
-              const storagePath = `${staff.venue_id}/logo-${Date.now()}.${ext}`;
+              const storagePath = `${staff.venue_id}/logo-${Date.now()}.${safeExt}`;
 
               // Delete old logo if exists
-              const { data: existingSettings } = await getSupabase()
+              const { data: existingSettings, error: existingErr } = await getSupabase()
                   .from('commander_venue_settings')
                   .select('club_logo_url')
                   .eq('venue_id', staff.venue_id)
                   .maybeSingle();
+              if (existingErr) console.warn('Existing logo lookup warning:', existingErr?.message || existingErr);
 
               if (existingSettings?.club_logo_url) {
                   const urlParts = existingSettings.club_logo_url.split(`/${BUCKET}/`);
                   if (urlParts[1]) {
-                      await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                      const { error: rmErr } = await getSupabase().storage.from(BUCKET).remove([urlParts[1]]);
+                      if (rmErr) console.warn('Old logo storage delete warning:', rmErr?.message || rmErr);
                   }
               }
 
@@ -125,14 +147,14 @@ export default async function handler(req, res) {
               const { error: uploadError } = await getSupabase().storage
                   .from(BUCKET)
                   .upload(storagePath, buffer, {
-                      contentType,
+                      contentType: String(contentType).toLowerCase(),
                       cacheControl: '3600',
                       upsert: true
                   });
 
               if (uploadError) {
                   console.warn('Logo upload error:', uploadError);
-                  return res.status(500).json({ success: false, error: `Upload Failed: ${uploadError.message}` });
+                  return res.status(500).json({ success: false, error: 'Failed To Upload Logo' });
               }
 
               // Get public URL
@@ -153,7 +175,8 @@ export default async function handler(req, res) {
                   }, { onConflict: 'venue_id' });
 
               if (saveError) {
-                  return res.status(500).json({ success: false, error: saveError.message });
+                  console.warn('Logo settings save error:', saveError);
+                  return res.status(500).json({ success: false, error: 'Failed To Save Logo Settings' });
               }
 
               return res.status(200).json({

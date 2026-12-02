@@ -7,7 +7,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { enrichIncidents } from '../incidents';
+import { enrichIncidents, VALID_INCIDENT_TYPES, VALID_SEVERITIES } from '../incidents';
 
 let _supabase = null;
 function getSupabase() {
@@ -122,8 +122,26 @@ async function handlePatch(req, res, id, staff) {
     } = req.body || {};
 
     const updates = {};
-    if (incident_type !== undefined) updates.incident_type = incident_type;
-    if (severity !== undefined) updates.severity = severity;
+    if (incident_type !== undefined) {
+      const normalizedType = String(incident_type || '').trim().toLowerCase();
+      if (!VALID_INCIDENT_TYPES.includes(normalizedType)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Incident Type' },
+        });
+      }
+      updates.incident_type = normalizedType;
+    }
+    if (severity !== undefined) {
+      const normalizedSeverity = String(severity || '').trim().toLowerCase();
+      if (!VALID_SEVERITIES.includes(normalizedSeverity)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Invalid Severity Level' },
+        });
+      }
+      updates.severity = normalizedSeverity;
+    }
     if (action_taken !== undefined) updates.action_taken = action_taken ? String(action_taken).trim() : null;
     if (follow_up_required !== undefined) updates.follow_up_required = Boolean(follow_up_required);
     if (player_id !== undefined) updates.player_id = player_id || null;
@@ -134,6 +152,26 @@ async function handlePatch(req, res, id, staff) {
     let resolvedTableId = table_id !== undefined ? (table_id || null) : existing.table_id;
     let unmappedTableNum = null;
     if (table_id !== undefined) {
+      if (resolvedTableId) {
+        const { data: tableRow, error: tableErr } = await supabase
+          .from('commander_tables')
+          .select('id, venue_id')
+          .eq('id', resolvedTableId)
+          .maybeSingle();
+        if (tableErr) {
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Table' },
+          });
+        }
+        if (!tableRow) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Table Not Found' },
+          });
+        }
+        if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
+      }
       updates.table_id = resolvedTableId;
     } else if (table_number !== undefined) {
       const trimmedNum = String(table_number || '').trim();
@@ -164,9 +202,13 @@ async function handlePatch(req, res, id, staff) {
     }
 
     if (description !== undefined || witnesses !== undefined || unmappedTableNum !== null) {
+      const existingDescStr = String(existing.description || '');
+      const existingTableMatch = /^\[Table\s+([^\]]+)\]\s*/i.exec(existingDescStr);
+      const existingWitnessMatch = /\n?\[Witnesses:\s*([^\]]+)\]\s*$/i.exec(existingDescStr);
+
       const baseDesc = description !== undefined
         ? String(description || '').trim()
-        : String(existing.description || '')
+        : existingDescStr
             .replace(/^\[Table\s+[^\]]+\]\s*/i, '')
             .replace(/\n?\[Witnesses:\s*[^\]]+\]\s*$/i, '')
             .trim();
@@ -179,10 +221,15 @@ async function handlePatch(req, res, id, staff) {
       }
 
       let composed = baseDesc;
-      if (unmappedTableNum) {
-        composed = `[Table ${unmappedTableNum.slice(0, 20)}] ${composed}`;
+      const effectiveTableTag = unmappedTableNum
+        || (table_id === undefined && table_number === undefined && existingTableMatch ? existingTableMatch[1].trim() : null);
+      if (effectiveTableTag) {
+        composed = `[Table ${effectiveTableTag.slice(0, 20)}] ${composed}`;
       }
-      const witVal = witnesses !== undefined ? String(witnesses || '').trim() : null;
+      // Preserve existing [Witnesses: ...] tag whenever witnesses is omitted from PATCH
+      const witVal = witnesses !== undefined
+        ? String(witnesses || '').trim()
+        : (existingWitnessMatch ? existingWitnessMatch[1].trim() : '');
       if (witVal) {
         composed = `${composed}\n[Witnesses: ${witVal.slice(0, 300)}]`;
       }

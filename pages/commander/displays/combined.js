@@ -18,7 +18,9 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { stripPaidTag } from '../../../src/lib/commander/handScore';
 
 function formatClockTime(seconds) {
   if (seconds == null || seconds <= 0) return '0:00';
@@ -101,11 +103,13 @@ export default function CombinedDisplay() {
   const wakeLockRef = useRef(null);
 
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
+  useDisplayHeartbeat({ venueId, currentScreen: 'combined' });
 
-  // Strip any stray query corruption and normalize panel names
+  // Strip any stray query corruption and normalize panel names.
+  // Next.js decodes '+' in query strings to spaces, so split on '+', whitespace, or commas.
   const panels = useMemo(() => {
     return rawLayout
-      .split('+')
+      .split(/[+\s,]+/)
       .map(p => p.split('?')[0].trim().toLowerCase())
       .filter(Boolean);
   }, [rawLayout]);
@@ -667,7 +671,7 @@ function PromotionsPanel({ promotions }) {
 }
 
 function HighHandPanel({ highHand, recent }) {
-  const handTitle = highHand?.notes || highHand?.hand_description || highHand?.hand_rank || '';
+  const handTitle = stripPaidTag(highHand?.hand_description || highHand?.notes || '') || highHand?.hand_rank || '';
   const cards = Array.isArray(highHand?.cards || highHand?.hand_cards)
     ? (highHand.cards || highHand.hand_cards).join(' ')
     : (highHand?.cards || highHand?.hand_cards || '');
@@ -708,7 +712,7 @@ function HighHandPanel({ highHand, recent }) {
               <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Recent Today</p>
               {recent.slice(1, 4).map((h, i) => (
                 <div key={h.id || i} className="flex items-center justify-between text-xs text-[#BDD0E2]">
-                  <span className="truncate pr-2">{h.notes || h.hand_rank} · {h.player_name || 'Player'}</span>
+                  <span className="truncate pr-2">{stripPaidTag(h.hand_description || h.notes || '') || h.hand_rank} · {h.player_name || 'Player'}</span>
                   <span className="font-bold text-[#86DAFF] shrink-0">
                     {Number(h.prize_amount) > 0 ? `$${Number(h.prize_amount).toLocaleString()}` : (h.table_number ? `T${h.table_number}` : '')}
                   </span>

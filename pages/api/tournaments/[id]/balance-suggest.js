@@ -46,6 +46,7 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -60,10 +61,10 @@ export default async function handler(req, res) {
     try {
       // Staff is already validated by guardWriteStaff at the handler level
 
-      // Get tournament for venue_id
+      // Get tournament for venue_id and break_order settings
       const { data: tournament, error: tErr } = await getSupabase()
         .from('commander_tournaments')
-        .select('id, venue_id')
+        .select('id, venue_id, settings')
         .eq('id', tournamentId)
         .maybeSingle();
       if (tErr || !tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
@@ -81,7 +82,8 @@ export default async function handler(req, res) {
         // index exactly. 'registered' holds a chair - omitting it made this probe
         // report a taken seat as free, and the index then raised a 23505 the floor
         // saw as a phantom "another device filled it first". 'bagged' holds none.
-                .in('status', LIVE_SEAT_STATUSES);
+        .in('status', LIVE_SEAT_STATUSES)
+        .limit(5000);
 
       // A discarded read error here used to look identical to "no players" and
       // the TD was told the tables were balanced when nothing had been read.
@@ -143,17 +145,28 @@ export default async function handler(req, res) {
       const minTablesNeeded = Math.ceil(totalPlayers / minTableCapacity);
       const moves = [];
 
+      const breakOrder = Array.isArray(tournament.settings?.break_order)
+        ? tournament.settings.break_order.map(Number).filter(Number.isFinite)
+        : [];
+      const breakRank = (tn) => {
+        const idx = breakOrder.indexOf(Number(tn));
+        return idx >= 0 ? idx : Number.MAX_SAFE_INTEGER;
+      };
+
       // --- CAN WE BREAK A TABLE? ---
       if (tableNumbers.length > minTablesNeeded) {
         const sorted = Object.entries(tableCounts || {}).sort((a, b) => a[1] - b[1]);
-        const tableToBreak = parseInt(sorted[0][0]);
+        // Honor TD break_order first; fall back to table with fewest players
+        const orderedBreakTable = breakOrder.find(tn => (tableCounts[tn] || 0) > 0);
+        const tableToBreak = orderedBreakTable !== undefined ? orderedBreakTable : parseInt(sorted[0][0], 10);
         const playersToMove = entries
           .filter(e => e.table_number === tableToBreak)
           .sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
-        const otherCounts = sorted.slice(1)
-          .map(([tn, count]) => ({ tn: parseInt(tn), count }))
-          .sort((a, b) => a.count - b.count);
+        const otherCounts = Object.entries(tableCounts || {})
+          .filter(([tn]) => parseInt(tn, 10) !== tableToBreak)
+          .map(([tn, count]) => ({ tn: parseInt(tn, 10), count }))
+          .sort((a, b) => a.count - b.count || breakRank(b.tn) - breakRank(a.tn));
 
         let destIdx = 0;
         const assignedSeats = {}; // track seats we're assigning in this batch

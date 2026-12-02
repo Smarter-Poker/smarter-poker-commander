@@ -159,6 +159,8 @@ export default function ClockDisplay() {
   const [isMuted, setIsMuted] = useState(false);
   const [showQr, setShowQr] = useState(true);
   const [publicOrigin, setPublicOrigin] = useState('');
+  const [isPublicMode, setIsPublicMode] = useState(false);
+  const [actionError, setActionError] = useState(null);
 
   // Configurable TV multi-screen auto-rotation (defaults initialized from preset or manual toggle)
   const [rotationEnabled, setRotationEnabled] = useState(false);
@@ -190,6 +192,18 @@ export default function ClockDisplay() {
   const prevFinalTableRef = useRef(false);
   const audioCtxRef = useRef(null);
   const mutedRef = useRef(false);
+  const presetRef = useRef(null);
+  const autoAdvanceRetryRef = useRef(null);
+
+  useEffect(() => {
+    presetRef.current = preset;
+  }, [preset]);
+
+  useEffect(() => {
+    if (!actionError) return;
+    const t = setTimeout(() => setActionError(null), 5000);
+    return () => clearTimeout(t);
+  }, [actionError]);
 
   // Sync mute state with query params
   useEffect(() => {
@@ -215,6 +229,7 @@ export default function ClockDisplay() {
         audioCtxRef.current = null;
       }
       if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
+      if (autoAdvanceRetryRef.current) clearTimeout(autoAdvanceRetryRef.current);
     };
   }, []);
 
@@ -368,16 +383,96 @@ export default function ClockDisplay() {
     }
   }, [router.isReady, presetQueryParam, fetchPreset]);
 
-  // Fetch floor-view data
+  // Fetch floor-view data with unauthenticated public TV fallback on 401/403
   const fetchData = useCallback(async (signal) => {
     if (!id) return;
+    const fetchOpts = signal ? { signal } : {};
     try {
       const res = await commanderFetch(
         `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
-        { ...(signal ? { signal } : {}) }
+        fetchOpts
       );
       const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
+      let payload = null;
+      let publicFallbackUsed = false;
+
+      if (res.ok && json?.success) {
+        payload = apiData(json);
+        setIsPublicMode(false);
+      } else if (res.status === 401 || res.status === 403) {
+        // Unauthenticated wall/lobby TV fallback using public endpoints
+        const [tRes, cRes] = await Promise.all([
+          fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
+          fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts`, fetchOpts).then(r => r.json()).catch(() => null),
+        ]);
+        const tData = apiData(tRes);
+        const cData = apiData(cRes);
+        const tObj = asObject(tData.tournament);
+        const cTourney = asObject(cData.tournament);
+        const mergedTourney = { ...cTourney, ...tObj };
+        if ((tRes?.success || cRes?.success) && (mergedTourney.id || mergedTourney.name)) {
+          publicFallbackUsed = true;
+          setIsPublicMode(true);
+          const clockInfo = asObject(cData.clock);
+          const curBlind = cData.currentBlind || null;
+          const nxtBlind = cData.nextBlind || null;
+          const pubPayouts = asObject(cData.payouts);
+          const pubChips = asObject(cData.chips);
+          const clockStatus = clockInfo.isRunning
+            ? 'running'
+            : (clockInfo.isPaused ? 'paused' : 'not_started');
+
+          payload = {
+            tournament: mergedTourney,
+            clock: {
+              current_level: mergedTourney.current_level ?? 0,
+              display_level: curBlind?.level,
+              current_blinds: curBlind ? {
+                small_blind: curBlind.smallBlind,
+                big_blind: curBlind.bigBlind,
+                ante: curBlind.ante || 0,
+                duration: curBlind.duration || 0,
+                is_break: Boolean(curBlind.isBreak),
+                label: curBlind.label || null,
+              } : {},
+              next_blinds: nxtBlind ? {
+                small_blind: nxtBlind.smallBlind,
+                big_blind: nxtBlind.bigBlind,
+                ante: nxtBlind.ante || 0,
+                duration: nxtBlind.duration || 0,
+                is_break: Boolean(nxtBlind.isBreak),
+                label: nxtBlind.label || null,
+              } : {},
+              clock_state: {
+                status: clockStatus,
+                remaining_seconds: clockInfo.timeRemaining ?? 0,
+                levelStartedAt: clockInfo.levelStartedAt || null,
+              },
+            },
+            stats: {
+              total_entries: mergedTourney.current_entries ?? 0,
+              players_remaining: mergedTourney.players_remaining ?? 0,
+              total_chips: mergedTourney.total_chips_in_play ?? 0,
+              prize_pool: pubPayouts.prize_pool ?? mergedTourney.actual_prizepool ?? 0,
+              overlay_amount: pubPayouts.overlay_amount ?? 0,
+              payouts: asArray(pubPayouts.places),
+              player_stacks: asArray(pubChips.players).map(p => ({
+                name: p.player_name || 'Player',
+                chips: p.chips || 0,
+              })),
+            },
+            alerts: {
+              on_break: Boolean(curBlind?.isBreak),
+              hand_for_hand: false,
+              final_table: mergedTourney.status === 'final_table',
+            },
+            currentMessage: cData.currentMessage || null,
+            tables: [],
+          };
+        }
+      }
+
+      if (!payload) {
         const errMsg = typeof json?.error === 'string'
           ? json.error
           : (json?.error?.message || `Unable To Load Tournament Clock (${res.status})`);
@@ -385,7 +480,6 @@ export default function ClockDisplay() {
         return;
       }
 
-      const payload = apiData(json);
       setData(payload);
       setLoadError(null);
 
@@ -416,7 +510,7 @@ export default function ClockDisplay() {
 
       // Sound alerts - strictly edge-detected so break chime fires ONCE per break transition
       const currentLevel = clockObj.current_level;
-      const displayOpts = preset?.display_options || {};
+      const displayOpts = presetRef.current?.display_options || {};
       const soundPack = displayOpts.sound_pack || 'classic';
       const onBreakNow = Boolean(alertsObj.on_break) || tourney.status === 'break';
       const breakKey = buildBreakAlertKey(currentLevel, onBreakNow);
@@ -444,9 +538,9 @@ export default function ClockDisplay() {
       prevFinalTableRef.current = isFinalTableNow;
       prevLevelRef.current = currentLevel;
 
-      // Load preset if tournament has clock_preset_id and no ?preset query override
+      // Load preset if tournament has clock_preset_id and no ?preset query override (staff mode only)
       const presetId = presetQueryParam || tourney.clock_preset_id || tourney.settings?.clock_preset_id;
-      if (!preset && presetId) {
+      if (!publicFallbackUsed && !presetRef.current && presetId) {
         fetchPreset(presetId);
       }
     } catch (err) {
@@ -455,7 +549,7 @@ export default function ClockDisplay() {
         setLoadError('Connection Error Loading Tournament Clock.');
       }
     }
-  }, [id, preset, presetQueryParam, fetchPreset, playAlert]);
+  }, [id, presetQueryParam, fetchPreset, playAlert]);
 
   // Initial fetch
   useEffect(() => {
@@ -486,9 +580,9 @@ export default function ClockDisplay() {
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [data?.clock?.clock_state?.status]);
 
-  // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode)
+  // Auto-advance level when timer hits 0 (suppressed in ?preview=1 iframe mode or public read-only TV mode)
   useEffect(() => {
-    if (previewParam) return;
+    if (previewParam || isPublicMode) return;
     if (seconds === 0 && isRunningRef.current && !actionLoading && data?.clock?.clock_state?.status === 'running') {
       const blindStructure = parseBlinds(data?.tournament?.blind_structure);
       const currentLevelIdx = data?.clock?.current_level ?? 0;
@@ -502,9 +596,18 @@ export default function ClockDisplay() {
         setSeconds(lastLevelDuration * 60);
       }
 
-      clockAction('next_level', isLastLevel, { from_level: currentLevelIdx });
+      clockAction('next_level', isLastLevel, { from_level: currentLevelIdx }).then((ok) => {
+        if (!ok) {
+          // Do not permanently freeze the display at 0:00 if auto-advance fails transiently
+          if (autoAdvanceRetryRef.current) clearTimeout(autoAdvanceRetryRef.current);
+          autoAdvanceRetryRef.current = setTimeout(() => {
+            isRunningRef.current = true;
+            fetchData();
+          }, 3000);
+        }
+      });
     }
-  }, [previewParam, seconds, actionLoading, data?.clock?.clock_state?.status]);
+  }, [previewParam, isPublicMode, seconds, actionLoading, data?.clock?.clock_state?.status]);
 
   // Hand timer tick
   useEffect(() => {
@@ -524,10 +627,11 @@ export default function ClockDisplay() {
     return () => { if (handTimerRef.current) clearInterval(handTimerRef.current); };
   }, [handTimerActive, handTimerSeconds, playAlert, preset]);
 
-  // Clock action handler
+  // Clock action handler - returns true on success/409, false on failure
   const clockAction = async (action, skipSecondsOverride = false, extraBody = {}) => {
-    if (!id || actionLoading) return;
+    if (!id || actionLoading) return false;
     setActionLoading(true);
+    setActionError(null);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${id}/clock`, {
         method: 'POST',
@@ -537,17 +641,23 @@ export default function ClockDisplay() {
       if (res.status === 409) {
         fetchData();
         setActionLoading(false);
-        return;
+        return true;
       }
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json?.success) {
-        const res2 = await commanderFetch(
-          `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
-          {}
-        );
-        if (!res2.ok) throw new Error(`Request Failed (${res2.status})`);
-        const json2 = await res2.json();
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const errMsg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || `Clock Action Failed (${res.status})`);
+        setActionError(errMsg);
+        setActionLoading(false);
+        return false;
+      }
+      const res2 = await commanderFetch(
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
+        {}
+      );
+      if (res2.ok) {
+        const json2 = await res2.json().catch(() => null);
         if (json2?.success) {
           const payload2 = apiData(json2);
           setData(payload2);
@@ -557,12 +667,16 @@ export default function ClockDisplay() {
           }
           isRunningRef.current = cs.status === 'running';
         }
-        broadcastChange('tournaments');
       }
+      broadcastChange('tournaments');
+      setActionLoading(false);
+      return true;
     } catch (err) {
       console.warn('Clock action error:', err);
+      setActionError('Clock Action Failed. Retrying Sync...');
+      setActionLoading(false);
+      return false;
     }
-    setActionLoading(false);
   };
 
   const toggleControls = (e) => {
@@ -792,6 +906,28 @@ export default function ClockDisplay() {
         }}
         onClick={goFullscreen}
       >
+        {/* ===== CLOCK ACTION ERROR NOTICE ===== */}
+        {actionError && (
+          <div
+            role="alert"
+            style={{
+              position: 'fixed',
+              bottom: 24,
+              right: 24,
+              zIndex: 9999,
+              background: 'rgba(239, 68, 68, 0.92)',
+              color: '#FFFFFF',
+              padding: '10px 16px',
+              borderRadius: 10,
+              fontSize: 14,
+              fontWeight: 700,
+              border: '1px solid #FCA5A5',
+            }}
+          >
+            {actionError}
+          </div>
+        )}
+
         {/* ===== HAND TIMER OVERLAY ===== */}
         {handTimerActive && (
           <div style={S.handTimerOverlay} onClick={(e) => { e.stopPropagation(); setHandTimerActive(false); }}>

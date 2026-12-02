@@ -190,9 +190,9 @@ export function openPrintReport(options = {}) {
 export function isVoidCashTransaction(tx) {
   if (!tx) return false;
   if (tx.voided_at) return true;
-  if (tx.type === 'void') return true;
-  const notes = String(tx.notes || '').toUpperCase();
-  return notes.includes('VOID') || notes.includes('REFUND');
+  if (tx.type === 'void' || tx.type === 'refund') return true;
+  const notes = String(tx.notes || '').trim();
+  return /^\[(?:VOID|REFUND)\b/i.test(notes);
 }
 
 export function computeZReportCashier(transactions) {
@@ -209,7 +209,15 @@ export function computeZReportCashier(transactions) {
   const moneyIn = [...buyInTxns, ...timeTxns, ...memberTxns];
   const houseRevenueTxns = [...timeTxns, ...memberTxns];
   const sum = (arr) => roundMoney(arr.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
-  const methodCount = (arr, m) => arr.filter((t) => String(t.payment_method || 'cash').toLowerCase() === m).length;
+  const isCardMethod = (pm) => {
+    const lower = String(pm || '').toLowerCase();
+    return lower === 'card' || lower === 'credit';
+  };
+  const methodCount = (arr, m) =>
+    arr.filter((t) => {
+      const lower = String(t.payment_method || 'cash').toLowerCase();
+      return m === 'card' ? isCardMethod(lower) : lower === m;
+    }).length;
 
   const grossMoneyIn = sum(moneyIn);
   const houseRevenue = sum(houseRevenueTxns);
@@ -217,7 +225,7 @@ export function computeZReportCashier(transactions) {
   const voidTotal = sum(voidTxns);
 
   const cashIn = sum(moneyIn.filter((t) => String(t.payment_method || 'cash').toLowerCase() === 'cash'));
-  const cardIn = sum(moneyIn.filter((t) => ['card', 'credit'].includes(String(t.payment_method || '').toLowerCase())));
+  const cardIn = sum(moneyIn.filter((t) => isCardMethod(t.payment_method)));
   const otherIn = roundMoney(grossMoneyIn - cashIn - cardIn);
   const cashOutPaidCash = sum(cashOutTxns.filter((t) => String(t.payment_method || 'cash').toLowerCase() === 'cash'));
 

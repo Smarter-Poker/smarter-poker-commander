@@ -7,7 +7,7 @@
  * - Member since date
  *
  * Uses @media print CSS for clean output
- * NO EMOJIS - Lucide icons only (per /no-emoji-commander)
+ * NO EMOJIS — Lucide icons only (per /no-emoji-commander)
  */
 import { useRef } from 'react';
 import { Printer } from 'lucide-react';
@@ -19,23 +19,72 @@ const TIER_COLORS = {
     vip: { bg: '#0B1E3A', text: '#F3E8FF', accent: '#5AA9FF' },
 };
 
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function sanitizeImageUrl(url) {
+    const trimmed = String(url || '').trim();
+    if (!trimmed) return '';
+    if (/^(https?:\/\/|data:image\/|\/)/i.test(trimmed)) {
+        return escapeHtml(trimmed);
+    }
+    return '';
+}
+
+function formatMemberSince(createdAt) {
+    if (!createdAt) return '--';
+    const d = new Date(createdAt);
+    if (Number.isNaN(d.getTime())) return '--';
+    return d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+}
+
+function buildQrUrl(member, providedUrl) {
+    const trimmed = String(providedUrl || '').trim();
+    if (trimmed) return trimmed;
+    const qrPayload = member?.qr_code || member?.member_number || '';
+    if (!qrPayload) return '';
+    return `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrPayload)}&bgcolor=ffffff&color=000000`;
+}
+
 export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
     const cardRef = useRef(null);
     const colors = TIER_COLORS[member?.membership_tier] || TIER_COLORS.standard;
+    const resolvedQrUrl = buildQrUrl(member, qrCodeUrl);
+    const memberSinceText = formatMemberSince(member?.created_at);
 
     const handlePrint = () => {
         if (onPrint) {
             onPrint();
             return;
         }
+        if (!member || typeof window === 'undefined') return;
 
-        // Fallback: open print dialog with card content
+        // Fallback: open print dialog with sanitized card content
         const printWindow = window.open('', '_blank', 'width=400,height=300');
+        if (!printWindow) return;
+
+        const safeVenue = escapeHtml(venueName || 'Club Commander');
+        const safeFirst = escapeHtml(member.first_name || '');
+        const safeLast = escapeHtml(member.last_name || '');
+        const safeFullName = `${safeFirst} ${safeLast}`.trim();
+        const safeTier = escapeHtml((member.membership_tier || 'standard').toUpperCase());
+        const safeMemberNumber = escapeHtml(member.member_number || '');
+        const safeMemberSince = escapeHtml(memberSinceText);
+        const safeQrSrc = sanitizeImageUrl(resolvedQrUrl);
+        const qrMarkup = safeQrSrc ? `<img src="${safeQrSrc}" alt="QR" />` : '';
+
+        printWindow.document.open();
         printWindow.document.write(`
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Member Card - ${member.first_name} ${member.last_name}</title>
+          <title>Member Card — ${safeFullName}</title>
           <style>
             @page { size: 3.375in 2.125in; margin: 0; }
             body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
@@ -55,18 +104,18 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
         <body>
           <div class="card">
             <div class="header">
-              <div class="venue">${venueName || 'Club Commander'}</div>
-              <div class="tier">${member.membership_tier?.toUpperCase()}</div>
+              <div class="venue">${safeVenue}</div>
+              <div class="tier">${safeTier}</div>
             </div>
             <div class="body">
-              <div class="qr"><img src="${qrCodeUrl}" alt="QR" /></div>
+              <div class="qr">${qrMarkup}</div>
               <div class="info">
-                <div class="name">${member.first_name} ${member.last_name}</div>
-                <div class="member-number">${member.member_number}</div>
+                <div class="name">${safeFullName}</div>
+                <div class="member-number">${safeMemberNumber}</div>
               </div>
             </div>
             <div class="footer">
-              <span>Member Since ${new Date(member.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span>
+              <span>Member Since ${safeMemberSince}</span>
               <span>Powered By CLUB COMMANDER</span>
             </div>
           </div>
@@ -75,8 +124,10 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
     `);
         printWindow.document.close();
         setTimeout(() => {
-            printWindow.print();
-            printWindow.close();
+            try {
+                printWindow.focus();
+                printWindow.print();
+            } catch { /* print window closed by user */ }
         }, 500);
     };
 
@@ -104,8 +155,8 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
                     <div className="flex items-center gap-3">
                         {/* QR Code */}
                         <div className="w-[82px] h-[82px] bg-white rounded-md p-1 flex-shrink-0">
-                            {qrCodeUrl ? (
-                                <img src={qrCodeUrl} alt="QR Code" className="w-full h-full" />
+                            {resolvedQrUrl ? (
+                                <img src={resolvedQrUrl} alt="QR Code" className="w-full h-full" />
                             ) : (
                                 <div className="w-full h-full bg-gray-200 rounded animate-pulse" />
                             )}
@@ -124,14 +175,14 @@ export default function MemberCard({ member, venueName, qrCodeUrl, onPrint }) {
 
                     {/* Footer */}
                     <div className="flex items-center justify-between text-[8px] opacity-60" style={{ color: colors.text }}>
-                        <span>Member Since {new Date(member.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</span>
+                        <span>Member Since {memberSinceText}</span>
                         <span>CLUB COMMANDER</span>
                     </div>
                 </div>
             </div>
 
             {/* Print Button */}
-            <button onClick={handlePrint}
+            <button type="button" onClick={handlePrint}
                 className="mt-3 w-full flex items-center justify-center gap-2 py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors">
                 <Printer className="w-4 h-4" />
                 Print Card

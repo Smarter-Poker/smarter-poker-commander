@@ -100,6 +100,8 @@ async function recordVenueFailure(venueId) {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -109,9 +111,10 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { venue_id, pin_code } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { venue_id, pin_code } = body;
       if (!venue_id || !pin_code) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'venue_id and pin_code are required' } });
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
       }
 
       const key = getKey(req, venue_id);
@@ -151,6 +154,7 @@ export default async function handler(req, res) {
           .from('commander_staff')
           .select('id, venue_id, role, is_active, display_name, permissions, profiles ( id, display_name, avatar_url )')
           .eq('id', staffId)
+          .eq('is_active', true)
           .maybeSingle();
         staff = staffRow || null;
         error = rowError;
@@ -163,6 +167,28 @@ export default async function handler(req, res) {
 
       const permissions = { ...DEFAULT_PERMISSIONS[staff.role], ...(staff.permissions || {}) };
       const name = staff.profiles?.display_name || staff.display_name || staff.role.charAt(0).toUpperCase() + staff.role.slice(1);
+
+      const [venueRes, subRes] = await Promise.all([
+        getSupabase()
+          .from('poker_venues')
+          .select('id, name, commander_tier, timezone, state')
+          .eq('id', staff.venue_id)
+          .maybeSingle(),
+        getSupabase()
+          .from('commander_subscriptions')
+          .select('tier, status')
+          .eq('venue_id', staff.venue_id)
+          .in('status', ['active', 'trialing'])
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+      ]);
+      const venue = (!venueRes.error && venueRes.data)
+        ? venueRes.data
+        : { id: staff.venue_id, name: 'My Venue' };
+      const tier = (!subRes.error && subRes.data?.tier)
+        || venue?.commander_tier
+        || 'club';
 
       // Audit log
       await logAction(AuditActions.AUTH_PIN_VERIFY, {
@@ -188,8 +214,12 @@ export default async function handler(req, res) {
             user_id: staff.profiles?.id || null,
             display_name: name,
             avatar_url: staff.profiles?.avatar_url || null,
+            auth_type: 'pin',
+            pin_verified: true,
           }),
-          permissions
+          permissions,
+          venue,
+          tier,
         }
       });
     } catch (error) {

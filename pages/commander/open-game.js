@@ -385,6 +385,7 @@ export default function OpenGame() {
 
       // 3. Optional one-tap Call Top Players from Interest List / Waitlist
       let calledCount = 0;
+      const targetTableNumber = selectedTable.table_number || selectedTable.number;
       if (callSelectedPlayers && selectedWaitlistIds.length > 0) {
         const callResults = await Promise.all(
           selectedWaitlistIds.map(wlId =>
@@ -392,10 +393,13 @@ export default function OpenGame() {
               method: 'POST',
               headers,
               body: JSON.stringify({
-                table_number: selectedTable.table_number || selectedTable.number,
+                table_number: targetTableNumber,
               }),
             })
-              .then(r => r.ok)
+              .then(async r => {
+                const j = await r.json().catch(() => ({}));
+                return r.ok && j.success !== false;
+              })
               .catch(() => false)
           )
         );

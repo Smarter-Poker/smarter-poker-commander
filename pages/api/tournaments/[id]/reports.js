@@ -100,7 +100,8 @@ async function registrationReport(req, res, tournamentId, staff) {
             .from('commander_tournament_entries')
             .select(columns)
             .eq('tournament_id', tournamentId)
-            .order('registered_at', { ascending: true });
+            .order('registered_at', { ascending: true })
+            .limit(5000);
 
         let { data: entries, error } = await entriesQuery(
             `${BASE_ENTRY_COLUMNS}, bounty_value, bounty_winnings`
@@ -242,7 +243,8 @@ async function cashierReport(req, res, tournamentId, staff) {
         profiles (display_name)
       `)
             .eq('tournament_id', tournamentId)
-            .order('registered_at', { ascending: true });
+            .order('registered_at', { ascending: true })
+            .limit(5000);
 
         if (error) throw error;
 
@@ -354,6 +356,7 @@ async function activityReport(req, res, tournamentId, staff) {
       `)
             .eq('tournament_id', tournamentId)
             .order('registered_at', { ascending: true })
+            .limit(5000);
 
         if (error) throw error;
 

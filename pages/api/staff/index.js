@@ -181,6 +181,17 @@ async function handlePost(req, res) {
       });
     }
 
+    // Strict role hierarchy: only venue owners may create an owner account.
+    if (role === 'owner' && authResult.staff?.role !== 'owner') {
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Only Owners Can Create Owner Accounts'
+        }
+      });
+    }
+
     const cleanPin = pin_code ? String(pin_code).trim() : '';
     if (cleanPin && !/^\d{4}$/.test(cleanPin)) {
       return res.status(400).json({
@@ -219,12 +230,20 @@ async function handlePost(req, res) {
         });
       }
 
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existingError } = await getSupabase()
         .from('commander_staff')
         .select('id')
         .eq('venue_id', venue_id)
         .eq('user_id', user_id)
         .maybeSingle();
+
+      if (existingError) {
+        console.warn('Commander staff duplicate user check error:', existingError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Staff Membership' }
+        });
+      }
 
       if (existing) {
         return res.status(400).json({
@@ -243,6 +262,10 @@ async function handlePost(req, res) {
         });
       if (pinCheckError) {
         console.warn('[staff] duplicate-PIN check failed:', pinCheckError.message || pinCheckError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Staff PIN Uniqueness' }
+        });
       }
       if (pinTaken) {
         return res.status(400).json({

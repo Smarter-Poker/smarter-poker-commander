@@ -6,10 +6,33 @@
  * - Records payment once in commander_cash_transactions for accurate cage drawer reconciliation
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { guardWriteStaff, verifyStaffSession } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { CASH_TX_PAYMENT_METHODS } from '../../../../../src/lib/commander/paymentMethods';
+
+function escapeLikePattern(str) {
+  return String(str || '').replace(/[\\%_]/g, '\\$&');
+}
+
+async function resolveVerifiedActor(req, terminalStaff) {
+  const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) {
+    return { staff: terminalStaff, overrideUsed: false };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (terminalStaff && terminalStaff !== true
+      && terminalStaff.venue_id !== undefined && terminalStaff.venue_id !== null
+      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -53,8 +76,6 @@ export default async function handler(req, res) {
         amount,
         payment_method = 'cash',
         idempotency_key,
-        staff_name,
-        pin_verified_by,
         notes,
       } = req.body || {};
 
@@ -65,7 +86,7 @@ export default async function handler(req, res) {
 
       const method = VALID_METHODS.includes(payment_method) ? payment_method : 'cash';
       const idemKey = typeof idempotency_key === 'string' && idempotency_key.trim()
-        ? idempotency_key.trim().slice(0, 120)
+        ? idempotency_key.trim().replace(/[^a-zA-Z0-9_.:-]/g, '').slice(0, 120)
         : null;
 
       // Load session and verify venue ownership
@@ -81,23 +102,37 @@ export default async function handler(req, res) {
       }
       if (!session) return res.status(404).json({ success: false, error: 'Session Not Found' });
 
-      if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-          && String(session.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      if (denyCrossVenue(res, staff, session, 'Session')) {
+        return;
       }
+
+      // Derive actor exclusively from verified staff session or signed override (never raw req.body)
+      const resolvedActor = await resolveVerifiedActor(req, staff);
+      if (resolvedActor.error) {
+        return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+      }
+      const actorStaff = resolvedActor.staff;
+      const actorId = actorStaff && actorStaff !== true ? actorStaff.id : null;
+      const actorName = (actorStaff && actorStaff !== true ? actorStaff.display_name : null) || 'Staff';
 
       // Server-side idempotency guard: if this exact payment key was already posted to cashier
       // for this session, return the current session without double-incrementing amount_paid.
       const idemTag = idemKey ? `[IDEM:${idemKey}]` : null;
       if (idemTag) {
-        const { data: existingTxn } = await getSupabase()
+        const escapedTag = escapeLikePattern(idemTag);
+        const { data: existingTxn, error: idemErr } = await getSupabase()
           .from('commander_cash_transactions')
           .select('id')
           .eq('venue_id', session.venue_id)
           .eq('session_id', id)
           .is('voided_at', null)
-          .ilike('notes', `%${idemTag}%`)
+          .ilike('notes', `%${escapedTag}%`)
           .maybeSingle();
+
+        if (idemErr) {
+          console.warn('Payment idempotency lookup error:', idemErr);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
 
         if (existingTxn) {
           return res.status(200).json({
@@ -109,10 +144,10 @@ export default async function handler(req, res) {
         }
       }
 
-      const actorId = pin_verified_by || (staff && staff !== true ? staff.id : null);
-      const actorName = staff_name || (staff && staff !== true ? staff.display_name : null) || 'Staff';
-
       // Optional member balance deductions when paying with Comp Balance or Prepaid Time Balance
+      let compDeducted = false;
+      let timeMinutesDeducted = 0;
+
       if (method === 'comp') {
         if (!session.member_id) {
           return res.status(400).json({ success: false, error: 'Member Account Required For Comp Payment' });
@@ -128,7 +163,7 @@ export default async function handler(req, res) {
           p_type: 'redeem',
           p_reason: `Time Billing Payment (Session ${String(id).slice(0, 8)})`,
           p_authorized_by: actorName,
-          p_authorized_pin: Boolean(pin_verified_by),
+          p_authorized_pin: Boolean(resolvedActor.overrideUsed),
           p_processed_by: actorId,
           p_comp_category: 'free_time',
           p_notes: notes || `Applied To Table ${session.table_number || '-'} Seat ${session.seat_number || '-'}`,
@@ -141,6 +176,7 @@ export default async function handler(req, res) {
           console.warn('Time payment comp deduction error:', compErr);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
+        compDeducted = true;
       } else if (method === 'time_balance') {
         if (!session.member_id) {
           return res.status(400).json({ success: false, error: 'Member Account Required For Prepaid Time Payment' });
@@ -172,6 +208,7 @@ export default async function handler(req, res) {
           console.warn('Time payment balance deduction error:', timeErr);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
+        timeMinutesDeducted = minutesNeeded;
       }
 
       // Atomically increment amount_paid on the session
@@ -181,47 +218,85 @@ export default async function handler(req, res) {
           p_delta: parsedAmount,
         });
 
-      if (error) {
-        if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
-        console.warn('Payment error:', error);
-        return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      if (error || !updated) {
+        // Roll back any deducted member balance so failed RPC never leaks player funds
+        if (compDeducted && session.member_id) {
+          try {
+            await getSupabase().rpc('commander_txn_award_comp', {
+              p_member_id: session.member_id,
+              p_venue_id: session.venue_id,
+              p_log_amount: parsedAmount,
+              p_comp_delta: parsedAmount,
+              p_time_delta: 0,
+              p_earned_delta: 0,
+              p_redeemed_delta: -parsedAmount,
+              p_type: 'void',
+              p_reason: `Rollback Failed Time Payment (Session ${String(id).slice(0, 8)})`,
+              p_authorized_by: actorName,
+              p_authorized_pin: Boolean(resolvedActor.overrideUsed),
+              p_processed_by: actorId,
+              p_comp_category: 'free_time',
+              p_notes: `ROLLBACK:${idemKey || id}`,
+              p_idempotency_key: idemKey ? `tb_comp_rb:${idemKey}` : null,
+            });
+          } catch (rbErr) {
+            console.warn('Comp rollback failed:', rbErr?.message || rbErr);
+          }
+        }
+        if (timeMinutesDeducted > 0 && session.member_id) {
+          try {
+            await getSupabase().rpc('commander_adjust_member_balances', {
+              p_member_id: session.member_id,
+              p_comp_delta: 0,
+              p_time_delta: timeMinutesDeducted,
+              p_earned_delta: 0,
+              p_redeemed_delta: 0,
+            });
+          } catch (rbErr) {
+            console.warn('Prepaid time rollback failed:', rbErr?.message || rbErr);
+          }
+        }
+        if (error) {
+          if (error.code === 'P0002') return res.status(404).json({ success: false, error: 'Session Not Found' });
+          console.warn('Payment error:', error);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+        return res.status(404).json({ success: false, error: 'Session Not Found' });
       }
-      if (!updated) return res.status(404).json({ success: false, error: 'Session Not Found' });
 
-      // Record single cashier transaction for cage drawer reconciliation
+      // Map 'time_balance' to valid CHECK-constraint value ('other') with structured [TIME_BALANCE] tag
+      // so the cashier ledger insert NEVER violates Postgres 23514 or breaks idempotency lookups.
+      const dbPaymentMethod = method === 'time_balance' ? 'other' : method;
       const noteParts = [
+        method === 'time_balance' ? '[TIME_BALANCE]' : null,
         `Time Billing Payment (${method.replace('_', ' ').toUpperCase()})`,
         notes ? String(notes).trim() : null,
         idemTag,
       ].filter(Boolean);
 
       let cashierTransactionId = null;
-      try {
-        const { data: cashRow, error: cashErr } = await getSupabase()
-          .from('commander_cash_transactions')
-          .insert({
-            venue_id: session.venue_id,
-            session_id: id,
-            player_name: session.player_name,
-            table_number: session.table_number || null,
-            seat_number: session.seat_number || null,
-            type: 'time_purchase',
-            amount: parsedAmount,
-            chip_count: parsedAmount,
-            payment_method: method,
-            processed_by: actorId,
-            notes: noteParts.join(' | '),
-          })
-          .select('id')
-          .maybeSingle();
+      const { data: cashRow, error: cashErr } = await getSupabase()
+        .from('commander_cash_transactions')
+        .insert({
+          venue_id: session.venue_id,
+          session_id: id,
+          player_name: session.player_name,
+          table_number: session.table_number || null,
+          seat_number: session.seat_number || null,
+          type: 'time_purchase',
+          amount: parsedAmount,
+          chip_count: parsedAmount,
+          payment_method: dbPaymentMethod,
+          processed_by: actorId,
+          notes: noteParts.join(' | '),
+        })
+        .select('id')
+        .maybeSingle();
 
-        if (cashErr) {
-          console.warn('Cashier reconciliation insert warning:', cashErr?.message || cashErr);
-        } else if (cashRow?.id) {
-          cashierTransactionId = cashRow.id;
-        }
-      } catch (cashException) {
-        console.warn('Cashier reconciliation exception:', cashException?.message || cashException);
+      if (cashErr) {
+        console.warn('Cashier reconciliation insert warning:', cashErr?.message || cashErr);
+      } else if (cashRow?.id) {
+        cashierTransactionId = cashRow.id;
       }
 
       return res.status(200).json({

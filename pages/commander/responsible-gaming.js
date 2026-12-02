@@ -53,6 +53,7 @@ const LIMIT_TYPE_LABELS = {
   weekly: 'Weekly Buy-In Limit',
   monthly: 'Monthly Buy-In Limit',
   session: 'Session Buy-In Limit',
+  loss: 'Daily Loss Limit',
   time: 'Daily Time Limit'
 };
 
@@ -152,7 +153,8 @@ export default function ResponsibleGaming() {
   // Toast
   const [toast, setToast] = useState(null);
 
-  const isManager = staff && ['owner', 'manager'].includes(String(staff.role || '').toLowerCase());
+  const isSuperAdmin = staff && ['super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
+  const isManager = staff && ['owner', 'manager', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
 
   useEffect(() => {
     if (!toast) return;
@@ -289,11 +291,12 @@ export default function ResponsibleGaming() {
       }
 
       const dataObj = apiData(json);
-      const players = Array.isArray(json?.data)
+      const rawPlayers = Array.isArray(json?.data)
         ? json.data
         : asArray(dataObj.members).length > 0
           ? asArray(dataObj.members)
           : asArray(json?.members);
+      const players = rawPlayers.filter((m) => m && !String(m.id || '').startsWith('wl-'));
 
       if (players.length === 0) {
         setSearchResult({ found: false, error: false, query: trimmed });
@@ -349,12 +352,12 @@ export default function ResponsibleGaming() {
         const json = await readJson(res);
         if (!active || apiFailed(res, json)) return;
         const dataObj = apiData(json);
-        const list = Array.isArray(json?.data)
+        const rawList = Array.isArray(json?.data)
           ? json.data
           : asArray(dataObj.members).length > 0
             ? asArray(dataObj.members)
             : asArray(json?.members);
-        setEnrollMatches(list);
+        setEnrollMatches(rawList.filter((m) => m && !String(m.id || '').startsWith('wl-')));
       } catch {
         if (active) setEnrollMatches([]);
       } finally {
@@ -1020,7 +1023,9 @@ export default function ResponsibleGaming() {
 
                             {status === 'active' && (
                               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                {isManager ? (
+                                {(item.scope === 'network' || item.venue_id === null || item.venue_id === undefined) && !isSuperAdmin ? (
+                                  <span className="text-xs text-[#9FB3C8] italic">Platform Admin Required</span>
+                                ) : isManager ? (
                                   <>
                                     {item.source !== 'member_ban' && (
                                       <button
@@ -1163,12 +1168,13 @@ export default function ResponsibleGaming() {
                           <div>
                             <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Enforcement Scope</label>
                             <select
-                              value={exclusionForm.scope}
-                              onChange={(e) => setExclusionForm((f) => ({ ...f, scope: e.target.value }))}
-                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
+                              value={isSuperAdmin ? exclusionForm.scope : 'venue'}
+                              onChange={(e) => setExclusionForm((f) => ({ ...f, scope: isSuperAdmin ? e.target.value : 'venue' }))}
+                              disabled={!isSuperAdmin}
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none disabled:opacity-75"
                             >
                               <option value="venue">This Venue Only</option>
-                              <option value="network">All Network Venues</option>
+                              {isSuperAdmin && <option value="network">All Network Venues</option>}
                             </select>
                           </div>
                         </div>

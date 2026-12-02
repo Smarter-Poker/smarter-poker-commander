@@ -19,6 +19,7 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 const MEDAL = ['#22D3EE', '#BDD0E2', '#5AA9FF'];
@@ -97,6 +98,7 @@ export default function LeaderboardDisplay() {
   const [venueId, setVenueId] = useState(null);
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
+  useDisplayHeartbeat({ venueId, currentScreen: 'leaderboard' });
 
   useEffect(() => {
     try {

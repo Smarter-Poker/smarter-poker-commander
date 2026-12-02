@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -47,15 +49,6 @@ export default async function handler(req, res) {
   }
 }
 
-// 2026-08-20 audit fix: venue_id came straight off the query string and was
-// never checked against the caller's staff session, so staff at venue A could
-// read (and write) venue B's tournament templates by changing one query param.
-function venueMismatch(staff, venueId) {
-    if (!staff || staff === true) return false;
-    if (staff.venue_id === undefined || staff.venue_id === null) return false;
-    return String(staff.venue_id) !== String(venueId);
-}
-
 function hydrateTemplate(row) {
     if (!row || typeof row !== 'object') return row;
     const settings = (row.settings && typeof row.settings === 'object') ? row.settings : {};
@@ -68,7 +61,7 @@ function hydrateTemplate(row) {
 function isMissingBountyColumnError(err) {
     if (!err) return false;
     const msg = String(err.message || '');
-    return err.code === 'PGRST204' || /bounty_amount/i.test(msg);
+    return (err.code === 'PGRST204' || err.code === '42703') && /bounty_amount/i.test(msg);
 }
 
 async function listTemplates(req, res, staff) {
@@ -78,9 +71,7 @@ async function listTemplates(req, res, staff) {
         const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
         if (!resolvedVenueId) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
 
-        if (venueMismatch(staff, resolvedVenueId)) {
-            return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
-        }
+        if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
 
         const { data, error } = await getSupabase()
             .from('commander_tournament_templates')
@@ -150,9 +141,7 @@ async function createTemplate(req, res, staff) {
                 return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
             }
 
-            if (venueMismatch(staff, tournament.venue_id)) {
-                return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Tournament Belongs To A Different Venue' } });
-            }
+            if (denyCrossVenue(res, staff, tournament, 'Tournament')) return;
 
             // Never copy live clock state into a reusable template - a tournament
             // created from it would start already holding another event's clock.
@@ -194,14 +183,30 @@ async function createTemplate(req, res, staff) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And Template Name Required' } });
         }
 
-        if (venueMismatch(staff, resolvedVenueId)) {
-            return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
-        }
+        if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Templates')) return;
 
         const parsedBuyin = buyin_amount !== undefined && buyin_amount !== null && buyin_amount !== '' ? Number(buyin_amount) : 0;
         const parsedFee = buyin_fee !== undefined && buyin_fee !== null && buyin_fee !== '' ? Number(buyin_fee) : 0;
         if (!Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedFee) || parsedFee < 0) {
             return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Buy-In And Fee Must Be Zero Or Greater' } });
+        }
+
+        let parsedBounty = null;
+        if (bounty_amount !== undefined && bounty_amount !== null && bounty_amount !== '') {
+            const b = Number(bounty_amount);
+            if (!Number.isFinite(b) || b < 0) {
+                return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Bounty Amount Must Be Zero Or Greater' } });
+            }
+            parsedBounty = b;
+        }
+
+        let normalizedBlinds = blind_structure;
+        if (blind_structure !== undefined && blind_structure !== null) {
+            const blindErr = structureRejection(blind_structure);
+            if (blindErr) {
+                return res.status(400).json({ success: false, error: blindErr });
+            }
+            normalizedBlinds = normalizeStructure(blind_structure);
         }
 
         const cleanSettings = (settings && typeof settings === 'object') ? { ...settings } : {};
@@ -214,7 +219,7 @@ async function createTemplate(req, res, staff) {
             buyin_amount: parsedBuyin,
             buyin_fee: parsedFee,
             starting_chips: starting_chips ?? 15000,
-            blind_structure,
+            blind_structure: normalizedBlinds,
             break_schedule,
             payout_structure,
             late_registration_levels,
@@ -227,7 +232,7 @@ async function createTemplate(req, res, staff) {
             addon_amount,
             addon_chips,
             max_entries,
-            bounty_amount: bounty_amount !== undefined && bounty_amount !== null && bounty_amount !== '' ? Number(bounty_amount) : null,
+            bounty_amount: parsedBounty,
             settings: cleanSettings,
             leaderboard_id
         });

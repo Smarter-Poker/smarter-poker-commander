@@ -20,6 +20,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { endOfYearKey, formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
+import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 
 const DEFAULT_STRUCTURE = [
@@ -40,12 +41,6 @@ function extractError(json, fallback) {
     if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
     if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
     return fallback;
-}
-
-function escapeCsvCell(v) {
-    const s = String(v ?? '');
-    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
 }
 
 function formatDate(ts) {
@@ -338,44 +333,37 @@ export default function TournamentLeaderboards() {
             r.events_played ?? 0,
             r.best_finish ?? ''
         ]);
-        const csv = [headers, ...csvRows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${String(board.name || 'leaderboard').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-standings.csv`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
+        downloadCsv({
+            filename: `${String(board.name || 'leaderboard').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-standings.csv`,
+            headers,
+            rows: csvRows
+        });
         setToast({ type: 'success', text: 'Leaderboard CSV Exported.' });
     };
 
     const printBoard = (board, rows) => {
-        const w = window.open('', '_blank', 'width=800,height=680');
-        if (!w) {
+        const list = Array.isArray(rows) ? rows : [];
+        const opened = openPrintReport({
+            title: board.name || 'Season Leaderboard',
+            subtitle: `${formatDate(board.season_start)} To ${formatDate(board.season_end)} - ${list.length} Players`,
+            venueName: staff?.venue_name || '',
+            sections: [
+                {
+                    title: 'Standings',
+                    headers: ['Rank', 'Player', 'Events', 'Best Finish', 'Points'],
+                    rows: list.map(r => [
+                        r.rank ?? '',
+                        r.player_name || 'Player',
+                        (r.events_played || 0).toLocaleString(),
+                        r.best_finish ? `#${r.best_finish}` : '--',
+                        (r.total_points || 0).toLocaleString()
+                    ])
+                }
+            ]
+        });
+        if (!opened) {
             setToast({ type: 'error', text: 'Allow Pop-Ups To Print Standings.' });
-            return;
         }
-        const bodyRows = (rows || []).map(r => `<tr>
-            <td>${r.rank}</td>
-            <td><strong>${String(r.player_name || 'Player').replace(/</g, '&lt;')}</strong></td>
-            <td>${(r.events_played || 0).toLocaleString()}</td>
-            <td>${r.best_finish ? `#${r.best_finish}` : '--'}</td>
-            <td><strong>${(r.total_points || 0).toLocaleString()}</strong></td>
-        </tr>`).join('');
-        w.document.write(`<!doctype html><html><head><title>${String(board.name || 'Leaderboard').replace(/</g, '&lt;')}</title>
-            <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0F172A;}
-            h1{font-size:20px;margin:0 0 4px;} p{margin:0 0 16px;color:#475569;font-size:13px;}
-            table{width:100%;border-collapse:collapse;font-size:13px;}
-            th,td{border:1px solid #CBD5E1;padding:8px 10px;text-align:left;}
-            th{background:#F1F5F9;font-weight:700;}</style></head>
-            <body><h1>${String(board.name || 'Season Leaderboard').replace(/</g, '&lt;')}</h1>
-            <p>${formatDate(board.season_start)} To ${formatDate(board.season_end)} · ${(rows || []).length} Players</p>
-            <table><thead><tr><th>Rank</th><th>Player</th><th>Events</th><th>Best Finish</th><th>Points</th></tr></thead>
-            <tbody>${bodyRows || '<tr><td colspan="5">No Standings Yet</td></tr>'}</tbody></table>
-            <script>window.onload=function(){window.print();};</script></body></html>`);
-        w.document.close();
     };
 
     const activeCount = boards.filter(b => b.is_active).length;

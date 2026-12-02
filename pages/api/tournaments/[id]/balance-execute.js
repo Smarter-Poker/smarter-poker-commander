@@ -135,23 +135,57 @@ export default async function handler(req, res) {
         });
       }
 
+      // Pre-load moving entries so in-batch seat swaps (e.g., A->B and B->A)
+      // can safely release their current seats to NULL before writing destinations
+      // without triggering 23505 on uq_commander_entries_live_seat.
+      const validMoves = moves.filter(m => m.entry_id && m.to_table !== undefined && m.to_seat !== undefined);
+      const movingIds = validMoves.map(m => m.entry_id);
+      const { data: movingRows, error: movingReadErr } = movingIds.length > 0
+        ? await getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, table_number, seat_number, player_name, status, metadata')
+            .eq('tournament_id', tournamentId)
+            .in('id', movingIds)
+        : { data: [], error: null };
+
+      if (movingReadErr) {
+        console.error('[tournaments/balance-execute] moving entries read failed', {
+          tournamentId, code: movingReadErr.code, message: movingReadErr.message
+        });
+        return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Read Moving Players' } });
+      }
+
+      const movingById = new Map((movingRows || []).map(r => [String(r.id), r]));
+      const destKeySet = new Set(validMoves.map(m => `${m.to_table}-${m.to_seat}`));
+      const toPreRelease = (movingRows || [])
+        .filter(r =>
+          LIVE_SEAT_STATUSES.includes(r.status) &&
+          r.table_number != null &&
+          r.seat_number != null &&
+          destKeySet.has(`${r.table_number}-${r.seat_number}`)
+        )
+        .map(r => r.id);
+
+      if (toPreRelease.length > 0) {
+        const { error: parkErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .update({ table_number: null, seat_number: null })
+          .eq('tournament_id', tournamentId)
+          .in('id', toPreRelease);
+        if (parkErr) {
+          console.error('[tournaments/balance-execute] pre-release failed', {
+            tournamentId, code: parkErr.code, message: parkErr.message
+          });
+        }
+      }
+
       for (const move of moves) {
         if (!move.entry_id || move.to_table === undefined || move.to_seat === undefined) {
           errors.push({ entry_id: move.entry_id, error: 'Missing to_table Or to_seat' });
           continue;
         }
 
-        const { data: entry, error: readErr } = await getSupabase()
-          .from('commander_tournament_entries')
-          .select('table_number, seat_number, player_name, status, metadata')
-          .eq('id', move.entry_id)
-          .eq('tournament_id', tournamentId)
-          .maybeSingle();
-
-        if (readErr) {
-          errors.push({ entry_id: move.entry_id, error: readErr.message });
-          continue;
-        }
+        const entry = movingById.get(String(move.entry_id));
         if (!entry) {
           errors.push({ entry_id: move.entry_id, error: 'Entry Not Found' });
           continue;

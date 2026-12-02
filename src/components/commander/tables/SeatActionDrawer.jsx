@@ -315,7 +315,7 @@ export default function SeatActionDrawer({
           game_type: tableGameType || 'NLH',
           stakes: tableStakes || '$1/$3',
           signup_method: 'table_change',
-          notes: `Table Change From Table ${tableNum} Seat ${seatNumber}`,
+          notes: `[TC:T${tableNum} S${seatNumber}] Table Change From Table ${tableNum} Seat ${seatNumber}`,
         }),
       });
       const json = await res.json().catch(() => ({}));

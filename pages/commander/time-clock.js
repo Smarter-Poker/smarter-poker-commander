@@ -36,6 +36,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../src/lib/commander/apiShape';
 import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/commander/businessDate';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import useClientNow from '../../src/hooks/useClientNow';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 
@@ -74,12 +75,6 @@ function formatDateTimeInputValue(iso) {
   if (!p) return '';
   const pad = (n) => String(n).padStart(2, '0');
   return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
-}
-
-function escapeCsvCell(v) {
-  const s = String(v ?? '');
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 export function formatShiftDuration(hours, isClosed = true) {
@@ -180,11 +175,11 @@ export default function TimeClock() {
     }
   }, [router]);
 
+  // Align with backend verifyManagerSession (owner or manager role only)
   const isManager = Boolean(
     staff && (
       staff.role === 'owner' ||
-      staff.role === 'manager' ||
-      staff.permissions?.manage_staff === true
+      staff.role === 'manager'
     )
   );
 

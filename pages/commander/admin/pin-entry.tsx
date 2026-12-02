@@ -79,7 +79,7 @@ export default function PinEntry() {
           setError('PINs Do Not Match');
           return;
         }
-        const s = await fetch('/api/admin/pin-setup', {
+        const s = await fetch('/api/commander/admin/pin-setup', {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -98,7 +98,7 @@ export default function PinEntry() {
         setNotice('Admin PIN Created. Verifying...');
       }
 
-      const r = await fetch('/api/admin/pin-verify', {
+      const r = await fetch('/api/commander/admin/pin-verify', {
         method: 'POST',
         credentials: 'include',
         headers: {

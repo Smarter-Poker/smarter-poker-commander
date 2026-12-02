@@ -23,6 +23,8 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -41,7 +43,7 @@ export default async function handler(req, res) {
     if (!playerId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'player_id required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Player ID Required' }
       });
     }
 
@@ -58,9 +60,7 @@ export default async function handler(req, res) {
         .order('check_in_at', { ascending: false })
         .limit(50);
 
-      if (sessionsError) {
-        console.warn('Sessions fetch error:', sessionsError);
-      }
+      if (sessionsError) throw sessionsError;
 
       // Get player's waitlist history (this venue only)
       const { data: waitlistHistory, error: waitlistError } = await getSupabase()
@@ -71,9 +71,7 @@ export default async function handler(req, res) {
         .order('created_at', { ascending: false })
         .limit(100);
 
-      if (waitlistError) {
-        console.warn('Waitlist history error:', waitlistError);
-      }
+      if (waitlistError) throw waitlistError;
 
       // 2026-07-25 audit fix: 404 when the player has no activity at this venue
       // rather than generating recommendations from empty data.
@@ -84,12 +82,15 @@ export default async function handler(req, res) {
         });
       }
 
-      // Get player preferences if they exist
-      const { data: preferences } = await getSupabase()
+      // Get player preferences (select '*' so table_vibe & other real preference columns are hydrated)
+      const { data: preferences, error: prefError } = await getSupabase()
         .from('commander_player_preferences')
-        .select('id')
+        .select('*')
         .eq('player_id', playerId)
         .maybeSingle();
+      if (prefError) {
+        console.warn('Preferences fetch warning:', prefError.message || prefError);
+      }
 
       // Analyze player patterns
       const gameTypeCount = {};

@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
@@ -118,9 +119,8 @@ export default async function handler(req, res) {
       : await guardStaff(req, res);
     if (!_authResult) return;
 
-    if (!isWrite && _authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    if (!isWrite && denyCrossVenue(res, _authResult, { venue_id }, 'Venue')) {
+      return;
     }
 
     res.setHeader('Cache-Control', 'private, no-store');
@@ -151,8 +151,28 @@ export default async function handler(req, res) {
         active_member_count: memberCounts[String(plan.tier || '').toLowerCase()] || 0,
       }));
 
-      // Auto-seed default interval plans for new venues
+      // Auto-seed default interval plans ONLY for brand-new venues that have zero plans
+      // (including inactive plans — prevents unique-key collisions when all plans are deactivated).
       if (!data || data.length === 0) {
+        let existingAnyCount = 0;
+        if (!include_inactive) {
+          const { count: allCount, error: countErr } = await getSupabase()
+            .from('commander_membership_plans')
+            .select('id', { count: 'exact', head: true })
+            .eq('venue_id', venue_id);
+          if (countErr) {
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          existingAnyCount = allCount || 0;
+        }
+
+        if (existingAnyCount > 0) {
+          return res.status(200).json({
+            success: true,
+            data: { plans: [], member_counts: memberCounts },
+          });
+        }
+
         const DEFAULT_PLANS = [
           {
             tier: 'daily', name: 'Daily Membership', description: 'One-Day Access Pass',
