@@ -72,6 +72,8 @@ const EXTENDED_CONFIG_KEYS = [
   'floor_call_types',
   'game_rate_overrides',
   'show_vibe_badges',
+  'dual_custody_threshold',
+  'player_boxes',
 ];
 
 const ALLOWED_VENUE_PROFILE_FIELDS = [
@@ -143,6 +145,13 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.dual_custody_threshold !== undefined && updates.dual_custody_threshold !== null) {
+    const threshold = Number(updates.dual_custody_threshold);
+    if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100000) {
+      return 'Dual Custody Threshold Must Be Between 0 And 100000';
+    }
+  }
+
   if (updates.venue_profile?.timezone) {
     if (!isValidTimeZone(updates.venue_profile.timezone)) {
       return 'Invalid IANA Timezone Identifier';
@@ -184,6 +193,10 @@ function hydrateExtendedSettings(row) {
       ? ext.floor_call_types
       : ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'],
     game_rate_overrides: Array.isArray(ext.game_rate_overrides) ? ext.game_rate_overrides : [],
+    dual_custody_threshold: Number.isFinite(Number(ext.dual_custody_threshold))
+      ? Number(ext.dual_custody_threshold)
+      : 500,
+    player_boxes: Array.isArray(ext.player_boxes) ? ext.player_boxes : [],
     twilio_configured: isTwilioConfigured(),
   };
 }
@@ -351,6 +364,10 @@ export default async function handler(req, res) {
             if (updates[extKey] === undefined) continue;
             // Empty kiosk_exit_pin leaves existing PIN untouched unless clear_kiosk_exit_pin === true
             if (extKey === 'kiosk_exit_pin' && updates[extKey] === '') continue;
+            if (extKey === 'dual_custody_threshold' && updates[extKey] !== null) {
+              nextTcConfig[extKey] = Number(updates[extKey]);
+              continue;
+            }
             nextTcConfig[extKey] = updates[extKey];
           }
           if (updates.clear_kiosk_exit_pin === true) {

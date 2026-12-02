@@ -18,7 +18,7 @@ import {
   Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
   PhoneCall, Armchair, SkipForward, Trash2, MessageSquare, Phone,
   X, Settings, Upload, Plus, Trash, GripVertical, CheckCircle,
-  Search, ArrowUp, ArrowDown, Clock, Pause, Play, AlertTriangle, RefreshCw, UserX
+  Search, ArrowUp, ArrowDown, Clock, Pause, Play, AlertTriangle, RefreshCw, UserX, Volume2
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -36,10 +36,12 @@ import ClubArenaTableFelt, {
 } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData } from '../../../src/lib/commander/apiShape';
 import { playSeatCall } from '../../../src/lib/commander/soundEngine';
+import { announceSeatReady } from '../../../src/lib/commander/paAnnouncer';
 
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
+const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 
 // Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
 const sp = seatScale(658);
@@ -488,6 +490,14 @@ export default function WaitlistDesk() {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
       }
       playSeatCall();
+      announceSeatReady(
+        {
+          playerName: entry.player_name,
+          gameLabel: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
+          stakes: entry.stakes
+        },
+        { playChime: false }
+      );
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
@@ -595,7 +605,8 @@ export default function WaitlistDesk() {
           waitlist_id: entry.id,
           table_number: tableNumber,
           table_id: tableId,
-          seat_number: seatNumber
+          seat_number: seatNumber,
+          clear_other_lists: true
         })
       });
       const json = await res.json().catch(() => ({}));
@@ -604,12 +615,17 @@ export default function WaitlistDesk() {
         await fetchData();
         return;
       }
+      const seatPayload = apiData(json);
+      const clearedOtherCount = Number(seatPayload.cleared_other_count) || 0;
       setWaitlists(prev => prev.filter(e => e.id !== entry.id));
       setSeatModal(null);
       setSelectedPlayer(null);
       busEmit.waitlistPlayerSeated(entry.player_name, tableNumber, seatNumber);
       busEmit.celebration('confetti');
-      showBanner('sent', `${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}`);
+      const clearedSuffix = clearedOtherCount > 0
+        ? ` · Cleared ${clearedOtherCount} Other List${clearedOtherCount === 1 ? '' : 's'}`
+        : '';
+      showBanner('sent', `${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}${clearedSuffix}`);
       await fetchData();
       broadcastChange('waitlist');
       broadcastChange('tables');
@@ -714,42 +730,29 @@ export default function WaitlistDesk() {
     (resolveEntrySource(a) === 'table_change') === (resolveEntrySource(b) === 'table_change');
 
   const handleReorder = async (entry, direction, listInColumn) => {
-    if (actionLock || !Array.isArray(listInColumn)) return;
-    const idx = listInColumn.findIndex(e => e.id === entry.id);
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (idx < 0 || swapIdx < 0 || swapIdx >= listInColumn.length) return;
-
-    const neighbor = listInColumn[swapIdx];
-    if (!sameSortTier(entry, neighbor)) return;
-
-    // Assign clean sequential positions across this tier so posA === posB === 0 never silently no-ops
-    const tierEntries = listInColumn.filter(e => sameSortTier(e, entry));
-    const reorderedTier = [...tierEntries];
-    const tIdx = reorderedTier.findIndex(e => e.id === entry.id);
-    const tSwapIdx = reorderedTier.findIndex(e => e.id === neighbor.id);
-    if (tIdx < 0 || tSwapIdx < 0) return;
-    [reorderedTier[tIdx], reorderedTier[tSwapIdx]] = [reorderedTier[tSwapIdx], reorderedTier[tIdx]];
+    if (actionLock || !entry?.id) return;
+    if (Array.isArray(listInColumn) && direction !== 'top') {
+      const idx = listInColumn.findIndex(e => e.id === entry.id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx < 0 || swapIdx < 0 || swapIdx >= listInColumn.length) return;
+      const neighbor = listInColumn[swapIdx];
+      if (!sameSortTier(entry, neighbor)) return;
+    }
 
     setActionLock(entry.id);
     try {
-      const updates = reorderedTier
-        .map((item, i) => ({ item, nextPos: i + 1 }))
-        .filter(({ item, nextPos }) => Number(item.position) !== nextPos);
-
-      const results = await Promise.all(
-        updates.map(({ item, nextPos }) =>
-          commanderFetch(`/api/commander/waitlist/${item.id}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ position: nextPos })
-          }).then(async r => ({ ok: r.ok, json: await r.json().catch(() => ({})) }))
-        )
-      );
-      const failed = results.find(r => !r.ok || !r.json.success);
-      if (failed) {
-        showBanner('none', extractApiError(failed.json, 'Failed To Reorder Player'));
+      const res = await commanderFetch('/api/commander/waitlist/reorder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entry_id: entry.id, direction })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showBanner('none', extractApiError(json, 'Failed To Reorder Player'));
         return;
       }
+      const dirLabel = direction === 'top' ? 'To Top' : direction === 'up' ? 'Up' : 'Down';
+      showBanner('sent', `${titleCase(entry.player_name)} Moved ${dirLabel}`);
       await fetchData();
       broadcastChange('waitlist');
     } catch (err) {
@@ -1266,6 +1269,21 @@ export default function WaitlistDesk() {
           </div>
         </div>
 
+        {/* ═══ LAZY-LOADED DESK POWER PANEL (PA VOICE, ETA PILLS, AI GAME-START RADAR) ═══ */}
+        <DeskPowerPanel
+          venueId={venueId}
+          tables={tables}
+          waitlists={waitlists}
+          onOpenGamePrompt={(gt, st) => {
+            setNewGameType(gt || '');
+            setNewGameStakes(st || '');
+            setNewGameTable('');
+            setShowAddGame(true);
+          }}
+          onRefresh={() => fetchData()}
+          onToast={setToast}
+        />
+
         {/* ═══ SEARCH + SOURCE FILTER STRIP ═══ */}
         <div style={{
           display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px',
@@ -1596,21 +1614,42 @@ export default function WaitlistDesk() {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={actionLock === entry.id || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])}
-                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'up', entries); }}
-                                  aria-label="Move Player Up"
-                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: (entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])) ? 0.4 : 1 }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const spoken = announceSeatReady({
+                                      playerName: entry.player_name,
+                                      gameLabel: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
+                                      stakes: entry.stakes,
+                                      force: true
+                                    });
+                                    showBanner(
+                                      'sent',
+                                      spoken
+                                        ? `PA Announced For ${titleCase(entry.player_name)}`
+                                        : `PA Chime Played For ${titleCase(entry.player_name)}`
+                                    );
+                                  }}
+                                  style={{ ...makeActionBtn(c), borderColor: '#22D3EE', color: '#22D3EE' }}
                                 >
-                                  <ArrowUp size={14} />
+                                  <Volume2 size={14} /> Announce PA
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={actionLock === entry.id || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])}
-                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'down', entries); }}
-                                  aria-label="Move Player Down"
-                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: (entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])) ? 0.4 : 1 }}
+                                  disabled={actionLock === entry.id || isCalled || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])}
+                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'up', entries); }}
+                                  aria-label="Move Up"
+                                  style={{ ...makeActionBtn(c), padding: '7px 10px', opacity: (isCalled || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])) ? 0.4 : 1 }}
                                 >
-                                  <ArrowDown size={14} />
+                                  <ArrowUp size={14} /> Move Up
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id || isCalled || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])}
+                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'down', entries); }}
+                                  aria-label="Move Down"
+                                  style={{ ...makeActionBtn(c), padding: '7px 10px', opacity: (isCalled || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])) ? 0.4 : 1 }}
+                                >
+                                  <ArrowDown size={14} /> Move Down
                                 </button>
                                 {isCalled && (
                                   <button

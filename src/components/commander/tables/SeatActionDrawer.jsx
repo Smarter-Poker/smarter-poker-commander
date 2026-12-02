@@ -11,11 +11,12 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import {
   X, UserPlus, ArrowRightLeft, Clock, Pause, Play, Utensils,
-  AlertTriangle, Lock, Unlock, UserMinus, ExternalLink, Loader2, Check
+  AlertTriangle, Lock, Unlock, UserMinus, ExternalLink, Loader2, Check, Zap
 } from 'lucide-react';
-import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { playSuccess } from '../../../lib/commander/soundEngine';
 
 export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
   if (!json) return fallback;
@@ -42,6 +43,25 @@ function formatTimer(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+function formatWaitTime(entry, referenceNowMs) {
+  if (!entry) return 'Just Added';
+  const explicitMins = entry.wait_minutes ?? entry.wait_time_minutes;
+  let mins = null;
+  if (explicitMins != null && Number.isFinite(Number(explicitMins))) {
+    mins = Math.max(0, Math.floor(Number(explicitMins)));
+  } else if (entry.created_at && referenceNowMs) {
+    const createdMs = new Date(entry.created_at).getTime();
+    if (Number.isFinite(createdMs)) {
+      mins = Math.max(0, Math.floor((referenceNowMs - createdMs) / 60000));
+    }
+  }
+  if (mins == null || mins < 1) return 'Just Added';
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hrs > 0) return `${hrs}h ${String(rem).padStart(2, '0')}m Wait`;
+  return `${mins}m Wait`;
+}
+
 export default function SeatActionDrawer({
   open,
   onClose,
@@ -59,6 +79,8 @@ export default function SeatActionDrawer({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
+  const [seatingId, setSeatingId] = useState(null);
+  const [openedAt, setOpenedAt] = useState(null);
   const [localWaitlist, setLocalWaitlist] = useState([]);
   const [loadingWaitlist, setLoadingWaitlist] = useState(false);
   const [showAllWaitlist, setShowAllWaitlist] = useState(false);
@@ -83,6 +105,10 @@ export default function SeatActionDrawer({
     setShowAllWaitlist(false);
     setHoldName('');
     setHoldMinutes(10);
+    setSeatingId(null);
+    if (open) {
+      setOpenedAt(Date.now());
+    }
   }, [open, seatNumber, table?.id]);
 
   // Fetch waitlist on demand when opening an empty seat without external waitlist
@@ -94,10 +120,10 @@ export default function SeatActionDrawer({
     }
     const controller = new AbortController();
     setLoadingWaitlist(true);
-    commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, { signal: controller.signal })
-      .then((r) => r.json().catch(() => ({ data: [] })))
+    commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, { signal: controller.signal })
       .then((json) => {
-        const arr = Array.isArray(json?.data) ? json.data : asArray(apiData(json).waitlist);
+        const directArr = asArray(json?.data);
+        const arr = directArr.length > 0 ? directArr : asArray(apiData(json).waitlist);
         setLocalWaitlist(arr.filter((w) => ['waiting', 'called'].includes(w.status)));
       })
       .catch(() => { /* ignore abort/network */ })
@@ -108,9 +134,20 @@ export default function SeatActionDrawer({
   const effectiveWaitlist = Array.isArray(externalWaitlist) ? externalWaitlist : localWaitlist;
 
   const { matchingWaitlist, otherWaitlist } = useMemo(() => {
-    const active = (Array.isArray(effectiveWaitlist) ? effectiveWaitlist : []).filter((w) =>
-      ['waiting', 'called'].includes(w.status)
-    );
+    const active = (Array.isArray(effectiveWaitlist) ? effectiveWaitlist : [])
+      .filter((w) => ['waiting', 'called'].includes(w.status))
+      .slice()
+      .sort((a, b) => {
+        const aCalled = a.status === 'called' ? 0 : 1;
+        const bCalled = b.status === 'called' ? 0 : 1;
+        if (aCalled !== bCalled) return aCalled - bCalled;
+        const aPos = Number.isFinite(Number(a.position)) ? Number(a.position) : Number.MAX_SAFE_INTEGER;
+        const bPos = Number.isFinite(Number(b.position)) ? Number(b.position) : Number.MAX_SAFE_INTEGER;
+        if (aPos !== bPos) return aPos - bPos;
+        const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
+        const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
+        return aTime - bTime;
+      });
     const normTableGame = tableGameType.toLowerCase();
     const normTableStakes = normalizeStakes(tableStakes);
     const matching = [];
@@ -200,14 +237,17 @@ export default function SeatActionDrawer({
   const handleSeatFromWaitlist = async (entry) => {
     if (!entry?.id || tableNum == null) return;
     setBusy(true);
+    setSeatingId(entry.id);
     try {
       const res = await commanderFetch('/api/commander/waitlist/seat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           waitlist_id: entry.id,
-          table_number: tableNum,
+          table_number: table?.table_number ?? tableNum,
+          table_id: table?.id,
           seat_number: seatNumber,
+          clear_other_lists: true,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -227,12 +267,14 @@ export default function SeatActionDrawer({
           }),
         }).catch(() => {});
       }
+      playSuccess();
       emitSuccess(`Seated ${entry.player_name || 'Player'} At Table ${tableNum} Seat ${seatNumber}`, ['tables', 'waitlist', 'games']);
       onClose();
     } catch {
       emitError('Network Error Seating Player');
     } finally {
       setBusy(false);
+      setSeatingId(null);
     }
   };
 
@@ -402,6 +444,10 @@ export default function SeatActionDrawer({
   };
 
   const displayList = showAllWaitlist ? [...matchingWaitlist, ...otherWaitlist] : matchingWaitlist;
+  const quickSeatList = matchingWaitlist.slice(0, 3);
+  const remainingWaitlist = showAllWaitlist
+    ? [...matchingWaitlist.slice(3), ...otherWaitlist]
+    : matchingWaitlist.slice(3);
   const timerLabel = session?.time_remaining != null && !isTournament ? formatTimer(session.time_remaining) : null;
 
   return (
@@ -462,7 +508,7 @@ export default function SeatActionDrawer({
             {/* Status badges */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <span style={{
-                padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
                 background: sessionStatus === 'active' ? 'rgba(49,162,76,0.18)' : 'rgba(34,211,238,0.18)',
                 color: sessionStatus === 'active' ? '#31A24C' : '#22D3EE',
                 border: `1px solid ${sessionStatus === 'active' ? '#31A24C50' : '#22D3EE50'}`,
@@ -471,7 +517,7 @@ export default function SeatActionDrawer({
               </span>
               {(session.missed_blinds || 0) > 0 && (
                 <span style={{
-                  padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                  padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
                   background: 'rgba(239,68,68,0.18)', color: '#EF4444', border: '1px solid #EF444450',
                 }}>
                   Missed Blinds: {session.missed_blinds}
@@ -479,7 +525,7 @@ export default function SeatActionDrawer({
               )}
               {isTournament && (
                 <span style={{
-                  padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                  padding: '4px 10px', borderRadius: 999, fontSize: 12, fontWeight: 700,
                   background: 'rgba(25,129,236,0.18)', color: '#86DAFF', border: '1px solid #1981EC50',
                 }}>
                   Tournament Seat
@@ -490,7 +536,7 @@ export default function SeatActionDrawer({
             {/* Add Time */}
             {!isTournament && (
               <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Clock size={13} color="#86DAFF" /> Add Time
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
@@ -583,7 +629,7 @@ export default function SeatActionDrawer({
                 <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <ArrowRightLeft size={15} color="#86DAFF" /> Move To Another Seat
                 </span>
-                <span style={{ fontSize: 11, color: '#9FB3C8' }}>
+                <span style={{ fontSize: 12, color: '#9FB3C8' }}>
                   {emptySeats.length === 0 ? 'Table Full' : `${emptySeats.length} Open`}
                 </span>
               </button>
@@ -660,7 +706,7 @@ export default function SeatActionDrawer({
                   <div style={{ fontSize: 13, fontWeight: 700, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <Lock size={14} /> Held For {heldInfo.player_name || 'Player'}
                   </div>
-                  <div style={{ fontSize: 11, color: '#BDD0E2', marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>
                     Seat {seatNumber} Reserved
                   </div>
                 </div>
@@ -680,57 +726,165 @@ export default function SeatActionDrawer({
               </div>
             )}
 
-            {/* Seat From Waitlist */}
-            <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <UserPlus size={14} /> Seat From Waitlist
-                </span>
-                {otherWaitlist.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllWaitlist((v) => !v)}
-                    style={{ background: 'none', border: 'none', color: '#9FB3C8', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
-                  >
-                    {showAllWaitlist ? 'Matching Only' : `Show All (${matchingWaitlist.length + otherWaitlist.length})`}
-                  </button>
+            {/* 1-Tap Quick Seat From Waitlist (Empty & Unheld Seat) */}
+            {!heldInfo && (
+              <div style={{
+                background: '#040D18',
+                border: '1px solid #10B98160',
+                borderRadius: 12,
+                padding: 12,
+                boxShadow: '0 0 16px rgba(16, 185, 129, 0.12)',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#10B981', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Zap size={14} color="#10B981" /> Quick Seat From Waitlist
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
+                    {tableGameType ? `${tableGameType} ${tableStakes}`.trim() : 'All Waiting'}
+                  </span>
+                </div>
+
+                {loadingWaitlist ? (
+                  <div style={{ padding: 14, textAlign: 'center', color: '#9FB3C8', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                    <Loader2 size={14} color="#86DAFF" className="animate-spin" /> Loading Waitlist...
+                  </div>
+                ) : quickSeatList.length === 0 ? (
+                  <div style={{ padding: '8px 4px', color: '#9FB3C8', fontSize: 12 }}>
+                    No Matching Players Waiting
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {quickSeatList.map((w) => {
+                      const isCalled = w.status === 'called';
+                      const isSeatingThis = busy && seatingId === w.id;
+                      return (
+                        <div
+                          key={w.id}
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: '#132A42',
+                            border: `1px solid ${isCalled ? '#22D3EE80' : '#2A4560'}`,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                          }}
+                        >
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {w.player_name || w.name || 'Player'}
+                              </span>
+                              {isCalled && (
+                                <span style={{
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 12,
+                                  fontWeight: 700,
+                                  background: 'rgba(34, 211, 238, 0.18)',
+                                  color: '#22D3EE',
+                                  border: '1px solid #22D3EE60',
+                                }}>
+                                  Called
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: '#BDD0E2', flexWrap: 'wrap' }}>
+                              <span style={{ color: '#86DAFF', fontWeight: 700 }}>
+                                {`${(w.game_type || '').toUpperCase()} ${w.stakes || ''}`.trim() || 'Cash Game'}
+                              </span>
+                              <span style={{ color: '#9FB3C8' }}>·</span>
+                              <span style={{ color: '#9FB3C8' }}>
+                                {formatWaitTime(w, openedAt)}
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleSeatFromWaitlist(w)}
+                            style={{
+                              minHeight: 44,
+                              padding: '0 14px',
+                              borderRadius: 8,
+                              background: '#10B981',
+                              border: '1px solid #10B981',
+                              color: '#040D18',
+                              fontSize: 12,
+                              fontWeight: 800,
+                              cursor: busy ? 'not-allowed' : 'pointer',
+                              opacity: busy ? 0.6 : 1,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              flexShrink: 0,
+                            }}
+                          >
+                            {isSeatingThis ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
+                            Seat Now
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
+            )}
 
-              {loadingWaitlist ? (
-                <div style={{ padding: 16, textAlign: 'center', color: '#9FB3C8', fontSize: 12 }}>
-                  Loading Waitlist...
-                </div>
-              ) : displayList.length === 0 ? (
-                <div style={{ padding: '10px 4px', color: '#9FB3C8', fontSize: 12 }}>
-                  No Players Waiting For This Game
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
-                  {displayList.slice(0, 12).map((w) => (
+            {/* Full / Additional Seat From Waitlist */}
+            {(heldInfo || remainingWaitlist.length > 0 || otherWaitlist.length > 0) && (
+              <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <UserPlus size={14} /> {heldInfo ? 'Seat From Waitlist' : 'More Waitlist Players'}
+                  </span>
+                  {otherWaitlist.length > 0 && (
                     <button
-                      key={w.id}
                       type="button"
-                      disabled={busy}
-                      onClick={() => handleSeatFromWaitlist(w)}
-                      style={{
-                        width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8,
-                        background: '#132A42', border: '1px solid #2A4560',
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-                        color: '#F2F7FF', cursor: busy ? 'not-allowed' : 'pointer', textAlign: 'left',
-                      }}
+                      onClick={() => setShowAllWaitlist((v) => !v)}
+                      style={{ background: 'none', border: 'none', color: '#9FB3C8', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
                     >
-                      <span style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {w.player_name || w.name || 'Player'}
-                      </span>
-                      <span style={{ fontSize: 11, color: '#86DAFF', flexShrink: 0 }}>
-                        {(w.game_type || '').toUpperCase()} {w.stakes || ''}
-                      </span>
+                      {showAllWaitlist ? 'Matching Only' : `Show All (${matchingWaitlist.length + otherWaitlist.length})`}
                     </button>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
+
+                {loadingWaitlist ? (
+                  <div style={{ padding: 16, textAlign: 'center', color: '#9FB3C8', fontSize: 12 }}>
+                    Loading Waitlist...
+                  </div>
+                ) : (heldInfo ? displayList : remainingWaitlist).length === 0 ? (
+                  <div style={{ padding: '10px 4px', color: '#9FB3C8', fontSize: 12 }}>
+                    {heldInfo ? 'No Players Waiting For This Game' : 'Tap Show All For Other Stakes'}
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                    {(heldInfo ? displayList : remainingWaitlist).slice(0, 12).map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSeatFromWaitlist(w)}
+                        style={{
+                          width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8,
+                          background: '#132A42', border: '1px solid #2A4560',
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                          color: '#F2F7FF', cursor: busy ? 'not-allowed' : 'pointer', textAlign: 'left',
+                        }}
+                      >
+                        <span style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {w.player_name || w.name || 'Player'}
+                        </span>
+                        <span style={{ fontSize: 12, color: '#86DAFF', flexShrink: 0 }}>
+                          {(w.game_type || '').toUpperCase()} {w.stakes || ''}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Hold Seat Form */}
             <form onSubmit={handleHoldSeat} style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>

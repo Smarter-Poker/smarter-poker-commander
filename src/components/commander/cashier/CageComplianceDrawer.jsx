@@ -1,0 +1,1044 @@
+/**
+ * Cage Compliance, Denomination Counter & Player Chip Vault Drawer
+ * Lazy-loaded via next/dynamic({ ssr: false }) in pages/commander/cashier.js.
+ *
+ * Tabs:
+ *   1. Title 31 Compliance (Live CTR >= $10,000, MTL >= $3,000, Watch >= $2,000 + CSV Export)
+ *   2. Denomination Counter (Chips $1-$5,000 + Cash Bills + Expected Bank Variance + Reset)
+ *   3. Player Chip Vault (Safety Box Deposit, Withdraw, Close & Custody Receipt Print)
+ */
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  ShieldAlert, Calculator, Vault, X, RefreshCw, Download, RotateCcw,
+  Plus, Minus, Printer, ArrowDownLeft, ArrowUpRight, Lock, CheckCircle2,
+  AlertTriangle, Loader2,
+} from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray, apiFailed, readJson } from '../../../lib/commander/apiShape';
+import { downloadCsv, openPrintReport } from '../../../lib/commander/reportExport';
+import { extractErrorMessage, formatCurrency } from './cashierUtils';
+
+export const CHIP_DENOMINATIONS = [
+  { key: 'chip_1', value: 1, label: '$1 Chip' },
+  { key: 'chip_5', value: 5, label: '$5 Chip' },
+  { key: 'chip_25', value: 25, label: '$25 Chip' },
+  { key: 'chip_100', value: 100, label: '$100 Chip' },
+  { key: 'chip_500', value: 500, label: '$500 Chip' },
+  { key: 'chip_1000', value: 1000, label: '$1,000 Chip' },
+  { key: 'chip_5000', value: 5000, label: '$5,000 Chip' },
+];
+
+export const BILL_DENOMINATIONS = [
+  { key: 'bill_1', value: 1, label: '$1 Bill' },
+  { key: 'bill_5', value: 5, label: '$5 Bill' },
+  { key: 'bill_10', value: 10, label: '$10 Bill' },
+  { key: 'bill_20', value: 20, label: '$20 Bill' },
+  { key: 'bill_50', value: 50, label: '$50 Bill' },
+  { key: 'bill_100', value: 100, label: '$100 Bill' },
+];
+
+const WATCH_THRESHOLD = 2000;
+const MTL_THRESHOLD = 3000;
+const CTR_THRESHOLD = 10000;
+
+/**
+ * Pure helper: calculate total dollar value from chip & bill denomination counts.
+ * Accepts keys like `chip_25`, `bill_100`, `25`, or `$500`.
+ */
+export function calculateDenominationTotal(counts = {}) {
+  if (!counts || typeof counts !== 'object') return 0;
+  let total = 0;
+  for (const [rawKey, rawQty] of Object.entries(counts)) {
+    const qty = Number(rawQty);
+    if (!Number.isFinite(qty) || qty <= 0) continue;
+    const cleanedKey = String(rawKey)
+      .replace(/^(?:chip_|bill_)/i, '')
+      .replace(/[$,\s]/g, '');
+    const denom = Number(cleanedKey);
+    if (!Number.isFinite(denom) || denom <= 0) continue;
+    total += denom * qty;
+  }
+  return Math.round((total + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Pure helper: classify FinCEN Title 31 compliance tier from cash-in & cash-out totals.
+ * Returns 'ctr' (>= $10,000), 'mtl' (>= $3,000), 'watch' (>= $2,000), or 'none'.
+ */
+export function classifyTitle31Tier(cashIn, cashOut) {
+  const inAmt = Number.isFinite(Number(cashIn)) ? Math.max(0, Number(cashIn)) : 0;
+  const outAmt = Number.isFinite(Number(cashOut)) ? Math.max(0, Number(cashOut)) : 0;
+  const combined = Math.round((inAmt + outAmt + Number.EPSILON) * 100) / 100;
+
+  if (inAmt >= CTR_THRESHOLD || outAmt >= CTR_THRESHOLD || combined >= CTR_THRESHOLD) {
+    return 'ctr';
+  }
+  if (inAmt >= MTL_THRESHOLD || outAmt >= MTL_THRESHOLD || combined >= MTL_THRESHOLD) {
+    return 'mtl';
+  }
+  if (inAmt >= WATCH_THRESHOLD || outAmt >= WATCH_THRESHOLD || combined >= WATCH_THRESHOLD) {
+    return 'watch';
+  }
+  return 'none';
+}
+
+function getTierBadgeMeta(tier) {
+  if (tier === 'ctr') {
+    return {
+      label: 'CTR Required',
+      classes: 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40',
+    };
+  }
+  if (tier === 'mtl') {
+    return {
+      label: 'MTL Log',
+      classes: 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40',
+    };
+  }
+  if (tier === 'watch') {
+    return {
+      label: 'Watch List',
+      classes: 'bg-[#1981EC]/15 text-[#86DAFF] border border-[#1981EC]/40',
+    };
+  }
+  return {
+    label: 'Monitored',
+    classes: 'bg-[#132A42] text-[#BDD0E2] border border-[#445E77]',
+  };
+}
+
+export default function CageComplianceDrawer({
+  venueId,
+  venueName = '',
+  businessDate = '',
+  expectedBank = 0,
+  selectedPlayer = null,
+  initialTab = 'title31',
+  onClose,
+  onTitle31Summary,
+}) {
+  const [activeTab, setActiveTab] = useState(initialTab);
+  const [notice, setNotice] = useState(null);
+
+  // Tab 1: Title 31 Compliance
+  const [t31Loading, setT31Loading] = useState(false);
+  const [t31Error, setT31Error] = useState('');
+  const [t31Date, setT31Date] = useState(businessDate || '');
+  const [t31Players, setT31Players] = useState([]);
+  const [t31Counts, setT31Counts] = useState({ ctr: 0, mtl: 0, watch: 0 });
+  const [t31ShowAll, setT31ShowAll] = useState(false);
+
+  // Tab 2: Denomination Counter
+  const [denomCounts, setDenomCounts] = useState({});
+  const [expectedInput, setExpectedInput] = useState(
+    Number.isFinite(Number(expectedBank)) && Number(expectedBank) > 0
+      ? String(Math.round(Number(expectedBank) * 100) / 100)
+      : ''
+  );
+
+  // Tab 3: Player Chip Vault
+  const [boxesLoading, setBoxesLoading] = useState(false);
+  const [boxesError, setBoxesError] = useState('');
+  const [boxes, setBoxes] = useState([]);
+  const [totalVaultBalance, setTotalVaultBalance] = useState(0);
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [showClosedBoxes, setShowClosedBoxes] = useState(false);
+  const [depositBoxNumber, setDepositBoxNumber] = useState('');
+  const [depositPlayerName, setDepositPlayerName] = useState(selectedPlayer?.player_name || '');
+  const [depositAmount, setDepositAmount] = useState('');
+  const [depositNote, setDepositNote] = useState('');
+  const [withdrawTargetId, setWithdrawTargetId] = useState(null);
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawNote, setWithdrawNote] = useState('');
+  const [confirmCloseBoxId, setConfirmCloseBoxId] = useState(null);
+
+  useEffect(() => {
+    if (selectedPlayer?.player_name && !depositPlayerName) {
+      setDepositPlayerName(selectedPlayer.player_name);
+    }
+  }, [selectedPlayer?.player_name, depositPlayerName]);
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const t = setTimeout(() => setNotice(null), 4500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const loadTitle31 = useCallback(async () => {
+    if (!venueId) return;
+    setT31Loading(true);
+    setT31Error('');
+    try {
+      const dateParam = businessDate ? `&date=${encodeURIComponent(businessDate)}` : '';
+      const res = await commanderFetch(`/api/commander/cashier/title31?venue_id=${venueId}${dateParam}`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setT31Error(extractErrorMessage(json, 'Failed To Load Title 31 Report'));
+        return;
+      }
+      const data = apiData(json);
+      const list = asArray(data.players);
+      const ctr = Number(data.ctr_count) || 0;
+      const mtl = Number(data.mtl_count) || 0;
+      const watch = Number(data.watch_count) || list.filter((p) => classifyTitle31Tier(p.cash_in, p.cash_out) === 'watch').length;
+      setT31Players(list);
+      setT31Date(data.business_date || businessDate || '');
+      setT31Counts({ ctr, mtl, watch });
+      if (typeof onTitle31Summary === 'function') {
+        onTitle31Summary({ ctrCount: ctr, mtlCount: mtl, watchCount: watch });
+      }
+    } catch {
+      setT31Error('Failed To Load Title 31 Report');
+    } finally {
+      setT31Loading(false);
+    }
+  }, [venueId, businessDate, onTitle31Summary]);
+
+  const loadPlayerBoxes = useCallback(async () => {
+    if (!venueId) return;
+    setBoxesLoading(true);
+    setBoxesError('');
+    try {
+      const res = await commanderFetch(`/api/commander/cashier/player-boxes?venue_id=${venueId}`, {});
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setBoxesError(extractErrorMessage(json, 'Failed To Load Player Chip Vault'));
+        return;
+      }
+      const data = apiData(json);
+      setBoxes(asArray(data.boxes));
+      setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+    } catch {
+      setBoxesError('Failed To Load Player Chip Vault');
+    } finally {
+      setBoxesLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    loadTitle31();
+    loadPlayerBoxes();
+  }, [loadTitle31, loadPlayerBoxes]);
+
+  // Tab 1 derived list
+  const visibleT31Players = useMemo(() => {
+    if (t31ShowAll) return t31Players;
+    return t31Players.filter((p) => {
+      const tier = p.tier && p.tier !== 'standard' ? p.tier : classifyTitle31Tier(p.cash_in, p.cash_out);
+      return tier === 'ctr' || tier === 'mtl' || tier === 'watch';
+    });
+  }, [t31Players, t31ShowAll]);
+
+  const handleExportTitle31Csv = () => {
+    const rows = t31Players.map((p) => {
+      const tier = p.tier && p.tier !== 'standard' ? p.tier : classifyTitle31Tier(p.cash_in, p.cash_out);
+      return [
+        t31Date || businessDate || '',
+        p.player_name || 'Walk-Up',
+        tier.toUpperCase(),
+        Number(p.cash_in || 0).toFixed(2),
+        Number(p.cash_out || 0).toFixed(2),
+        Number(p.total_cash || 0).toFixed(2),
+        p.transaction_count || 0,
+      ];
+    });
+    downloadCsv({
+      filename: `title-31-compliance-${t31Date || 'report'}.csv`,
+      headers: ['Business Date', 'Player Name', 'Compliance Tier', 'Cash In', 'Cash Out', 'Total Cash', 'Transactions'],
+      rows,
+    });
+    setNotice({ type: 'success', text: 'Title 31 CSV Exported' });
+  };
+
+  // Tab 2 derived denomination totals
+  const chipCountsOnly = useMemo(() => {
+    const out = {};
+    for (const d of CHIP_DENOMINATIONS) out[d.key] = denomCounts[d.key] || 0;
+    return out;
+  }, [denomCounts]);
+
+  const billCountsOnly = useMemo(() => {
+    const out = {};
+    for (const d of BILL_DENOMINATIONS) out[d.key] = denomCounts[d.key] || 0;
+    return out;
+  }, [denomCounts]);
+
+  const chipTrayTotal = useMemo(() => calculateDenominationTotal(chipCountsOnly), [chipCountsOnly]);
+  const cashDrawerTotal = useMemo(() => calculateDenominationTotal(billCountsOnly), [billCountsOnly]);
+  const grandTrayTotal = useMemo(() => calculateDenominationTotal(denomCounts), [denomCounts]);
+  const parsedExpectedBank = Number.isFinite(parseFloat(expectedInput)) ? parseFloat(expectedInput) : 0;
+  const bankVariance = Math.round((grandTrayTotal - parsedExpectedBank + Number.EPSILON) * 100) / 100;
+
+  const adjustDenomCount = (key, delta) => {
+    setDenomCounts((prev) => {
+      const nextVal = Math.max(0, (Number(prev[key]) || 0) + delta);
+      return { ...prev, [key]: nextVal };
+    });
+  };
+
+  const setDenomExact = (key, raw) => {
+    const parsed = parseInt(raw, 10);
+    setDenomCounts((prev) => ({
+      ...prev,
+      [key]: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+    }));
+  };
+
+  // Tab 3 vault actions
+  const handleVaultDeposit = async (e) => {
+    e.preventDefault();
+    if (vaultBusy) return;
+    const amt = parseFloat(depositAmount);
+    if (!depositBoxNumber.trim() || !depositPlayerName.trim()) {
+      setNotice({ type: 'error', text: 'Enter Box Number And Player Name' });
+      return;
+    }
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setNotice({ type: 'error', text: 'Enter A Valid Deposit Amount' });
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'deposit',
+          box_number: depositBoxNumber.trim(),
+          player_name: depositPlayerName.trim(),
+          member_id: selectedPlayer?.id && !String(selectedPlayer.id).startsWith('wl-') ? selectedPlayer.id : null,
+          amount: amt,
+          note: depositNote.trim(),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setNotice({ type: 'error', text: extractErrorMessage(json, 'Deposit Failed') });
+        return;
+      }
+      const data = apiData(json);
+      setBoxes(asArray(data.boxes));
+      setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+      setDepositBoxNumber('');
+      setDepositAmount('');
+      setDepositNote('');
+      setNotice({ type: 'success', text: `Deposited ${formatCurrency(amt)} To Box #${data.box?.box_number || ''}` });
+    } catch {
+      setNotice({ type: 'error', text: 'Deposit Failed, Please Try Again' });
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleVaultWithdraw = async (box) => {
+    if (vaultBusy) return;
+    const amt = parseFloat(withdrawAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setNotice({ type: 'error', text: 'Enter A Valid Withdrawal Amount' });
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'withdraw',
+          box_id: box.id,
+          box_number: box.box_number,
+          amount: amt,
+          note: withdrawNote.trim(),
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setNotice({ type: 'error', text: extractErrorMessage(json, 'Withdrawal Failed') });
+        return;
+      }
+      const data = apiData(json);
+      setBoxes(asArray(data.boxes));
+      setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+      setWithdrawTargetId(null);
+      setWithdrawAmount('');
+      setWithdrawNote('');
+      setNotice({ type: 'success', text: `Withdrew ${formatCurrency(amt)} From Box #${box.box_number}` });
+    } catch {
+      setNotice({ type: 'error', text: 'Withdrawal Failed, Please Try Again' });
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleVaultCloseBox = async (box) => {
+    if (vaultBusy) return;
+    setVaultBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/cashier/player-boxes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'close',
+          box_id: box.id,
+          box_number: box.box_number,
+          note: 'Box Closed At Cage',
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setNotice({ type: 'error', text: extractErrorMessage(json, 'Failed To Close Box') });
+        return;
+      }
+      const data = apiData(json);
+      setBoxes(asArray(data.boxes));
+      setTotalVaultBalance(Number(data.total_vault_balance) || 0);
+      setConfirmCloseBoxId(null);
+      setNotice({ type: 'success', text: `Box #${box.box_number} Closed` });
+    } catch {
+      setNotice({ type: 'error', text: 'Failed To Close Box' });
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handlePrintCustodyReceipt = (box) => {
+    const historyRows = asArray(box.history).slice(-10).map((h) => [
+      h.at ? new Date(h.at).toLocaleString() : '',
+      String(h.action || '').toUpperCase(),
+      formatCurrency(h.amount || 0),
+      h.actor || 'Staff',
+      h.note || '',
+    ]);
+    const opened = openPrintReport({
+      title: `Player Chip Vault Custody Receipt — Box #${box.box_number}`,
+      subtitle: `Player: ${box.player_name}`,
+      venueName: venueName || 'Club Commander Cage',
+      summaryPairs: [
+        { label: 'Box Number', value: `#${box.box_number}` },
+        { label: 'Player Name', value: box.player_name || 'Unknown' },
+        { label: 'Current Balance', value: formatCurrency(box.balance || 0) },
+        { label: 'Status', value: box.status === 'closed' ? 'Closed' : 'Active' },
+      ],
+      sections: [
+        {
+          title: 'Custody Activity Log',
+          headers: ['Timestamp', 'Action', 'Amount', 'Cage Staff', 'Notes'],
+          rows: historyRows,
+        },
+      ],
+      notice: 'Player And Cage Staff Signatures Confirm Custody Balance Shown Above.',
+    });
+    if (!opened) {
+      setNotice({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' });
+    }
+  };
+
+  const activeBoxes = boxes.filter((b) => b.status !== 'closed');
+  const displayedBoxes = showClosedBoxes ? boxes : activeBoxes;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/75"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cage Compliance And Tools Drawer"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-2xl h-full bg-[#040D18] border-l border-[#445E77] flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Drawer Header */}
+        <div className="px-5 py-4 bg-[#0A1829] border-b border-[#445E77] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-[#22D3EE]" aria-hidden="true" />
+            <div>
+              <h2 className="text-base font-bold text-[#F2F7FF]">Cage Tools &amp; Title 31 Compliance</h2>
+              <p className="text-xs text-[#BDD0E2]">
+                {t31Date ? `Business Date: ${t31Date}` : 'Live Cage Compliance Suite'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Cage Tools Drawer"
+            className="p-2 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] hover:text-[#F2F7FF]"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="px-4 py-2.5 bg-[#0A1829] border-b border-[#2A4560] grid grid-cols-3 gap-2">
+          {[
+            {
+              id: 'title31',
+              label: 'Title 31 Compliance',
+              Icon: ShieldAlert,
+              badge: t31Counts.ctr + t31Counts.mtl,
+              badgeTone: t31Counts.ctr > 0 ? 'bg-[#EF4444] text-white' : 'bg-[#22D3EE] text-[#040D18]',
+            },
+            {
+              id: 'counter',
+              label: 'Denomination Counter',
+              Icon: Calculator,
+              badge: 0,
+            },
+            {
+              id: 'vault',
+              label: 'Player Chip Vault',
+              Icon: Vault,
+              badge: activeBoxes.length,
+              badgeTone: 'bg-[#1981EC] text-white',
+            },
+          ].map(({ id, label, Icon, badge, badgeTone }) => {
+            const isActive = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveTab(id)}
+                className={`px-3 py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 border transition-colors ${
+                  isActive
+                    ? 'bg-[#0C55C0] border-[#1981EC] text-[#F2F7FF]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">{label}</span>
+                {badge > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-xs font-extrabold ${badgeTone}`}>
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Inline Notice Banner */}
+        {notice && (
+          <div
+            role="status"
+            className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
+              notice.type === 'success'
+                ? 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/40'
+                : 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40'
+            }`}
+          >
+            {notice.type === 'success'
+              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            <span>{notice.text}</span>
+          </div>
+        )}
+
+        {/* Drawer Body */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {/* === TAB 1: TITLE 31 COMPLIANCE === */}
+          {activeTab === 'title31' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#EF4444]/45">
+                  <p className="text-xs font-semibold text-[#BDD0E2]">CTR Alerts (&ge; $10,000)</p>
+                  <p className="text-2xl font-black text-[#EF4444] mt-1">{t31Counts.ctr}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#22D3EE]/45">
+                  <p className="text-xs font-semibold text-[#BDD0E2]">MTL Alerts (&ge; $3,000)</p>
+                  <p className="text-2xl font-black text-[#22D3EE] mt-1">{t31Counts.mtl}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1981EC]/45">
+                  <p className="text-xs font-semibold text-[#BDD0E2]">Watch List (&ge; $2,000)</p>
+                  <p className="text-2xl font-black text-[#86DAFF] mt-1">{t31Counts.watch}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setT31ShowAll((v) => !v)}
+                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF]"
+                  >
+                    {t31ShowAll ? 'Show Flagged Only' : 'Show All Cash Players'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={loadTitle31}
+                    disabled={t31Loading}
+                    className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${t31Loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    Refresh
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportTitle31Csv}
+                  disabled={t31Players.length === 0}
+                  className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Export Title 31 CSV
+                </button>
+              </div>
+
+              {t31Error && (
+                <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+                  {t31Error}
+                </div>
+              )}
+
+              {t31Loading ? (
+                <div className="py-12 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                </div>
+              ) : visibleT31Players.length === 0 ? (
+                <div className="p-6 rounded-xl bg-[#0A1829] border border-[#2A4560] text-center">
+                  <p className="text-sm font-semibold text-[#F2F7FF]">No Title 31 Thresholds Triggered Today</p>
+                  <p className="text-xs text-[#9FB3C8] mt-1">
+                    Players Crossing $2,000 Watch, $3,000 MTL, Or $10,000 CTR Appear Here Automatically.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {visibleT31Players.map((p) => {
+                    const tier = p.tier && p.tier !== 'standard' ? p.tier : classifyTitle31Tier(p.cash_in, p.cash_out);
+                    const badge = getTierBadgeMeta(tier);
+                    return (
+                      <div
+                        key={p.player_key || p.player_name}
+                        className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-bold text-[#F2F7FF] truncate">{p.player_name}</p>
+                            <span className={`px-2 py-0.5 rounded-md text-xs font-bold ${badge.classes}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#9FB3C8] mt-1">
+                            Cash In: <strong className="text-[#10B981]">{formatCurrency(p.cash_in || 0)}</strong>
+                            {' • '}
+                            Cash Out: <strong className="text-[#EF4444]">{formatCurrency(p.cash_out || 0)}</strong>
+                            {' • '}
+                            {p.transaction_count || 0} Transactions
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs text-[#9FB3C8]">Total Cash</p>
+                          <p className="text-lg font-black text-[#F2F7FF]">{formatCurrency(p.total_cash || 0)}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* === TAB 2: DENOMINATION COUNTER === */}
+          {activeTab === 'counter' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
+                  <p className="text-xs text-[#9FB3C8]">Chip Tray Total</p>
+                  <p className="text-xl font-black text-[#22D3EE] mt-0.5">{formatCurrency(chipTrayTotal)}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#445E77]">
+                  <p className="text-xs text-[#9FB3C8]">Cash Bills Total</p>
+                  <p className="text-xl font-black text-[#10B981] mt-0.5">{formatCurrency(cashDrawerTotal)}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#0A1829] border border-[#1981EC]">
+                  <p className="text-xs text-[#86DAFF]">Grand Tray Total</p>
+                  <p className="text-xl font-black text-[#F2F7FF] mt-0.5">{formatCurrency(grandTrayTotal)}</p>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex-1 min-w-[180px]">
+                  <label htmlFor="expected-bank-input" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                    Expected Bank Amount
+                  </label>
+                  <input
+                    id="expected-bank-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={expectedInput}
+                    onChange={(e) => setExpectedInput(e.target.value)}
+                    placeholder="Enter Expected Bank"
+                    className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-sm font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                  />
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-[#9FB3C8]">Variance Vs Expected Bank</p>
+                  <p
+                    className={`text-xl font-black ${
+                      bankVariance === 0
+                        ? 'text-[#10B981]'
+                        : bankVariance > 0
+                          ? 'text-[#22D3EE]'
+                          : 'text-[#EF4444]'
+                    }`}
+                  >
+                    {bankVariance > 0 ? '+' : ''}{formatCurrency(bankVariance)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDenomCounts({})}
+                  className="px-3 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Reset Counter
+                </button>
+              </div>
+
+              {/* Poker Chips */}
+              <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-2">
+                <h3 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Poker Chips</h3>
+                {CHIP_DENOMINATIONS.map((d) => {
+                  const qty = Number(denomCounts[d.key]) || 0;
+                  const sub = qty * d.value;
+                  return (
+                    <div key={d.key} className="flex items-center justify-between gap-2 py-1.5 border-b border-[#132A42] last:border-b-0">
+                      <span className="text-xs font-bold text-[#F2F7FF] w-28">{d.label}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${d.label}`}
+                          onClick={() => adjustDenomCount(d.key, -1)}
+                          className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          type="number"
+                          min="0"
+                          aria-label={`${d.label} Count`}
+                          value={qty === 0 ? '' : qty}
+                          placeholder="0"
+                          onChange={(e) => setDenomExact(d.key, e.target.value)}
+                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Increase ${d.label}`}
+                          onClick={() => adjustDenomCount(d.key, 1)}
+                          className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => adjustDenomCount(d.key, 20)}
+                          className="px-2 h-8 rounded-lg bg-[#0C55C0]/30 border border-[#1981EC]/50 text-xs font-bold text-[#86DAFF]"
+                        >
+                          +20
+                        </button>
+                      </div>
+                      <span className="text-xs font-bold text-[#22D3EE] w-24 text-right">{formatCurrency(sub)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Cash Bills */}
+              <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-2">
+                <h3 className="text-xs font-bold text-[#10B981] uppercase tracking-wider">Cash Bills</h3>
+                {BILL_DENOMINATIONS.map((d) => {
+                  const qty = Number(denomCounts[d.key]) || 0;
+                  const sub = qty * d.value;
+                  return (
+                    <div key={d.key} className="flex items-center justify-between gap-2 py-1.5 border-b border-[#132A42] last:border-b-0">
+                      <span className="text-xs font-bold text-[#F2F7FF] w-28">{d.label}</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-label={`Decrease ${d.label}`}
+                          onClick={() => adjustDenomCount(d.key, -1)}
+                          className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                        >
+                          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <input
+                          type="number"
+                          min="0"
+                          aria-label={`${d.label} Count`}
+                          value={qty === 0 ? '' : qty}
+                          placeholder="0"
+                          onChange={(e) => setDenomExact(d.key, e.target.value)}
+                          className="w-20 bg-[#132A42] border border-[#445E77] rounded-lg px-2 py-1.5 text-center text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Increase ${d.label}`}
+                          onClick={() => adjustDenomCount(d.key, 1)}
+                          className="w-8 h-8 rounded-lg bg-[#132A42] border border-[#445E77] text-[#F2F7FF] flex items-center justify-center"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <span className="text-xs font-bold text-[#10B981] w-24 text-right">{formatCurrency(sub)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* === TAB 3: PLAYER CHIP VAULT === */}
+          {activeTab === 'vault' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#1981EC]/50">
+                  <p className="text-xs text-[#BDD0E2]">Total Vault Balance</p>
+                  <p className="text-2xl font-black text-[#22D3EE] mt-0.5">{formatCurrency(totalVaultBalance)}</p>
+                </div>
+                <div className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-between">
+                  <div>
+                    <p className="text-xs text-[#BDD0E2]">Active Safety Boxes</p>
+                    <p className="text-2xl font-black text-[#F2F7FF] mt-0.5">{activeBoxes.length}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowClosedBoxes((v) => !v)}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                  >
+                    {showClosedBoxes ? 'Hide Closed' : 'Show Closed'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Deposit / Open Box Form */}
+              <form onSubmit={handleVaultDeposit} className="p-4 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-3">
+                <h3 className="text-sm font-bold text-[#F2F7FF] flex items-center gap-1.5">
+                  <ArrowDownLeft className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
+                  Deposit To Safety Box
+                </h3>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="vault-box-num" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Box Number
+                    </label>
+                    <input
+                      id="vault-box-num"
+                      type="text"
+                      value={depositBoxNumber}
+                      onChange={(e) => setDepositBoxNumber(e.target.value)}
+                      placeholder="Box # (E.G. 12)"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="vault-player-name" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Player Name
+                    </label>
+                    <input
+                      id="vault-player-name"
+                      type="text"
+                      value={depositPlayerName}
+                      onChange={(e) => setDepositPlayerName(e.target.value)}
+                      placeholder="Player Full Name"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="vault-deposit-amt" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Deposit Amount
+                    </label>
+                    <input
+                      id="vault-deposit-amt"
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={depositAmount}
+                      onChange={(e) => setDepositAmount(e.target.value)}
+                      placeholder="Amount ($)"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="vault-deposit-note" className="block text-xs font-semibold text-[#BDD0E2] mb-1">
+                      Custody Notes
+                    </label>
+                    <input
+                      id="vault-deposit-note"
+                      type="text"
+                      value={depositNote}
+                      onChange={(e) => setDepositNote(e.target.value)}
+                      placeholder="Chip Breakdown Or Note"
+                      className="w-full bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={vaultBusy}
+                  className="w-full py-2.5 rounded-xl bg-[#31A24C] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {vaultBusy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Plus className="w-4 h-4" aria-hidden="true" />}
+                  Record Vault Deposit
+                </button>
+              </form>
+
+              {boxesError && (
+                <div className="p-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-xs text-[#EF4444] font-semibold">
+                  {boxesError}
+                </div>
+              )}
+
+              {boxesLoading ? (
+                <div className="py-10 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                </div>
+              ) : displayedBoxes.length === 0 ? (
+                <div className="p-6 rounded-xl bg-[#0A1829] border border-[#2A4560] text-center">
+                  <p className="text-sm font-semibold text-[#F2F7FF]">No Active Player Boxes</p>
+                  <p className="text-xs text-[#9FB3C8] mt-1">
+                    Deposit Front-Money Or Safety Box Chips Above To Track Custody.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {displayedBoxes.map((box) => {
+                    const isClosed = box.status === 'closed';
+                    const isWithdrawing = withdrawTargetId === box.id;
+                    const isConfirmingClose = confirmCloseBoxId === box.id;
+                    return (
+                      <div
+                        key={box.id || box.box_number}
+                        className="p-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF]">
+                                Box #{box.box_number}
+                              </span>
+                              <p className="text-sm font-bold text-[#F2F7FF]">{box.player_name}</p>
+                              {isClosed && (
+                                <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold">
+                                  Closed
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-[#9FB3C8] mt-1">
+                              Updated By {box.updated_by || 'Staff'}
+                              {box.updated_at ? ` • ${new Date(box.updated_at).toLocaleString()}` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <p className="text-xs text-[#9FB3C8]">Box Balance</p>
+                            <p className="text-lg font-black text-[#10B981]">{formatCurrency(box.balance || 0)}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!isClosed && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWithdrawTargetId(isWithdrawing ? null : box.id);
+                                  setWithdrawAmount('');
+                                  setWithdrawNote('');
+                                  setConfirmCloseBoxId(null);
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-[#F2F7FF] text-xs font-bold inline-flex items-center gap-1"
+                              >
+                                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                Withdraw
+                              </button>
+                              {isConfirmingClose ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={vaultBusy}
+                                    onClick={() => handleVaultCloseBox(box)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#EF4444] text-[#F2F7FF] text-xs font-bold"
+                                  >
+                                    Confirm Close Box
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmCloseBoxId(null)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmCloseBoxId(box.id);
+                                    setWithdrawTargetId(null);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold inline-flex items-center gap-1"
+                                >
+                                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                                  Close Box
+                                </button>
+                              )}
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handlePrintCustodyReceipt(box)}
+                            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold inline-flex items-center gap-1 ml-auto"
+                          >
+                            <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                            Print Custody Receipt
+                          </button>
+                        </div>
+
+                        {isWithdrawing && !isClosed && (
+                          <div className="pt-2.5 border-t border-[#2A4560] grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input
+                              type="number"
+                              min="0.01"
+                              max={box.balance || 0}
+                              step="0.01"
+                              value={withdrawAmount}
+                              onChange={(e) => setWithdrawAmount(e.target.value)}
+                              placeholder="Withdrawal Amount"
+                              aria-label="Withdrawal Amount"
+                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs font-bold text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                            />
+                            <input
+                              type="text"
+                              value={withdrawNote}
+                              onChange={(e) => setWithdrawNote(e.target.value)}
+                              placeholder="Withdrawal Note"
+                              aria-label="Withdrawal Note"
+                              className="bg-[#132A42] border border-[#445E77] rounded-lg px-3 py-2 text-xs text-[#F2F7FF] outline-none focus:border-[#1981EC]"
+                            />
+                            <button
+                              type="button"
+                              disabled={vaultBusy}
+                              onClick={() => handleVaultWithdraw(box)}
+                              className="py-2 px-3 rounded-lg bg-[#22D3EE] text-[#040D18] text-xs font-extrabold disabled:opacity-50"
+                            >
+                              Confirm Withdrawal
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

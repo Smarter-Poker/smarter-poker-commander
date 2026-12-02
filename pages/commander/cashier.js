@@ -20,6 +20,7 @@ import {
   QrCode, CreditCard, Loader2, Search, CheckCircle2, AlertTriangle, ChevronDown,
   Receipt, Lock, Delete, DollarSign, Banknote, Users, Printer, Clock, Crown,
   Trophy, ListOrdered, RefreshCw, ArrowUpRight, ArrowDownLeft, Layers, History, X,
+  ShieldAlert,
 } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -68,6 +69,10 @@ const PlayerHistoryModal = dynamic(
 );
 const CashierSecondaryModals = dynamic(
   () => import('../../src/components/commander/cashier/CashierSecondaryModals'),
+  { ssr: false }
+);
+const CageComplianceDrawer = dynamic(
+  () => import('../../src/components/commander/cashier/CageComplianceDrawer'),
   { ssr: false }
 );
 
@@ -204,6 +209,10 @@ export default function Cashier() {
   const [showMembership, setShowMembership] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
+  const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
+  const [title31AlertCount, setTitle31AlertCount] = useState(0);
+  const [dualCustodyThreshold, setDualCustodyThreshold] = useState(500);
+  const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
   const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
   const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
   const [playerHistory, setPlayerHistory] = useState([]);
@@ -268,7 +277,8 @@ export default function Cashier() {
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
-        if (pinStep) { setPinStep(false); return; }
+        if (pinStep) { setPinStep(false); setDualCustodyRequired(false); return; }
+        if (showComplianceDrawer) { setShowComplianceDrawer(false); return; }
         if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
         if (showPrintCard) { setShowPrintCard(false); return; }
         if (showPlayerHistory) { setShowPlayerHistory(false); return; }
@@ -281,7 +291,7 @@ export default function Cashier() {
       }
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
-      const anyOpen = pinStep || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership;
+      const anyOpen = pinStep || showComplianceDrawer || receiptPreviewTx || showPrintCard || showPlayerHistory || showPlayerSearch || cageOpMode || showBuyIn || showAddTime || showMembership;
       if (anyOpen) return;
       const k = String(e.key || '').toLowerCase();
       if (k === '/') {
@@ -302,7 +312,7 @@ export default function Cashier() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pinStep, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
+  }, [pinStep, showComplianceDrawer, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
 
   const fetchData = useCallback(async () => {
     if (!venueId) return;
@@ -323,6 +333,21 @@ export default function Cashier() {
       setLoadError(null);
       setTransactions(asArray(txJson?.data));
       setSummary(asObject(txJson?.summary));
+
+      // Non-blocking Title 31 active alert badge count
+      try {
+        const t31Res = await commanderFetch(
+          `/api/commander/cashier/title31?venue_id=${venueId}&date=${today}`,
+          {}
+        );
+        const t31Json = await readJson(t31Res);
+        if (t31Res.ok && t31Json?.success) {
+          const t31Data = apiData(t31Json);
+          setTitle31AlertCount((Number(t31Data.ctr_count) || 0) + (Number(t31Data.mtl_count) || 0));
+        }
+      } catch {
+        /* ignore background Title 31 badge refresh failure */
+      }
 
       // Refresh selectedPlayer with latest server balances (outside React state updater)
       const activePlayerId = selectedPlayerIdRef.current;
@@ -384,6 +409,10 @@ export default function Cashier() {
           setTimeBillingRate(rate);
           setBulkTimePackages(pkgs);
           setTimePricingUnavailable(rate <= 0 && pkgs.length === 0);
+          const dcThreshold = Number(sData.dual_custody_threshold);
+          if (Number.isFinite(dcThreshold) && dcThreshold >= 0) {
+            setDualCustodyThreshold(dcThreshold);
+          }
         } else {
           setTimeBillingRate(0);
           setBulkTimePackages([]);
@@ -705,15 +734,40 @@ export default function Cashier() {
     }
   }, [debouncedSearchQuery, showPlayerSearch, venueId, executeSearch]);
 
+  // === Dual-Custody Manager Co-Sign Guard ===
+  const isManagerOrOwner = (staff) => {
+    const role = String(staff?.role || '').toLowerCase();
+    return role === 'manager' || role === 'owner';
+  };
+
+  const requiresManagerDualCustody = (action) => {
+    const threshold = Number.isFinite(Number(dualCustodyThreshold)) ? Number(dualCustodyThreshold) : 500;
+    if (action?.type === 'void') {
+      return (Number(action.details?.amount) || 0) > threshold;
+    }
+    if (action?.type === 'cage_op') {
+      const opType = action.payload?.type;
+      if (opType === 'chip_fill' || opType === 'table_credit') {
+        return (Number(action.payload?.amount) || 0) > threshold;
+      }
+    }
+    return false;
+  };
+
   // === PIN Logic (C-P0-7: parse server 429/error message BEFORE throwing) ===
   const requestPinFor = async (action) => {
-    if (isPinCached()) {
+    const needsManager = requiresManagerDualCustody(action);
+    if (isPinCached() && (!needsManager || isManagerOrOwner(verifiedStaff))) {
       await executeAction(action, verifiedStaff);
       return;
     }
+    if (needsManager && isPinCached() && !isManagerOrOwner(verifiedStaff)) {
+      lockPin();
+    }
+    setDualCustodyRequired(needsManager);
     setPendingAction(action);
     setPinDigits('');
-    setPinError('');
+    setPinError(needsManager ? `Manager Or Owner PIN Required Over ${formatCurrency(dualCustodyThreshold)}` : '');
     setPinStep(true);
   };
 
@@ -748,9 +802,18 @@ export default function Cashier() {
       }
 
       const staff = pinData.staff;
+      if (dualCustodyRequired && !isManagerOrOwner(staff)) {
+        lockPin();
+        setPinError('Dual-Custody Co-Sign Requires Manager Or Owner PIN');
+        setPinDigits('');
+        setPinVerifying(false);
+        return;
+      }
+
       setVerifiedStaff(staff);
       setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
       setPinStep(false);
+      setDualCustodyRequired(false);
 
       try {
         await executeAction(pendingAction, staff);
@@ -1136,12 +1199,18 @@ export default function Cashier() {
     const minutesAgo = (Date.now() - txTime.getTime()) / 60000;
     const isVoid = minutesAgo <= 15;
     const actionLabel = isVoid ? 'Void' : 'Refund';
+    const voidAction = { type: 'void', txId, voidType: type, details, actionLabel };
+    const needsManager = requiresManagerDualCustody(voidAction);
 
-    if (!isPinCached()) {
-      setPendingAction({ type: 'void', txId, voidType: type, details, actionLabel });
+    if (!isPinCached() || (needsManager && !isManagerOrOwner(verifiedStaff))) {
+      if (needsManager && isPinCached() && !isManagerOrOwner(verifiedStaff)) {
+        lockPin();
+      }
+      setDualCustodyRequired(needsManager);
+      setPendingAction(voidAction);
       setPinStep(true);
       setPinDigits('');
-      setPinError('');
+      setPinError(needsManager ? `Manager Or Owner PIN Required Over ${formatCurrency(dualCustodyThreshold)}` : '');
       return;
     }
     await executeVoid(txId, type, details, actionLabel, verifiedStaff);
@@ -1584,7 +1653,14 @@ export default function Cashier() {
                   onClick: () => setShowLog(!showLog),
                   pressed: showLog,
                 },
-              ].map(({ label, Icon, onClick, pressed }) => (
+                {
+                  label: 'Cage Tools & Title 31',
+                  Icon: ShieldAlert,
+                  onClick: () => setShowComplianceDrawer(true),
+                  pressed: showComplianceDrawer,
+                  badge: title31AlertCount,
+                },
+              ].map(({ label, Icon, onClick, pressed, badge }) => (
                 <button
                   key={label}
                   type="button"
@@ -1593,7 +1669,14 @@ export default function Cashier() {
                   aria-pressed={pressed === undefined ? undefined : pressed}
                 >
                   <span className="cmd-cashier-action__icon" aria-hidden="true"><Icon size={22} /></span>
-                  <span className="cmd-cashier-action__label">{label}</span>
+                  <span className="cmd-cashier-action__label flex items-center gap-1.5">
+                    <span>{label}</span>
+                    {badge > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#EF4444] text-[#F2F7FF] text-xs font-extrabold">
+                        {badge}
+                      </span>
+                    )}
+                  </span>
                 </button>
               ))}
             </section>
@@ -1964,7 +2047,22 @@ export default function Cashier() {
             pinVerifying={pinVerifying}
             onPinDigit={handlePinDigit}
             onPinDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
-            onClosePin={() => setPinStep(false)}
+            onClosePin={() => { setPinStep(false); setDualCustodyRequired(false); }}
+          />
+        )}
+
+        {/* === CAGE COMPLIANCE, DENOMINATION COUNTER & PLAYER CHIP VAULT DRAWER (Lazy-Loaded) === */}
+        {showComplianceDrawer && (
+          <CageComplianceDrawer
+            venueId={venueId}
+            venueName={venueName}
+            businessDate={businessDate}
+            expectedBank={summary?.expected_cash_drawer || 0}
+            selectedPlayer={selectedPlayer}
+            onClose={() => setShowComplianceDrawer(false)}
+            onTitle31Summary={({ ctrCount = 0, mtlCount = 0 }) => {
+              setTitle31AlertCount(ctrCount + mtlCount);
+            }}
           />
         )}
 

@@ -26,9 +26,15 @@ import PageHelp from '../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { getTableHeatmapStyle } from '../../src/components/commander/floor/FloorHeatmapBar';
 
 const FloorTableActionSheet = dynamic(
   () => import('../../src/components/commander/tables/FloorTableActionSheet'),
+  { ssr: false }
+);
+
+const FloorHeatmapBar = dynamic(
+  () => import('../../src/components/commander/floor/FloorHeatmapBar'),
   { ssr: false }
 );
 
@@ -106,6 +112,7 @@ export default function FloorMap() {
   const [venueId, setVenueId] = useState(null);
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
+  const [heatmapMode, setHeatmapMode] = useState('normal');
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -162,7 +169,7 @@ export default function FloorMap() {
         commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}`, sigOpt)
+        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}&status=pending`, sigOpt)
           .then((r) => r.json().catch(() => ({ success: false })))
           .catch(() => ({ success: false })),
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt)
@@ -181,9 +188,8 @@ export default function FloorMap() {
         : asArray(apiData(tablesRes).tables);
 
       // Merge game data + seated_count accurately (P0-20 fix)
-      const gamesArr = Array.isArray(gamesRes?.data?.games)
-        ? apiData(gamesRes).games
-        : Array.isArray(gamesRes?.data) ? gamesRes.data : [];
+      const wrappedGames = asArray(apiData(gamesRes).games);
+      const gamesArr = wrappedGames.length > 0 ? wrappedGames : asArray(gamesRes?.data);
       const activeGames = gamesArr.filter((g) => g.status === 'running' || g.status === 'waiting');
 
       rawTables = rawTables.map((t) => {
@@ -268,10 +274,11 @@ export default function FloorMap() {
 
       // Active floor calls per table
       if (fcRes?.success) {
-        const fcList = asArray(fcRes?.data);
+        const directCalls = asArray(fcRes?.data);
+        const fcList = directCalls.length > 0 ? directCalls : asArray(apiData(fcRes).calls);
         const fcMap = {};
         fcList.forEach((c) => {
-          if (c.table_number && ['pending', 'acknowledged', 'en_route'].includes(c.status)) {
+          if (c.table_number && ['pending', 'acknowledged', 'en_route'].includes(c.status || 'pending')) {
             if (!fcMap[c.table_number]) fcMap[c.table_number] = [];
             fcMap[c.table_number].push(c);
           }
@@ -465,6 +472,34 @@ export default function FloorMap() {
   const totalWaiting = Object.values(waitlists || {}).reduce((s, n) => s + n, 0);
   const totalActiveCalls = Object.values(floorCallsMap || {}).reduce((s, arr) => s + arr.length, 0);
 
+  const getLowTimeCount = (table) => {
+    const tNum = table.table_number ?? table.number;
+    const tableSessions = asArray(sessionsMap[tNum]);
+    let count = 0;
+    for (const sess of tableSessions) {
+      if (sess.is_tournament) continue;
+      const rem = sess.time_remaining;
+      if ((rem != null && Number.isFinite(Number(rem)) && Number(rem) < 900) || sess.is_expired || sess.is_critical) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
+  const openSeatsTotal = tables
+    .filter((t) => t.status !== 'maintenance' && t.status !== 'breaking')
+    .reduce((s, t) => s + Math.max(0, (t.max_seats || 9) - (t.current_players || 0)), 0);
+  const lowTimeTablesCount = tables.reduce((s, t) => s + (getLowTimeCount(t) > 0 ? 1 : 0), 0);
+  const occupancyPct = totalSeats > 0 ? Math.round((occupiedSeats / totalSeats) * 100) : 0;
+  const heatmapSummary = {
+    activeTables: activeTables.length,
+    openSeats: openSeatsTotal,
+    floorCalls: totalActiveCalls,
+    lowTimeTables: lowTimeTablesCount,
+    occupancyPct,
+    totalTables: tables.length,
+  };
+
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
   const getElapsed = (startedAt) => {
@@ -645,6 +680,13 @@ export default function FloorMap() {
           </div>
         </div>
 
+        {/* Heatmap Controls & Live Room Summary */}
+        <FloorHeatmapBar
+          mode={heatmapMode}
+          onModeChange={setHeatmapMode}
+          summary={heatmapSummary}
+        />
+
         {/* Error banner */}
         {loadError && (
           <div style={{
@@ -701,6 +743,25 @@ export default function FloorMap() {
                 const hasCall = activeCalls.length > 0;
                 const seatDots = getSeatDots(table);
                 const isSelected = selectedTableId === table.id;
+                const lowTimeCount = getLowTimeCount(table);
+                const heatmapStyle = getTableHeatmapStyle(heatmapMode, {
+                  status,
+                  isActive,
+                  maxSeats,
+                  occupiedSeats: occupied,
+                  openSeats: Math.max(0, maxSeats - occupied),
+                  lowTimeCount,
+                  floorCallCount: activeCalls.length,
+                });
+                const ovalBorderColor = heatmapStyle.active && heatmapStyle.borderColor
+                  ? heatmapStyle.borderColor
+                  : (hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color);
+                const ovalBorderSuffix = (heatmapStyle.active || isActive || hasCall || isSelected) ? '' : '88';
+                const ovalBoxShadow = heatmapStyle.active
+                  ? (isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${heatmapStyle.glow || 'none'}` : (heatmapStyle.glow || 'none'))
+                  : (hasCall
+                    ? '0 0 18px rgba(239,68,68,0.65)'
+                    : isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${cfg.glow}` : cfg.glow);
 
                 return (
                   <div
@@ -721,8 +782,9 @@ export default function FloorMap() {
                       transform: rot ? `rotate(${rot}deg)` : undefined,
                       transformOrigin: 'center center',
                       cursor: editMode ? (isDragging ? 'grabbing' : 'grab') : 'pointer',
-                      zIndex: isDragging ? 100 : hasCall ? 20 : isSelected ? 15 : isActive ? 2 : 1,
-                      transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.25s',
+                      zIndex: isDragging ? 100 : hasCall ? 20 : (heatmapStyle.active && heatmapStyle.opacity === 1) ? 16 : isSelected ? 15 : isActive ? 2 : 1,
+                      opacity: heatmapStyle.opacity,
+                      transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.25s, opacity 0.2s',
                       userSelect: 'none',
                       WebkitUserSelect: 'none',
                     }}
@@ -761,10 +823,8 @@ export default function FloorMap() {
                             : status === 'maintenance'
                               ? 'radial-gradient(ellipse, rgba(42, 69, 96, 0.45) 0%, rgba(10, 24, 41, 0.85) 100%)'
                               : 'radial-gradient(ellipse, rgba(19, 42, 66, 0.75) 0%, rgba(10, 24, 41, 0.92) 100%)',
-                        border: `2.5px solid ${hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color}${isActive || hasCall || isSelected ? '' : '88'}`,
-                        boxShadow: hasCall
-                          ? '0 0 18px rgba(239,68,68,0.65)'
-                          : isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${cfg.glow}` : cfg.glow,
+                        border: `2.5px solid ${ovalBorderColor}${ovalBorderSuffix}`,
+                        boxShadow: ovalBoxShadow,
                         display: 'flex', flexDirection: 'column',
                         alignItems: 'center', justifyContent: 'center',
                         padding: `${6 * zoom}px`,
@@ -847,7 +907,33 @@ export default function FloorMap() {
                           pointerEvents: 'none',
                         }}
                       >
-                        <Bell size={Math.max(8, 9 * zoom)} /> {formatCallBadge(activeCalls[0]?.reason)}
+                        <Bell size={Math.max(8, 9 * zoom)} /> {formatCallBadge(activeCalls[0]?.reason)}{activeCalls.length > 1 ? ` (${activeCalls.length})` : ''}
+                      </div>
+                    )}
+
+                    {/* Active Heatmap Layer Badge */}
+                    {heatmapStyle.active && heatmapStyle.badgeText && !(heatmapMode === 'floor_calls' && hasCall) && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: hasCall ? undefined : -12 * zoom,
+                          bottom: hasCall ? (dealerName ? -28 * zoom : -12 * zoom) : undefined,
+                          left: '50%',
+                          transform: 'translateX(-50%)',
+                          background: heatmapStyle.badgeColor || '#132A42',
+                          border: '1px solid #040D18',
+                          borderRadius: 999,
+                          padding: `${2 * zoom}px ${8 * zoom}px`,
+                          fontSize: Math.max(12, 12 * zoom),
+                          fontWeight: 800,
+                          color: heatmapStyle.badgeTextColor || '#F2F7FF',
+                          whiteSpace: 'nowrap',
+                          zIndex: 11,
+                          boxShadow: '0 2px 8px rgba(0,0,0,0.55)',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        {heatmapStyle.badgeText}
                       </div>
                     )}
 

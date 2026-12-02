@@ -21,6 +21,18 @@ function getSupabase() {
   return _supabase;
 }
 
+function normalizePlayerName(name) {
+  return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function normalizePlayerPhone(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
+  return digits || raw.toLowerCase();
+}
+
 // Auth: STAFF_WRITE - requires staff write access
 export default async function handler(req, res) {
   try {
@@ -347,6 +359,63 @@ export default async function handler(req, res) {
         });
       }
 
+      // 11. Cross-game multi-list auto-clear: cancel other active waitlist rows for the same player at this venue
+      let clearedOtherCount = 0;
+      if (req.body?.clear_other_lists !== false) {
+        try {
+          const hasPlayerId = Boolean(entry.player_id);
+          const targetName = normalizePlayerName(entry.player_name);
+          const targetPhone = normalizePlayerPhone(entry.player_phone);
+          const hasNameAndPhone = Boolean(targetName && targetPhone);
+
+          if (hasPlayerId || hasNameAndPhone) {
+            const { data: activeOthers, error: othersErr } = await getSupabase()
+              .from('commander_waitlist')
+              .select('id, player_id, player_name, player_phone, status')
+              .eq('venue_id', entry.venue_id)
+              .in('status', ['waiting', 'called'])
+              .limit(200);
+
+            if (othersErr) {
+              console.warn('Waitlist seat multi-list lookup warning:', othersErr?.message || othersErr);
+            } else if (Array.isArray(activeOthers) && activeOthers.length > 0) {
+              const matchingIds = activeOthers
+                .filter((row) => {
+                  if (!row || String(row.id) === String(waitlist_id)) return false;
+                  if (hasPlayerId && row.player_id && String(row.player_id) === String(entry.player_id)) {
+                    return true;
+                  }
+                  if (hasNameAndPhone) {
+                    const rowName = normalizePlayerName(row.player_name);
+                    const rowPhone = normalizePlayerPhone(row.player_phone);
+                    if (rowName && rowPhone && rowName === targetName && rowPhone === targetPhone) {
+                      return true;
+                    }
+                  }
+                  return false;
+                })
+                .map((row) => row.id);
+
+              if (matchingIds.length > 0) {
+                const { error: clearErr } = await getSupabase()
+                  .from('commander_waitlist')
+                  .update({ status: 'cancelled' })
+                  .eq('venue_id', entry.venue_id)
+                  .in('id', matchingIds);
+
+                if (clearErr) {
+                  console.warn('Waitlist seat multi-list auto-clear warning:', clearErr?.message || clearErr);
+                } else {
+                  clearedOtherCount = matchingIds.length;
+                }
+              }
+            }
+          }
+        } catch (clearCatchErr) {
+          console.warn('Waitlist seat multi-list auto-clear exception:', clearCatchErr?.message || clearCatchErr);
+        }
+      }
+
       // Audit log
       try {
         await logAction(AuditActions.WAITLIST_SEAT, {
@@ -355,7 +424,13 @@ export default async function handler(req, res) {
           targetId: waitlist_id,
           targetType: 'commander_waitlist',
           targetName: entry.player_name || 'Player',
-          metadata: { table_id: targetTable.id, table_number: resolvedTableNumber, seat_number: seatNum, game_id: gameId },
+          metadata: {
+            table_id: targetTable.id,
+            table_number: resolvedTableNumber,
+            seat_number: seatNum,
+            game_id: gameId,
+            cleared_other_count: clearedOtherCount
+          },
           req
         });
       } catch { /* audit log non-blocking */ }
@@ -370,7 +445,8 @@ export default async function handler(req, res) {
           table_number: resolvedTableNumber,
           seat_number: seatNum,
           current_players: currentPlayers,
-          seated_at: now
+          seated_at: now,
+          cleared_other_count: clearedOtherCount
         }
       });
     } catch (err) {

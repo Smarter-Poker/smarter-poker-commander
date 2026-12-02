@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
+const PushStringPanel = dynamic(() => import('../../src/components/commander/dealers/PushStringPanel'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -113,6 +114,7 @@ export default function DealerRotation() {
   const [showOffDuty, setShowOffDuty] = useState(false);
   const [editingString, setEditingString] = useState(false);
   const [stringOrderIds, setStringOrderIds] = useState([]);
+  const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -422,6 +424,7 @@ export default function DealerRotation() {
       setPushTarget(null);
       setAssignTarget(null);
       await fetchData();
+      setPanelRefreshKey((k) => k + 1);
       broadcastChange('dealers');
       broadcastChange('tables');
       const payload = apiData(json);
@@ -586,7 +589,10 @@ export default function DealerRotation() {
             </Link>
             <button
               type="button"
-              onClick={() => fetchData()}
+              onClick={() => {
+                fetchData();
+                setPanelRefreshKey((k) => k + 1);
+              }}
               aria-label="Refresh Rotations"
               className="w-11 h-11 rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white inline-flex items-center justify-center"
             >
@@ -600,7 +606,19 @@ export default function DealerRotation() {
             <LoadError message={loadError} onRetry={() => fetchData()} />
           </div>
         ) : (
-          <div className="dr-grid">
+          <>
+            <div style={{ padding: '16px 16px 0 16px' }}>
+              <PushStringPanel
+                venueId={venueId}
+                requestConfirm={requestConfirm}
+                refreshKey={panelRefreshKey}
+                onRotated={() => {
+                  fetchData();
+                  setToast({ type: 'success', text: 'Dealer Push String Advanced' });
+                }}
+              />
+            </div>
+            <div className="dr-grid">
 
             {/* ── LEFT: Push String + Currently Dealing ── */}
             <div className="dr-main">
@@ -1049,6 +1067,7 @@ export default function DealerRotation() {
               </div>
             </div>
           </div>
+          </>
         )}
       </div>
 
