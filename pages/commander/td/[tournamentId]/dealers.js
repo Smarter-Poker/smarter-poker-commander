@@ -91,7 +91,8 @@ export default function TDDealers() {
         safeOpts
       );
       const json = await readJson(res);
-      const next = apiFailed(res, json) ? null : normalise(json.data);
+      const payload = apiData(json);
+      const next = apiFailed(res, json) || Object.keys(payload).length === 0 ? null : normalise(payload);
       if (next) {
         setData(next);
         if (next.tournament?.venue_id) setVenueId(prev => prev || next.tournament.venue_id);

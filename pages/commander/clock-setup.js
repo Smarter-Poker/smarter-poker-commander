@@ -54,6 +54,7 @@ const DEFAULT_DISPLAY_OPTIONS = {
     sound_level_change: true,
     sound_break: true,
     sound_final_table: true,
+    voice_announcements: false,
     burn_in_prevention: false,
     logo_url: '',
     background_image_url: ''
@@ -175,11 +176,8 @@ export default function ClockSetup() {
                 return;
             }
             setLoadError(null);
-            if (Array.isArray(json?.data)) {
-                setPresets((json.data || []).map(normalizeClockPreset));
-            } else {
-                setPresets([]);
-            }
+            const rawPresets = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
+            setPresets(rawPresets.map(normalizeClockPreset));
         } catch (err) {
             if (err?.name === 'AbortError') return;
             console.warn(err);
@@ -428,7 +426,7 @@ export default function ClockSetup() {
                                     <p style={{ fontSize: 14, fontWeight: 600, opacity: 0.6, margin: '2px 0', color: formTheme.text }}>Blinds</p>
                                     <p style={{ fontSize: 32, fontWeight: 800, margin: 0, color: formTheme.blinds }}>400 / 800</p>
                                     <p style={{ fontSize: 12, opacity: 0.85, margin: '4px 0 0', color: formTheme.accent }}>
-                                        Ante: 800{formDisplay.show_next_round ? ' • Next: 500/1,000' : ''}
+                                        BBA 800{formDisplay.show_next_round ? ' · Next: 500/1,000' : ''}
                                     </p>
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap', marginTop: 8 }}>
@@ -572,6 +570,7 @@ export default function ClockSetup() {
                                     { key: 'sound_level_change', label: 'Level Change Alert' },
                                     { key: 'sound_break', label: 'Break Start Alert' },
                                     { key: 'sound_final_table', label: 'Final Table Alert' },
+                                    { key: 'voice_announcements', label: 'Voice PA Announcements' },
                                 ].map(({ key, label }) => (
                                     <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
                                         <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />

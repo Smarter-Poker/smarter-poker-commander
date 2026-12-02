@@ -149,7 +149,7 @@ export default function TournamentSettingsPage() {
             const res = await commanderFetch('/api/commander/clock-presets', signal ? { signal } : {});
             const json = await readJson(res);
             if (!apiFailed(res, json)) {
-                const list = asArray(json?.data);
+                const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
                 setClockPresets(list);
                 const def = list.find(p => p.is_default);
                 if (def) setSelectedPreset(def.id);
@@ -742,7 +742,13 @@ export default function TournamentSettingsPage() {
                                             </div>
                                             {isExpanded && (
                                                 <div className="border-t border-[#1E3A5F] p-4 bg-[#0A1628]">
-                                                    <BlindStructureEditor structure={tpl.blind_structure || []} onChange={() => {}} readOnly={true} />
+                                                    <BlindStructureEditor
+                                                        structure={tpl.blind_structure || []}
+                                                        onChange={() => {}}
+                                                        readOnly={true}
+                                                        startingChips={Number(tpl.starting_chips) || 0}
+                                                        lateRegLevels={Number(tpl.late_registration_levels) || 0}
+                                                    />
                                                 </div>
                                             )}
                                         </div>
@@ -843,7 +849,13 @@ export default function TournamentSettingsPage() {
 
                                         {isExpanded && (
                                             <div className="border-t border-[#1E3A5F] p-4 bg-[#0A1628]">
-                                                <BlindStructureEditor structure={template.blind_structure} onChange={() => {}} readOnly={true} />
+                                                <BlindStructureEditor
+                                                    structure={template.blind_structure}
+                                                    onChange={() => {}}
+                                                    readOnly={true}
+                                                    startingChips={Number(template.starting_chips) || 0}
+                                                    lateRegLevels={Number(template.late_registration_levels) || 0}
+                                                />
                                             </div>
                                         )}
                                     </div>
@@ -1217,6 +1229,8 @@ export default function TournamentSettingsPage() {
                                 <BlindStructureEditor
                                     structure={tplForm.blind_structure}
                                     onChange={(next) => setTplForm(f => ({ ...f, blind_structure: next }))}
+                                    startingChips={Number(tplForm.starting_chips) || 0}
+                                    lateRegLevels={Number(tplForm.late_registration_levels) || 0}
                                 />
                             </div>
                         </div>

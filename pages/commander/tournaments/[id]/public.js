@@ -18,7 +18,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, RefreshCw } from 'lucide-react';
+import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search } from 'lucide-react';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
 import useTrainingBus from '../../../../src/hooks/useTrainingBus';
@@ -204,11 +205,13 @@ export default function TournamentPublic() {
     if (!id) return;
     try {
       const fo = signal ? { signal } : {};
+      const reqStartMs = Date.now();
       const [tRes, cRes, eRes] = await Promise.all([
         commanderFetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
         commanderFetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
         commanderFetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
       ]);
+      const reqEndMs = Date.now();
 
       const tPayload = apiData(tRes);
       if (tPayload.tournament) {
@@ -229,11 +232,17 @@ export default function TournamentPublic() {
         const cb = asObject(cd.currentBlind);
         const ck = asObject(cd.clock);
         const ct = asObject(cd.tournament);
+        const halfRttSec = Number.isFinite(Number(cd.server_now_ms ?? ck.server_now_ms))
+          ? Math.max(0, (reqEndMs - reqStartMs) / 2000)
+          : 0;
+        const adjustedRemaining = ck.timeRemaining != null
+          ? (ck.isRunning ? Math.max(0, Math.round(ck.timeRemaining - halfRttSec)) : ck.timeRemaining)
+          : null;
         setClock({
           current_level: cb.level || ct.current_level || null,
           is_break: Boolean(cb.isBreak),
           break_label: cb.label || null,
-          time_remaining: ck.timeRemaining ?? null,
+          time_remaining: adjustedRemaining,
           is_running: Boolean(ck.isRunning),
           blinds: cb.smallBlind != null || cb.bigBlind != null ? {
             small_blind: cb.smallBlind,
@@ -379,15 +388,11 @@ export default function TournamentPublic() {
 
   if (!tournament) {
     return (
-      <div className="min-h-screen bg-[#040D18] flex flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-[#BDD0E2] text-lg font-semibold">{loadError || 'Tournament Not Found'}</p>
-        <button
-          type="button"
-          onClick={() => { setLoading(true); setLoadError(null); fetchData(); }}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold"
-        >
-          <RefreshCw className="w-4 h-4" /> Try Again
-        </button>
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
+        <LoadError
+          message={loadError || 'Tournament Not Found'}
+          onRetry={() => { setLoading(true); setLoadError(null); fetchData(); }}
+        />
       </div>
     );
   }
@@ -492,7 +497,11 @@ export default function TournamentPublic() {
             {clock.blinds && (
               <p className="text-lg text-[#86DAFF] font-semibold">
                 Blinds: {clock.blinds.small_blind?.toLocaleString()}/{clock.blinds.big_blind?.toLocaleString()}
-                {clock.blinds.ante > 0 && ` (Ante ${clock.blinds.ante?.toLocaleString()})`}
+                {clock.blinds.ante > 0 && (
+                  Number(clock.blinds.ante) === Number(clock.blinds.big_blind)
+                    ? ` (BBA ${clock.blinds.ante.toLocaleString()})`
+                    : ` (Ante ${clock.blinds.ante.toLocaleString()})`
+                )}
               </p>
             )}
           </div>
@@ -635,12 +644,20 @@ export default function TournamentPublic() {
 
         {/* Info cards */}
         <div className="px-4 mt-4 space-y-2">
-          {t.starting_chips && (
-            <div className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
-              <span className="text-sm text-[#BDD0E2]">Starting Chips</span>
-              <span className="text-sm font-bold text-white">{Number(t.starting_chips).toLocaleString()}</span>
-            </div>
-          )}
+          {t.starting_chips && (() => {
+            const firstPlay = blindStructure.find(l => l && !l.is_break);
+            const firstBb = Number(firstPlay?.big_blind) || 0;
+            const startBb = firstBb > 0 ? Math.round(Number(t.starting_chips) / firstBb) : 0;
+            return (
+              <div className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
+                <span className="text-sm text-[#BDD0E2]">Starting Chips</span>
+                <span className="text-sm font-bold text-white">
+                  {Number(t.starting_chips).toLocaleString()}
+                  {startBb > 0 ? <span className="text-[#22D3EE] ml-1.5">({startBb} BB)</span> : null}
+                </span>
+              </div>
+            );
+          })()}
           {t.tournament_type && (
             <div className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm text-[#BDD0E2]">Format</span>
@@ -731,7 +748,15 @@ export default function TournamentPublic() {
                             </td>
                             <td className="px-3 py-2 text-right">{isBreakLvl ? '-' : level.small_blind?.toLocaleString()}</td>
                             <td className="px-3 py-2 text-right">{isBreakLvl ? '-' : level.big_blind?.toLocaleString()}</td>
-                            <td className="px-3 py-2 text-right">{isBreakLvl ? '-' : (level.ante || 0).toLocaleString()}</td>
+                            <td className="px-3 py-2 text-right">
+                              {isBreakLvl
+                                ? '-'
+                                : (level.ante > 0
+                                  ? (Number(level.ante) === Number(level.big_blind)
+                                    ? `BBA ${level.ante.toLocaleString()}`
+                                    : level.ante.toLocaleString())
+                                  : '-')}
+                            </td>
                             <td className="px-3 py-2 text-right">{(level.duration ?? level.duration_minutes) || 20}</td>
                           </tr>
                         );

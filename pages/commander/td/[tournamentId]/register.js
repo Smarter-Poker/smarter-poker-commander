@@ -5,11 +5,11 @@
  * tournament directly from the floor. Posts to the shared register
  * endpoint used by the cashier flow.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
-import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock } from 'lucide-react';
+import { Trophy, Search, Users, Loader2, CheckCircle2, AlertTriangle, DollarSign, UserPlus, RotateCcw, X, Printer, ListChecks, Clock, QrCode } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import useDebounce from '../../../../src/hooks/useDebounce';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -23,7 +23,7 @@ import { buildBuyinReceiptHtml, printHtml } from '../../../../src/lib/commander/
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray, apiError, apiFailed, readJson } from '../../../../src/lib/commander/apiShape';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
@@ -76,7 +76,10 @@ export default function TDRegisterPlayer() {
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState([]);
     const [searchLoading, setSearchLoading] = useState(false);
+    const [scanningCode, setScanningCode] = useState(false);
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
     const [selectedPlayer, setSelectedPlayer] = useState(null);
+    const searchInputRef = useRef(null);
     const [reentryName, setReentryName] = useState(null);
     const [reentryNumber, setReentryNumber] = useState(2);
     // The busted entry this re-entry replaces. Sent to the register API as
@@ -173,14 +176,23 @@ export default function TDRegisterPlayer() {
     // Player search - mirrors the cashier registration flow
     const executeSearch = useCallback(async (query) => {
         const vid = venueId || tournament?.venue_id;
-        if (!query || query.length < 2 || !vid) { setSearchResults([]); return; }
+        if (!query || query.length < 2 || !vid) { setSearchResults([]); return []; }
         setSearchLoading(true);
         try {
             const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(query)}&venue_id=${vid}&limit=8`);
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
-            setSearchResults(asArray(json?.data));
-        } catch { setSearchResults([]); }
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setSearchResults([]);
+                return [];
+            }
+            const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).members);
+            setSearchResults(list);
+            setHighlightedIndex(0);
+            return list;
+        } catch {
+            setSearchResults([]);
+            return [];
+        }
         finally { setSearchLoading(false); }
     }, [venueId, tournament]);
 
@@ -189,10 +201,21 @@ export default function TDRegisterPlayer() {
             executeSearch(debouncedSearchQuery);
         } else {
             setSearchResults([]);
+            setHighlightedIndex(0);
         }
     }, [debouncedSearchQuery, executeSearch]);
 
-    const selectPlayer = (m) => {
+    const selectPlayer = useCallback((m) => {
+        if (!m) return;
+        if (m.is_banned || m.is_suspended || m.is_excluded) {
+            const reason = m.is_banned
+                ? 'Member Is Banned From This Venue.'
+                : m.is_suspended
+                    ? 'Member Account Is Suspended.'
+                    : 'Member Is Currently Self-Excluded.';
+            setMessage({ type: 'error', text: reason });
+            return;
+        }
         const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
         // Always use real Supabase auth user_id (or null for unlinked walk-ins).
         // Never send commander_members.id or synthetic 'wl-...' waitlist IDs as player_id.
@@ -200,6 +223,7 @@ export default function TDRegisterPlayer() {
         setSelectedPlayer({ id: linkedUserId, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
+        setHighlightedIndex(0);
 
         // Automatic eliminated-player re-entry detection: if this player already
         // busted out of this event and has no active entry, link reentry_of
@@ -225,6 +249,78 @@ export default function TDRegisterPlayer() {
             setReentryOf(null);
             setReentryName(null);
             setReentryNumber(2);
+        }
+    }, [entries, reentry]);
+
+    const clearSelectedPlayer = useCallback(() => {
+        setSelectedPlayer(null);
+        setReentryName(null);
+        setReentryOf(null);
+        setReentryNumber(2);
+        setTimeout(() => { searchInputRef.current?.focus(); }, 0);
+    }, []);
+
+    // Rapid keyboard & USB barcode/QR scanner lookup on Enter
+    const handleSearchKeyDown = async (e) => {
+        if (e.key === 'ArrowDown' && searchResults.length > 0) {
+            e.preventDefault();
+            setHighlightedIndex(prev => (prev + 1) % searchResults.length);
+            return;
+        }
+        if (e.key === 'ArrowUp' && searchResults.length > 0) {
+            e.preventDefault();
+            setHighlightedIndex(prev => (prev - 1 + searchResults.length) % searchResults.length);
+            return;
+        }
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            setSearchQuery('');
+            setSearchResults([]);
+            setHighlightedIndex(0);
+            return;
+        }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+
+        if (searchResults.length > 0) {
+            const target = searchResults[highlightedIndex] || searchResults[0];
+            if (target) selectPlayer(target);
+            return;
+        }
+
+        const trimmed = searchQuery.trim();
+        const vid = venueId || tournament?.venue_id;
+        if (trimmed.length < 2 || !vid || scanningCode) return;
+
+        // Attempt direct member card / QR / barcode scan lookup first
+        setScanningCode(true);
+        try {
+            const scanRes = await commanderFetch('/api/commander/members/scan', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ qr_code: trimmed, venue_id: vid, record_visit: false })
+            });
+            const scanJson = await readJson(scanRes);
+            if (scanRes.ok && scanJson?.success) {
+                const member = apiData(scanJson).member;
+                if (member) {
+                    selectPlayer(member);
+                    return;
+                }
+            } else if (scanRes.status === 403) {
+                setMessage({
+                    type: 'error',
+                    text: extractErrorMessage(scanJson?.error, 'Member Is Restricted From Registration.')
+                });
+                return;
+            }
+        } catch { /* fall back to standard search */ }
+        finally { setScanningCode(false); }
+
+        // Fall back to immediate name/phone search if Enter was pressed before debounce settled
+        const list = await executeSearch(trimmed);
+        if (list.length === 1) {
+            selectPlayer(list[0]);
         }
     };
 
@@ -285,9 +381,9 @@ export default function TDRegisterPlayer() {
                     source: 'td_register'
                 })
             });
-            const json = await res.json().catch(() => null);
+            const json = await readJson(res);
             if (!res.ok || !json?.success) {
-                console.warn('[td/register] print job failed:', json?.error?.message);
+                console.warn('[td/register] print job failed:', extractErrorMessage(json?.error, 'Unknown Error'));
                 return false;
             }
             return true;
@@ -376,8 +472,8 @@ export default function TDRegisterPlayer() {
                     ...(reentryOf ? { is_reentry: true, reentry_of: reentryOf } : {})
                 })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
                 const errMsg = extractErrorMessage(json?.error, 'Registration Failed');
                 setMessage({ type: 'error', text: errMsg });
                 return;
@@ -419,6 +515,7 @@ export default function TDRegisterPlayer() {
             setReentryName(null);
             setReentryOf(null);
             setReentryNumber(2);
+            setTimeout(() => { searchInputRef.current?.focus(); }, 0);
         } catch (err) {
             console.warn('Registration error:', err);
             setMessage({ type: 'error', text: 'Network Error. Try Again.' });
@@ -454,9 +551,13 @@ export default function TDRegisterPlayer() {
         setWaitlistLoading(true);
         try {
             const res = await commanderFetch(`/api/commander/waitlist?venue_id=${vid}`);
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
-            setWaitlist(asArray(json?.data));
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setWaitlist([]);
+                return;
+            }
+            const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).waitlist);
+            setWaitlist(list);
         } catch (err) {
             console.warn('[td/register] waitlist load failed:', err?.message || err);
             setWaitlist([]);
@@ -486,8 +587,8 @@ export default function TDRegisterPlayer() {
                     payment_method: paymentMethod
                 })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
                 setMessage({ type: 'error', text: extractErrorMessage(json?.error, 'Waitlist Conversion Failed') });
                 return;
             }
@@ -508,11 +609,47 @@ export default function TDRegisterPlayer() {
         if (message) { const t = setTimeout(() => setMessage(null), 5000); return () => clearTimeout(t); }
     }, [message]);
 
+    // Rapid keyboard registration: when a player is selected, Enter submits and Escape clears
+    useEffect(() => {
+        if (!selectedPlayer) return;
+        const onKeyDown = (e) => {
+            if (registering || converting) return;
+            const tag = (e.target?.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                clearSelectedPlayer();
+            } else if (e.key === 'Enter' && !['completed', 'cancelled'].includes(tournament?.status)) {
+                e.preventDefault();
+                registerPlayer();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    });
+
     if (loading) {
         return (
             <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
                 <div style={{ minHeight: '50vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+                </div>
+            </CommanderLayout>
+        );
+    }
+
+    if (loadError && !tournament) {
+        return (
+            <CommanderLayout title="Commander - Register Player" backHref={`/commander/td/${tournamentId}`}>
+                <SEOHead title="Commander - Register Player" description="Club Commander Poker Room Management Tool." noindex={true} />
+                <div style={{ minHeight: '50vh', background: '#040D18', padding: '16px' }}>
+                    <PageBar
+                        title="Add Player"
+                        summary="Register A Player Into This Tournament."
+                        status="Tournament"
+                        style={{ marginBottom: 12 }}
+                    />
+                    <LoadError message={loadError} onRetry={() => { setLoading(true); fetchTournament(); }} />
                 </div>
             </CommanderLayout>
         );
@@ -526,8 +663,14 @@ export default function TDRegisterPlayer() {
             tournament?.late_registration_levels
         )
         : null;
-    const isLateRegClosed = tournament?.status === 'running' &&
+    const lateRegCloseAt = lateRegMins != null && lateRegMins > 0
+        ? new Date(Date.now() + lateRegMins * 60 * 1000)
+        : null;
+    const isTournamentEnded = ['completed', 'cancelled'].includes(tournament?.status);
+    const isLateRegClosed = !isTournamentEnded &&
+        ['running', 'paused', 'final_table', 'hand_for_hand'].includes(tournament?.status) &&
         tournament?.late_registration_levels != null &&
+        Number(tournament.late_registration_levels) > 0 &&
         !floorStats?.late_reg_open;
 
     return (
@@ -538,7 +681,7 @@ export default function TDRegisterPlayer() {
                 {/* Header */}
                 <PageBar
                     title={reentryName ? 'Re-Entry' : 'Add Player'}
-                    summary="Register A Player Into This Tournament. Search For The Player, Take The Buy In, And The Seat Draw Gives Them A Table And Seat. A Re-Entry Starts From The Player's Earlier Entry."
+                    summary="Register A Player Into This Tournament. Search For The Player, Scan A Member Card, Take The Buy In, And The Seat Draw Gives Them A Table And Seat. A Re-Entry Starts From The Player's Earlier Entry."
                     status={tournament?.name || 'Tournament'}
                     style={{ marginBottom: 12 }}
                 />
@@ -547,23 +690,25 @@ export default function TDRegisterPlayer() {
                     <LoadError message={loadError} onRetry={() => fetchTournament()} />
                 )}
 
-                {/* Late-Reg Countdown Banner */}
-                {(floorStats?.late_reg_open || isLateRegClosed) && (
+                {/* Late-Reg Cutoff / Closed Banner */}
+                {(floorStats?.late_reg_open || isLateRegClosed || isTournamentEnded) && (
                     <div style={{
                         padding: '10px 14px', borderRadius: 12, marginBottom: 12,
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-                        background: floorStats?.late_reg_open ? 'rgba(0,212,255,0.12)' : 'rgba(239,68,68,0.15)',
-                        border: `1px solid ${floorStats?.late_reg_open ? 'rgba(0,212,255,0.4)' : 'rgba(239,68,68,0.4)'}` }}>
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
+                        background: floorStats?.late_reg_open && !isTournamentEnded ? 'rgba(34,211,238,0.12)' : 'rgba(239,68,68,0.15)',
+                        border: `1px solid ${floorStats?.late_reg_open && !isTournamentEnded ? 'rgba(34,211,238,0.4)' : 'rgba(239,68,68,0.4)'}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Clock size={16} color={floorStats?.late_reg_open ? '#00D4FF' : '#EF4444'} />
-                            <span style={{ fontSize: 13, fontWeight: 700, color: floorStats?.late_reg_open ? '#00D4FF' : '#EF4444' }}>
-                                {floorStats?.late_reg_open
-                                    ? `Late-Reg Open • ${floorStats.levels_until_late_reg_closes} Level${floorStats.levels_until_late_reg_closes === 1 ? '' : 's'} Left${lateRegMins != null ? ` (~${lateRegMins} Min)` : ''}`
-                                    : 'Late-Reg Closed'}
+                            <Clock size={16} color={floorStats?.late_reg_open && !isTournamentEnded ? '#22D3EE' : '#EF4444'} />
+                            <span style={{ fontSize: 13, fontWeight: 700, color: floorStats?.late_reg_open && !isTournamentEnded ? '#22D3EE' : '#EF4444' }}>
+                                {isTournamentEnded
+                                    ? `Registration Closed • Tournament ${tournament?.status === 'completed' ? 'Completed' : 'Cancelled'}`
+                                    : floorStats?.late_reg_open
+                                        ? `Late-Reg Open • Through Level ${tournament?.late_registration_levels || '--'} (${floorStats.levels_until_late_reg_closes} Level${floorStats.levels_until_late_reg_closes === 1 ? '' : 's'} Left${lateRegMins != null ? `, ~${lateRegMins} Min` : ''}${lateRegCloseAt ? ` • Cutoff ~${lateRegCloseAt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''})`
+                                        : `Late-Reg Closed • Cutoff Passed After Level ${tournament?.late_registration_levels}`}
                             </span>
                         </div>
                         {floorStats?.total_entries != null && (
-                            <span style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600 }}>
+                            <span style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600 }}>
                                 {floorStats.total_entries} Entries
                             </span>
                         )}
@@ -579,7 +724,7 @@ export default function TDRegisterPlayer() {
                         </span>
                         <button
                             onClick={() => { setReentryName(null); setReentryOf(null); setReentryNumber(2); }}
-                            style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
+                            style={{ background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', fontSize: 12, fontWeight: 700 }}>
                             Clear
                         </button>
                     </div>
@@ -590,8 +735,8 @@ export default function TDRegisterPlayer() {
                     <div style={{
                         padding: '12px 16px', borderRadius: 12, display: 'flex', alignItems: 'center', gap: 8,
                         fontSize: 13, fontWeight: 600, marginBottom: 12,
-                        background: message.type === 'success' ? 'rgba(49,162,76,0.15)' : 'rgba(240,40,73,0.15)',
-                        color: message.type === 'success' ? '#31A24C' : '#F02849' }}>
+                        background: message.type === 'success' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+                        color: message.type === 'success' ? '#10B981' : '#EF4444' }}>
                         {message.type === 'success' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
                         {message.text}
                     </div>
@@ -693,62 +838,91 @@ export default function TDRegisterPlayer() {
                 )}
 
                 {/* Step 1: Select Player */}
-                <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #2A4560' }}>
-                    <p style={{ fontSize: 11, fontWeight: 700, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 8 }}>
-                        Select Player
-                    </p>
+                <div style={{ background: '#0A1829', borderRadius: 12, padding: 16, marginBottom: 12, border: '1px solid #1E3A5F' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                        <p style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', textTransform: 'uppercase', letterSpacing: '0.05em', margin: 0 }}>
+                            Select Player
+                        </p>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, color: '#86DAFF', fontWeight: 600 }}>
+                            <QrCode size={13} color="#22D3EE" />
+                            Barcode Or Keyboard Ready
+                        </span>
+                    </div>
                     {selectedPlayer ? (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#1981EC', borderRadius: 10, padding: '10px 14px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                 <Users size={18} color="#fff" />
-                                <span style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{selectedPlayer.player_name}</span>
+                                <div>
+                                    <span style={{ fontSize: 14, fontWeight: 700, color: '#fff', display: 'block' }}>{selectedPlayer.player_name}</span>
+                                    <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.85)' }}>Press Enter To Register Or Esc To Clear</span>
+                                </div>
                             </div>
-                            <button onClick={() => setSelectedPlayer(null)} style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', background: 'none', border: 'none', cursor: 'pointer' }}>
+                            <button onClick={clearSelectedPlayer} style={{ fontSize: 12, fontWeight: 700, color: '#fff', background: 'rgba(10,24,41,0.35)', border: 'none', borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}>
                                 Change
                             </button>
                         </div>
                     ) : (
                         <>
                             <div style={{ position: 'relative', marginBottom: 8 }}>
-                                <Search size={18} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#BDD0E2' }} />
+                                <Search size={18} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#9FB3C8' }} />
                                 <input
+                                    ref={searchInputRef}
                                     type="text"
+                                    autoFocus
                                     value={searchQuery}
                                     onChange={e => setSearchQuery(e.target.value)}
-                                    placeholder="Search By Name Or Phone..."
+                                    onKeyDown={handleSearchKeyDown}
+                                    placeholder="Scan Member Card Or Search Name, Phone, Member #..."
                                     style={{
-                                        width: '100%', background: '#2A4560', border: '1px solid #3A5873', borderRadius: 10,
-                                        padding: '10px 12px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
+                                        width: '100%', background: '#132240', border: '1px solid #445E77', borderRadius: 10,
+                                        padding: '10px 38px 10px 38px', color: '#F2F7FF', fontSize: 14, fontWeight: 500,
                                         outline: 'none', boxSizing: 'border-box' }}
                                 />
                                 {searchQuery && (
-                                    <button onClick={() => { setSearchQuery(''); setSearchResults([]); }} style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-                                        <X size={16} color="#BDD0E2" />
+                                    <button onClick={() => { setSearchQuery(''); setSearchResults([]); setHighlightedIndex(0); searchInputRef.current?.focus(); }} aria-label="Clear Search" style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+                                        <X size={16} color="#9FB3C8" />
                                     </button>
                                 )}
-                                {searchLoading && <Loader2 size={16} style={{ position: 'absolute', right: 36, top: '50%', transform: 'translateY(-50%)', color: '#1981EC', animation: 'spin 1s linear infinite' }} />}
+                                {(searchLoading || scanningCode) && <Loader2 size={16} style={{ position: 'absolute', right: 36, top: '50%', transform: 'translateY(-50%)', color: '#22D3EE', animation: 'spin 1s linear infinite' }} />}
                             </div>
+                            <p style={{ fontSize: 11, color: '#9FB3C8', margin: '0 0 8px' }}>
+                                Tip: Scan A Member Barcode And Press Enter, Or Use Arrow Keys And Enter To Select.
+                            </p>
                             {searchResults.length > 0 && (
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                                    {searchResults.map(m => {
+                                    {searchResults.map((m, idx) => {
                                         const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+                                        const isRestricted = Boolean(m.is_banned || m.is_suspended || m.is_excluded);
+                                        const isHighlighted = idx === highlightedIndex;
                                         return (
                                             <button key={m.id} onClick={() => selectPlayer(m)}
-                                                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10, background: 'rgba(58,59,60,0.5)', border: '1px solid #3A5873', cursor: 'pointer', textAlign: 'left', color: '#F2F7FF' }}>
-                                                <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'rgba(25, 129, 236,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                    <span style={{ fontSize: 12, fontWeight: 700, color: '#1981EC' }}>{(name[0] || '?').toUpperCase()}</span>
+                                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                                style={{
+                                                    display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', borderRadius: 10,
+                                                    background: isHighlighted ? '#1E3A5F' : '#132240',
+                                                    border: `1px solid ${isRestricted ? '#EF4444' : isHighlighted ? '#22D3EE' : '#445E77'}`,
+                                                    cursor: isRestricted ? 'not-allowed' : 'pointer',
+                                                    opacity: isRestricted ? 0.75 : 1,
+                                                    textAlign: 'left', color: '#F2F7FF' }}>
+                                                <div style={{ width: 32, height: 32, borderRadius: '50%', background: isRestricted ? 'rgba(239,68,68,0.2)' : 'rgba(25, 129, 236,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                    <span style={{ fontSize: 12, fontWeight: 700, color: isRestricted ? '#EF4444' : '#5AA9FF' }}>{(name[0] || '?').toUpperCase()}</span>
                                                 </div>
-                                                <div>
+                                                <div style={{ flex: 1, minWidth: 0 }}>
                                                     <p style={{ fontSize: 13, fontWeight: 700, margin: 0 }}>{name}</p>
-                                                    <p style={{ fontSize: 10, color: '#BDD0E2', margin: 0 }}>{m.phone || 'No Phone'}</p>
+                                                    <p style={{ fontSize: 10, color: '#9FB3C8', margin: 0 }}>{m.phone || 'No Phone'}</p>
                                                 </div>
+                                                {isRestricted && (
+                                                    <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'rgba(239,68,68,0.2)', color: '#EF4444', flexShrink: 0 }}>
+                                                        {m.is_banned ? 'Banned' : m.is_suspended ? 'Suspended' : 'Self-Excluded'}
+                                                    </span>
+                                                )}
                                             </button>
                                         );
                                     })}
                                 </div>
                             )}
-                            {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && (
-                                <p style={{ textAlign: 'center', fontSize: 13, color: '#BDD0E2', padding: '12px 0' }}>No Players Found</p>
+                            {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && !scanningCode && (
+                                <p style={{ textAlign: 'center', fontSize: 13, color: '#9FB3C8', padding: '12px 0' }}>No Players Found</p>
                             )}
                         </>
                     )}
@@ -791,8 +965,8 @@ export default function TDRegisterPlayer() {
                                                     style={{
                                                         display: 'flex', alignItems: 'center', gap: 10, minHeight: 44,
                                                         padding: '8px 12px', borderRadius: 10, textAlign: 'left',
-                                                        background: checked ? 'rgba(25, 129, 236,0.18)' : 'rgba(58,59,60,0.5)',
-                                                        border: `1px solid ${checked ? '#1981EC' : '#3A5873'}`,
+                                                        background: checked ? 'rgba(25, 129, 236,0.18)' : '#132240',
+                                                        border: `1px solid ${checked ? '#1981EC' : '#445E77'}`,
                                                         cursor: canConvert ? 'pointer' : 'not-allowed',
                                                         opacity: canConvert ? 1 : 0.5, color: '#F2F7FF' }}>
                                                     <div style={{
@@ -892,15 +1066,15 @@ export default function TDRegisterPlayer() {
                         onClick={toggleAutoPrint}
                         style={{
                             width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 10, cursor: 'pointer',
-                            background: autoPrintTicket ? 'rgba(0,212,255,0.12)' : '#132A42',
-                            border: `1px solid ${autoPrintTicket ? 'rgba(0,212,255,0.4)' : '#3A5873'}`,
+                            background: autoPrintTicket ? 'rgba(34,211,238,0.12)' : '#132240',
+                            border: `1px solid ${autoPrintTicket ? 'rgba(34,211,238,0.4)' : '#445E77'}`,
                             display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: '#F2F7FF'
                         }}>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
-                            <Printer size={15} color={autoPrintTicket ? '#00D4FF' : '#BDD0E2'} />
+                            <Printer size={15} color={autoPrintTicket ? '#22D3EE' : '#9FB3C8'} />
                             Auto-Queue Thermal Seat Ticket On Register
                         </span>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#00D4FF' : '#BDD0E2' }}>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: autoPrintTicket ? '#22D3EE' : '#9FB3C8' }}>
                             {autoPrintTicket ? 'On' : 'Off'}
                         </span>
                     </button>
@@ -909,22 +1083,23 @@ export default function TDRegisterPlayer() {
                 {/* Register button */}
                 <button
                     onClick={registerPlayer}
-                    disabled={!selectedPlayer || registering}
+                    disabled={!selectedPlayer || registering || isTournamentEnded}
                     style={{
-                        width: '100%', padding: '14px 0', borderRadius: 12, border: 'none', cursor: 'pointer',
-                        background: selectedPlayer ? '#31A24C' : '#2A4560',
+                        width: '100%', padding: '14px 0', borderRadius: 12, border: 'none',
+                        cursor: selectedPlayer && !registering && !isTournamentEnded ? 'pointer' : 'not-allowed',
+                        background: selectedPlayer && !isTournamentEnded ? '#31A24C' : '#132240',
                         color: '#fff', fontSize: 15, fontWeight: 700,
-                        opacity: selectedPlayer && !registering ? 1 : 0.5,
+                        opacity: selectedPlayer && !registering && !isTournamentEnded ? 1 : 0.5,
                         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
                 >
                     {registering ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : (reentryOf ? <RotateCcw size={18} /> : <UserPlus size={18} />)}
-                    {registering ? 'Processing...' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
+                    {registering ? 'Processing...' : isTournamentEnded ? 'Registration Closed' : (reentryOf ? `Process Re-Entry #${reentryNumber}` : 'Register Player')}
                 </button>
             </div>
 
             <InlineStyle css={`
         @keyframes spin { to { transform: rotate(360deg); } }
-        input::placeholder { color: #666; }
+        input::placeholder { color: #9FB3C8; }
         input:focus { border-color: #1981EC !important; }
       `} />
         </CommanderLayout>

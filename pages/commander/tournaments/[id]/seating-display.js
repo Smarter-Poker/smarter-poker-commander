@@ -379,7 +379,7 @@ export default function SeatingDisplay() {
                     <div key={p.id || p.entry_id || idx} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
                       <span className="text-base font-semibold text-white truncate">{getPlayerLabel(p)}</span>
                       <span className="text-sm font-bold text-[#22D3EE] whitespace-nowrap">
-                        {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Wait'}
+                        {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Unassigned'}
                       </span>
                     </div>
                   ))}

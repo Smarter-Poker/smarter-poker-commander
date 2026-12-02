@@ -67,19 +67,42 @@ function blindsText(t) {
     const bb = row.big_blind ?? row.big ?? 0;
     const ante = row.ante || 0;
     if (!sb && !bb) return null;
-    return ante > 0 ? `${sb.toLocaleString()}/${bb.toLocaleString()} (${ante.toLocaleString()})` : `${sb.toLocaleString()}/${bb.toLocaleString()}`;
+    if (ante <= 0) return `${sb.toLocaleString()}/${bb.toLocaleString()}`;
+    const anteTag = bb > 0 && Number(ante) === Number(bb)
+        ? `BBA ${ante.toLocaleString()}`
+        : `Ante ${ante.toLocaleString()}`;
+    return `${sb.toLocaleString()}/${bb.toLocaleString()} (${anteTag})`;
 }
 
 function computeRemainingSeconds(t, nowMs) {
     const cs = t?.settings?.clock_state;
     if (!cs || typeof cs !== 'object') return null;
     const base = Number(cs.remainingSeconds ?? cs.seconds_remaining ?? cs.timeRemaining);
-    if (!Number.isFinite(base)) return null;
-    if (cs.isRunning && cs.lastUpdated && nowMs) {
-        const elapsed = Math.floor((nowMs - new Date(cs.lastUpdated).getTime()) / 1000);
-        if (Number.isFinite(elapsed) && elapsed > 0) return Math.max(0, base - elapsed);
+    if (Number.isFinite(base)) {
+        if (cs.isRunning && cs.lastUpdated && nowMs) {
+            const elapsed = Math.floor((nowMs - new Date(cs.lastUpdated).getTime()) / 1000);
+            if (Number.isFinite(elapsed) && elapsed > 0) return Math.max(0, base - elapsed);
+        }
+        return Math.max(0, Math.floor(base));
     }
-    return Math.max(0, Math.floor(base));
+    if (cs.levelStartedAt) {
+        const bs = parseBlinds(t);
+        const row = bs[t?.current_level || 0];
+        const durationMin = Number(row?.duration ?? row?.duration_minutes ?? 0);
+        if (durationMin > 0) {
+            const durationMs = durationMin * 60 * 1000;
+            const startedMs = new Date(cs.levelStartedAt).getTime();
+            const pausedMs = Number(cs.pausedDuration) || 0;
+            const refMs = cs.isRunning
+                ? (nowMs || Date.now())
+                : (cs.pausedAt ? new Date(cs.pausedAt).getTime() : startedMs);
+            if (Number.isFinite(startedMs) && Number.isFinite(refMs)) {
+                const elapsedMs = refMs - startedMs - pausedMs;
+                return Math.max(0, Math.floor((durationMs - elapsedMs) / 1000));
+            }
+        }
+    }
+    return null;
 }
 
 function formatClockMMSS(sec) {

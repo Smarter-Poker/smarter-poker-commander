@@ -13,8 +13,9 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../../src/components/commander/shared/ConfirmModal';
-import { Save, Plus, Trash2, Clock, DollarSign, Coffee, ChevronUp, ChevronDown, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus } from 'lucide-react';
+import { Save, Plus, Trash2, Clock, DollarSign, Coffee, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
+import BlindStructureEditor from '../../../../src/components/commander/tournaments/BlindStructureEditor';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
@@ -34,6 +35,19 @@ const parseBlinds = (raw) => {
   }
   return [];
 };
+
+function withSequentialLevels(rawLevels) {
+  let lvl = 0;
+  return (Array.isArray(rawLevels) ? rawLevels : []).map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const duration = row.duration ?? row.duration_minutes ?? (row.is_break ? 10 : 20);
+    if (row.is_break) {
+      return { ...row, duration };
+    }
+    lvl += 1;
+    return { ...row, level: lvl, duration };
+  });
+}
 
 function toLocalDateTimeInput(iso) {
   if (!iso) return '';
@@ -355,6 +369,7 @@ export default function TournamentSettings() {
   const [showTemplatePicker, setShowTemplatePicker] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateBusy, setTemplateBusy] = useState(false);
+  const [templateNotice, setTemplateNotice] = useState(null);
 
   const [ackedWarnings, setAckedWarnings] = useState('');
   const [toast, setToast] = useState(null);
@@ -364,6 +379,12 @@ export default function TournamentSettings() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (!templateNotice) return;
+    const t = setTimeout(() => setTemplateNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [templateNotice]);
 
   // Auth guard
   useEffect(() => {
@@ -450,8 +471,8 @@ export default function TournamentSettings() {
       );
       setLeaderboardId(t.leaderboard_id || '');
 
-      const storedLevels = normalizeStructure(parseBlinds(t.blind_structure));
-      setLevels(storedLevels.length > 0 ? storedLevels : STRUCTURE_TEMPLATES.standard.levels);
+      const storedLevels = withSequentialLevels(normalizeStructure(parseBlinds(t.blind_structure)));
+      setLevels(storedLevels.length > 0 ? storedLevels : withSequentialLevels(STRUCTURE_TEMPLATES.standard.levels));
       const seedEntries = t.entry_count || t.current_entries || 30;
       if (t.entry_count) setEstimatedEntries(t.entry_count);
       else if (t.current_entries) setEstimatedEntries(t.current_entries);
@@ -496,20 +517,6 @@ export default function TournamentSettings() {
   }, [id, router.isReady, loadTournament]);
 
   // ===== LEVEL MANAGEMENT =====
-  const addLevel = () => {
-    const lastLevel = levels.filter(l => !l.is_break).pop();
-    setLevels([...levels, {
-      small_blind: Math.round((lastLevel?.small_blind || 500) * 1.5),
-      big_blind: Math.round((lastLevel?.big_blind || 1000) * 1.5),
-      ante: Math.round((lastLevel?.ante || 100) * 1.5),
-      duration: (lastLevel?.duration ?? lastLevel?.duration_minutes) || 20,
-    }]);
-  };
-
-  const addBreak = () => {
-    setLevels([...levels, { is_break: true, duration: 10 }]);
-  };
-
   const addBreakEveryNLevels = () => {
     const interval = Math.max(1, parseInt(breakEveryN, 10) || 4);
     const dur = Math.max(1, parseInt(breakDurationMin, 10) || 15);
@@ -526,31 +533,13 @@ export default function TournamentSettings() {
         rebuilt.push({ is_break: true, duration: dur, label: 'Break' });
       }
     });
-    setLevels(rebuilt);
+    setLevels(withSequentialLevels(rebuilt));
     setToast({ type: 'success', text: `Inserted ${dur}-Minute Breaks After Every ${interval} Levels.` });
-  };
-
-  const removeLevel = (index) => {
-    setLevels(levels.filter((_, i) => i !== index));
-  };
-
-  const updateLevel = (index, field, value) => {
-    const updated = [...levels];
-    updated[index] = { ...updated[index], [field]: parseInt(value, 10) || 0 };
-    setLevels(updated);
-  };
-
-  const moveLevel = (index, direction) => {
-    const newIndex = index + direction;
-    if (newIndex < 0 || newIndex >= levels.length) return;
-    const updated = [...levels];
-    [updated[index], updated[newIndex]] = [updated[newIndex], updated[index]];
-    setLevels(updated);
   };
 
   const loadTemplate = (key) => {
     const template = STRUCTURE_TEMPLATES[key];
-    setLevels(template.levels);
+    setLevels(withSequentialLevels(template.levels));
     setStartingChips(template.starting_chips);
   };
 
@@ -604,7 +593,10 @@ export default function TournamentSettings() {
           commanderFetchJSON('/api/commander/clock-presets', {}).catch(() => null),
         ]);
         if (!cancelled && lbJson?.success) setLeaderboards(asArray(apiData(lbJson).leaderboards));
-        if (!cancelled && cpJson?.success) setClockPresets(asArray(cpJson.data));
+        if (!cancelled && cpJson?.success) {
+          const cpList = Array.isArray(cpJson?.data) ? cpJson.data : asArray(apiData(cpJson).presets);
+          setClockPresets(cpList);
+        }
       } catch (err) {
         console.warn('Fetch venue lookups error:', err);
       }
@@ -666,34 +658,35 @@ export default function TournamentSettings() {
   const payoutSumOk = isPayoutSumValid(customPayouts, tournamentType);
 
   const saveAsTemplate = async () => {
-    if (!tournament?.venue_id || !templateName.trim()) return;
+    if (!tournament?.venue_id) return;
+    const resolvedName = templateName.trim() || `${(name || 'Tournament').trim()} Template`;
     const templateCheck = validateBlindStructure(levels);
     const templateErrors = templateCheck.errors.filter(e => e.severity === 'error');
     if (templateErrors.length > 0) {
       setActiveTab('structure');
-      setToast({
-        type: 'error',
-        text: `Cannot Save Template: ${templateErrors.length.toLocaleString()} Blind Structure Error${templateErrors.length === 1 ? '' : 's'}.`,
-      });
+      const msg = `Cannot Save Template: ${templateErrors.length.toLocaleString()} Blind Structure Error${templateErrors.length === 1 ? '' : 's'}.`;
+      setTemplateNotice({ type: 'error', text: msg });
+      setToast({ type: 'error', text: msg });
       return;
     }
     if (!payoutSumOk) {
       setActiveTab('payouts');
-      setToast({
-        type: 'error',
-        text: `Cannot Save Template: Payouts Total ${payoutSum.toFixed(2)}% (Must Total 100%).`,
-      });
+      const msg = `Cannot Save Template: Payouts Total ${payoutSum.toFixed(2)}% (Must Total 100%).`;
+      setTemplateNotice({ type: 'error', text: msg });
+      setToast({ type: 'error', text: msg });
       return;
     }
     setTemplateBusy(true);
+    setTemplateNotice(null);
     const payoutPayload = customPayouts.map((p, i) => ({ place: p.place || i + 1, pct: Number(p.pct) || 0 }));
+    const { clock_state: _droppedClock, ...cleanTemplateSettings } = buildSettings();
     try {
       const res = await commanderFetch('/api/commander/tournaments/templates', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: tournament.venue_id,
-          name: templateName.trim(),
+          name: resolvedName,
           tournament_type: tournamentType,
           buyin_amount: buyinAmount,
           buyin_fee: buyinFee,
@@ -714,7 +707,7 @@ export default function TournamentSettings() {
             ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
             : null,
           leaderboard_id: leaderboardId || null,
-          settings: buildSettings(),
+          settings: cleanTemplateSettings,
         }),
       });
       const json = await res.json().catch(() => null);
@@ -722,15 +715,20 @@ export default function TournamentSettings() {
         const errMsg = typeof json?.error === 'string'
           ? json.error
           : (json?.error?.message || `Failed To Save Template (${res.status}).`);
+        setTemplateNotice({ type: 'error', text: errMsg });
         setToast({ type: 'error', text: errMsg });
         return;
       }
       setTemplateName('');
-      setToast({ type: 'success', text: 'Venue Template Saved.' });
+      const okMsg = `Saved Venue Template "${resolvedName}".`;
+      setTemplateNotice({ type: 'success', text: okMsg });
+      setToast({ type: 'success', text: okMsg });
       fetchTemplates();
     } catch (err) {
       console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Save Venue Template.' });
+      const errMsg = 'Failed To Save Venue Template.';
+      setTemplateNotice({ type: 'error', text: errMsg });
+      setToast({ type: 'error', text: errMsg });
     } finally {
       setTemplateBusy(false);
     }
@@ -769,7 +767,7 @@ export default function TournamentSettings() {
     if (tpl.buyin_amount != null) setBuyinAmount(tpl.buyin_amount);
     if (tpl.buyin_fee != null) setBuyinFee(tpl.buyin_fee);
     if (tpl.starting_chips != null) setStartingChips(tpl.starting_chips);
-    const tplLevels = normalizeStructure(parseBlinds(tpl.blind_structure));
+    const tplLevels = withSequentialLevels(normalizeStructure(parseBlinds(tpl.blind_structure)));
     if (tplLevels.length > 0) setLevels(tplLevels);
     if (tpl.late_registration_levels != null) setLateRegLevels(tpl.late_registration_levels);
     setRebuyAllowed(Boolean(tpl.allows_rebuys));
@@ -822,11 +820,6 @@ export default function TournamentSettings() {
   const structureCheck = validateBlindStructure(levels);
   const structureErrorList = structureCheck.errors.filter(e => e.severity === 'error');
   const structureWarningList = structureCheck.errors.filter(e => e.severity === 'warning');
-  const rowSeverity = {};
-  structureCheck.errors.forEach(e => {
-    if (e.level_index == null) return;
-    if (e.severity === 'error' || !rowSeverity[e.level_index]) rowSeverity[e.level_index] = e.severity;
-  });
   const warningSignature = structureWarningList.map(w => `${w.level_index}:${w.code}`).join('|');
   const warningsAcknowledged = structureWarningList.length === 0 || ackedWarnings === warningSignature;
   const payoutBlocked = !payoutSumOk;
@@ -1034,15 +1027,38 @@ export default function TournamentSettings() {
           </button>
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <input type="text" value={templateName} onChange={e => setTemplateName(e.target.value)}
-              placeholder="Venue Template Name"
+              placeholder={name ? `${name} Template` : 'Venue Template Name'}
               aria-label="Venue Template Name"
-              className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none w-48 placeholder-[#93A9C0]" />
-            <button type="button" onClick={saveAsTemplate} disabled={templateBusy || !templateName.trim()}
+              className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none w-52 placeholder-[#93A9C0]" />
+            <button type="button" onClick={saveAsTemplate} disabled={templateBusy}
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0C55C0] text-white inline-flex items-center gap-1.5 disabled:opacity-50">
-              <BookmarkPlus className="w-3.5 h-3.5" />
+              {templateBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BookmarkPlus className="w-3.5 h-3.5" />}
               {templateBusy ? 'Saving...' : 'Save As Venue Template'}
             </button>
           </div>
+          {templateNotice && (
+            <div
+              role="status"
+              className={`w-full mt-2 px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 ${
+                templateNotice.type === 'success'
+                  ? 'bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]'
+                  : 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                {templateNotice.type === 'success' ? <Check className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                {templateNotice.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTemplateNotice(null)}
+                aria-label="Dismiss Template Notice"
+                className="opacity-80 hover:opacity-100"
+              >
+                ×
+              </button>
+            </div>
+          )}
           {showTemplatePicker && (
             <div className="w-full mt-2 border-t border-[#445E77] pt-2">
               {templates.length === 0 ? (
@@ -1216,71 +1232,14 @@ export default function TournamentSettings() {
                 </div>
               </div>
 
-              {/* Level Table */}
-              <div className="space-y-1">
-                <div className="grid grid-cols-[40px_1fr_1fr_1fr_60px_40px_40px] gap-1 px-2 text-xs text-[#BDD0E2] uppercase tracking-wider">
-                  <span>#</span><span>Small</span><span>Big</span><span>Ante</span><span>Min</span><span></span><span></span>
-                </div>
-
-                {levels.map((level, i) => {
-                  const levelNum = levels.slice(0, i + 1).filter(l => !l.is_break).length;
-                  const sev = rowSeverity[i];
-                  const rowBorder = sev === 'error'
-                    ? 'border-[#EF4444]'
-                    : sev === 'warning' ? 'border-[#22D3EE]' : null;
-
-                  if (level.is_break) {
-                    return (
-                      <div key={i} className={`bg-[#22D3EE]/10 border ${rowBorder || 'border-[#22D3EE]/30'} rounded-lg px-3 py-2 flex items-center gap-2`}>
-                        <Coffee className="w-4 h-4 text-[#22D3EE]" />
-                        <span className="text-sm font-medium text-[#22D3EE] flex-1">{level.label ? level.label.toUpperCase() : 'BREAK'}</span>
-                        <input type="number" value={level.duration ?? level.duration_minutes ?? 0}
-                          onChange={e => updateLevel(i, 'duration', e.target.value)}
-                          className="w-14 px-2 py-1 bg-[#132A42] rounded text-center text-sm text-white"
-                        />
-                        <span className="text-xs text-[#22D3EE]">Min</span>
-                        <button type="button" aria-label="Move Break Up" onClick={() => moveLevel(i, -1)} className="p-1"><ChevronUp className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
-                        <button type="button" aria-label="Move Break Down" onClick={() => moveLevel(i, 1)} className="p-1"><ChevronDown className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
-                        <button type="button" aria-label="Remove Break" onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div key={i} className={`grid grid-cols-[40px_1fr_1fr_1fr_60px_40px_40px] gap-1 items-center bg-[#0A1829] border ${rowBorder || 'border-[#445E77]'} rounded-lg px-2 py-1.5`}>
-                      <span className="text-xs text-[#BDD0E2] font-mono">{levelNum}</span>
-                      <input type="number" value={level.small_blind}
-                        onChange={e => updateLevel(i, 'small_blind', e.target.value)}
-                        className="px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
-                      <input type="number" value={level.big_blind}
-                        onChange={e => updateLevel(i, 'big_blind', e.target.value)}
-                        className="px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
-                      <input type="number" value={level.ante}
-                        onChange={e => updateLevel(i, 'ante', e.target.value)}
-                        className="px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
-                      <input type="number" value={level.duration ?? level.duration_minutes ?? 0}
-                        onChange={e => updateLevel(i, 'duration', e.target.value)}
-                        className="px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
-                      <div className="flex flex-col">
-                        <button type="button" aria-label="Move Level Up" onClick={() => moveLevel(i, -1)} className="p-0.5"><ChevronUp className="w-3 h-3 text-[#BDD0E2]" /></button>
-                        <button type="button" aria-label="Move Level Down" onClick={() => moveLevel(i, 1)} className="p-0.5"><ChevronDown className="w-3 h-3 text-[#BDD0E2]" /></button>
-                      </div>
-                      <button type="button" aria-label="Remove Level" onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Add buttons */}
-              <div className="flex gap-2">
-                <button type="button" onClick={addLevel}
-                  className="flex-1 py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
-                  <Plus className="w-4 h-4" /> Add Level
-                </button>
-                <button type="button" onClick={addBreak}
-                  className="flex-1 py-3 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#22D3EE]/20">
-                  <Coffee className="w-4 h-4" /> Add Break
-                </button>
+              {/* Visual Blind Structure Editor (Structure Analytics Bar + Apply BBA + +5 Auto-Extend + Duration Scaler + Color-Up Tags) */}
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+                <BlindStructureEditor
+                  structure={levels}
+                  onChange={(next) => setLevels(withSequentialLevels(next))}
+                  startingChips={Number(startingChips) || 0}
+                  lateRegLevels={Number(lateRegLevels) || 0}
+                />
               </div>
             </div>
           )}

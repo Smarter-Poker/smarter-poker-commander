@@ -247,7 +247,10 @@ export default function LeaguesAndFreerollsManagement() {
         const json = await readJson(res);
         if (!apiFailed(res, json)) {
           const d = apiData(json);
-          setMemberResults(asArray(d.members || json?.data));
+          const list = asArray(d.members).length > 0
+            ? asArray(d.members)
+            : (Array.isArray(json?.data) ? json.data : []);
+          setMemberResults(list);
         }
       } catch (err) {
         if (err?.name !== 'AbortError') console.warn(err);
@@ -1167,7 +1170,7 @@ export default function LeaguesAndFreerollsManagement() {
                                         setAddPlayerForm({ player_id: null, player_name: '', hours_logged: '', custom_value: '', manually_added: true });
                                         setMemberResults([]);
                                       }}
-                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors"
+                                      className="flex items-center gap-1 px-3 py-1.5 bg-[#0C55C0]/10 text-[#86DAFF] text-xs font-semibold rounded-lg hover:bg-[#0C55C0]/20 transition-colors disabled:opacity-40"
                                     >
                                       <UserPlus className="w-3.5 h-3.5" /> Add Player
                                     </button>

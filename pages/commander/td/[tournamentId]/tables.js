@@ -20,7 +20,8 @@ import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTempl
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../../../src/lib/commander/apiShape';
 
 const FlightMergeModal = dynamic(
   () => import('../../../../src/components/commander/td/FlightMergeModal'),
@@ -85,6 +86,7 @@ export default function TDTablesMap() {
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [selectedTable, setSelectedTable] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
   const [autoBreak, setAutoBreak] = useState(null);
@@ -129,13 +131,23 @@ export default function TDTablesMap() {
         ),
         commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, fetchOpts).catch(() => null)
       ]);
-      const json = await floorRes.json().catch(() => null);
-      if (json?.success) setFloor(apiData(json));
+      const json = await readJson(floorRes);
+      if (apiFailed(floorRes, json)) {
+        setLoadError(apiError(floorRes, json, 'Table Map'));
+      } else {
+        setFloor(apiData(json));
+        setLoadError(null);
+      }
       if (breakRes) {
-        const breakJson = await breakRes.json().catch(() => null);
+        const breakJson = await readJson(breakRes);
         if (breakJson?.success) setAutoBreak(apiData(breakJson));
       }
-    } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Could Not Load Table Map. Please Try Again.');
+      }
+    }
     finally { setLoading(false); }
   }, [router.isReady, tournamentId]);
 
@@ -459,10 +471,10 @@ export default function TDTablesMap() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/seat-conflicts`, {});
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Could Not Read Seat Conflicts.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Read Seat Conflicts.') });
         return;
       }
-      const all = Array.isArray(json.data?.conflicts) ? apiData(json).conflicts : [];
+      const all = asArray(apiData(json).conflicts);
       const conflicts = scope === 'one'
         ? all.filter(c => c.table_number === target.table_number && c.seat_number === target.seat_number)
         : all;
@@ -500,27 +512,31 @@ export default function TDTablesMap() {
         const movers = plan.conflicts[0].must_move || [];
         for (const m of movers) {
           const { ok, json } = await postSeatConflict({ action: 'resolve', entry_id: m.entry_id });
-          if (!ok && !json?.data) {
+          const d = apiData(json);
+          const hasPayload = Object.keys(d).length > 0;
+          if (!ok && !hasPayload) {
             failed.push({
               entry_id: m.entry_id,
               player_name: m.player_name,
-              error: json?.error?.message || 'Move Failed'
+              error: extractErrorMessage(json?.error, 'Move Failed')
             });
             continue;
           }
-          (json?.data?.resolved || []).forEach(r => resolved.push(r));
-          (json?.data?.failed || []).forEach(f => failed.push(f));
-          if (json?.data?.print_job_id) printJobId = apiData(json).print_job_id;
+          asArray(d.resolved).forEach(r => resolved.push(r));
+          asArray(d.failed).forEach(f => failed.push(f));
+          if (d.print_job_id) printJobId = d.print_job_id;
         }
       } else {
         const { ok, status, json } = await postSeatConflict({ action: 'resolve_all' });
-        if (!ok && !json?.data) {
-          setToast({ type: 'error', text: json?.error?.message || `Seat Conflict Repair Failed (${status}).` });
+        const d = apiData(json);
+        const hasPayload = Object.keys(d).length > 0;
+        if (!ok && !hasPayload) {
+          setToast({ type: 'error', text: extractErrorMessage(json?.error, `Seat Conflict Repair Failed (${status}).`) });
           return;
         }
-        (json?.data?.resolved || []).forEach(r => resolved.push(r));
-        (json?.data?.failed || []).forEach(f => failed.push(f));
-        if (json?.data?.print_job_id) printJobId = apiData(json).print_job_id;
+        asArray(d.resolved).forEach(r => resolved.push(r));
+        asArray(d.failed).forEach(f => failed.push(f));
+        if (d.print_job_id) printJobId = d.print_job_id;
       }
 
       // The server already queued the cards for /commander/print-station.
@@ -728,6 +744,26 @@ export default function TDTablesMap() {
       <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
           <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
+
+  if (loadError && !floor) {
+    return (
+      <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
+        <div className="min-h-[50vh] bg-[#040D18] p-4">
+          <LoadError
+            message={loadError}
+            onRetry={() => { setLoading(true); setLoadError(null); fetchFloor(); }}
+          >
+            <button
+              onClick={() => navigateTo('')}
+              className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+            >
+              Back To Control Center
+            </button>
+          </LoadError>
         </div>
       </CommanderLayout>
     );
@@ -1303,7 +1339,7 @@ export default function TDTablesMap() {
                       headcount, so the floor could approve a break that leaves
                       people at a table it believes is being emptied. */}
                   {(balanceSuggestion.unplaced || []).length > 0 && (
-                    <p className="mt-1 text-xs font-bold text-[#F02849]">
+                    <p className="mt-1 text-xs font-bold text-[#EF4444]">
                       {balanceSuggestion.unplaced.length} Player(s) Have Nowhere To Go:{' '}
                       {balanceSuggestion.unplaced.map(u => u.player_name || 'Unknown').join(', ')}
                     </p>
@@ -1317,36 +1353,74 @@ export default function TDTablesMap() {
               </div>
 
               <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-                {/* Current seat counts, so the TD can sanity-check the plan */}
-                {balanceSuggestion.table_counts && Object.keys(balanceSuggestion.table_counts).length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {Object.keys(balanceSuggestion.table_counts)
-                      .map(Number)
-                      .sort((a, b) => a - b)
-                      .map(tn => (
-                        <span key={tn}
-                          className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${tn === balanceSuggestion.table_to_break
-                            ? 'bg-[#EF4444]/20 text-[#EF4444]'
-                            : 'bg-[#132A42] text-[#BDD0E2]'
-                            }`}>
-                          T{tn}: {balanceSuggestion.table_counts[tn]}
-                        </span>
-                      ))}
-                  </div>
-                )}
+                {/* Per-table before -> after player count delta preview */}
+                {(() => {
+                  const baseCounts = balanceSuggestion.table_counts || {};
+                  const deltas = {};
+                  const tableSet = new Set(Object.keys(baseCounts).map(Number).filter(Number.isFinite));
+                  (balanceSuggestion.moves || []).forEach(m => {
+                    const fromT = Number(m.from_table);
+                    const toT = Number(m.to_table);
+                    if (Number.isFinite(fromT)) {
+                      tableSet.add(fromT);
+                      deltas[fromT] = (deltas[fromT] || 0) - 1;
+                    }
+                    if (Number.isFinite(toT)) {
+                      tableSet.add(toT);
+                      deltas[toT] = (deltas[toT] || 0) + 1;
+                    }
+                  });
+                  const sortedTables = [...tableSet].sort((a, b) => a - b);
+                  if (sortedTables.length === 0) return null;
+                  return (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">
+                        Table Player Count Delta (Before To After)
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {sortedTables.map(tn => {
+                          const before = Number(baseCounts[tn] ?? (tables.find(t => t.table_number === tn)?.player_count || 0));
+                          const delta = deltas[tn] || 0;
+                          const after = Math.max(0, before + delta);
+                          const isBreak = tn === balanceSuggestion.table_to_break;
+                          const badgeClass = isBreak || delta < 0
+                            ? 'bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444]'
+                            : delta > 0
+                              ? 'bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981]'
+                              : 'bg-[#132240] border border-[#1E3A5F] text-[#9FB3C8]';
+                          return (
+                            <span key={tn} className={`px-2.5 py-1 rounded-lg text-xs font-bold font-mono ${badgeClass}`}>
+                              T{tn}: {before} -&gt; {after}
+                              {delta !== 0 ? ` (${delta > 0 ? '+' : ''}${delta})` : ''}
+                              {isBreak ? ' Break' : ''}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">
+                    Proposed Moves ({(balanceSuggestion.moves || []).length})
+                  </p>
                   {(balanceSuggestion.moves || []).map(m => (
-                    <div key={m.entry_id} className="flex items-center gap-2 px-3 py-2.5 bg-[#132A42]/50 rounded-xl">
-                      <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">
-                        {m.player_name || 'Player'}
+                    <div key={m.entry_id} className="flex items-center gap-2 px-3 py-2.5 bg-[#132240] border border-[#1E3A5F] rounded-xl">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-[#F2F7FF] truncate">
+                          {m.player_name || 'Player'}
+                        </p>
+                        <p className="text-xs text-[#9FB3C8]">
+                          Table {m.from_table} Seat {m.from_seat ?? '-'} To Table {m.to_table} Seat {m.to_seat}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#EF4444] text-xs font-bold font-mono flex-shrink-0">
+                        T{m.from_table}-S{m.from_seat ?? '-'} (-1)
                       </span>
-                      <span className="text-xs text-[#BDD0E2] font-mono flex-shrink-0">
-                        T{m.from_table}-S{m.from_seat ?? '-'}
-                      </span>
-                      <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF] flex-shrink-0" />
-                      <span className="text-xs font-bold text-[#31A24C] font-mono flex-shrink-0">
-                        T{m.to_table}-S{m.to_seat}
+                      <ArrowRightLeft className="w-3.5 h-3.5 text-[#22D3EE] flex-shrink-0" />
+                      <span className="px-2 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] text-xs font-bold font-mono flex-shrink-0">
+                        T{m.to_table}-S{m.to_seat} (+1)
                       </span>
                     </div>
                   ))}
@@ -1686,7 +1760,7 @@ export default function TDTablesMap() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

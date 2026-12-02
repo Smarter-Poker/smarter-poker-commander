@@ -114,8 +114,8 @@ export default function TDPlayers() {
           opts
         );
         if (!nextRes.ok) break;
-        const nextJson = await nextRes.json();
-        if (!nextJson.success) break;
+        const nextJson = await readJson(nextRes);
+        if (!nextJson?.success) break;
         const nextData = apiData(nextJson);
         const rows = asArray(nextData.entries);
         if (rows.length === 0) break;
@@ -224,9 +224,10 @@ export default function TDPlayers() {
     // 'API Error', so every rejected action (add-on already taken, player not
     // active, seat conflict) reached the TD with no reason attached. Parse the
     // body either way and let the caller read error.message.
-    let json = null;
-    try { json = await res.json(); } catch { json = null; }
-    if (json && typeof json === 'object') return json;
+    const json = await readJson(res);
+    if (json && typeof json === 'object') {
+      return { ...json, success: res.ok && Boolean(json.success) };
+    }
     return {
       success: false,
       error: { code: 'API_ERROR', message: `Request Failed (${res.status}).` }
@@ -289,14 +290,14 @@ export default function TDPlayers() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const json = await res.json().catch(() => null);
-      if (json?.success) {
-        setToast({ type: 'success', text: json.data?.message || 'Alternate Seated.' });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setToast({ type: 'success', text: apiData(json).message || 'Alternate Seated.' });
         setSelectedPlayer(null);
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Seat Alternate.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Seat Alternate.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Seat Alternate. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -313,11 +314,11 @@ export default function TDPlayers() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({})
       });
-      const json = await res.json().catch(() => null);
-      if (json?.success) {
-        setToast({ type: 'success', text: json.data?.message || 'Alternates Notified.' });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        setToast({ type: 'success', text: apiData(json).message || 'Alternates Notified.' });
       } else {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Notify Alternates.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Notify Alternates.') });
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Notify Alternates. Check Console.' }); }
     finally { setActionLoading(null); }
@@ -333,8 +334,8 @@ export default function TDPlayers() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(force ? { force: true } : {})
       });
-      const json = await res.json().catch(() => null);
-      if (json?.success) {
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
         const d = apiData(json);
         if (d.replaced_by) {
           setReplacedByAlert({
@@ -464,28 +465,34 @@ export default function TDPlayers() {
         });
         if (res.success) {
           success = true;
+          const elimData = apiData(res);
           // Auto-print receipts if the elimination triggered an auto table break
-          if (res.data?.auto_break?.executed) {
-            printAutoBreakReceipts(apiData(res).auto_break);
+          if (elimData.auto_break?.executed) {
+            printAutoBreakReceipts(elimData.auto_break);
           }
           // An alternate may have been auto-seated into the freed seat
-          if (res.data?.promoted_alternate) {
-            const pa = apiData(res).promoted_alternate;
+          if (elimData.promoted_alternate) {
+            const pa = elimData.promoted_alternate;
             setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
-          } else if (res.data?.bounty?.awarded) {
+          } else if (elimData.bounty?.awarded) {
             // Tell the TD exactly what the cage owes on this knockout, and in
             // a PKO what the eliminator's own head is now worth.
-            const b = apiData(res).bounty;
+            const b = elimData.bounty;
             setToast({
               type: 'success',
               text: b.mode === 'pko'
                 ? `Knockout Paid $${Number(b.cash).toLocaleString()} In Cash. $${Number(b.to_head).toLocaleString()} Added To The Eliminator, Their Bounty Is Now $${Number(b.eliminator_bounty_value).toLocaleString()}.`
                 : `Bounty Paid $${Number(b.cash).toLocaleString()}.`
             });
-          } else if (res.data?.wonSeat) {
+          } else if (elimData.wonSeat) {
             setToast({
               type: 'success',
-              text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(apiData(res).payoutAmount || 0).toLocaleString()}.`
+              text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(elimData.payoutAmount || 0).toLocaleString()}.`
+            });
+          } else {
+            setToast({
+              type: 'success',
+              text: `${player.player_name || 'Player'} Eliminated.`
             });
           }
         } else {
@@ -497,7 +504,10 @@ export default function TDPlayers() {
         });
         if (res.success) {
           success = true;
-          printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
+          const printed = printBluetoothReceipt(player, 'Rebuy', floor?.tournament?.rebuy_cost, floor?.tournament?.rebuy_chips || floor?.tournament?.starting_chips);
+          if (printed) {
+            setToast({ type: 'success', text: `Rebuy Processed For ${player.player_name}.` });
+          }
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Rebuy Failed.') });
         }
@@ -507,13 +517,15 @@ export default function TDPlayers() {
         });
         if (res.success) {
           success = true;
-          printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
+          const printed = printBluetoothReceipt(player, 'Add-On', floor?.tournament?.addon_cost, floor?.tournament?.addon_chips || floor?.tournament?.starting_chips);
           const addonData = apiData(res);
           if (addonData.outside_addon_window) {
             setToast({
               type: 'warning',
               text: addonData.addon_window_note || 'Add-On Sold Outside The Scheduled Add-On Break.'
             });
+          } else if (printed) {
+            setToast({ type: 'success', text: `Add-On Processed For ${player.player_name}.` });
           }
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Add-On Failed.') });
@@ -544,19 +556,26 @@ export default function TDPlayers() {
   };
 
   const handleUpdateChips = async () => {
-    if (!chipModal || !chipValue) return;
+    if (!chipModal || chipValue === '') return;
+    const parsedChips = parseInt(chipValue, 10);
+    if (!Number.isFinite(parsedChips) || parsedChips < 0) {
+      setToast({ type: 'error', text: 'Enter A Valid Non-Negative Chip Count.' });
+      return;
+    }
     setActionLoading('chips');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${chipModal.entry_id}/chips`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chips: parseInt(chipValue, 10) })
+        body: JSON.stringify({ chips: parsedChips })
       });
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
       if (res.ok && json?.success) {
+        const playerName = chipModal.player_name;
         setChipModal(null);
         setChipValue('');
         setSelectedPlayer(null);
+        setToast({ type: 'success', text: `Updated ${playerName} To ${parsedChips.toLocaleString()} Chips.` });
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
@@ -608,9 +627,9 @@ export default function TDPlayers() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/entries/${moveModal.entry_id}/seat`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: parseInt(moveTable), seat_number: parseInt(moveSeat) })
+        body: JSON.stringify({ table_number: parseInt(moveTable, 10), seat_number: parseInt(moveSeat, 10) })
       });
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
       if (res.ok && json?.success) {
         const d = apiData(json);
         setToast({
@@ -637,6 +656,7 @@ export default function TDPlayers() {
         entry_id: moveModal.entry_id, to_table: parseInt(moveTable, 10), to_seat: parseInt(moveSeat, 10)
       });
       if (res.success) {
+        setToast({ type: 'success', text: `${moveModal.player_name} Moved To Table ${moveTable} Seat ${moveSeat}.` });
         closeMoveModal();
         setSelectedPlayer(null);
         await fetchFloor();
@@ -775,7 +795,7 @@ export default function TDPlayers() {
               className="w-full flex items-center gap-3 px-4 py-3 bg-[#0A1829] rounded-xl border border-[#445E77] active:bg-[#132A42] text-left"
             >
               {player.avatar_url ? (
-                <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2" />
+                <img src={player.avatar_url} alt="" width={36} height={36} loading="lazy" decoding="async" className="w-9 h-9 rounded-full object-cover flex-shrink-0 border-2 border-[#445E77]" />
               ) : (
                 <div className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${player.status === 'active' ? 'bg-[#0C55C0]/20 text-[#86DAFF]' :
                   player.status === 'eliminated' ? 'bg-[#EF4444]/20 text-[#EF4444]' :
@@ -1026,12 +1046,12 @@ export default function TDPlayers() {
                           <button key={s} onClick={() => !isOccupied && setMoveSeat(String(s))}
                             disabled={isOccupied}
                             className={`relative rounded-xl p-2 text-center border-2 transition-all ${isSelected ? 'bg-[#0C55C0]/20 border-[#1981EC] text-[#86DAFF]' :
-                              isOccupied ? 'bg-[#132A42]/40 border-[#445E77] text-[#666] cursor-not-allowed' :
+                              isOccupied ? 'bg-[#132240]/40 border-[#445E77] text-[#9FB3C8]/50 cursor-not-allowed' :
                                 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#31A24C] active:bg-[#31A24C]/20'
                               }`}>
                             <div className="text-lg font-bold">{s}</div>
                             <div className="text-[9px] truncate">
-                              {isOccupied ? (player?.player_name?.split(' ')[0] || '●') : 'Open'}
+                              {isOccupied ? (player?.player_name?.split(' ')[0] || 'Taken') : 'Open'}
                             </div>
                           </button>
                         );
@@ -1124,8 +1144,11 @@ export default function TDPlayers() {
                 <button onClick={() => setConfirmAction(null)}
                   className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753]">Cancel</button>
                 <button onClick={executeConfirmedAction}
-                  className="flex-1 py-3 rounded-xl text-white font-bold active:opacity-80"
-                  style={{ backgroundColor: confirmAction.color }}>
+                  className="flex-1 py-3 rounded-xl font-bold active:opacity-80"
+                  style={{
+                    backgroundColor: confirmAction.color,
+                    color: confirmAction.color === '#22D3EE' ? '#040D18' : '#fff'
+                  }}>
                   Confirm
                 </button>
               </div>
@@ -1160,7 +1183,7 @@ export default function TDPlayers() {
           // 'warning' (cyan) is used for advisories such as an add-on sold
           // outside the scheduled add-on break: the action DID succeed, so
           // painting it error-red would read as a failed sale.
-          background: toast.type === 'success' ? '#22C55E'
+          background: toast.type === 'success' ? '#10B981'
             : toast.type === 'warning' ? '#22D3EE'
               : '#EF4444',
           color: toast.type === 'warning' ? '#040D18' : '#fff', fontSize: 13, fontWeight: 600,
@@ -1171,7 +1194,7 @@ export default function TDPlayers() {
         }}>
           <span>{toast.text}</span>
           <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
+            background: 'none', border: 'none', color: toast.type === 'warning' ? '#040D18' : '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
           }}>×</button>
         </div>
