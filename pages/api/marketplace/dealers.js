@@ -261,11 +261,19 @@ async function registerDealer(req, res, staff) {
     }
 
     // Check if already registered
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_dealer_marketplace')
       .select('id')
       .eq('dealer_id', dealerIdentityId)
       .maybeSingle();
+
+    if (existingErr) {
+      console.error('[marketplace/dealers] existing dealer check error:', existingErr.message || existingErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Verify Dealer Registration' }
+      });
+    }
 
     if (existing) {
       return res.status(400).json({

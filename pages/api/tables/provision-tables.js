@@ -66,10 +66,11 @@ export default async function handler(req, res) {
           }
 
           // 2. Get existing tables
-          const { data: existingTables } = await getSupabase()
+          const { data: existingTables, error: existingErr } = await getSupabase()
               .from('commander_tables')
               .select('table_number')
-              .eq('venue_id', venue_id)
+              .eq('venue_id', venue_id);
+          if (existingErr) throw existingErr;
 
           const existingNumbers = new Set((existingTables || []).map(t => t.table_number));
 

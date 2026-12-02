@@ -87,17 +87,23 @@ export default async function handler(req, res) {
       let venues = data || [];
 
       // Fetch active games for all venues in one query
-      const { data: activeGames } = await getSupabase()
+      const { data: activeGames, error: activeGamesErr } = await getSupabase()
         .from('commander_games')
         .select('venue_id, game_type, stakes, status')
         .in('status', ['running', 'waiting'])
-            .limit(100)
+        .limit(100);
+      if (activeGamesErr) {
+        console.error('[venues] active games lookup error:', activeGamesErr.message || activeGamesErr);
+      }
 
       // Fetch waitlist counts in one query
-      const { data: waitlistEntries } = await getSupabase()
+      const { data: waitlistEntries, error: waitlistErr } = await getSupabase()
         .from('commander_waitlist')
         .select('venue_id')
-        .eq('status', 'waiting')
+        .eq('status', 'waiting');
+      if (waitlistErr) {
+        console.error('[venues] waitlist lookup error:', waitlistErr.message || waitlistErr);
+      }
 
       // Build lookup maps
       const gamesByVenue = {};

@@ -84,11 +84,18 @@ export default async function handler(req, res) {
         h => h.player_seat_map && typeof h.player_seat_map === 'object' && h.player_seat_map[user.id] != null
       );
       if (!inAnySeatMap) {
-        const { count: seatCount } = await getSupabase()
+        const { count: seatCount, error: seatErr } = await getSupabase()
           .from('commander_seats')
           .select('id', { count: 'exact', head: true })
           .eq('game_id', gameId)
           .eq('player_id', user.id);
+        if (seatErr) {
+          console.error('[hands/game/[gameId]] seat verification error:', seatErr.message || seatErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'SERVER_ERROR', message: 'Failed To Verify Game Participation' }
+          });
+        }
         if (!seatCount) {
           return res.status(403).json({
             success: false,

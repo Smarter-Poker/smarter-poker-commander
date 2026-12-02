@@ -107,11 +107,19 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
       .select('id, venue_id, name, status')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tournamentErr) {
+      console.error('[tables] Tournament lookup error:', tournamentErr.message || tournamentErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!tournament) {
       return res.status(404).json({

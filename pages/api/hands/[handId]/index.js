@@ -99,11 +99,18 @@ export default async function handler(req, res) {
         const gameId = hand.game_id || hand.commander_games?.id;
         let seatCount = 0;
         if (gameId) {
-          const { count } = await getSupabase()
+          const { count, error: seatErr } = await getSupabase()
             .from('commander_seats')
             .select('id', { count: 'exact', head: true })
             .eq('game_id', gameId)
             .eq('player_id', user.id);
+          if (seatErr) {
+            console.error('[hands/[handId]] seat verification error:', seatErr.message || seatErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'SERVER_ERROR', message: 'Failed To Verify Game Participation' }
+            });
+          }
           seatCount = count || 0;
         }
         if (!seatCount) {

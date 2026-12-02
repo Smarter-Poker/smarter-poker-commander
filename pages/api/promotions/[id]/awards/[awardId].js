@@ -129,11 +129,12 @@ async function updateAward(req, res, promotionId, awardId, staff) {
 
     // Decrement parent totals when voiding an active award
     if (action === 'void' && award.status !== 'void') {
-      const { data: promo } = await getSupabase()
+      const { data: promo, error: promoErr } = await getSupabase()
         .from('commander_promotions')
         .select('total_awarded, total_value_awarded')
         .eq('id', promotionId)
         .maybeSingle();
+      if (promoErr) console.error('[promotions/awards] promo totals lookup failed:', promoErr.message || promoErr);
       if (promo) {
         await getSupabase()
           .from('commander_promotions')

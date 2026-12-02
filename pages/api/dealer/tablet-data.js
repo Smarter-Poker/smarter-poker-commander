@@ -316,12 +316,13 @@ export default async function handler(req, res) {
               if (rotationError && rotationError.message?.includes('does not exist')) {
                   // Old schema: try without dealer_name and table_number in SELECT
                   // Note: table_number may not exist as WHERE column either
-                  const { data: fallbackData } = await getSupabase()
+                  const { data: fallbackData, error: fallbackErr } = await getSupabase()
                       .from('commander_dealer_rotations')
                       .select('id, dealer_id, started_at')
                       .is('ended_at', null)
                       .order('started_at', { ascending: false })
                       .limit(1);
+                  if (fallbackErr) console.error('[dealer/tablet-data] fallback rotation lookup failed:', fallbackErr.message || fallbackErr);
                   rotationData = fallbackData;
               }
 
@@ -331,11 +332,12 @@ export default async function handler(req, res) {
                   // Fetch dealer details from the correct table
                   let dealerDetails = null;
                   if (rotation.dealer_id) {
-                      const { data: dealerRow } = await getSupabase()
+                      const { data: dealerRow, error: dealerRowErr } = await getSupabase()
                           .from('commander_dealers')
                           .select('id, name, employee_id, skill_level')
                           .eq('id', rotation.dealer_id)
                           .maybeSingle();
+                      if (dealerRowErr) console.error('[dealer/tablet-data] dealer details lookup failed:', dealerRowErr.message || dealerRowErr);
                       dealerDetails = dealerRow;
                   }
 

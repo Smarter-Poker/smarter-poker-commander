@@ -175,12 +175,13 @@ export default async function handler(req, res) {
           // Tournament tables use a one-time seat fee; no time was deducted, so none to return.
           let isTournamentSession = false;
           if (session.venue_id && session.table_number) {
-              const { data: tableRow } = await getSupabase()
+              const { data: tableRow, error: tableErr } = await getSupabase()
                   .from('commander_tables')
                   .select('mode, table_purpose')
                   .eq('table_number', session.table_number)
                   .eq('venue_id', session.venue_id)
                   .maybeSingle();
+              if (tableErr) console.error('[dealer/player-unseat] table lookup failed:', tableErr.message || tableErr);
               isTournamentSession = tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament';
           }
 
@@ -217,11 +218,12 @@ export default async function handler(req, res) {
           let compEarned = 0;
           if (session.member_id && session.venue_id) {
               try {
-                  const { data: venueSettings } = await getSupabase()
+                  const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
                       .from('commander_venue_settings')
                       .select('auto_comp_rate')
                       .eq('venue_id', session.venue_id)
                       .maybeSingle();
+                  if (venueSettingsErr) console.error('[dealer/player-unseat] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
 
                   const rate = parseFloat(venueSettings?.auto_comp_rate || 0);
                   if (rate > 0) {

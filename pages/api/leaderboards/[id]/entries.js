@@ -125,10 +125,13 @@ async function listEntries(req, res, leaderboardId, staff) {
     const playerIds = [...new Set((entries || []).map(e => e.player_id).filter(Boolean))];
     const memberMap = {};
     if (playerIds.length > 0) {
-      const { data: members } = await getSupabase()
+      const { data: members, error: membersErr } = await getSupabase()
         .from('commander_members')
         .select('id, first_name, last_name, photo_url, membership_tier')
         .in('id', playerIds);
+      if (membersErr) {
+        console.error('[leaderboards/entries] members enrichment error:', membersErr.message || membersErr);
+      }
       (members || []).forEach(m => { memberMap[m.id] = m; });
     }
 
@@ -216,12 +219,16 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
       if (!player_id) {
         return res.status(400).json({ success: false, error: 'Player ID Required' });
       }
-      const { data: current } = await getSupabase()
+      const { data: current, error: currentErr } = await getSupabase()
         .from('commander_leaderboard_entries')
         .select('*')
         .eq('leaderboard_id', leaderboardId)
         .eq('player_id', player_id)
         .maybeSingle();
+      if (currentErr) {
+        console.error('[leaderboards/entries] current entry lookup error:', currentErr.message || currentErr);
+        throw currentErr;
+      }
 
       const nextScore = Math.max(0, Number(current?.score || 0) + Number(score_delta || 0));
       const nextHours = Math.max(0, Number(current?.hours_played || 0) + Number(hours_delta || 0));
@@ -609,11 +616,16 @@ async function updateRankings(leaderboardId) {
   const { error: rpcErr } = await getSupabase().rpc('update_leaderboard_rankings', { lb_id: leaderboardId });
   if (!rpcErr) return;
 
-  const { data: entries } = await getSupabase()
+  const { data: entries, error: entriesErr } = await getSupabase()
     .from('commander_leaderboard_entries')
     .select('id, score')
     .eq('leaderboard_id', leaderboardId)
     .order('score', { ascending: false });
+
+  if (entriesErr) {
+    console.error('[leaderboards/entries] updateRankings query error:', entriesErr.message || entriesErr);
+    return;
+  }
 
   if (!entries || entries.length === 0) return;
 

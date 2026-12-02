@@ -183,23 +183,25 @@ export default async function handler(req, res) {
     // Venue name (public info)
     let venue = null;
     if (member.venue_id) {
-      const { data: venueRow } = await getSupabase()
+      const { data: venueRow, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('id, name')
         .eq('id', member.venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[api/checkin/self] venue lookup error:', venueErr.message || venueErr);
       venue = venueRow || { id: member.venue_id, name: null };
     }
 
     // Active games at the venue (public board info)
     let activeGames = [];
     if (member.venue_id) {
-      const { data: games } = await getSupabase()
+      const { data: games, error: gamesErr } = await getSupabase()
         .from('commander_games')
         .select('id, game_type, stakes, status, current_players, max_players')
         .eq('venue_id', member.venue_id)
         .in('status', ['waiting', 'running'])
         .order('created_at', { ascending: true });
+      if (gamesErr) console.error('[api/checkin/self] active games lookup error:', gamesErr.message || gamesErr);
       activeGames = games || [];
     }
 
@@ -207,13 +209,14 @@ export default async function handler(req, res) {
     let waitlistEntries = [];
     if (member.venue_id) {
       try {
-        const { data: venueWl } = await getSupabase()
+        const { data: venueWl, error: wlQueryErr } = await getSupabase()
           .from('commander_waitlist')
           .select('id, game_type, stakes, status, player_id, player_name, checked_in_at, estimated_wait_minutes, created_at')
           .eq('venue_id', member.venue_id)
           .in('status', ['waiting', 'called'])
           .order('created_at', { ascending: true })
           .limit(300);
+        if (wlQueryErr) console.error('[api/checkin/self] waitlist query error:', wlQueryErr.message || wlQueryErr);
         const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim().toLowerCase();
         const mine = (venueWl || []).filter(w =>
           (member.user_id && w.player_id && String(w.player_id) === String(member.user_id))

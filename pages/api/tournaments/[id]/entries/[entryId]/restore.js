@@ -45,7 +45,7 @@ export default async function handler(req, res) {
     const { id: tournamentId, entryId } = req.query;
     const force = req.body?.force === true;
 
-    const [{ data: tournament }, { data: entry }] = await Promise.all([
+    const [{ data: tournament, error: tournamentErr }, { data: entry, error: entryErr }] = await Promise.all([
       getSupabase()
         .from('commander_tournaments')
         // tournament_type/buyin_amount/settings are needed so the bounty
@@ -60,6 +60,15 @@ export default async function handler(req, res) {
         .eq('tournament_id', tournamentId)
         .maybeSingle()
     ]);
+
+    if (tournamentErr || entryErr) {
+      const lookupErr = tournamentErr || entryErr;
+      console.error('[restore.js] Initial lookup error:', lookupErr.message || lookupErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!tournament) {
       return res.status(404).json({
@@ -172,12 +181,14 @@ export default async function handler(req, res) {
         const seat = await claimOpenSeat(getSupabase(), tournamentId, entryId, 'active');
         if (seat) {
           seatAssignment = seat;
-          const { data: reseated } = await getSupabase()
+          const { data: reseated, error: reseatedErr } = await getSupabase()
             .from('commander_tournament_entries')
             .select()
             .eq('id', entryId)
             .maybeSingle();
-          if (reseated) {
+          if (reseatedErr) {
+            console.error('[restore.js] Reseated entry lookup error:', reseatedErr.message || reseatedErr);
+          } else if (reseated) {
             restored.table_number = reseated.table_number;
             restored.seat_number = reseated.seat_number;
           }
@@ -204,16 +215,19 @@ export default async function handler(req, res) {
     let bountyReversal = null;
     if (entry.eliminated_by) {
       let eliminatorEntryId = null;
-      const { data: byEntryId } = await getSupabase()
+      const { data: byEntryId, error: byEntryIdErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id')
         .eq('tournament_id', tournamentId)
         .eq('id', entry.eliminated_by)
         .maybeSingle();
+      if (byEntryIdErr) {
+        console.error('[restore.js] Eliminator lookup by entry id error:', byEntryIdErr.message || byEntryIdErr);
+      }
       if (byEntryId) {
         eliminatorEntryId = byEntryId.id;
       } else {
-        const { data: byPlayerId } = await getSupabase()
+        const { data: byPlayerId, error: byPlayerIdErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('id')
           .eq('tournament_id', tournamentId)
@@ -223,6 +237,9 @@ export default async function handler(req, res) {
           // be clawed back when the bust is undone.
           .in('status', ['seated', 'active', 'registered', 'bagged'])
           .maybeSingle();
+        if (byPlayerIdErr) {
+          console.error('[restore.js] Eliminator lookup by player id error:', byPlayerIdErr.message || byPlayerIdErr);
+        }
         eliminatorEntryId = byPlayerId?.id || null;
       }
 
@@ -266,13 +283,17 @@ export default async function handler(req, res) {
     let storyRetracted = 0;
     if (force && entry.player_id) {
       try {
-        const { data: removed } = await getSupabase()
+        const { data: removed, error: removedErr } = await getSupabase()
           .from('social_stories')
           .delete()
           .eq('author_id', entry.player_id)
           .eq('link_url', `/commander/tournaments/${tournamentId}/public`)
           .select('id');
-        storyRetracted = (removed || []).length;
+        if (removedErr) {
+          console.error('[restore] story retraction query error:', removedErr.message || removedErr);
+        } else {
+          storyRetracted = (removed || []).length;
+        }
       } catch (storyErr) {
         // Never fail an undo over a social post.
         console.warn('[restore] story retraction failed:', storyErr?.message || storyErr);
@@ -292,12 +313,15 @@ export default async function handler(req, res) {
     // its own. Naming them is what lets the TD make it.
     let replacedBy = null;
     try {
-      const { data: promoted } = await getSupabase()
+      const { data: promoted, error: promotedErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id, player_name, table_number, seat_number, metadata')
         .eq('tournament_id', tournamentId)
         .contains('metadata', { promoted_for_entry: entryId })
         .limit(1);
+      if (promotedErr) {
+        console.error('[restore] promoted-alternate query error:', promotedErr.message || promotedErr);
+      }
       const p = (promoted || [])[0];
       if (p) {
         replacedBy = {

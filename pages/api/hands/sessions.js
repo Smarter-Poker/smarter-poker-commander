@@ -78,11 +78,15 @@ export default async function handler(req, res) {
       // Get hand counts for each game
       const gameIds = sessions?.map(s => s.id) || [];
 
-      const { data: handCounts } = await getSupabase()
+      const { data: handCounts, error: handCountsErr } = await getSupabase()
         .from('commander_hand_history')
         .select('game_id')
         .in('game_id', gameIds)
-            .limit(100);
+        .limit(100);
+      if (handCountsErr) {
+        console.error('[hands/sessions] hand counts query error:', handCountsErr.message || handCountsErr);
+        throw handCountsErr;
+      }
 
       const countMap = {};
       handCounts?.forEach(h => {

@@ -27,6 +27,7 @@
  * during exactly the incident when that matters most. The fault is carried in
  * the body as `status: 'degraded'`, and the probe is what escalates it.
  */
+import crypto from 'crypto';
 import { createClient } from '../../src/lib/supabaseServerClient';
 
 // One bounded read, cached briefly. /api/health is polled by several watchdogs
@@ -79,6 +80,14 @@ async function serviceRoleWorks() {
 }
 
 export default async function handler(req, res) {
+  const version = process.env.VERCEL_GIT_COMMIT_SHA?.substring(0, 8) ?? 'local';
+  const reqId = (req.headers && req.headers['x-request-id'])
+    ? String(req.headers['x-request-id']).slice(0, 128)
+    : crypto.randomUUID();
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('x-request-id', reqId);
+    res.setHeader('x-commander-version', version);
+  }
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
@@ -90,7 +99,8 @@ export default async function handler(req, res) {
     // comment says why this is not a 503.
     status: credential.valid === false ? 'degraded' : 'ok',
     service: 'smarter-poker-commander',
-    version: process.env.VERCEL_GIT_COMMIT_SHA?.substring(0, 8) ?? 'local',
+    version,
+    request_id: reqId,
     environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development',
     timestamp: new Date().toISOString(),
     // Presence only: never expose authentication secret values.
@@ -99,6 +109,9 @@ export default async function handler(req, res) {
         process.env.COMMANDER_STAFF_SESSION_SECRET || process.env.SUPABASE_JWT_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY,
       ),
       dedicated_staff_session_secret: Boolean(process.env.COMMANDER_STAFF_SESSION_SECRET),
+      // Required to verify hub-relay X-Probe-Ticket and sign/verify JWTs.
+      supabase_jwt_secret: Boolean(process.env.SUPABASE_JWT_SECRET),
+      supabase_url: Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL),
       // PRESENT: the environment variable is a non-empty string. This stayed
       // true for the whole 2026-09-18 outage.
       supabase_service_role: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),

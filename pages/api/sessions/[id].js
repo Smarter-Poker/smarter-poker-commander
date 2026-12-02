@@ -42,11 +42,12 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: owner } = await getSupabase()
+    const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_player_sessions')
       .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
+    if (ownerErr) throw ownerErr;
 
     if (!owner) {
       return res.status(404).json({

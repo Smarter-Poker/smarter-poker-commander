@@ -201,12 +201,20 @@ async function getDealers(req, res, tournament) {
   const rotations = await fetchActiveRotations(supabase, tournament.venue_id, tables);
 
   // Whole roster, so the screen can offer who to bring in.
-  const { data: roster } = await supabase
+  const { data: roster, error: rosterErr } = await supabase
     .from('commander_dealers')
     .select('id, name, employee_id, skill_level, current_status, break_started_at')
     .eq('venue_id', tournament.venue_id)
     .eq('is_active', true)
     .order('name', { ascending: true });
+
+  if (rosterErr) {
+    console.error('[dealers] Roster lookup error:', rosterErr.message || rosterErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DATABASE_ERROR', message: 'Failed To Load Dealer Roster.' }
+    });
+  }
 
   // One rotation per table: the newest wins if an old one was never ended.
   const byTable = new Map();
@@ -463,13 +471,21 @@ async function pushDealers(req, res, tournament, staff) {
       dealerName = prev.dealer_name;
     }
 
-    const { data: dealer } = await supabase
+    const { data: dealer, error: dealerErr } = await supabase
       .from('commander_dealers')
       .select('id, name')
       .eq('id', dealerId)
       .eq('venue_id', tournament.venue_id)
       .eq('is_active', true)
       .maybeSingle();
+
+    if (dealerErr) {
+      console.error('[dealers] Dealer lookup error:', dealerErr.message || dealerErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!dealer) {
       return res.status(404).json({
@@ -485,13 +501,21 @@ async function pushDealers(req, res, tournament, staff) {
     const onTarget = byTable.get(table.id);
     const toEnd = onTarget ? [onTarget] : [];
 
-    const { data: dealerOpen } = await supabase
+    const { data: dealerOpen, error: dealerOpenErr } = await supabase
       .from('commander_dealer_rotations')
       .select('id, started_at, table_number')
       .eq('venue_id', tournament.venue_id)
       .eq('dealer_id', dealer.id)
       .is('ended_at', null)
       .limit(50);
+
+    if (dealerOpenErr) {
+      console.error('[dealers] Open rotations lookup error:', dealerOpenErr.message || dealerOpenErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     (dealerOpen || []).forEach(r => {
       if (!toEnd.some(x => x.id === r.id)) toEnd.push(r);

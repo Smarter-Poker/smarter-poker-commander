@@ -119,12 +119,15 @@ export async function enrichIncidents(supabase, venueId, rows) {
   const tableMap = {};
   if (tableIds.length > 0) {
     try {
-      const { data: tableRows } = await supabase
+      const { data: tableRows, error: tableRowsErr } = await supabase
         .from('commander_tables')
         .select('id, table_number, table_name')
         .eq('venue_id', venueId)
         .in('id', tableIds)
         .limit(200);
+      if (tableRowsErr) {
+        console.error('[Incidents] Table enrichment error:', tableRowsErr.message || tableRowsErr);
+      }
       for (const t of (tableRows || [])) {
         tableMap[String(t.id)] = t;
       }
@@ -229,13 +232,15 @@ export default async function handler(req, res) {
         } else if (resolvedTableNumber) {
           const parsedNum = parseInt(resolvedTableNumber, 10);
           if (Number.isInteger(parsedNum)) {
-            const { data: matchedTable } = await supabase
+            const { data: matchedTable, error: matchErr } = await supabase
               .from('commander_tables')
               .select('id, table_number')
               .eq('venue_id', staff.venue_id)
               .eq('table_number', parsedNum)
               .maybeSingle();
-            if (matchedTable?.id) {
+            if (matchErr) {
+              console.error('[Incidents] Table number lookup error:', matchErr.message || matchErr);
+            } else if (matchedTable?.id) {
               resolvedTableId = matchedTable.id;
             }
           }

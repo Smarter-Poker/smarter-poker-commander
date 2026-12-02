@@ -200,7 +200,7 @@ async function listEntries(req, res, tournamentId) {
       payload.my_entry = null;
       const user = await getUser(req, res);
       if (user) {
-        const { data: myEntry } = await getSupabase()
+        const { data: myEntry, error: myEntryErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('*')
           .eq('tournament_id', tournamentId)
@@ -209,6 +209,9 @@ async function listEntries(req, res, tournamentId) {
           .order('registered_at', { ascending: false, nullsFirst: false })
           .limit(1)
           .maybeSingle();
+        if (myEntryErr) {
+          console.error('[entries.js] my_entry lookup error:', myEntryErr.message || myEntryErr);
+        }
         payload.my_entry = myEntry || null;
       }
     }
@@ -277,13 +280,18 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
     // as_alternate: false to keep the old hard-reject behavior.
     let registerAsAlternate = false;
     if (tournament.max_entries) {
-      const { count } = await getSupabase()
+      const { count, error: countErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id', { count: 'exact', head: true })
         .eq('tournament_id', tournamentId)
         // Field size against max_entries, same rule as register.js: a 'bagged'
         // player still holds an entry in the event and must count.
-        .in('status', ['registered', 'seated', 'active', 'bagged'])
+        .in('status', ['registered', 'seated', 'active', 'bagged']);
+
+      if (countErr) {
+        console.error('[entries.js] Capacity count error:', countErr.message || countErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
 
       if (count >= tournament.max_entries) {
         if (req.body?.as_alternate === false) {
@@ -336,12 +344,16 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         // midnight. The UTC date dropped everything spent before 6 PM Central
         // from the total after 6 PM, so the daily limit could be exceeded.
         const today = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), tournament.venue_id));
-        const { data: todayEntries } = await getSupabase()
+        const { data: todayEntries, error: todayEntriesErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('total_invested')
           .eq('player_id', effectivePlayerId)
           .gte('registered_at', today)
           .neq('status', 'cancelled');
+        if (todayEntriesErr) {
+          console.error('[entries.js] Daily spend lookup error:', todayEntriesErr.message || todayEntriesErr);
+          return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+        }
         const todaySpend = (todayEntries || []).reduce((sum, e) => sum + (e.total_invested || 0), 0);
         const newCharge = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
         if (todaySpend + newCharge > dailyLimit) {
@@ -360,13 +372,18 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
 
     // Check for existing registration
     if (effectivePlayerId) {
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id, status')
         .eq('tournament_id', tournamentId)
         .eq('player_id', effectivePlayerId)
         .not('status', 'in', '("eliminated","cancelled")')
         .maybeSingle();
+
+      if (existingErr) {
+        console.error('[entries.js] Existing registration check error:', existingErr.message || existingErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
 
       if (existing) {
         return res.status(400).json({ success: false, error: { code: 'ALREADY_REGISTERED', message: 'Player Is Already Registered' } });
@@ -425,12 +442,14 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
         const seat = await claimOpenSeat(getSupabase(), tournamentId, entry.id, 'active');
         if (seat) {
           seatAssignment = seat;
-          const { data: seatedEntry } = await getSupabase()
+          const { data: seatedEntry, error: seatedEntryErr } = await getSupabase()
             .from('commander_tournament_entries')
             .select()
             .eq('id', entry.id)
             .maybeSingle();
-          if (seatedEntry) {
+          if (seatedEntryErr) {
+            console.error('[entries.js] Seated entry lookup error:', seatedEntryErr.message || seatedEntryErr);
+          } else if (seatedEntry) {
             entry.status = seatedEntry.status;
             entry.table_number = seatedEntry.table_number;
             entry.seat_number = seatedEntry.seat_number;
@@ -495,7 +514,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
       isAuthorizedStaff = true;
     } else if (auth.user) {
       // Authenticated player (or JWT-only staff): check if active staff at this venue (user_id OR linked_user_id)
-      const { data: staffRow } = await getSupabase()
+      const { data: staffRow, error: staffRowErr } = await getSupabase()
         .from('commander_staff')
         .select('id')
         .eq('venue_id', tournament.venue_id)
@@ -503,6 +522,11 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
         .eq('is_active', true)
         .limit(1)
         .maybeSingle();
+
+      if (staffRowErr) {
+        console.error('[entries.js] Staff auth lookup error:', staffRowErr.message || staffRowErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
 
       isAuthorizedStaff = Boolean(staffRow);
 
@@ -536,7 +560,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
     let promotedAlternate = null;
     try {
       if (['scheduled', 'registering', 'registration'].includes(tournament.status)) {
-        const { data: alternates } = await getSupabase()
+        const { data: alternates, error: alternatesErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('id, player_name, registered_at, created_at')
           .eq('tournament_id', tournamentId)
@@ -544,23 +568,26 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
           .order('registered_at', { ascending: true, nullsFirst: false })
           .order('created_at', { ascending: true })
           .limit(1);
+        if (alternatesErr) throw alternatesErr;
         const next = alternates && alternates[0];
         if (next) {
-          const { data: flipped } = await getSupabase()
+          const { data: flipped, error: flippedErr } = await getSupabase()
             .from('commander_tournament_entries')
             .update({ status: 'registered' })
             .eq('id', next.id)
             .eq('status', 'alternate')
             .select()
             .maybeSingle();
+          if (flippedErr) throw flippedErr;
           if (flipped) promotedAlternate = flipped;
         }
       } else if (tournament.status === 'running') {
-        const { data: fullTournament } = await getSupabase()
+        const { data: fullTournament, error: fullTournamentErr } = await getSupabase()
           .from('commander_tournaments')
           .select('*')
           .eq('id', tournamentId)
           .maybeSingle();
+        if (fullTournamentErr) throw fullTournamentErr;
         if (fullTournament) {
           promotedAlternate = await promoteNextAlternate(getSupabase(), fullTournament);
         }

@@ -327,11 +327,16 @@ async function acknowledgeHandoff(req, res, staff) {
   }
 
   const supabase = getSupabase();
-  const { data: target } = await supabase
+  const { data: target, error: targetErr } = await supabase
     .from('commander_shift_handoffs')
     .select('id, venue_id, status')
     .eq('id', handoff_id)
     .maybeSingle();
+
+  if (targetErr) {
+    console.error('[shift-handoff] Handoff lookup error:', targetErr.message || targetErr);
+    return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+  }
 
   if (!target) {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Handoff Not Found' } });

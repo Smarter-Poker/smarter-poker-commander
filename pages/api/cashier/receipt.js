@@ -68,11 +68,12 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, tx, 'Transaction')) return;
 
       let venueName = 'Poker Room';
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name')
         .eq('id', tx.venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[cashier/receipt] venue lookup failed:', venueErr.message || venueErr);
       if (venue?.name) venueName = venue.name;
 
       const effectiveType = resolveTxType(tx);
@@ -123,11 +124,12 @@ export default async function handler(req, res) {
       if (txnsErr) throw txnsErr;
 
       let venueName = 'Poker Room';
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name')
         .eq('id', session.venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[cashier/receipt] session venue lookup failed:', venueErr.message || venueErr);
       if (venue?.name) venueName = venue.name;
 
       const transactions = (txns || [])

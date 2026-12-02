@@ -79,12 +79,19 @@ export default async function handler(req, res) {
         });
       }
       // Verify the table actually exists at this venue
-      const { data: tableRow } = await getSupabase()
+      const { data: tableRow, error: tableErr } = await getSupabase()
         .from('commander_tables')
         .select('id')
         .eq('venue_id', venue_id)
         .eq('table_number', parseInt(table_number, 10))
         .maybeSingle();
+      if (tableErr) {
+        console.error('[services/request] table lookup error:', tableErr.message || tableErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Verify Table' }
+        });
+      }
       if (!tableRow) {
         return res.status(404).json({
           success: false,
@@ -118,7 +125,7 @@ export default async function handler(req, res) {
 
       // Check for existing pending request of same type for authenticated player
       if (user?.id) {
-        const { data: existingRequest } = await getSupabase()
+        const { data: existingRequest, error: existingErr } = await getSupabase()
           .from('commander_service_requests')
           .select('id')
           .eq('player_id', user.id)
@@ -126,6 +133,14 @@ export default async function handler(req, res) {
           .eq('request_type', request_type)
           .in('status', ['pending', 'in_progress'])
           .maybeSingle();
+
+        if (existingErr) {
+          console.error('[services/request] existing request check error:', existingErr.message || existingErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'SERVER_ERROR', message: 'Failed To Check Existing Requests' }
+          });
+        }
 
         if (existingRequest) {
           return res.status(400).json({

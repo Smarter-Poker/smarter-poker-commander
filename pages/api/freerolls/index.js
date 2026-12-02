@@ -101,10 +101,13 @@ async function listFreerolls(req, res, staff) {
         if (freerollIds.length > 0) {
             // ASI fix 2026-04-28: missing semicolon caused next line `(quals||[])`
             // to be parsed as `chain(quals||[])`, throwing TypeError. Added explicit ;.
-            const { data: quals } = await getSupabase()
+            const { data: quals, error: qualsErr } = await getSupabase()
                 .from('commander_freeroll_qualifications')
                 .select('freeroll_id, is_qualified')
                 .in('freeroll_id', freerollIds);
+            if (qualsErr) {
+                console.error('[freerolls] qualifications lookup error:', qualsErr.message || qualsErr);
+            }
 
             (quals || []).forEach(q => {
                 if (!qualCounts[q.freeroll_id]) {

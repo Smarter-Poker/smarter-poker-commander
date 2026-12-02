@@ -207,11 +207,14 @@ async function listEquipment(req, res) {
       throw error;
     }
 
-    const { data: categories } = await getSupabase()
+    const { data: categories, error: categoriesErr } = await getSupabase()
       .from('commander_equipment_rentals')
       .select('category')
       .eq('available', true)
       .limit(100);
+    if (categoriesErr) {
+      console.error('[marketplace/equipment] categories lookup error:', categoriesErr.message || categoriesErr);
+    }
 
     const uniqueCategories = [...new Set(categories?.map(c => c.category).filter(Boolean))].slice(0, 100);
 

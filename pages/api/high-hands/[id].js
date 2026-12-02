@@ -220,7 +220,7 @@ async function updateHighHand(req, res, id, staff) {
       // Log linked payout in commander_promotion_awards if a promotion_id is known (deduped by High Hand ID)
       if (targetPromoId) {
         const awardNoteKey = `High Hand ID ${existing.id}`;
-        const { data: dupAward } = await getSupabase()
+        const { data: dupAward, error: dupAwardErr } = await getSupabase()
           .from('commander_promotion_awards')
           .select('id')
           .eq('venue_id', existing.venue_id)
@@ -228,7 +228,9 @@ async function updateHighHand(req, res, id, staff) {
           .eq('notes', awardNoteKey)
           .maybeSingle();
 
-        if (!dupAward) {
+        if (dupAwardErr) {
+          console.error('[high-hands/id] dupAward lookup failed:', dupAwardErr.message || dupAwardErr);
+        } else if (!dupAward) {
           const { data: awardRow, error: awardErr } = await getSupabase()
             .from('commander_promotion_awards')
             .insert({

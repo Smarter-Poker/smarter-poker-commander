@@ -52,11 +52,16 @@ export default async function handler(req, res) {
 
       // ── Cancel an active floor call ──
       if (action === 'cancel' && call_id) {
-        const { data: existingCall } = await getSupabase()
+        const { data: existingCall, error: lookupErr } = await getSupabase()
           .from('commander_floor_calls')
           .select('id, venue_id')
           .eq('id', call_id)
           .maybeSingle();
+
+        if (lookupErr) {
+          console.error('[floor-call] Lookup error:', lookupErr.message || lookupErr);
+          return res.status(500).json({ success: false, error: 'Database Error' });
+        }
 
         if (!existingCall) {
           return res.status(404).json({ success: false, error: 'Floor Call Not Found' });
@@ -93,13 +98,18 @@ export default async function handler(req, res) {
       }
 
       // Check for existing open call from same table (prevent spam).
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_floor_calls')
         .select('id, created_at')
         .eq('venue_id', effectiveVenueId)
         .eq('table_number', parsedTable)
         .in('status', ['pending', 'acknowledged', 'en_route'])
         .limit(1);
+
+      if (existingErr) {
+        console.error('[floor-call] Existing call check error:', existingErr.message || existingErr);
+        return res.status(500).json({ success: false, error: 'Database Error' });
+      }
 
       if (existing && existing.length > 0) {
         const age = (Date.now() - new Date(existing[0].created_at).getTime()) / 1000;

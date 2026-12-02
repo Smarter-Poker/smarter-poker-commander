@@ -60,25 +60,34 @@ export default async function handler(req, res) {
       }
 
       // Get exact player count
-      const { count: playerCount } = await getSupabase()
+      const { count: playerCount, error: countErr } = await getSupabase()
         .from('commander_league_standings')
         .select('id', { count: 'exact', head: true })
         .eq('league_id', id);
+      if (countErr) {
+        console.error('[leagues/[id]] player count error:', countErr.message || countErr);
+      }
 
       // Check if current user is joined (if authenticated)
       let isJoined = false;
       const authHeader = req.headers.authorization;
       if (authHeader) {
         const token = authHeader.replace('Bearer ', '');
-        const { data: authData } = await getSupabase().auth.getUser(token);
+        const { data: authData, error: authErr } = await getSupabase().auth.getUser(token);
+        if (authErr) {
+          console.error('[leagues/[id]] optional auth check error:', authErr.message || authErr);
+        }
         const user = authData?.user;
         if (user) {
-          const { data: membership } = await getSupabase()
+          const { data: membership, error: membershipErr } = await getSupabase()
             .from('commander_league_standings')
             .select('id')
             .eq('league_id', id)
             .eq('player_id', user.id)
             .maybeSingle();
+          if (membershipErr) {
+            console.error('[leagues/[id]] membership lookup error:', membershipErr.message || membershipErr);
+          }
           isJoined = !!membership;
         }
       }

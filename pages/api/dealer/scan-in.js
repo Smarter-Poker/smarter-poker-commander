@@ -156,21 +156,23 @@ export default async function handler(req, res) {
           let dealerId = null;
           const safeFirst = escapeIlike(member.first_name);
           const safeLast = escapeIlike(member.last_name);
-          const { data: existingDealer } = await getSupabase()
+          const { data: existingDealer, error: existingDealerErr } = await getSupabase()
               .from('commander_dealers')
               .select('id')
               .eq('venue_id', venueId)
               .ilike('name', `%${safeFirst}%${safeLast}%`)
               .limit(1);
+          if (existingDealerErr) throw existingDealerErr;
 
           if (existingDealer?.[0]) {
               dealerId = existingDealer[0].id;
           } else {
               // Also try matching by first + last name parts
-              const { data: nameMatch } = await getSupabase()
+              const { data: nameMatch, error: nameMatchErr } = await getSupabase()
                   .from('commander_dealers')
                   .select('id, name')
-                  .eq('venue_id', venueId)
+                  .eq('venue_id', venueId);
+              if (nameMatchErr) throw nameMatchErr;
 
               const matched = (nameMatch || []).find(d => {
                   const dName = (d.name || '').toLowerCase();

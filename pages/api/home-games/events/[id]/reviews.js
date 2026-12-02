@@ -106,12 +106,20 @@ async function handleCreate(req, res, eventId, _user) {
 
   try {
     // Check if already reviewed
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_home_game_reviews')
       .select('id')
       .eq('game_id', eventId)
       .eq('reviewer_id', player_id)
       .maybeSingle();
+
+    if (existingErr) {
+      console.error('[home-games/events/reviews] existing review check error:', existingErr.message || existingErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Verify Existing Review' }
+      });
+    }
 
     if (existing) {
       return res.status(400).json({

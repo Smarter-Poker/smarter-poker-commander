@@ -280,17 +280,18 @@ async function handlePost(req, res) {
     let memberId = null;
     try {
       const prefix = (venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase();
-      const { count } = await getSupabase()
+      const { count, error: countErr } = await getSupabase()
         .from('commander_members')
         .select('id', { count: 'exact', head: true })
         .eq('venue_id', venue_id);
+      if (countErr) console.error('[staff] member count lookup failed:', countErr.message || countErr);
       const memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
 
       const nameParts = display_name.split(' ');
       const firstName = nameParts[0] || '';
       const lastName = nameParts.slice(1).join(' ') || '';
 
-      const { data: member } = await getSupabase()
+      const { data: member, error: memberErr } = await getSupabase()
         .from('commander_members')
         .insert({
           venue_id,
@@ -312,6 +313,7 @@ async function handlePost(req, res) {
         })
         .select('id')
         .maybeSingle();
+      if (memberErr) console.error('[staff] auto-create member insert failed:', memberErr.message || memberErr);
       if (member) memberId = member.id;
     } catch (err) {
       console.warn('Auto-create member failed (non-critical):', err.message);

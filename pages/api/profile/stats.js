@@ -71,11 +71,14 @@ export default async function handler(req, res) {
       });
 
       // Get tournament stats
-      const { data: tournamentEntries } = await getSupabase()
+      const { data: tournamentEntries, error: tournamentErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('finish_position, payout_amount')
         .eq('player_id', user.id)
-            .limit(100);
+        .limit(100);
+      if (tournamentErr) {
+        console.error('[profile/stats] tournament entries lookup error:', tournamentErr.message || tournamentErr);
+      }
 
       const tournamentsPlayed = tournamentEntries?.length || 0;
       // 2026-07-25 audit fix: removed stray .limit(100) chained onto number
@@ -85,13 +88,16 @@ export default async function handler(req, res) {
       const totalWinnings = tournamentEntries?.reduce((sum, e) => sum + (e.payout_amount || 0), 0) || 0;
 
       // Get home game stats
-      const { count: homeGamesHosted } = await getSupabase()
+      const { count: homeGamesHosted, error: hostedErr } = await getSupabase()
         .from('commander_home_games')
         .select('id', { count: 'exact', head: true })
         .eq('host_id', user.id)
-            .limit(100);
+        .limit(100);
+      if (hostedErr) {
+        console.error('[profile/stats] home games hosted count error:', hostedErr.message || hostedErr);
+      }
 
-      const { count: homeGamesAttended } = await getSupabase()
+      const { count: homeGamesAttended, error: attendedErr } = await getSupabase()
         .from('commander_home_rsvps')
         .select('id', { count: 'exact', head: true })
         .eq('user_id', user.id)
@@ -99,14 +105,20 @@ export default async function handler(req, res) {
         // matched; count confirmed 'yes' RSVPs.
         .eq('response', 'yes')
         .eq('is_confirmed', true)
-            .limit(100);
+        .limit(100);
+      if (attendedErr) {
+        console.error('[profile/stats] home games attended count error:', attendedErr.message || attendedErr);
+      }
 
       // Get waitlist stats
-      const { data: waitlistHistory } = await getSupabase()
+      const { data: waitlistHistory, error: waitlistErr } = await getSupabase()
         .from('commander_waitlist_history')
         .select('wait_time_minutes, was_seated')
         .eq('player_id', user.id)
-            .limit(100);
+        .limit(100);
+      if (waitlistErr) {
+        console.error('[profile/stats] waitlist history lookup error:', waitlistErr.message || waitlistErr);
+      }
 
       const totalWaitlistJoins = waitlistHistory?.length || 0;
       const avgWaitTime = waitlistHistory?.length > 0

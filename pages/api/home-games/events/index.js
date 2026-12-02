@@ -67,12 +67,17 @@ async function listEvents(req, res) {
     const host_id = safeP(req.query.host_id);
 
     // Get user's group memberships
-    const { data: memberships } = await getSupabase()
+    const { data: memberships, error: membershipsErr } = await getSupabase()
       .from('commander_home_members')
       .select('group_id')
       .eq('user_id', user.id)
       .eq('status', 'approved')
-          .limit(100);
+      .limit(100);
+
+    if (membershipsErr) {
+      console.error('[home-games/events] memberships lookup error:', membershipsErr.message || membershipsErr);
+      return res.status(500).json({ error: 'Failed To Load Group Memberships' });
+    }
 
     const groupIds = memberships?.map(m => m.group_id) || [];
 
@@ -176,13 +181,18 @@ async function createEvent(req, res) {
     }
 
     // Check if user can host
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role, can_host')
       .eq('group_id', group_id)
       .eq('user_id', user.id)
       .eq('status', 'approved')
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/events] host membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ error: 'Failed To Verify Group Membership' });
+    }
 
     if (!membership) {
       return res.status(403).json({ error: 'You Are Not A Member Of This Group' });
@@ -197,11 +207,15 @@ async function createEvent(req, res) {
     }
 
     // Get group defaults
-    const { data: group } = await getSupabase()
+    const { data: group, error: groupErr } = await getSupabase()
       .from('commander_home_groups')
       .select('default_game_type, default_stakes, max_players')
       .eq('id', group_id)
       .maybeSingle();
+
+    if (groupErr) {
+      console.error('[home-games/events] group defaults lookup error:', groupErr.message || groupErr);
+    }
 
     const { data: event, error } = await getSupabase()
       .from('commander_home_games')

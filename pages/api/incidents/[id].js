@@ -181,12 +181,19 @@ async function handlePatch(req, res, id, staff) {
       } else {
         const parsed = parseInt(trimmedNum, 10);
         if (Number.isInteger(parsed)) {
-          const { data: matchedTable } = await supabase
+          const { data: matchedTable, error: matchedTableErr } = await supabase
             .from('commander_tables')
             .select('id')
             .eq('venue_id', existing.venue_id)
             .eq('table_number', parsed)
             .maybeSingle();
+          if (matchedTableErr) {
+            console.error('[incidents/[id]] table lookup error:', matchedTableErr.message || matchedTableErr);
+            return res.status(500).json({
+              success: false,
+              error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Table' },
+            });
+          }
           if (matchedTable?.id) {
             updates.table_id = matchedTable.id;
             resolvedTableId = matchedTable.id;

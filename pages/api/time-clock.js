@@ -264,12 +264,14 @@ async function handleGet(req, res, authStaff) {
     const staffIds = [...new Set(mergedRows.map((e) => e.staff_id).filter(Boolean))];
     let staffMap = {};
     if (staffIds.length > 0) {
-      const { data: staffList } = await getSupabase()
+      const { data: staffList, error: staffListErr } = await getSupabase()
         .from('commander_staff')
         .select('id, display_name, role, qr_code')
         .in('id', staffIds)
         .limit(500);
-      if (staffList) {
+      if (staffListErr) {
+        console.error('[time-clock] Staff enrichment error:', staffListErr.message || staffListErr);
+      } else if (staffList) {
         staffMap = Object.fromEntries(staffList.map((s) => [s.id, s]));
       }
     }
@@ -399,13 +401,19 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
       return null;
     }
 
-    const { data: staffRow } = await sb
+    const { data: staffRow, error: staffRowErr } = await sb
       .from('commander_staff')
       .select('id, display_name, role, venue_id, is_active')
       .eq('id', matchedStaffId)
       .eq('venue_id', venue_id)
       .eq('is_active', true)
       .maybeSingle();
+
+    if (staffRowErr) {
+      console.error('[time-clock] PIN staff lookup error:', staffRowErr.message || staffRowErr);
+      res.status(500).json({ success: false, error: 'Database Error' });
+      return null;
+    }
 
     if (!staffRow) {
       res.status(404).json({ success: false, error: 'No Active Staff Member Found For This PIN' });
@@ -416,7 +424,7 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
 
   // 2. QR Code punch
   const cleanQr = String(qr_code || '').trim();
-  const { data: staffList } = await sb
+  const { data: staffList, error: staffListErr } = await sb
     .from('commander_staff')
     .select('id, display_name, role, venue_id, is_active')
     .eq('qr_code', cleanQr)
@@ -424,24 +432,42 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
     .eq('is_active', true)
     .limit(1);
 
+  if (staffListErr) {
+    console.error('[time-clock] QR staff lookup error:', staffListErr.message || staffListErr);
+    res.status(500).json({ success: false, error: 'Database Error' });
+    return null;
+  }
+
   if (staffList?.[0]) return staffList[0];
 
-  const { data: memberList } = await sb
+  const { data: memberList, error: memberListErr } = await sb
     .from('commander_members')
     .select('id, qr_code')
     .eq('qr_code', cleanQr)
     .eq('venue_id', venue_id)
     .limit(1);
 
+  if (memberListErr) {
+    console.error('[time-clock] QR member lookup error:', memberListErr.message || memberListErr);
+    res.status(500).json({ success: false, error: 'Database Error' });
+    return null;
+  }
+
   if (memberList?.[0]) {
     // TC-P0-6: strictly scope member_id lookup to this venue_id
-    const { data: linkedStaff } = await sb
+    const { data: linkedStaff, error: linkedStaffErr } = await sb
       .from('commander_staff')
       .select('id, display_name, role, venue_id, is_active')
       .eq('member_id', memberList[0].id)
       .eq('venue_id', venue_id)
       .eq('is_active', true)
       .limit(1);
+
+    if (linkedStaffErr) {
+      console.error('[time-clock] Linked staff lookup error:', linkedStaffErr.message || linkedStaffErr);
+      res.status(500).json({ success: false, error: 'Database Error' });
+      return null;
+    }
 
     if (linkedStaff?.[0]) return linkedStaff[0];
     res.status(404).json({ success: false, error: 'No Active Staff Member Found For This QR Code' });

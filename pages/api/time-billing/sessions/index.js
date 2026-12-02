@@ -84,11 +84,12 @@ export default async function handler(req, res) {
         let memberMap = {};
         if (memberIds.length > 0) {
           try {
-            const { data: members } = await getSupabase()
+            const { data: members, error: membersErr } = await getSupabase()
               .from('commander_members')
               .select('id, time_balance_minutes, comp_balance, membership_tier, membership_status, member_number')
               .eq('venue_id', staff.venue_id)
               .in('id', memberIds);
+            if (membersErr) console.error('[time-billing/sessions] members enrichment lookup failed:', membersErr.message || membersErr);
             if (Array.isArray(members)) {
               memberMap = Object.fromEntries(members.map(m => [m.id, m]));
             }
@@ -198,11 +199,15 @@ export default async function handler(req, res) {
         // If no valid rate provided, look up venue's saved time_billing_rate
         let finalRate = Number(rate_per_hour);
         if (!Number.isFinite(finalRate) || finalRate <= 0) {
-          const { data: settings } = await getSupabase()
+          const { data: settings, error: settingsErr } = await getSupabase()
             .from('commander_venue_settings')
             .select('time_billing_rate')
             .eq('venue_id', staff.venue_id)
             .maybeSingle();
+          if (settingsErr) {
+            console.error('[time-billing/sessions] venue settings lookup failed:', settingsErr.message || settingsErr);
+            return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+          }
           const savedRate = Number(settings?.time_billing_rate);
           finalRate = Number.isFinite(savedRate) && savedRate >= 0 ? savedRate : 0;
         }

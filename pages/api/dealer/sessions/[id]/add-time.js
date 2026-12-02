@@ -64,12 +64,16 @@ export default async function handler(req, res) {
       }
 
       // TOURNAMENT GUARD: Never add time to tournament sessions
-      const { data: tableRow } = await getSupabase()
+      const { data: tableRow, error: tableErr } = await getSupabase()
         .from('commander_tables')
         .select('mode')
         .eq('venue_id', session.venue_id)
         .eq('table_number', session.table_number)
         .maybeSingle();
+      if (tableErr) {
+        console.error('[dealer/sessions/add-time] table lookup failed:', tableErr.message || tableErr);
+        return res.status(500).json({ success: false, error: 'Failed To Verify Table Mode' });
+      }
 
       if (tableRow?.mode === 'tournament') {
         return res.status(400).json({

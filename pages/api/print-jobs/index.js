@@ -203,11 +203,18 @@ async function createJob(req, res, staff) {
   // A tournament_id must belong to this venue, otherwise a job could be filed
   // against another room's event.
   if (tournament_id) {
-    const { data: t } = await getSupabase()
+    const { data: t, error: tErr } = await getSupabase()
       .from('commander_tournaments')
       .select('id, venue_id')
       .eq('id', tournament_id)
       .maybeSingle();
+    if (tErr) {
+      console.error('[print-jobs] tournament verification error:', tErr.message || tErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Verify Tournament' }
+      });
+    }
     if (!t || Number(t.venue_id) !== venueId) {
       return res.status(403).json({
         success: false,

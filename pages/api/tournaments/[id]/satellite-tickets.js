@@ -191,12 +191,20 @@ export default async function handler(req, res) {
 
     if (autoRegister && targetTournament) {
       // Idempotently check if player is already registered in target tournament
-      const { data: targetEntries } = await supabase
+      const { data: targetEntries, error: targetEntriesErr } = await supabase
         .from('commander_tournament_entries')
         .select('id, player_id, player_name, status')
         .eq('tournament_id', targetTournament.id)
         .neq('status', 'cancelled')
         .limit(5000);
+
+      if (targetEntriesErr) {
+        console.error('[satellite-tickets] Target entries lookup error:', targetEntriesErr.message || targetEntriesErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Database Error' },
+        });
+      }
 
       const existingMatch = (Array.isArray(targetEntries) ? targetEntries : []).find((e) => {
         if (playerId && e.player_id && String(e.player_id) === String(playerId)) return true;

@@ -73,13 +73,18 @@ export default async function handler(req, res) {
       const targetVenueId = table.venue_id;
 
       // Check if stream already live for this table
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: liveCheckErr } = await getSupabase()
         .from('commander_streams')
         .select('id')
         .eq('table_id', tableId)
         .eq('venue_id', targetVenueId)
         .eq('status', 'live')
         .maybeSingle();
+
+      if (liveCheckErr) {
+        console.error('[streaming/start] live stream check error:', liveCheckErr.message || liveCheckErr);
+        throw liveCheckErr;
+      }
 
       if (existing) {
         return res.status(400).json({

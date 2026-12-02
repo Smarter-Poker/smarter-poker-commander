@@ -77,7 +77,7 @@ async function getLeaderboard(req, res, id, staff) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
-    const { data: entries } = await getSupabase()
+    const { data: entries, error: entriesErr } = await getSupabase()
       .from('commander_leaderboard_entries')
       .select(`
         *,
@@ -87,6 +87,11 @@ async function getLeaderboard(req, res, id, staff) {
       .order('rank', { ascending: true, nullsFirst: false })
       .order('score', { ascending: false })
       .limit(500);
+
+    if (entriesErr) {
+      console.error('[leaderboards/[id]] entries query error:', entriesErr.message || entriesErr);
+      throw entriesErr;
+    }
 
     const list = entries || [];
     return res.status(200).json({
@@ -108,11 +113,16 @@ async function getLeaderboard(req, res, id, staff) {
 
 async function updateLeaderboard(req, res, id, staff) {
   try {
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_leaderboards')
       .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
+
+    if (existingErr) {
+      console.error('[leaderboards/[id]] update lookup error:', existingErr.message || existingErr);
+      return res.status(500).json({ success: false, error: 'Failed To Load Leaderboard' });
+    }
 
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
@@ -164,11 +174,16 @@ async function updateLeaderboard(req, res, id, staff) {
 
 async function deleteLeaderboard(req, res, id, staff) {
   try {
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_leaderboards')
       .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
+
+    if (existingErr) {
+      console.error('[leaderboards/[id]] delete lookup error:', existingErr.message || existingErr);
+      return res.status(500).json({ success: false, error: 'Failed To Load Leaderboard' });
+    }
 
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });

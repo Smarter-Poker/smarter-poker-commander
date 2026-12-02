@@ -1163,7 +1163,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
 async function fireTournamentStartNotification(tournamentId, tournamentName) {
   if (!isOneSignalConfigured()) return;
 
-  const { data: entries } = await getSupabase()
+  const { data: entries, error: entriesErr } = await getSupabase()
     .from('commander_tournament_entries')
     .select('player_id')
     .eq('tournament_id', tournamentId)
@@ -1172,6 +1172,11 @@ async function fireTournamentStartNotification(tournamentId, tournamentName) {
     // the ones who bagged the night before.
     .in('status', ['registered', 'seated', 'active', 'bagged'])
     .limit(5000);
+
+  if (entriesErr) {
+    console.error('[clock] Start notification entries lookup error:', entriesErr.message || entriesErr);
+    return;
+  }
 
   const playerIds = (entries || []).map(e => e.player_id).filter(Boolean);
   if (playerIds.length === 0) return;

@@ -97,11 +97,19 @@ export default async function handler(req, res) {
 
     const { id: tournamentId } = req.query;
 
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
       .select('id, venue_id, name, status, starting_chips')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tournamentErr) {
+      console.error('[seat-conflicts] Tournament lookup error:', tournamentErr.message || tournamentErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!tournament) {
       return res.status(404).json({
@@ -244,11 +252,15 @@ export default async function handler(req, res) {
     // Queue seat change cards so the moved players get told where to sit.
     let printJobId = null;
     if (resolved.length > 0) {
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name, city, state')
         .eq('id', tournament.venue_id)
         .maybeSingle();
+
+      if (venueErr) {
+        console.error('[seat-conflicts] Venue lookup error:', venueErr.message || venueErr);
+      }
 
       const receipts = resolved.map(r => ({
         venue_name: venue?.name || 'Club',
@@ -264,7 +276,7 @@ export default async function handler(req, res) {
         timestamp: new Date().toISOString()
       }));
 
-      const { data: job } = await getSupabase()
+      const { data: job, error: jobErr } = await getSupabase()
         .from('commander_print_jobs')
         .insert({
           venue_id: tournament.venue_id,
@@ -279,6 +291,9 @@ export default async function handler(req, res) {
         })
         .select('id')
         .maybeSingle();
+      if (jobErr) {
+        console.error('[seat-conflicts] Print job insert error:', jobErr.message || jobErr);
+      }
       printJobId = job?.id || null;
     }
 

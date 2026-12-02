@@ -183,11 +183,15 @@ export default async function handler(req, res) {
         }
         let rate = Number(session.rate_per_hour);
         if (!Number.isFinite(rate) || rate <= 0) {
-          const { data: settings } = await getSupabase()
+          const { data: settings, error: settingsErr } = await getSupabase()
             .from('commander_venue_settings')
             .select('time_billing_rate')
             .eq('venue_id', session.venue_id)
             .maybeSingle();
+          if (settingsErr) {
+            console.error('[time-billing/payment] venue settings lookup failed:', settingsErr.message || settingsErr);
+            return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+          }
           rate = Number(settings?.time_billing_rate) || 0;
         }
         if (rate <= 0) {
