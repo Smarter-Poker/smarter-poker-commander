@@ -18,15 +18,23 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
   Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff, FlaskConical,
+  BookOpen, Copy,
 } from 'lucide-react';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import { searchTdaRules, formatRuleCitation } from '../../../lib/commander/tdaRules';
+
+const RulebookLookupModal = dynamic(
+  () => import('../ops/RulebookLookupModal'),
+  { ssr: false }
+);
 import {
   getPendingOfflineActions,
   flushOfflineQueue,
@@ -186,6 +194,9 @@ export default function CommanderPowerHost() {
   const [staff, setStaff] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [rulebookOpen, setRulebookOpen] = useState(false);
+  const [rulebookQuery, setRulebookQuery] = useState('');
+  const [rulebookRuleId, setRulebookRuleId] = useState('');
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -335,10 +346,16 @@ export default function CommanderPowerHost() {
       if ((e.metaKey || e.ctrlKey) && String(e.key || '').toLowerCase() === 'k') {
         e.preventDefault();
         setShortcutsOpen(false);
+        setRulebookOpen(false);
         setPaletteOpen((prev) => !prev);
         return;
       }
       if (e.key === 'Escape') {
+        if (rulebookOpen) {
+          e.preventDefault();
+          setRulebookOpen(false);
+          return;
+        }
         if (paletteOpen) {
           e.preventDefault();
           setPaletteOpen(false);
@@ -353,12 +370,13 @@ export default function CommanderPowerHost() {
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
         e.preventDefault();
         setPaletteOpen(false);
+        setRulebookOpen(false);
         setShortcutsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [venueId, paletteOpen, shortcutsOpen]);
+  }, [venueId, paletteOpen, shortcutsOpen, rulebookOpen]);
 
   // Focus search box when palette opens and fetch open tables snapshot
   useEffect(() => {
@@ -486,8 +504,39 @@ export default function CommanderPowerHost() {
     }).slice(0, 4);
   }, [liveTables, query]);
 
+  const filteredTdaRules = useMemo(() => {
+    const q = query.trim();
+    if (q.length < 2) return [];
+    return searchTdaRules(q).slice(0, 4);
+  }, [query]);
+
+  const showRulebookAction = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    const hay = 'tda rulebook lookup poker rules ruling citation floor cash house';
+    return q.split(/\s+/).every((tok) => hay.includes(tok)) || filteredTdaRules.length > 0;
+  }, [query, filteredTdaRules.length]);
+
   const navItems = useMemo(() => {
     const items = [];
+    if (showRulebookAction) {
+      items.push({
+        key: 'action-tda-rulebook',
+        kind: 'rulebook_action',
+        label: 'TDA Rulebook Lookup',
+        sub: '2024/2026 Poker TDA Rules & Live Cash House Standards',
+        initialQuery: query.trim(),
+      });
+    }
+    for (const rule of filteredTdaRules) {
+      items.push({
+        key: `tda-${rule.id}`,
+        kind: 'tda_rule',
+        label: `${rule.source === 'House' ? `Cash Rule ${rule.number}` : `Rule ${rule.number}`} — ${rule.title}`,
+        sub: `${rule.edition} · ${rule.category}`,
+        rule,
+      });
+    }
     for (const m of memberResults) {
       const name = [m.first_name, m.last_name].filter(Boolean).join(' ') || m.member_number || 'Member';
       items.push({
@@ -518,7 +567,7 @@ export default function CommanderPowerHost() {
       });
     }
     return items;
-  }, [memberResults, filteredTables, filteredRoutes]);
+  }, [showRulebookAction, query, filteredTdaRules, memberResults, filteredTables, filteredRoutes]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -527,8 +576,48 @@ export default function CommanderPowerHost() {
   const navigateTo = useCallback((href) => {
     setPaletteOpen(false);
     setShortcutsOpen(false);
+    setRulebookOpen(false);
     router.push(href).catch(() => {});
   }, [router]);
+
+  const openRulebook = useCallback((initialQ = '', ruleId = '') => {
+    setPaletteOpen(false);
+    setShortcutsOpen(false);
+    setRulebookQuery(initialQ);
+    setRulebookRuleId(ruleId);
+    setRulebookOpen(true);
+  }, []);
+
+  const handleCopyRuleCitation = useCallback(async (rule) => {
+    const citation = formatRuleCitation(rule);
+    if (!citation) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(citation);
+        playSuccess();
+        setBannerToast({ type: 'success', text: `Copied ${citation}` });
+        return;
+      }
+    } catch {
+      // Fallback toast below
+    }
+    setBannerToast({ type: 'error', text: 'Could Not Copy Rule Citation' });
+  }, []);
+
+  const handleActivateNavItem = useCallback((item) => {
+    if (!item) return;
+    if (item.kind === 'rulebook_action') {
+      openRulebook(item.initialQuery || '', '');
+      return;
+    }
+    if (item.kind === 'tda_rule' && item.rule) {
+      openRulebook(item.rule.title || '', item.rule.id || '');
+      return;
+    }
+    if (item.href) {
+      navigateTo(item.href);
+    }
+  }, [openRulebook, navigateTo]);
 
   const handlePaletteKeyDown = (e) => {
     if (e.key === 'ArrowDown') {
@@ -539,7 +628,7 @@ export default function CommanderPowerHost() {
       setActiveIndex((prev) => (navItems.length > 0 ? (prev - 1 + navItems.length) % navItems.length : 0));
     } else if (e.key === 'Enter' && navItems[activeIndex]) {
       e.preventDefault();
-      navigateTo(navItems[activeIndex].href);
+      handleActivateNavItem(navItems[activeIndex]);
     }
   };
 
@@ -687,6 +776,15 @@ export default function CommanderPowerHost() {
         </button>
         <button
           type="button"
+          onClick={() => openRulebook('', '')}
+          aria-label="Open TDA Rulebook Lookup"
+          title="TDA Rulebook Lookup"
+          className="p-2 rounded-xl bg-[#0A1829]/95 border border-[#445E77] text-[#22D3EE] hover:text-[#F2F7FF] hover:border-[#22D3EE] shadow-lg transition-colors"
+        >
+          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
           onClick={() => setShortcutsOpen(true)}
           aria-label="Keyboard Shortcuts (?)"
           title="Keyboard Shortcuts (?)"
@@ -793,7 +891,7 @@ export default function CommanderPowerHost() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handlePaletteKeyDown}
-                placeholder="Jump To Any Screen, Search Members, Or Filter Open Tables..."
+                placeholder="Jump To Any Screen, Member, Table, Or TDA Rule..."
                 className="flex-1 bg-transparent text-[#F2F7FF] placeholder-[#9FB3C8] text-sm font-medium outline-none"
               />
               {memberSearching && (
@@ -813,7 +911,7 @@ export default function CommanderPowerHost() {
             <div className="max-h-[48vh] overflow-y-auto p-2 space-y-1">
               {navItems.length === 0 ? (
                 <div className="py-10 text-center text-sm text-[#BDD0E2]">
-                  No Matching Screens, Members, Or Tables Found.
+                  No Matching Screens, Members, Tables, Or TDA Rules Found.
                 </div>
               ) : (
                 navItems.map((item, idx) => {
@@ -828,11 +926,13 @@ export default function CommanderPowerHost() {
                     >
                       <button
                         type="button"
-                        onClick={() => navigateTo(item.href)}
+                        onClick={() => handleActivateNavItem(item)}
                         className="flex items-center gap-3 min-w-0 flex-1 text-left"
                       >
                         <div className="w-8 h-8 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-center shrink-0">
-                          {item.kind === 'member' ? (
+                          {item.kind === 'rulebook_action' || item.kind === 'tda_rule' ? (
+                            <BookOpen className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                          ) : item.kind === 'member' ? (
                             <Users className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
                           ) : item.kind === 'table' ? (
                             <Table2 className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
@@ -846,6 +946,17 @@ export default function CommanderPowerHost() {
                         </div>
                       </button>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {item.kind === 'tda_rule' && item.rule && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyRuleCitation(item.rule)}
+                            aria-label={`Copy Citation For ${item.label}`}
+                            className="px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#22D3EE] text-xs font-bold hover:border-[#22D3EE] inline-flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" aria-hidden="true" />
+                            <span>Copy</span>
+                          </button>
+                        )}
                         {item.cashierHref && (
                           <button
                             type="button"
@@ -976,6 +1087,16 @@ export default function CommanderPowerHost() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Lazy-Loaded 2024/2026 Poker TDA Rulebook Lookup Modal */}
+      {rulebookOpen && (
+        <RulebookLookupModal
+          isOpen={rulebookOpen}
+          initialQuery={rulebookQuery}
+          initialRuleId={rulebookRuleId}
+          onClose={() => setRulebookOpen(false)}
+        />
       )}
     </>
   );

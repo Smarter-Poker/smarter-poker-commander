@@ -11,7 +11,8 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Shield, Search, Loader2, RefreshCw, AlertTriangle,
   CheckCircle2, Clock, Ban, UserX, Users, X, Plus,
-  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert
+  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert,
+  Radio, Send
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
@@ -56,6 +57,29 @@ const LIMIT_TYPE_LABELS = {
   loss: 'Daily Loss Limit',
   time: 'Daily Time Limit'
 };
+
+const COALITION_CATEGORY_OPTIONS = [
+  { value: 'trespass', label: 'Trespass' },
+  { value: 'angle_shooting', label: 'Angle Shooting' },
+  { value: 'counterfeit_chips', label: 'Counterfeit Chips' },
+  { value: 'collusion', label: 'Collusion Warning' },
+  { value: 'other', label: 'Other Security Alert' }
+];
+
+const COALITION_CATEGORY_LABELS = {
+  trespass: 'Trespass',
+  angle_shooting: 'Angle Shooting',
+  counterfeit_chips: 'Counterfeit Chips',
+  collusion: 'Collusion Warning',
+  other: 'Other Security Alert'
+};
+
+const COALITION_SEVERITY_OPTIONS = [
+  { value: 'low', label: 'Low', color: '#86DAFF', bg: 'rgba(134, 218, 255, 0.14)', border: 'rgba(134, 218, 255, 0.4)' },
+  { value: 'medium', label: 'Medium', color: '#22D3EE', bg: 'rgba(34, 211, 238, 0.14)', border: 'rgba(34, 211, 238, 0.4)' },
+  { value: 'high', label: 'High', color: '#5AA9FF', bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)' },
+  { value: 'critical', label: 'Critical', color: '#EF4444', bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)' }
+];
 
 function extractErrorText(json, fallback) {
   if (!json) return fallback;
@@ -153,6 +177,21 @@ export default function ResponsibleGaming() {
   // Toast
   const [toast, setToast] = useState(null);
 
+  // Sister-Venue Coalition Alerts state
+  const [coalitionOptedIn, setCoalitionOptedIn] = useState(false);
+  const [coalitionGroupLabel, setCoalitionGroupLabel] = useState('');
+  const [coalitionSisterCount, setCoalitionSisterCount] = useState(0);
+  const [coalitionAlerts, setCoalitionAlerts] = useState([]);
+  const [coalitionLoading, setCoalitionLoading] = useState(false);
+  const [coalitionError, setCoalitionError] = useState('');
+  const [coalitionToggling, setCoalitionToggling] = useState(false);
+  const [coalitionBroadcasting, setCoalitionBroadcasting] = useState(false);
+  const [coalitionForm, setCoalitionForm] = useState({
+    category: 'trespass',
+    severity: 'high',
+    summary: ''
+  });
+
   const isSuperAdmin = staff && ['super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
   const isManager = staff && ['owner', 'manager', 'super_admin', 'platform_admin'].includes(String(staff.role || '').toLowerCase());
 
@@ -209,14 +248,120 @@ export default function ResponsibleGaming() {
     }
   }, [venueId]);
 
+  const fetchCoalitionAlerts = useCallback(async (signal) => {
+    if (!venueId) return;
+    setCoalitionLoading(true);
+    try {
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(
+        `/api/commander/responsible-gaming/coalition-alerts?venue_id=${encodeURIComponent(venueId)}`,
+        fetchOpts
+      );
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setCoalitionError(apiError(res, json, 'Sister-Venue Coalition Alerts'));
+        return;
+      }
+      const data = apiData(json);
+      setCoalitionOptedIn(Boolean(data.opted_in));
+      setCoalitionGroupLabel(String(data.operator_group_label || 'Operator Coalition Group'));
+      setCoalitionSisterCount(asNumber(data.sister_venue_count, 0));
+      setCoalitionAlerts(asArray(data.alerts));
+      setCoalitionError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setCoalitionError('Could Not Load Sister-Venue Coalition Alerts');
+    } finally {
+      if (!signal?.aborted) setCoalitionLoading(false);
+    }
+  }, [venueId]);
+
   useEffect(() => {
     if (!venueId) return;
     const controller = new AbortController();
     fetchRegistry(controller.signal);
+    fetchCoalitionAlerts(controller.signal);
     return () => controller.abort();
-  }, [venueId, fetchRegistry]);
+  }, [venueId, fetchRegistry, fetchCoalitionAlerts]);
 
-  useCommanderSync(venueId || '', () => fetchRegistry(), { entities: ['members'] });
+  useCommanderSync(venueId || '', () => {
+    fetchRegistry();
+    fetchCoalitionAlerts();
+  }, { entities: ['members', 'settings'] });
+
+  const handleToggleCoalitionOptIn = async () => {
+    if (!venueId || coalitionToggling) return;
+    setCoalitionToggling(true);
+    try {
+      const nextOptedIn = !coalitionOptedIn;
+      const res = await commanderFetch('/api/commander/responsible-gaming/coalition-alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'toggle_opt_in',
+          opted_in: nextOptedIn
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Could Not Update Coalition Opt-In') });
+        return;
+      }
+      const data = apiData(json);
+      setCoalitionOptedIn(Boolean(data.opted_in));
+      setCoalitionGroupLabel(String(data.operator_group_label || coalitionGroupLabel));
+      setCoalitionSisterCount(asNumber(data.sister_venue_count, 0));
+      setCoalitionAlerts(asArray(data.alerts));
+      setToast({
+        type: 'success',
+        text: data.opted_in ? 'Sister-Venue Coalition Alerts Enabled' : 'Sister-Venue Coalition Alerts Disabled'
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Updating Coalition Opt-In' });
+    } finally {
+      setCoalitionToggling(false);
+    }
+  };
+
+  const handleBroadcastCoalitionAlert = async (e) => {
+    e.preventDefault();
+    if (!venueId || coalitionBroadcasting) return;
+    const trimmedSummary = String(coalitionForm.summary || '').trim();
+    if (trimmedSummary.length < 5) {
+      setToast({ type: 'error', text: 'Enter A Non-Empty Alert Summary Before Broadcasting' });
+      return;
+    }
+    setCoalitionBroadcasting(true);
+    try {
+      const res = await commanderFetch('/api/commander/responsible-gaming/coalition-alerts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'broadcast_alert',
+          category: coalitionForm.category,
+          severity: coalitionForm.severity,
+          summary: trimmedSummary
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Failed To Broadcast Coalition Alert') });
+        return;
+      }
+      const data = apiData(json);
+      setCoalitionAlerts(asArray(data.alerts));
+      setCoalitionSisterCount(asNumber(data.sister_venue_count, coalitionSisterCount));
+      setCoalitionForm((prev) => ({ ...prev, summary: '' }));
+      setToast({ type: 'success', text: 'Coalition Security Alert Broadcasted' });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Broadcasting Coalition Alert' });
+    } finally {
+      setCoalitionBroadcasting(false);
+    }
+  };
 
   // Fail-closed player status check
   const checkSinglePlayer = useCallback(async (player) => {
@@ -594,7 +739,7 @@ export default function ResponsibleGaming() {
           </button>
           <button
             type="button"
-            onClick={() => fetchRegistry()}
+            onClick={() => { fetchRegistry(); fetchCoalitionAlerts(); }}
             className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
             aria-label="Refresh Registry"
           >
@@ -1280,6 +1425,204 @@ export default function ResponsibleGaming() {
                   )}
                 </div>
               )}
+
+              {/* SISTER-VENUE COALITION ALERTS PANEL */}
+              <section
+                aria-label="Sister-Venue Coalition Alerts"
+                className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden"
+              >
+                <div className="px-4 py-3.5 bg-[#0D192E] border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center shrink-0">
+                      <Radio className={`w-5 h-5 ${coalitionOptedIn ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-sm font-bold text-white">Sister-Venue Coalition Alerts</h2>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                            coalitionOptedIn
+                              ? 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/40'
+                              : 'bg-[#132240] text-[#9FB3C8] border-[#445E77]'
+                          }`}
+                        >
+                          {coalitionOptedIn ? 'Opted In' : 'Opted Out'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#9FB3C8] mt-0.5 truncate">
+                        {coalitionGroupLabel || 'Operator Coalition Group'}
+                        {coalitionOptedIn && coalitionSisterCount > 0 ? ` • ${coalitionSisterCount} Active Venues` : ' • Shared Only Within Same Operator Group With Zero Raw PII'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={coalitionOptedIn}
+                    disabled={coalitionToggling}
+                    onClick={handleToggleCoalitionOptIn}
+                    className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border inline-flex items-center gap-2 transition-colors disabled:opacity-50 ${
+                      coalitionOptedIn
+                        ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981] hover:bg-[#10B981]/25'
+                        : 'bg-[#1981EC] border-[#5AA9FF] text-white hover:bg-[#1981EC]/90'
+                    }`}
+                  >
+                    {coalitionToggling && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {coalitionOptedIn ? 'Disable Coalition Opt-In' : 'Enable Coalition Opt-In'}
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-4">
+                  {coalitionLoading ? (
+                    <div className="py-8 flex items-center justify-center gap-2 text-xs text-[#9FB3C8]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                      <span>Loading Coalition Alerts...</span>
+                    </div>
+                  ) : coalitionError ? (
+                    <LoadError message={coalitionError} onRetry={() => fetchCoalitionAlerts()} />
+                  ) : !coalitionOptedIn ? (
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-5 text-center space-y-2">
+                      <ShieldAlert className="w-8 h-8 text-[#86DAFF] mx-auto" />
+                      <p className="text-sm font-semibold text-white">Coalition Sharing Is Currently Disabled</p>
+                      <p className="text-xs text-[#A9BDD1] max-w-xl mx-auto">
+                        Enable Opt-In To Share Non-PII Trespass, Angle Shooting, Counterfeit Chips, And Collusion Warnings Exclusively Across Sister Venues In Your Operator Group.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {/* 1-Tap Broadcast Alert Form */}
+                      <form
+                        onSubmit={handleBroadcastCoalitionAlert}
+                        className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-bold text-[#86DAFF]">Broadcast Security Alert</h3>
+                          <span className="text-xs text-[#9FB3C8]">Zero Raw PII Stored</span>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#A9BDD1] mb-1.5">Alert Category</label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {COALITION_CATEGORY_OPTIONS.map((cat) => (
+                              <button
+                                key={cat.value}
+                                type="button"
+                                onClick={() => setCoalitionForm((f) => ({ ...f, category: cat.value }))}
+                                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold border transition-colors ${
+                                  coalitionForm.category === cat.value
+                                    ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                                    : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
+                                }`}
+                              >
+                                {cat.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#A9BDD1] mb-1.5">Severity Level</label>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {COALITION_SEVERITY_OPTIONS.map((sev) => (
+                              <button
+                                key={sev.value}
+                                type="button"
+                                onClick={() => setCoalitionForm((f) => ({ ...f, severity: sev.value }))}
+                                className="min-h-[34px] px-2 rounded-lg text-xs font-bold border transition-colors"
+                                style={
+                                  coalitionForm.severity === sev.value
+                                    ? { background: sev.bg, borderColor: sev.color, color: sev.color }
+                                    : { background: '#132240', borderColor: '#445E77', color: '#A9BDD1' }
+                                }
+                              >
+                                {sev.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#A9BDD1] mb-1">
+                            Incident Summary (Non-PII Descriptor)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={coalitionForm.summary}
+                            onChange={(e) => setCoalitionForm((f) => ({ ...f, summary: e.target.value }))}
+                            placeholder="Describe Incident Behavior Without Emails Or Phone Numbers..."
+                            className="w-full px-3 py-2 bg-[#132240] border border-[#445E77] rounded-xl text-xs text-white placeholder-[#9FB3C8] focus:border-[#22D3EE] focus:outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={coalitionBroadcasting || coalitionForm.summary.trim().length < 5}
+                          className="w-full min-h-[42px] rounded-xl bg-[#1981EC] hover:bg-[#5AA9FF] text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                        >
+                          {coalitionBroadcasting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                          Broadcast Coalition Alert
+                        </button>
+                      </form>
+
+                      {/* Live Coalition Alert List */}
+                      <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 flex flex-col">
+                        <div className="flex items-center justify-between gap-2 mb-3">
+                          <h3 className="text-xs font-bold text-white">Active Coalition Alerts ({coalitionAlerts.length})</h3>
+                          <span className="text-xs text-[#22D3EE] font-semibold">Live Group Feed</span>
+                        </div>
+
+                        {coalitionAlerts.length === 0 ? (
+                          <div className="flex-1 flex flex-col items-center justify-center py-6 text-center">
+                            <CheckCircle2 className="w-7 h-7 text-[#10B981] mb-2" />
+                            <p className="text-xs font-semibold text-[#A9BDD1]">No Active Coalition Alerts</p>
+                            <p className="text-xs text-[#9FB3C8] mt-0.5">
+                              Security Advisories From Opted-In Sister Venues Appear Here Instantly.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                            {coalitionAlerts.map((alert) => {
+                              const sevMeta = COALITION_SEVERITY_OPTIONS.find((s) => s.value === alert.severity)
+                                || COALITION_SEVERITY_OPTIONS[1];
+                              const catLabel = COALITION_CATEGORY_LABELS[alert.category] || 'Security Alert';
+                              return (
+                                <div
+                                  key={alert.id}
+                                  className="bg-[#132240] border border-[#1E3A5F] rounded-xl p-3 space-y-1.5"
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-xs font-bold text-[#86DAFF]">{catLabel}</span>
+                                      <span
+                                        className="px-2 py-0.5 rounded-full text-xs font-bold"
+                                        style={{
+                                          background: sevMeta.bg,
+                                          border: `1px solid ${sevMeta.border}`,
+                                          color: sevMeta.color,
+                                        }}
+                                      >
+                                        {sevMeta.label}
+                                      </span>
+                                    </div>
+                                    <span className="text-xs text-[#9FB3C8]">
+                                      {formatDateLabel(alert.created_at)}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-[#F2F7FF] leading-relaxed">{alert.summary}</p>
+                                  <p className="text-xs text-[#9FB3C8]">
+                                    Origin: {alert.origin_venue_name || 'Sister Venue'}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
             </>
           )}
         </div>

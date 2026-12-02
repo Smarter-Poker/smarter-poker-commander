@@ -8,11 +8,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, Plus, Clock, Search, Loader2, Edit2, RotateCw, Star, Check, X,
   History, ArrowRight, AlertCircle, Coffee, RotateCcw, Power, ArrowRightLeft,
-  ShieldAlert, Archive, Trash2
+  ShieldAlert, Archive, Trash2, DollarSign
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -25,6 +26,11 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
+
+const TokePoolModal = dynamic(
+  () => import('../../src/components/commander/dealers/TokePoolModal'),
+  { ssr: false }
+);
 
 const PUSH_THRESHOLD = 30;
 const PUSH_WARNING = 25;
@@ -589,6 +595,7 @@ export default function DealersPage() {
   const debouncedSearchQuery = useDebounce(searchQuery, 250);
   const [showArchived, setShowArchived] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showTokePoolModal, setShowTokePoolModal] = useState(false);
   const [editingDealer, setEditingDealer] = useState(null);
   const [rotatingDealer, setRotatingDealer] = useState(null);
   const [activeTab, setActiveTab] = useState('dealers');
@@ -943,7 +950,15 @@ export default function DealersPage() {
           status={`${activeDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available`}
           className="max-w-4xl mx-auto px-4 py-1.5"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowTokePoolModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#22D3EE] hover:border-[#22D3EE] text-sm font-semibold"
+            >
+              <DollarSign className="w-4 h-4" />
+              Toke Pool
+            </button>
             <Link
               href="/commander/dealer-rotation"
               className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#86DAFF] hover:border-[#1981EC] text-sm font-semibold"
@@ -1292,6 +1307,14 @@ export default function DealersPage() {
             tables={tables}
             onSubmit={handleRotate}
             onClose={() => setRotatingDealer(null)}
+          />
+        )}
+
+        {showTokePoolModal && (
+          <TokePoolModal
+            venueId={venueId}
+            onClose={() => setShowTokePoolModal(false)}
+            onFinalized={(msg) => setToast({ type: 'success', text: msg })}
           />
         )}
       </div>

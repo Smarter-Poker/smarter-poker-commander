@@ -12,6 +12,7 @@
  * - History with response time metrics & CSV export
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -20,7 +21,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import {
   Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX,
   Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight,
-  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle
+  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -32,6 +33,11 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
+
+const RulebookLookupModal = dynamic(
+  () => import('../../src/components/commander/ops/RulebookLookupModal'),
+  { ssr: false }
+);
 
 /* ─── Constants ──────────────────────────────────────────────── */
 
@@ -144,6 +150,7 @@ export default function FloorCalls() {
   const [showNewCall, setShowNewCall] = useState(false);
   const [resolveModal, setResolveModal] = useState(null);
   const [resolveNote, setResolveNote] = useState('');
+  const [rulebookMode, setRulebookMode] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [urgentFlashBanner, setUrgentFlashBanner] = useState(null);
@@ -156,6 +163,18 @@ export default function FloorCalls() {
   const [newReason, setNewReason] = useState('dispute');
   const [newPriority, setNewPriority] = useState('normal');
   const [newDesc, setNewDesc] = useState('');
+
+  const handleCiteRule = useCallback((citation) => {
+    if (!citation) return;
+    if (rulebookMode === 'resolve') {
+      setResolveNote((prev) => (prev.trim() ? `${prev.trim()} ${citation}` : citation));
+      setToast({ type: 'success', text: `Cited ${citation}` });
+    } else if (rulebookMode === 'new') {
+      setNewDesc((prev) => (prev.trim() ? `${prev.trim()} ${citation}` : citation));
+      setToast({ type: 'success', text: `Cited ${citation}` });
+    }
+    setRulebookMode(null);
+  }, [rulebookMode]);
 
   // Toast notification state
   const [toast, setToast] = useState(null);
@@ -482,7 +501,19 @@ export default function FloorCalls() {
               </p>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setRulebookMode('browse')}
+              style={{
+                height: 44, padding: '0 14px', borderRadius: 10,
+                background: '#132240', color: '#22D3EE', border: '1px solid #445E77',
+                fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}
+            >
+              <BookOpen size={16} /> TDA Rulebook
+            </button>
             <button
               type="button"
               onClick={() => setShowNewCall(true)}
@@ -1168,7 +1199,20 @@ export default function FloorCalls() {
               </div>
 
               {/* Description */}
-              <label style={{ ...labelStyle, marginTop: 8 }}>Notes (Optional)</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8, marginBottom: 6 }}>
+                <label style={{ ...labelStyle, marginBottom: 0 }}>Notes (Optional)</label>
+                <button
+                  type="button"
+                  onClick={() => setRulebookMode('new')}
+                  style={{
+                    padding: '4px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                    background: '#132240', color: '#22D3EE', border: '1px solid #445E77',
+                    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
+                  }}
+                >
+                  <BookOpen size={13} /> Cite TDA Rule
+                </button>
+              </div>
               <textarea
                 value={newDesc}
                 onChange={e => setNewDesc(e.target.value)}
@@ -1206,7 +1250,20 @@ export default function FloorCalls() {
                 Table {resolveModal.table_number}, {(REASON_CONFIG[resolveModal.reason] || REASON_CONFIG.other).label}
               </p>
 
-              <label style={labelStyle}>Resolution Notes</label>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                <label style={{ ...labelStyle, marginBottom: 0 }}>Resolution Notes</label>
+                <button
+                  type="button"
+                  onClick={() => setRulebookMode('resolve')}
+                  style={{
+                    padding: '5px 10px', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                    background: '#132240', color: '#22D3EE', border: '1px solid #22D3EE',
+                    cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5,
+                  }}
+                >
+                  <BookOpen size={13} /> Cite TDA Rule
+                </button>
+              </div>
               <textarea
                 value={resolveNote}
                 onChange={e => setResolveNote(e.target.value)}
@@ -1259,6 +1316,15 @@ export default function FloorCalls() {
       </div>
 
       <ConfirmDialog />
+
+      {rulebookMode && (
+        <RulebookLookupModal
+          isOpen={Boolean(rulebookMode)}
+          onClose={() => setRulebookMode(null)}
+          onSelectRule={rulebookMode === 'browse' ? null : handleCiteRule}
+          selectLabel="Cite TDA Rule"
+        />
+      )}
 
       <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }

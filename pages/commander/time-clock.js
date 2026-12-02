@@ -6,6 +6,7 @@
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import {
@@ -23,6 +24,7 @@ import {
   Coffee,
   Delete,
   Download,
+  DollarSign,
   Edit2,
   KeyRound,
   Moon,
@@ -39,6 +41,11 @@ import { browserTimeZone, businessDateKey, zonedParts } from '../../src/lib/comm
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import useClientNow from '../../src/hooks/useClientNow';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+
+const TokePoolModal = dynamic(
+  () => import('../../src/components/commander/dealers/TokePoolModal'),
+  { ssr: false }
+);
 
 const ROLE_LABELS = {
   owner: 'Owner',
@@ -134,6 +141,7 @@ export default function TimeClock() {
   // Manager edit / force clock-out state
   const [editingEntry, setEditingEntry] = useState(null);
   const [confirmForceOutId, setConfirmForceOutId] = useState(null);
+  const [showTokePoolModal, setShowTokePoolModal] = useState(false);
 
   // Feedback state
   const [scanResult, setScanResult] = useState(null);
@@ -587,15 +595,25 @@ export default function TimeClock() {
           className="cmd-header-bar px-4 py-1.5"
           innerClassName="max-w-3xl mx-auto"
         >
-          <button
-            type="button"
-            onClick={handleExportPayrollCsv}
-            disabled={entries.length === 0}
-            className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 ml-auto disabled:opacity-50"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Payroll CSV
-          </button>
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowTokePoolModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#22D3EE] hover:border-[#22D3EE] text-xs font-semibold flex items-center gap-1.5"
+            >
+              <DollarSign className="w-3.5 h-3.5" />
+              Toke Pool
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPayrollCsv}
+              disabled={entries.length === 0}
+              className="cmd-btn cmd-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Payroll CSV
+            </button>
+          </div>
         </PageBar>
 
         <main className="max-w-3xl mx-auto px-4 py-6 space-y-6">
@@ -1147,6 +1165,16 @@ export default function TimeClock() {
           entry={editingEntry}
           onClose={() => setEditingEntry(null)}
           onSave={(updates) => handleSaveTimecard(editingEntry.id, updates)}
+        />
+      )}
+
+      {/* Dealer Toke Pool & Payroll Export Modal */}
+      {showTokePoolModal && (
+        <TokePoolModal
+          venueId={venueId}
+          initialStartDate={rangeMode === 'custom' ? customStart : today}
+          initialEndDate={rangeMode === 'custom' ? customEnd : today}
+          onClose={() => setShowTokePoolModal(false)}
         />
       )}
     </CommanderLayout>

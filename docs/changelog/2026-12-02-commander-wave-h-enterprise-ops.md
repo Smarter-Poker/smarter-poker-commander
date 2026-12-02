@@ -1,0 +1,35 @@
+# 2026-12-02 — Club Commander Wave H: Enterprise Poker Room Operations Suite
+
+## Summary
+Wave H rounds out Club Commander's day-to-day enterprise poker room operations with six high-impact capabilities: a guided 6-step Open Room Morning Pre-Flight Wizard, cent-accurate Dealer Toke Pool & ADP/Gusto Payroll Export, a searchable 2024/2026 Poker TDA Rulebook with 1-tap Floor Call and Incident citation, per-staff Floor & Cage SLA Scorecards, opt-in PII-redacted Sister-Venue Coalition Security Alerts, and cross-device Supabase Realtime mirroring for the Cashier Customer Display — all backed by a permanent Vitest unit & architectural law suite.
+
+## What Changed
+
+### 1. Open Room Morning Pre-Flight Wizard
+- **`pages/api/open-day.js`** (NEW): Added staff-authenticated, venue-scoped `GET` / `POST /api/commander/open-day` with `Cache-Control: private, no-store`, `applyRateLimit`, `guardStaff` / `guardWriteStaff` + floor/manager role check, `denyCrossVenue`, `logAction` audit trail, and `reportApiError`. `GET` returns live readiness checks (opening cage bank carryover, room presets, fleet display heartbeats, active promotions & jackpot pools, clocked-in opening staff, and business-date open state); `POST` atomically records the opening bank, optionally launches a room preset (tables, promotions, scheduled tournaments), marks `room_open: true` / `room_status: 'open'` in `commander_venue_settings`, and writes an immutable `open_day` audit record.
+- **`src/components/commander/ops/OpenRoomWizardModal.jsx`** (NEW): Built the 6-step guided pre-flight checklist modal (`1. Opening Cage Bank`, `2. Apply Room Preset`, `3. Fleet Health Check`, `4. Promo And Jackpot Snapshot`, `5. Staff Clock-In Check`, `6. Open Poker Room`), exporting pure helper `evaluateOpenReadiness(checks)` for unit testing, broadcasting `settings` + `tables` sync events on launch, and keeping 100% `#SMARTERDESIGN` palette, Title Case, and zero-emoji compliance.
+- **`pages/commander/dashboard.js` & `pages/commander/room-presets.js`**: Lazy-loaded `OpenRoomWizardModal` via `next/dynamic(..., { ssr: false })` and added compact `Open Room Wizard` launch buttons without inflating First-Load JS budgets.
+
+### 2. Dealer Toke Pool & ADP / Gusto Payroll Export
+- **`pages/api/dealers/toke-pool.js`** (NEW): Added `GET` / `POST /api/commander/dealers/toke-pool` protected by `guardStaff` / `guardWriteStaff`, `denyCrossVenue`, `applyRateLimit`, `reportApiError`, `logAction`, and `Cache-Control: private, no-store`. Exported pure helpers `calculateTokeDistribution` (Hamilton largest-remainder cent allocation reconciling penny remainders so distributed cents equal total pool), `buildPayrollCsv` (ADP Workforce Now & Gusto Payroll CSV formats), and `escapePayrollCsvCell` (RFC-4180 + spreadsheet formula-injection neutralization for leading `'`, `=`, `+`, `-`, `@`, `\t`, `\r`).
+- **`src/components/commander/dealers/TokePoolModal.jsx`** (NEW): Built interactive Toke Pool Calculator & Payroll Exporter with live Cash Share + Tournament Share + Total Payout preview, audit-logged finalization, 1-click ADP / Gusto CSV download, and historical run re-download.
+- **`pages/commander/dealers.js` & `pages/commander/time-clock.js`**: Lazy-loaded `TokePoolModal` via `next/dynamic(..., { ssr: false })` and wired `Toke Pool` triggers in each `PageBar`.
+
+### 3. Searchable 2024/2026 Poker TDA Rulebook & Ruling Citation
+- **`src/lib/commander/tdaRules.js`** (NEW): Pure zero-dependency library containing 35 rules (31 core 2024/2026 Poker TDA rules including Rule 27 Odd Chip Color-Up Race + 4 Live Cash House Rules `C1`–`C4`) across 6 categories, with ranked `searchTdaRules(query, category)` and standardized `formatRuleCitation(rule)` (`[TDA Rule 27 — Odd Chip Color-Up Race]`).
+- **`src/components/commander/ops/RulebookLookupModal.jsx`** (NEW): Fast searchable lookup modal with category pills, Floor Ruling Guidance callouts, safe clipboard `Copy Citation`, and optional 1-tap `onSelectRule(citation, rule)` attachment.
+- **`src/components/commander/shared/CommanderPowerHost.jsx`, `pages/commander/floor-calls.js`, & `pages/commander/incidents.js`**: Lazy-loaded `RulebookLookupModal` via `next/dynamic(..., { ssr: false })`, added live TDA rule search + 1-tap citation copy inside `Cmd+K`, and wired `TDA Rulebook` + `Cite TDA Rule` buttons directly into Floor Call and Incident note editors.
+
+### 4. Staff And Floor SLA Scorecards
+- **`pages/api/reports/staff-sla.js`** (NEW): Added `GET /api/commander/reports/staff-sla` protected by `guardStaff`, `denyCrossVenue`, `applyRateLimit`, `reportApiError`, and `Cache-Control: private, no-store`. Exported pure helpers `computeStaffSlaScorecards`, `gradeSlaSeconds` (`A` <= 60s, `B` <= 120s, `C` <= 240s, `D` > 240s, `N/A`), and `computeStaffSlaSummary` combining floor call response times, dealer downs dealt, shift punctuality, and cashier cage accuracy.
+- **`pages/commander/reports/staff-activity.js`**: Added the **Staff And Floor SLA Scorecards** section with 7/30/90-day window toggles, venue KPI summary strip, and per-staff grade/metric table via `commanderFetch` + `apiShape`.
+
+### 5. Sister-Venue Operator Coalition Security Alerts
+- **`pages/api/responsible-gaming/coalition-alerts.js`** (NEW): Added `GET` / `POST /api/commander/responsible-gaming/coalition-alerts` protected by `guardStaff` / `guardWriteStaff`, `denyCrossVenue`, `applyRateLimit`, `reportApiError`, and `Cache-Control: private, no-store`. Enforces strict opt-in sharing exclusively within matching `operator_group_id` venues, automatic PII redaction (`sanitizeCoalitionSummary`), enum validation (`trespass`, `angle_shooting`, `counterfeit_chips`, `collusion`, `other` + `low`/`medium`/`high`/`critical`), and immutable `commander_audit_logs` records.
+- **`pages/commander/responsible-gaming.js`**: Added the **Sister-Venue Coalition Alerts** panel with Opt-In toggle, Operator Group status, live alert feed, and 1-tap Broadcast Coalition Alert form.
+
+### 6. Cross-Device Cashier Customer Display Mirror
+- **`pages/commander/displays/cashier-customer.js` & `pages/commander/cashier.js`**: Preserved same-browser `BroadcastChannel` (`commander_cashier_customer_display`) and `localStorage` (`commander_cashier_customer_snapshot`) mirroring while adding cross-device Supabase Realtime Broadcast (`commander-cashier-mirror-${venueId}`, event `cashier_snapshot`) with clean `supabase.removeChannel(...)` teardown on unmount and a live `Cross-Device Live` / `Local Mirror` connection badge.
+
+### 7. Permanent Law & Unit Test Suite
+- **`tests/unit/wave-h-enterprise-ops.law.test.js`** (NEW): Comprehensive Vitest suite covering `evaluateOpenReadiness`, Hamilton cent-reconciled `calculateTokeDistribution`, ADP/Gusto `buildPayrollCsv` + CSV formula-injection neutralization, `TDA_RULES` / `searchTdaRules` / `formatRuleCitation`, `computeStaffSlaScorecards` / `gradeSlaSeconds`, `sanitizeCoalitionSummary`, all API auth/venue-scope/no-store/audit contracts, lazy `next/dynamic` & Realtime mirror wiring, and global Wave H `#SMARTERDESIGN`, `apiShape`, zero-emoji, and zero-native-dialog regression laws.

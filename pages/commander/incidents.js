@@ -4,12 +4,13 @@
  * Log, track, rule on, edit, reopen, print, and export disputes, rule violations, and safety issues.
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   AlertTriangle, AlertCircle, Plus, Clock, User, Check, X, Search, Loader2,
   MapPin, Shield, Flame, Zap, Edit2, RotateCcw, Printer, Download, Flag,
-  Gavel, Users, ShieldAlert
+  Gavel, Users, ShieldAlert, BookOpen
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -21,6 +22,11 @@ import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+
+const RulebookLookupModal = dynamic(
+  () => import('../../src/components/commander/ops/RulebookLookupModal'),
+  { ssr: false }
+);
 
 const INCIDENT_TYPES = [
   { value: 'dispute', label: 'Player Dispute' },
@@ -241,12 +247,13 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
   const [memberResults, setMemberResults] = useState([]);
   const [searchingMembers, setSearchingMembers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showRulebook, setShowRulebook] = useState(false);
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !showRulebook) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, showRulebook]);
 
   useEffect(() => {
     const q = debouncedMemberSearch.trim();
@@ -517,7 +524,28 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
 
           {/* Description */}
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>Description *</label>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Description *</label>
+              <button
+                type="button"
+                onClick={() => setShowRulebook(true)}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: 8,
+                  background: '#132240',
+                  color: '#22D3EE',
+                  border: '1px solid #22D3EE',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <BookOpen size={13} /> Cite TDA Rule
+              </button>
+            </div>
             <textarea
               value={formData.description}
               onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
@@ -573,6 +601,22 @@ function IncidentFormModal({ venueId, venueTables, initialIncident, onSubmit, on
           </div>
         </form>
       </div>
+      {showRulebook && (
+        <RulebookLookupModal
+          isOpen={showRulebook}
+          onClose={() => setShowRulebook(false)}
+          onSelectRule={(citation) => {
+            if (citation) {
+              setFormData((prev) => ({
+                ...prev,
+                description: prev.description.trim() ? `${prev.description.trim()} ${citation}` : citation,
+              }));
+            }
+            setShowRulebook(false);
+          }}
+          selectLabel="Cite TDA Rule"
+        />
+      )}
     </div>
   );
 }
@@ -582,15 +626,16 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
   const [actionTaken, setActionTaken] = useState(incident.action_taken || '');
   const [followUpRequired, setFollowUpRequired] = useState(Boolean(incident.follow_up_required));
   const [loading, setLoading] = useState(false);
+  const [showRulebook, setShowRulebook] = useState(false);
 
   const sev = SEVERITY_LEVELS.find((s) => s.value === incident.severity) || SEVERITY_LEVELS[1];
   const typeInfo = INCIDENT_TYPES.find((t) => t.value === incident.incident_type) || INCIDENT_TYPES[5];
 
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape' && !showRulebook) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [onClose, showRulebook]);
 
   async function handleResolve() {
     if (!resolution.trim() || loading) return;
@@ -851,7 +896,28 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6 }}>Resolution Notes *</label>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
+                  <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Resolution Notes *</label>
+                  <button
+                    type="button"
+                    onClick={() => setShowRulebook(true)}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 8,
+                      background: '#132240',
+                      color: '#22D3EE',
+                      border: '1px solid #22D3EE',
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <BookOpen size={13} /> Cite TDA Rule
+                  </button>
+                </div>
                 <textarea
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value)}
@@ -905,6 +971,19 @@ function IncidentDetailModal({ incident, venueName, onResolve, onReopen, onEdit,
           </button>
         </div>
       </div>
+      {showRulebook && (
+        <RulebookLookupModal
+          isOpen={showRulebook}
+          onClose={() => setShowRulebook(false)}
+          onSelectRule={(citation) => {
+            if (citation) {
+              setResolution((prev) => (prev.trim() ? `${prev.trim()} ${citation}` : citation));
+            }
+            setShowRulebook(false);
+          }}
+          selectLabel="Cite TDA Rule"
+        />
+      )}
     </div>
   );
 }
@@ -954,6 +1033,7 @@ export default function IncidentsPage() {
 
   // Modals
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showRulebookModal, setShowRulebookModal] = useState(false);
   const [editingIncident, setEditingIncident] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [toast, setToast] = useState(null);
@@ -1204,7 +1284,14 @@ export default function IncidentsPage() {
           steps={INCIDENT_STEPS}
           style={{ background: '#0A1829', borderBottom: '2px solid #2A4560', padding: '6px 16px' }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setShowRulebookModal(true)}
+              style={{ background: '#132240', color: '#22D3EE', border: '1px solid #445E77', borderRadius: 10, padding: '0 12px', minHeight: 44, fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+            >
+              <BookOpen size={15} /> TDA Rulebook
+            </button>
             {filteredIncidents.length > 0 && (
               <button
                 onClick={handleExportCsv}
@@ -1401,6 +1488,14 @@ export default function IncidentsPage() {
             router.push(target);
           }}
           onClose={() => setSelectedIncident(null)}
+        />
+      )}
+
+      {/* Lazy-Loaded TDA Rulebook Modal */}
+      {showRulebookModal && (
+        <RulebookLookupModal
+          isOpen={showRulebookModal}
+          onClose={() => setShowRulebookModal(false)}
         />
       )}
 

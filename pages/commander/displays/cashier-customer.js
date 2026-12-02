@@ -7,17 +7,24 @@
  * BroadcastChannel('commander_cashier_customer_display') with a localStorage
  * `storage` event fallback for live itemized cage snapshots.
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Head from 'next/head';
-import { Receipt, CreditCard, Clock, CheckCircle2, Sparkles, Maximize2 } from 'lucide-react';
+import { useRouter } from 'next/router';
+import { Receipt, CreditCard, Clock, CheckCircle2, Sparkles, Maximize2, Wifi } from 'lucide-react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import { busEmit } from '../../../src/engine/EventBus';
 import { asArray } from '../../../src/lib/commander/apiShape';
+import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { supabase } from '../../../src/lib/supabase';
 
 export const CASHIER_DISPLAY_CHANNEL = 'commander_cashier_customer_display';
 export const CASHIER_DISPLAY_STORAGE_KEY = 'commander_cashier_customer_snapshot';
+export const CASHIER_MIRROR_EVENT = 'cashier_snapshot';
+export function getCashierMirrorChannelName(venueId) {
+  return `commander-cashier-mirror-${venueId}`;
+}
 
 function formatCurrency(val) {
   if (val === null || val === undefined || val === '') return '';
@@ -99,35 +106,57 @@ const STATUS_STYLES = {
 export default function CashierCustomerDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-cashier-customer'); }, []);
 
+  const router = useRouter();
   const { clubName } = useClubBranding();
   const [now] = useClientNow({ intervalMs: 1000 });
   const [snapshot, setSnapshot] = useState(null);
+  const [resolvedVenueId, setResolvedVenueId] = useState('');
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
   const wakeLockRef = useRef(null);
+
+  const applyRawSnapshot = useCallback((raw) => {
+    if (raw === null || raw === undefined) {
+      setSnapshot(null);
+      return;
+    }
+    if (typeof raw === 'string') {
+      try {
+        setSnapshot(normalizeSnapshot(JSON.parse(raw)));
+      } catch {
+        /* ignore malformed snapshot */
+      }
+      return;
+    }
+    setSnapshot(normalizeSnapshot(raw));
+  }, []);
+
+  // Resolve venue_id from query string (?venue_id=...) or local staff session
+  useEffect(() => {
+    if (!router.isReady) return;
+    const rawQueryVenue = router.query?.venue_id;
+    const queryVenue = Array.isArray(rawQueryVenue) ? rawQueryVenue[0] : rawQueryVenue;
+    if (queryVenue && String(queryVenue).trim()) {
+      setResolvedVenueId(String(queryVenue).trim());
+      return;
+    }
+    try {
+      const staff = getStaffData();
+      if (staff?.venue_id) {
+        setResolvedVenueId(String(staff.venue_id));
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [router.isReady, router.query?.venue_id]);
 
   // Hydrate initial snapshot + listen on BroadcastChannel and storage fallback
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
 
-    const applyRaw = (raw) => {
-      if (raw === null || raw === undefined) {
-        setSnapshot(null);
-        return;
-      }
-      if (typeof raw === 'string') {
-        try {
-          setSnapshot(normalizeSnapshot(JSON.parse(raw)));
-        } catch {
-          /* ignore malformed snapshot */
-        }
-        return;
-      }
-      setSnapshot(normalizeSnapshot(raw));
-    };
-
     // Hydrate from localStorage if a snapshot is already stored
     try {
       const saved = window.localStorage.getItem(CASHIER_DISPLAY_STORAGE_KEY);
-      if (saved) applyRaw(saved);
+      if (saved) applyRawSnapshot(saved);
     } catch {
       /* ignore storage errors */
     }
@@ -137,7 +166,7 @@ export default function CashierCustomerDisplay() {
       try {
         channel = new BroadcastChannel(CASHIER_DISPLAY_CHANNEL);
         channel.onmessage = (event) => {
-          applyRaw(event?.data);
+          applyRawSnapshot(event?.data);
         };
       } catch {
         channel = null;
@@ -146,7 +175,7 @@ export default function CashierCustomerDisplay() {
 
     const handleStorage = (event) => {
       if (event.key === CASHIER_DISPLAY_STORAGE_KEY) {
-        applyRaw(event.newValue);
+        applyRawSnapshot(event.newValue);
       }
     };
     window.addEventListener('storage', handleStorage);
@@ -157,7 +186,46 @@ export default function CashierCustomerDisplay() {
         try { channel.close(); } catch { /* ignore */ }
       }
     };
-  }, []);
+  }, [applyRawSnapshot]);
+
+  // Cross-device Supabase Realtime Broadcast listener for separate tablets / iPads
+  useEffect(() => {
+    if (typeof window === 'undefined' || !resolvedVenueId) {
+      setRealtimeConnected(false);
+      return undefined;
+    }
+
+    let active = true;
+    const channelName = getCashierMirrorChannelName(resolvedVenueId);
+    let rtChannel = null;
+
+    try {
+      rtChannel = supabase
+        .channel(channelName, { config: { broadcast: { self: false } } })
+        .on('broadcast', { event: CASHIER_MIRROR_EVENT }, (message) => {
+          if (!active) return;
+          applyRawSnapshot(message?.payload ?? message);
+        })
+        .subscribe((status) => {
+          if (!active) return;
+          setRealtimeConnected(status === 'SUBSCRIBED');
+        });
+    } catch {
+      setRealtimeConnected(false);
+    }
+
+    return () => {
+      active = false;
+      setRealtimeConnected(false);
+      if (rtChannel) {
+        try {
+          supabase.removeChannel(rtChannel);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }, [resolvedVenueId, applyRawSnapshot]);
 
   // Screen wake lock for dedicated cage monitor
   useEffect(() => {
@@ -226,6 +294,17 @@ export default function CashierCustomerDisplay() {
           </div>
 
           <div className="flex items-center gap-5 shrink-0">
+            <div
+              role="status"
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border ${
+                realtimeConnected
+                  ? 'bg-[#10B981]/15 border-[#10B981]/45 text-[#10B981]'
+                  : 'bg-[#132240] border-[#445E77] text-[#86DAFF]'
+              }`}
+            >
+              <Wifi className="w-3.5 h-3.5 shrink-0" />
+              <span>{realtimeConnected ? 'Cross-Device Live' : 'Local Mirror'}</span>
+            </div>
             <div className="text-right">
               <p className="text-2xl font-mono font-bold tabular-nums text-[#F2F7FF]">
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
