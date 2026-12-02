@@ -17,7 +17,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
-import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle, Hand } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
@@ -128,6 +128,9 @@ export default function TabletDisplay() {
     // Tournament clock
     const [clockData, setClockData] = useState(null);
     const clockAnchorRef = useRef({ remaining: null, at: 0, running: false });
+    const [h4hState, setH4hState] = useState(null);
+    const [h4hBusy, setH4hBusy] = useState(false);
+    const fetchHandForHandRef = useRef(null);
 
     // Player Service Request Drawer
     const [serviceOpen, setServiceOpen] = useState(false);
@@ -317,7 +320,7 @@ export default function TabletDisplay() {
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_dealer_rotations', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_games', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_tournament_entries', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
-                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_tournaments', filter: `venue_id=eq.${venueId}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_tournaments', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); fetchHandForHandRef.current?.(); })
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_club_announcements', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => fetchData())
@@ -368,23 +371,104 @@ export default function TabletDisplay() {
         }
     }, [tournamentId]);
 
+    const fetchHandForHand = useCallback(async (signal) => {
+        if (!tournamentId) return;
+        try {
+            const headers = {};
+            const staffSess = getStaffSession();
+            if (staffSess) headers['x-staff-session'] = staffSess;
+            const fetchOpts = {
+                headers,
+                ...(signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {})
+            };
+            const res = await fetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, fetchOpts);
+            if (!res.ok) return;
+            const json = await res.json().catch(() => ({}));
+            if (json?.success) setH4hState(apiData(json));
+        } catch (err) {
+            if (err?.name !== 'AbortError') console.warn('Tablet H4H fetch error:', err);
+        }
+    }, [tournamentId]);
+
+    useEffect(() => {
+        fetchHandForHandRef.current = fetchHandForHand;
+    }, [fetchHandForHand]);
+
     useEffect(() => {
         if (!tournamentId) {
             setClockData(null);
+            setH4hState(null);
             clockAnchorRef.current = { remaining: null, at: 0, running: false };
             return;
         }
         const ctrl = new AbortController();
         fetchClock(ctrl.signal);
+        fetchHandForHand(ctrl.signal);
         const poll = setInterval(() => {
             if (typeof document !== 'undefined' && document.hidden) return;
             fetchClock(ctrl.signal);
+            fetchHandForHand(ctrl.signal);
         }, 30000);
         return () => {
             ctrl.abort();
             clearInterval(poll);
         };
-    }, [tournamentId, fetchClock]);
+    }, [tournamentId, fetchClock, fetchHandForHand]);
+
+    // Fast 5s Hand-For-Hand sync poll while active
+    const isTabletH4hActive = Boolean(isTournamentTable && h4hState?.active);
+    useEffect(() => {
+        if (!tournamentId || !isTabletH4hActive) return;
+        const poll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchHandForHand();
+        }, 5000);
+        return () => clearInterval(poll);
+    }, [tournamentId, isTabletH4hActive, fetchHandForHand]);
+
+    const toggleTabletHandForHand = async () => {
+        if (!tournamentId || h4hBusy) return;
+        const parsedTableNum = parseInt(tableNumber, 10);
+        if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
+        const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
+        const isCurrentlyComplete = completedList.includes(parsedTableNum);
+        const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
+        setH4hBusy(true);
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            const staffSess = getStaffSession();
+            if (staffSess) headers['x-staff-session'] = staffSess;
+            const res = await fetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Hand-For-Hand' });
+                setPinValue('');
+                setPinError('');
+                setPinOpen(true);
+                return;
+            }
+            if (!res.ok || !json?.success) {
+                setToastMsg({ type: 'error', text: extractErr(json, 'Failed To Update Hand-For-Hand Status') });
+                return;
+            }
+            setH4hState(apiData(json));
+            broadcastChange('tournaments');
+            setToastMsg({
+                type: 'success',
+                text: nextAction === 'table_complete'
+                    ? `Table ${parsedTableNum} Marked Hand Complete`
+                    : `Table ${parsedTableNum} Reverted To Hand In Progress`
+            });
+        } catch {
+            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+        } finally {
+            setH4hBusy(false);
+        }
+    };
 
     /* ─── Actions: Service Request & PIN Dealer Switch ─────────── */
     const submitServiceRequest = async () => {
@@ -708,7 +792,7 @@ export default function TabletDisplay() {
 
             <div style={fullScreenStyle}>
                 {/* Top-Left Compact Table House Rules Toggle Chips */}
-                <div style={{ position: 'absolute', top: isTournamentTable ? 68 : 12, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
+                <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
@@ -733,7 +817,7 @@ export default function TabletDisplay() {
                 </div>
 
                 {/* Corner Floating Controls: Print Seat Slip + Player Service + PIN Dealer Switch */}
-                <div style={{ position: 'absolute', top: isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                         type="button"
                         disabled={printingSlip}
@@ -814,6 +898,76 @@ export default function TabletDisplay() {
                         </div>
                     </div>
                 )}
+
+                {/* ── Synchronized Hand-For-Hand Giant Tap Control (tournament H4H mode) ── */}
+                {isTabletH4hActive && (() => {
+                    const completedTables = asArray(h4hState?.completed_tables).map((t) => Number(t));
+                    const isThisTableComplete = completedTables.includes(tableNum);
+                    const completedCount = h4hState?.completed_count ?? completedTables.length;
+                    const totalTables = h4hState?.total_tables ?? asArray(h4hState?.active_tables).length;
+                    const allTablesComplete = Boolean(h4hState?.all_tables_complete);
+                    const roundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
+                    return (
+                        <div style={{
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            gap: 16, padding: '10px 24px',
+                            background: 'rgba(10,24,41,0.96)',
+                            borderBottom: '2px solid rgba(34,211,238,0.55)',
+                            flexShrink: 0, zIndex: 26, flexWrap: 'wrap'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <Hand size={20} color="#22D3EE" />
+                                    <span style={{ fontSize: 14, fontWeight: 800, color: '#22D3EE', textTransform: 'uppercase', letterSpacing: 1 }}>
+                                        Hand-For-Hand · Round #{roundNumber}
+                                    </span>
+                                </div>
+                                <span style={{
+                                    padding: '5px 12px', borderRadius: 999,
+                                    background: allTablesComplete ? 'rgba(49,162,76,0.2)' : '#132A42',
+                                    border: `1px solid ${allTablesComplete ? '#31A24C' : '#445E77'}`,
+                                    color: allTablesComplete ? '#31A24C' : '#86DAFF',
+                                    fontSize: 13, fontWeight: 800
+                                }}>
+                                    {completedCount} Of {totalTables} Tables Complete
+                                </span>
+                            </div>
+                            <button
+                                type="button"
+                                disabled={h4hBusy}
+                                onClick={toggleTabletHandForHand}
+                                style={{
+                                    minHeight: 64, minWidth: 260, padding: '12px 24px',
+                                    borderRadius: 16, cursor: h4hBusy ? 'wait' : 'pointer',
+                                    background: isThisTableComplete ? '#31A24C' : '#0C55C0',
+                                    border: `2px solid ${isThisTableComplete ? '#F2F7FF' : '#86DAFF'}`,
+                                    color: '#FFFFFF', fontSize: 18, fontWeight: 900,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+                                    opacity: h4hBusy ? 0.65 : 1,
+                                    boxShadow: '0 6px 20px rgba(0,0,0,0.4)'
+                                }}
+                            >
+                                {h4hBusy ? (
+                                    <Loader2 size={22} />
+                                ) : isThisTableComplete ? (
+                                    <CheckCircle2 size={22} />
+                                ) : (
+                                    <Hand size={22} />
+                                )}
+                                <div style={{ textAlign: 'left' }}>
+                                    <div style={{ lineHeight: 1.1 }}>
+                                        {isThisTableComplete ? 'Hand Complete' : 'Hand In Progress'}
+                                    </div>
+                                    <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9 }}>
+                                        {isThisTableComplete
+                                            ? (allTablesComplete ? 'All Tables Complete — Wait For Floor' : 'Tap To Revert To Hand In Progress')
+                                            : 'Tap When Hand Is Complete'}
+                                    </div>
+                                </div>
+                            </button>
+                        </div>
+                    );
+                })()}
 
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
                 {expiredSeatTimers.length > 0 && (

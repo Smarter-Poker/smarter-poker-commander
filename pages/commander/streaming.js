@@ -29,7 +29,9 @@ import {
   Tv,
   ChevronDown,
   ChevronUp,
-  History
+  History,
+  Trophy,
+  Monitor
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -153,6 +155,19 @@ function buildObsOverlayUrl(origin, venueId, stream, overrideConfig) {
     delay: String(delay)
   });
   return `${base}/commander/displays/tables?${params.toString()}`;
+}
+
+function buildTournamentStreamOverlayPath({ tournamentId, venueId, bg = 'transparent', position = 'bottom' }) {
+  const params = new URLSearchParams();
+  if (tournamentId && String(tournamentId).trim()) {
+    params.set('tournamentId', String(tournamentId).trim());
+  }
+  if (venueId && String(venueId).trim()) {
+    params.set('venueId', String(venueId).trim());
+  }
+  params.set('bg', bg === 'chroma' ? 'chroma' : 'transparent');
+  params.set('position', position === 'top' ? 'top' : 'bottom');
+  return `/commander/displays/stream-overlay?${params.toString()}`;
 }
 
 function StreamCard({
@@ -694,6 +709,14 @@ export default function StreamingPage() {
   const [busyTableId, setBusyTableId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
 
+  // OBS / vMix Tournament Broadcast Overlay URL Generator state
+  const [tournaments, setTournaments] = useState([]);
+  const [loadingTournaments, setLoadingTournaments] = useState(false);
+  const [overlayTournamentId, setOverlayTournamentId] = useState('');
+  const [overlayBg, setOverlayBg] = useState('transparent');
+  const [overlayPosition, setOverlayPosition] = useState('bottom');
+  const [overlayCopied, setOverlayCopied] = useState(false);
+
   // Toast notification state
   const [toast, setToast] = useState(null);
   useEffect(() => {
@@ -777,6 +800,41 @@ export default function StreamingPage() {
     fetchStreams(ctrl.signal, false);
     return () => ctrl.abort();
   }, [venueId, fetchStreams]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    setLoadingTournaments(true);
+    commanderFetch(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&limit=50`, {
+      signal: ctrl.signal
+    })
+      .then((res) => readJson(res).then((json) => ({ res, json })))
+      .then(({ res, json }) => {
+        if (ctrl.signal.aborted) return;
+        if (res.ok && json?.success) {
+          const list = asArray(apiData(json).tournaments).filter(
+            (t) => !['cancelled', 'completed'].includes(String(t.status || '').toLowerCase())
+          );
+          setTournaments(list);
+          setOverlayTournamentId((prev) => {
+            if (prev) return prev;
+            const live = list.find((t) =>
+              ['running', 'final_table', 'paused', 'break'].includes(String(t.status || '').toLowerCase())
+            );
+            return live?.id ? String(live.id) : (list[0]?.id ? String(list[0].id) : '');
+          });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          console.warn('Fetch tournaments for stream overlay failed:', err);
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingTournaments(false);
+      });
+    return () => ctrl.abort();
+  }, [venueId]);
 
   // Commander Data Bus + 15s polling fallback (commander_streams has no Realtime publication)
   useCommanderSync(venueId || '', () => fetchStreams(null, true), {
@@ -887,6 +945,31 @@ export default function StreamingPage() {
     [streams, selectedTableId]
   );
 
+  const tournamentOverlayPath = useMemo(
+    () => buildTournamentStreamOverlayPath({
+      tournamentId: overlayTournamentId,
+      venueId,
+      bg: overlayBg,
+      position: overlayPosition
+    }),
+    [overlayTournamentId, venueId, overlayBg, overlayPosition]
+  );
+  const tournamentOverlayFullUrl = `${origin || 'https://commander.smarter.poker'}${tournamentOverlayPath}`;
+
+  function handleCopyTournamentOverlayUrl() {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(tournamentOverlayFullUrl)
+        .then(() => {
+          setOverlayCopied(true);
+          setToast({ type: 'success', text: 'OBS Broadcast Overlay URL Copied' });
+          setTimeout(() => setOverlayCopied(false), 2000);
+        })
+        .catch(() => setToast({ type: 'error', text: 'Could Not Copy URL To Clipboard' }));
+    } else {
+      setToast({ type: 'error', text: 'Clipboard Unavailable In This Browser' });
+    }
+  }
+
   if (!staff) {
     return (
       <div className="cmd-page flex items-center justify-center">
@@ -953,6 +1036,158 @@ export default function StreamingPage() {
               <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
             </div>
           </div>
+
+          {/* OBS / vMix Tournament Broadcast Overlay URL Generator */}
+          <section className="cmd-panel p-5 border border-[#2A4560] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#FFFFFF] flex items-center gap-2">
+                  <Monitor className="w-5 h-5 text-[#22D3EE]" />
+                  OBS / vMix Broadcast Overlay URL Generator
+                </h2>
+                <p className="text-xs text-[#93A9C0] mt-0.5">
+                  Transparent 16:9 Tournament Lower-Third Ticker &amp; Prize Pool Bug For OBS Studio And vMix Browser Sources.
+                </p>
+              </div>
+              <a
+                href={tournamentOverlayPath}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#86DAFF] hover:text-[#FFFFFF] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <ExternalLink className="w-4 h-4" />
+                Open Live Overlay
+              </a>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                  Active / Upcoming Tournament
+                </label>
+                <div className="relative">
+                  <select
+                    value={tournaments.some((t) => String(t.id) === String(overlayTournamentId)) ? overlayTournamentId : ''}
+                    onChange={(e) => setOverlayTournamentId(e.target.value)}
+                    aria-label="Select Broadcast Tournament"
+                    disabled={loadingTournaments}
+                    className="cmd-input w-full text-sm min-h-[44px]"
+                  >
+                    <option value="">
+                      {loadingTournaments
+                        ? 'Loading Venue Tournaments...'
+                        : tournaments.length === 0
+                          ? 'Auto-Detect Venue Active Event'
+                          : 'Auto-Detect Venue Active Event'}
+                    </option>
+                    {tournaments.map((t) => (
+                      <option key={t.id} value={String(t.id)}>
+                        {t.name} ({String(t.status || 'Scheduled').replace(/_/g, ' ')})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                  Custom Tournament ID (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={overlayTournamentId}
+                  onChange={(e) => setOverlayTournamentId(e.target.value)}
+                  placeholder="Enter Tournament ID Or Pick Above"
+                  aria-label="Tournament ID For Overlay"
+                  className="cmd-input w-full text-sm font-mono min-h-[44px]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <span className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                  Canvas Background Mode
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOverlayBg('transparent')}
+                    className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      overlayBg === 'transparent'
+                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
+                    }`}
+                  >
+                    Transparent Alpha
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOverlayBg('chroma')}
+                    className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      overlayBg === 'chroma'
+                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
+                    }`}
+                  >
+                    Chroma Key
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                  Ticker Bar Position
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOverlayPosition('bottom')}
+                    className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      overlayPosition === 'bottom'
+                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
+                    }`}
+                  >
+                    Bottom Lower-Third
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOverlayPosition('top')}
+                    className={`min-h-[44px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      overlayPosition === 'top'
+                        ? 'bg-[#0C55C0]/30 border-[#22D3EE] text-[#86DAFF]'
+                        : 'bg-[#040D18] border-[#2A4560] text-[#BDD0E2] hover:border-[#445E77]'
+                    }`}
+                  >
+                    Top Bar
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide flex items-center gap-1.5">
+                  <Trophy className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  Generated Browser Source URL (1920x1080)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyTournamentOverlayUrl}
+                    className="min-h-[40px] px-3.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  >
+                    {overlayCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {overlayCopied ? 'Copied URL' : 'Copy OBS Browser Source URL'}
+                  </button>
+                </div>
+              </div>
+              <p className="text-xs font-mono text-[#BDD0E2] break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+                {tournamentOverlayFullUrl}
+              </p>
+            </div>
+          </section>
 
           {initialLoading ? (
             <div className="flex justify-center py-12">

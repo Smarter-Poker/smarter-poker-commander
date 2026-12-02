@@ -16,7 +16,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc } from 'lucide-react';
+import { AlertTriangle, Coffee, Hash, Loader2, RefreshCw, UserX, Bell, RotateCcw, ScanLine, Camera, X, CheckCircle2, Shield, Timer, Plus, DollarSign, AlertCircle, User, Power, Lock, Unlock, Trophy, ArrowRightLeft, Coins, Users, Pause, Play, UtensilsCrossed, Sparkles, Clock, Nfc, Hand } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { startNfcScan, isWebNfcSupported, parseCardPayload } from '../../../src/lib/commander/nfcReader';
 import useWakeLock from '../../../src/hooks/useWakeLock';
@@ -146,6 +146,8 @@ export default function DealerTablet() {
   const [houseRules, setHouseRules] = useState({});
   const [houseRuleSaving, setHouseRuleSaving] = useState('');
   const [pickupCallSeat, setPickupCallSeat] = useState(null);
+  const [h4hState, setH4hState] = useState(null);
+  const [h4hBusy, setH4hBusy] = useState(false);
 
   // Staff session token for write operations (x-staff-session header)
 
@@ -203,10 +205,18 @@ export default function DealerTablet() {
               total_entries: tData?.stats?.total_entries || 0,
               average_stack: tData?.stats?.average_stack || 0,
               on_break: tData?.alerts?.on_break === true,
+              hand_for_hand: tData?.alerts?.hand_for_hand === true,
               clock: tData?.clock || null,
               tables: asArray(tData?.tables),
               alternates: asArray(tData?.alternates)
             });
+            try {
+              const h4hRes = await commanderFetch(`/api/commander/tournaments/${tbl.tournament_id}/hand-for-hand`, fetchOpts);
+              if (h4hRes.ok) {
+                const h4hJson = await readJson(h4hRes);
+                if (h4hJson?.success) setH4hState(apiData(h4hJson));
+              }
+            } catch { /* non-fatal H4H sync */ }
             const remainingSeconds = tData?.clock?.clock_state?.remaining_seconds;
             clockAnchorRef.current = {
               remaining: typeof remainingSeconds === 'number' ? remainingSeconds : null,
@@ -232,6 +242,7 @@ export default function DealerTablet() {
       } else {
         // CASH MODE or INACTIVE - ALWAYS pass &venue_id= to /api/commander/dealer/sessions
         setTournamentMode(null);
+        setH4hState(null);
         clockAnchorRef.current = { remaining: null, at: 0, running: false };
         setLevelRemaining(null);
         if (resolvedVenueId) {
@@ -401,6 +412,59 @@ export default function DealerTablet() {
     }, 1000);
     return () => clearInterval(i);
   }, [tournamentMode]);
+
+  // Live 5s Hand-For-Hand synchronization poll for tournament tables
+  const activeTournamentId = tournamentMode?.tournament_id || null;
+  const isDealerH4hActive = Boolean(tournamentMode && (tournamentMode.hand_for_hand || h4hState?.active));
+  useEffect(() => {
+    if (!activeTournamentId || !isDealerH4hActive) return;
+    const poll = setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`);
+        if (!res.ok) return;
+        const json = await readJson(res);
+        if (json?.success) setH4hState(apiData(json));
+      } catch { /* non-fatal */ }
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [activeTournamentId, isDealerH4hActive]);
+
+  const toggleDealerHandForHand = async () => {
+    if (!activeTournamentId || h4hBusy) return;
+    const parsedTableNum = parseInt(tableNumber, 10);
+    if (!Number.isInteger(parsedTableNum) || parsedTableNum <= 0) return;
+    const completedList = asArray(h4hState?.completed_tables).map((t) => Number(t));
+    const isCurrentlyComplete = completedList.includes(parsedTableNum);
+    const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
+    setH4hBusy(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${activeTournamentId}/hand-for-hand`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: nextAction, table_number: parsedTableNum })
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: apiMessage(json, 'Failed To Update Hand-For-Hand Status.') });
+        return;
+      }
+      const nextData = apiData(json);
+      setH4hState(nextData);
+      broadcastChange('tournaments');
+      setToast({
+        type: 'success',
+        text: nextAction === 'table_complete'
+          ? `Table ${parsedTableNum} Marked Hand Complete`
+          : `Table ${parsedTableNum} Reverted To Hand In Progress`
+      });
+    } catch (err) {
+      console.warn('Dealer H4H toggle failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Hand-For-Hand Status.' });
+    } finally {
+      setH4hBusy(false);
+    }
+  };
 
   useEffect(() => {
     setNfcSupported(isWebNfcSupported());
@@ -1417,6 +1481,65 @@ export default function DealerTablet() {
               {nextText && !isBreak && (
                 <p className="text-[10px] text-[#BDD0E2] mt-1.5 text-center">{nextText}</p>
               )}
+            </div>
+          );
+        })()}
+
+        {/* SYNCHRONIZED HAND-FOR-HAND GIANT DEALER TAP CONTROL */}
+        {isDealerH4hActive && (() => {
+          const parsedTableNum = parseInt(tableNumber, 10);
+          const completedTables = asArray(h4hState?.completed_tables).map((t) => Number(t));
+          const activeTables = asArray(h4hState?.active_tables);
+          const isThisTableComplete = completedTables.includes(parsedTableNum);
+          const completedCount = h4hState?.completed_count ?? completedTables.length;
+          const totalTables = h4hState?.total_tables ?? (activeTables.length || tournamentMode?.tables?.length || 0);
+          const allTablesComplete = Boolean(h4hState?.all_tables_complete);
+          const roundNumber = Math.max(1, Number(h4hState?.round_number) || 1);
+          return (
+            <div className="bg-[#0A1829] border-b-2 border-[#22D3EE]/50 px-4 py-3 flex-shrink-0 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Hand className="w-5 h-5 text-[#22D3EE]" />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#22D3EE]">
+                    Hand-For-Hand · Round #{roundNumber}
+                  </span>
+                </div>
+                <span className={`px-2.5 py-1 rounded-full text-xs font-extrabold border ${
+                  allTablesComplete
+                    ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                    : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                }`}>
+                  {completedCount} Of {totalTables} Tables Complete
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={h4hBusy}
+                onClick={toggleDealerHandForHand}
+                className={`w-full min-h-[72px] px-5 py-4 rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-3 active:scale-[0.98] transition-all disabled:opacity-60 ${
+                  isThisTableComplete
+                    ? 'bg-[#31A24C] border-[#F2F7FF] text-white'
+                    : 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                }`}
+              >
+                {h4hBusy ? (
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                ) : isThisTableComplete ? (
+                  <CheckCircle2 className="w-6 h-6" />
+                ) : (
+                  <Hand className="w-6 h-6" />
+                )}
+                <div className="text-left">
+                  <span className="block leading-tight">
+                    {isThisTableComplete ? 'Hand Complete' : 'Hand In Progress'}
+                  </span>
+                  <span className="block text-xs font-semibold text-[#F2F7FF]/90">
+                    {isThisTableComplete
+                      ? (allTablesComplete ? 'All Tables Complete — Wait For Floor' : 'Tap To Revert To Hand In Progress')
+                      : 'Tap When Hand Is Complete'}
+                  </span>
+                </div>
+              </button>
             </div>
           );
         })()}

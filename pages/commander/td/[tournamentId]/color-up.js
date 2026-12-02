@@ -8,6 +8,7 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
@@ -17,12 +18,18 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import {
   Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
   Loader2, RefreshCw, AlertTriangle, Layers, Printer, Plus, X, Coins,
-  CheckCircle2, XCircle, Zap, Award, Sparkles, Calculator, Copy, Check
+  CheckCircle2, XCircle, Zap, Award, Sparkles, Calculator, Copy, Check, Vault
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
+import { calculateChipInventory } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+
+const TournamentProMathDrawer = dynamic(
+  () => import('../../../../src/components/commander/tournaments/TournamentProMathDrawer'),
+  { ssr: false }
+);
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -96,6 +103,7 @@ export default function TDColorUp() {
   const [calcInputMode, setCalcInputMode] = useState('count');
   const [calcOddInput, setCalcOddInput] = useState('');
   const [calcCopied, setCalcCopied] = useState(false);
+  const [showMathDrawer, setShowMathDrawer] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -269,6 +277,22 @@ export default function TDColorUp() {
       (a.table_number - b.table_number) || ((a.seat_number || 0) - (b.seat_number || 0))
     );
   }, [floor]);
+
+  const vaultInventory = useMemo(() => {
+    const startingChips = Number(floor?.tournament?.starting_chips) || 20000;
+    const expectedEntries = Math.max(
+      players.length,
+      Number(floor?.stats?.total_entries) || Number(floor?.tournament?.max_entries) || 50
+    );
+    const expectedReentries = Number(floor?.stats?.total_rebuys) || 15;
+    return calculateChipInventory({
+      expectedEntries,
+      expectedReentries,
+      startingChips,
+      denominations: denoms.length >= 2 ? denoms : null,
+      bufferPercent: 15,
+    });
+  }, [floor, players.length, denoms]);
 
   const rows = useMemo(() => {
     return players.map(p => {
@@ -778,13 +802,47 @@ ${raceOrder.map(r => `<tr>
           status={`${players.length} Player${players.length === 1 ? '' : 's'} Live`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" title="Refresh" aria-label="Refresh">
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setShowMathDrawer(true)}
+              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+            >
+              <Vault className="w-4 h-4 text-[#22D3EE]" />
+              Vault Chip Planner
+            </button>
+            <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" title="Refresh" aria-label="Refresh">
+              <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+            </button>
+          </div>
         </PageBar>
 
         {/* ===== RACE SETUP ===== */}
         <div className="px-4 pt-3 space-y-3">
+          {/* ===== VAULT CHIP INVENTORY SUMMARY STRIP ===== */}
+          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[#0C55C0]/20 border border-[#1981EC]/40 flex items-center justify-center flex-shrink-0">
+                <Vault className="w-4 h-4 text-[#86DAFF]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                  Vault Chip Inventory Summary
+                </p>
+                <p className="text-xs text-[#BDD0E2] mt-0.5">
+                  {vaultInventory.totalRacks.toLocaleString()} Starting Rack{vaultInventory.totalRacks === 1 ? '' : 's'} ({vaultInventory.totalChipsRequired.toLocaleString()} Chips) + {vaultInventory.colorUpReserve.totalRacks.toLocaleString()} Color-Up Reserve Rack{vaultInventory.colorUpReserve.totalRacks === 1 ? '' : 's'} · {vaultInventory.startingChips.toLocaleString()} Stack
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMathDrawer(true)}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] border border-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 active:bg-[#0A4AA8] flex-shrink-0"
+            >
+              <Vault className="w-4 h-4" />
+              Vault Chip Planner
+            </button>
+          </div>
           {/* ===== TDA RULE 27 ODD-CHIP RACE CALCULATOR ===== */}
           <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1329,6 +1387,25 @@ ${raceOrder.map(r => `<tr>
           </div>
         </nav>
       </div>
+
+      {showMathDrawer && (
+        <TournamentProMathDrawer
+          isOpen={showMathDrawer}
+          onClose={() => setShowMathDrawer(false)}
+          initialTab="inventory"
+          tournamentName={floor?.tournament?.name || 'Tournament'}
+          guaranteedPool={Number(floor?.tournament?.guaranteed_pool) || 0}
+          buyinAmount={Number(floor?.tournament?.buyin_amount) || 0}
+          entriesCount={Number(floor?.stats?.total_entries) || players.length}
+          reentriesCount={Number(floor?.stats?.total_rebuys) || 0}
+          addonAmount={Number(floor?.tournament?.addon_cost) || 0}
+          addonsCount={Number(floor?.stats?.total_addons) || 0}
+          startingChips={Number(floor?.tournament?.starting_chips) || 20000}
+          expectedEntries={vaultInventory.expectedEntries}
+          expectedReentries={vaultInventory.expectedReentries}
+          denominations={denoms.length >= 2 ? denoms : null}
+        />
+      )}
     </CommanderLayout>
   );
 }

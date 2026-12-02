@@ -6,13 +6,130 @@
  * Returns receipt data (Potawatomi TOURNAMENT SEAT CHANGE CARD format).
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { enqueueSeatChangeReceipts } from '../../../../src/lib/commander/printQueue';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
+import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
+
+/**
+ * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
+ * Sends SMS (if Twilio is configured and player_phone exists), OneSignal push
+ * (if configured and player_id exists), and records in-app slip notifications.
+ * Never throws or blocks table break completion.
+ */
+export async function dispatchSeatMoveSlips(supabase, { tournament, tournamentId, venueName, movedPlayers }) {
+  try {
+    const moves = Array.isArray(movedPlayers) ? movedPlayers : [];
+    if (moves.length === 0) return 0;
+
+    const smsReady = isTwilioConfigured();
+    const pushReady = isOneSignalConfigured();
+    const nowIso = new Date().toISOString();
+    const tournamentName = tournament?.name || 'Tournament';
+    const roomName = venueName || 'Poker Room';
+
+    const dispatchedEntryIds = new Set();
+    const deliveryTasks = [];
+    const inAppRows = [];
+
+    for (const m of moves) {
+      const title = `Seat Move — New Table ${m.to_table}, Seat ${m.to_seat}`;
+      const message = `${roomName}: ${tournamentName} Seat Move — New Table ${m.to_table}, Seat ${m.to_seat}.`;
+
+      if (smsReady && m.player_phone) {
+        deliveryTasks.push(
+          sendSMS(m.player_phone, message)
+            .then((smsRes) => {
+              if (smsRes?.success) dispatchedEntryIds.add(m.entry_id);
+            })
+            .catch((err) => {
+              console.warn('[tournaments/break-table] seat-move SMS failed:', err?.message || err);
+            })
+        );
+      }
+
+      if (pushReady && m.player_id) {
+        deliveryTasks.push(
+          sendPushNotification({
+            externalUserIds: [m.player_id],
+            title,
+            message,
+            url: `/hub/commander/tournament/${tournamentId}/my-status`,
+            data: {
+              type: 'seat_move_slip',
+              tournament_id: tournamentId,
+              from_table: m.from_table,
+              from_seat: m.from_seat,
+              to_table: m.to_table,
+              to_seat: m.to_seat
+            }
+          })
+            .then((pushRes) => {
+              if (pushRes?.success) dispatchedEntryIds.add(m.entry_id);
+            })
+            .catch((err) => {
+              console.warn('[tournaments/break-table] seat-move push failed:', err?.message || err);
+            })
+        );
+      }
+
+      if (m.player_id) {
+        inAppRows.push({
+          entry_id: m.entry_id,
+          row: {
+            player_id: m.player_id,
+            venue_id: tournament?.venue_id ?? null,
+            notification_type: 'custom',
+            title,
+            message,
+            channel: pushReady ? 'push' : (smsReady && m.player_phone ? 'sms' : 'in_app'),
+            status: 'sent',
+            sent_at: nowIso,
+            metadata: {
+              tournament_id: tournamentId,
+              tournament_name: tournamentName,
+              sub_type: 'seat_move_slip',
+              from_table: m.from_table,
+              from_seat: m.from_seat,
+              to_table: m.to_table,
+              to_seat: m.to_seat
+            }
+          }
+        });
+      }
+    }
+
+    if (deliveryTasks.length > 0) {
+      await Promise.allSettled(deliveryTasks);
+    }
+
+    if (inAppRows.length > 0) {
+      const { error: notifErr } = await supabase
+        .from('commander_notifications')
+        .insert(inAppRows.map((item) => item.row));
+
+      if (notifErr) {
+        console.error('[tournaments/break-table] commander_notifications insert failed', {
+          tournamentId, rows: inAppRows.length, code: notifErr.code, message: notifErr.message
+        });
+      } else {
+        for (const item of inAppRows) {
+          dispatchedEntryIds.add(item.entry_id);
+        }
+      }
+    }
+
+    return dispatchedEntryIds.size;
+  } catch (err) {
+    console.warn('[tournaments/break-table] dispatchSeatMoveSlips failed:', err?.message || err);
+    return 0;
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -46,6 +163,7 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
@@ -175,12 +293,13 @@ export default async function handler(req, res) {
 
       // Execute all moves
       const results = [];
+      const movedContactRecords = [];
       const errors = [];
 
       for (const a of assignments) {
         const { data: entry, error: readErr } = await getSupabase()
           .from('commander_tournament_entries')
-          .select('table_number, seat_number, player_name, current_chips, metadata')
+          .select('table_number, seat_number, player_name, player_id, player_phone, current_chips, metadata')
           .eq('id', a.entry_id)
           .eq('tournament_id', tournamentId)
           .maybeSingle();
@@ -230,6 +349,16 @@ export default async function handler(req, res) {
             to_table: a.to_table,
             to_seat: a.to_seat,
             chips: entry?.current_chips || null
+          });
+          movedContactRecords.push({
+            entry_id: a.entry_id,
+            player_id: entry?.player_id || null,
+            player_name: entry?.player_name || null,
+            player_phone: entry?.player_phone || null,
+            from_table: entry?.table_number,
+            from_seat: entry?.seat_number,
+            to_table: a.to_table,
+            to_seat: a.to_seat
           });
         }
       }
@@ -312,6 +441,17 @@ export default async function handler(req, res) {
         printJobId = job?.id || null;
       }
 
+      // Non-blocking Automated Seat-Move Slip Dispatch (SMS + Push + In-App)
+      let slipsDispatched = 0;
+      if (movedContactRecords.length > 0 && req.body?.send_slips !== false) {
+        slipsDispatched = await dispatchSeatMoveSlips(getSupabase(), {
+          tournament,
+          tournamentId,
+          venueName,
+          movedPlayers: movedContactRecords
+        });
+      }
+
       const collided = countCollisions(errors);
 
       return res.status(200).json({
@@ -324,6 +464,7 @@ export default async function handler(req, res) {
           moves: results,
           receipts,
           print_job_id: printJobId,
+          slips_dispatched: slipsDispatched,
           errors: errors.length > 0 ? errors : undefined,
           message: errors.length === 0
             ? `Table ${table_number} Broken. ${results.length} Player${results.length === 1 ? '' : 's'} Moved.`

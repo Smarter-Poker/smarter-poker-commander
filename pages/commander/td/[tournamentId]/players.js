@@ -10,10 +10,11 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Search, X, Loader2, ChevronDown, ArrowRightLeft, UserX, RotateCcw, Star, Coins, DollarSign, FileText, UserPlus, Undo2, Package, Bell, Printer, AlertTriangle, Zap } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildActionReceiptsHtml, printHtml, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
+import { pickNextAlternateToSeat } from '../../../../src/lib/commander/tournamentMath';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
@@ -76,6 +77,9 @@ export default function TDPlayers() {
   // Floor advisory banner when an undo-elimination discovers an alternate
   // already filled the busted player's seat (restore.js data.replaced_by).
   const [replacedByAlert, setReplacedByAlert] = useState(null);
+  // Post-bustout 1-tap prompt offering to seat the next waiting alternate
+  // whenever an elimination frees a seat without server auto-promotion.
+  const [bustoutAlternatePrompt, setBustoutAlternatePrompt] = useState(null);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -189,8 +193,9 @@ export default function TDPlayers() {
     }
   }
 
-  const alternateCount = allPlayers.filter(p => p.status === 'alternate').length;
+  const alternateCount = allPlayers.filter(p => p.status === 'alternate' || p.status === 'waitlist').length;
   const baggedCount = allPlayers.filter(p => p.status === 'bagged').length;
+  const nextAlternate = pickNextAlternateToSeat(allPlayers);
 
   const filtered = allPlayers.filter(p => {
     if (filter !== 'all' && p.status !== filter) return false;
@@ -301,6 +306,58 @@ export default function TDPlayers() {
       }
     } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Seat Alternate. Check Console.' }); }
     finally { setActionLoading(null); }
+  };
+
+  // 1-Tap Auto-Seat Next Alternate (FIFO via pickNextAlternateToSeat).
+  // Uses convert-waitlist for cash-waitlist rows ({ waitlist_ids }) and
+  // entries/[entryId]/promote for tournament alternate rows.
+  const handleAutoSeatNextAlternate = async (candidateOverride = null) => {
+    const candidate = candidateOverride || nextAlternate;
+    if (!candidate?.id) {
+      setToast({ type: 'error', text: 'No Alternates Waiting To Seat.' });
+      return;
+    }
+    setActionLoading('auto-seat-alternate');
+    try {
+      const isCashWaitlist = candidate.status === 'waitlist';
+      const url = isCashWaitlist
+        ? `/api/commander/tournaments/${tournamentId}/convert-waitlist`
+        : `/api/commander/tournaments/${tournamentId}/entries/${candidate.id}/promote`;
+      const body = isCashWaitlist
+        ? { waitlist_ids: [candidate.id] }
+        : {};
+      const res = await commanderFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        const seatedEntry = d.entry || asArray(d.converted)[0] || null;
+        const seatLabel = seatedEntry?.table_number && seatedEntry?.seat_number
+          ? ` At Table ${seatedEntry.table_number}, Seat ${seatedEntry.seat_number}`
+          : '';
+        setToast({
+          type: 'success',
+          text: d.message || `${candidate.player_name} Seated${seatLabel}.`
+        });
+        setBustoutAlternatePrompt(null);
+        setSelectedPlayer(null);
+        await fetchFloor();
+        broadcastChange('tournaments');
+      } else {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Seat Next Alternate.')
+        });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Seat Next Alternate. Check Console.' });
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   // Push every waiting alternate their current queue position plus an
@@ -473,27 +530,41 @@ export default function TDPlayers() {
           // An alternate may have been auto-seated into the freed seat
           if (elimData.promoted_alternate) {
             const pa = elimData.promoted_alternate;
+            setBustoutAlternatePrompt(null);
             setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
-          } else if (elimData.bounty?.awarded) {
-            // Tell the TD exactly what the cage owes on this knockout, and in
-            // a PKO what the eliminator's own head is now worth.
-            const b = elimData.bounty;
-            setToast({
-              type: 'success',
-              text: b.mode === 'pko'
-                ? `Knockout Paid $${Number(b.cash).toLocaleString()} In Cash. $${Number(b.to_head).toLocaleString()} Added To The Eliminator, Their Bounty Is Now $${Number(b.eliminator_bounty_value).toLocaleString()}.`
-                : `Bounty Paid $${Number(b.cash).toLocaleString()}.`
-            });
-          } else if (elimData.wonSeat) {
-            setToast({
-              type: 'success',
-              text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(elimData.payoutAmount || 0).toLocaleString()}.`
-            });
           } else {
-            setToast({
-              type: 'success',
-              text: `${player.player_name || 'Player'} Eliminated.`
-            });
+            const nextWaiting = pickNextAlternateToSeat(
+              allPlayers.filter(p => p.entry_id !== player.entry_id)
+            );
+            if (nextWaiting) {
+              setBustoutAlternatePrompt({
+                bustedPlayerName: player.player_name || 'Player',
+                tableNumber: player.table_number || null,
+                seatNumber: player.seat_number || null,
+                nextAlternate: nextWaiting
+              });
+            }
+            if (elimData.bounty?.awarded) {
+              // Tell the TD exactly what the cage owes on this knockout, and in
+              // a PKO what the eliminator's own head is now worth.
+              const b = elimData.bounty;
+              setToast({
+                type: 'success',
+                text: b.mode === 'pko'
+                  ? `Knockout Paid $${Number(b.cash).toLocaleString()} In Cash. $${Number(b.to_head).toLocaleString()} Added To The Eliminator, Their Bounty Is Now $${Number(b.eliminator_bounty_value).toLocaleString()}.`
+                  : `Bounty Paid $${Number(b.cash).toLocaleString()}.`
+              });
+            } else if (elimData.wonSeat) {
+              setToast({
+                type: 'success',
+                text: `${player.player_name || 'Player'} Won A Seat Worth $${Number(elimData.payoutAmount || 0).toLocaleString()}.`
+              });
+            } else {
+              setToast({
+                type: 'success',
+                text: `${player.player_name || 'Player'} Eliminated.`
+              });
+            }
           }
         } else {
           setToast({ type: 'error', text: extractErrorMessage(res.error, 'Elimination Failed.') });
@@ -720,6 +791,81 @@ export default function TDPlayers() {
               <button onClick={() => setReplacedByAlert(null)} aria-label="Dismiss Advisory"
                 className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
                 <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Post-Bustout 1-Tap Seat Next Alternate Prompt Banner */}
+        {bustoutAlternatePrompt && nextAlternate && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#31A24C]/15 border-2 border-[#31A24C]/50 rounded-xl p-3.5 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Zap className="w-5 h-5 text-[#31A24C] flex-shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#31A24C]">
+                    Seat Open After Bustout: {bustoutAlternatePrompt.bustedPlayerName}
+                  </p>
+                  <p className="text-xs text-[#F2F7FF] mt-0.5">
+                    {bustoutAlternatePrompt.tableNumber && bustoutAlternatePrompt.seatNumber
+                      ? `Table ${bustoutAlternatePrompt.tableNumber} Seat ${bustoutAlternatePrompt.seatNumber} Freed · `
+                      : ''}
+                    Next Alternate: #{nextAlternate.position} {nextAlternate.player_name} ({alternateCount} Waiting)
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
+                  disabled={actionLoading === 'auto-seat-alternate'}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50"
+                >
+                  {actionLoading === 'auto-seat-alternate'
+                    ? <Loader2 className="w-4 h-4 animate-spin" />
+                    : <UserPlus className="w-4 h-4" />}
+                  Seat Next Alternate
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBustoutAlternatePrompt(null)}
+                  aria-label="Dismiss Seat Next Alternate Prompt"
+                  className="w-11 h-11 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 1-Tap Auto-Seat Next Alternate Action Bar */}
+        {nextAlternate && !bustoutAlternatePrompt && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0A1829] border border-[#22D3EE]/50 rounded-xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center flex-shrink-0">
+                  <UserPlus className="w-4 h-4 text-[#22D3EE]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">
+                    {alternateCount} Alternate{alternateCount === 1 ? '' : 's'} Waiting In Queue
+                  </p>
+                  <p className="text-sm font-semibold text-[#F2F7FF] truncate">
+                    #{nextAlternate.position} Next Up: {nextAlternate.player_name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleAutoSeatNextAlternate(nextAlternate)}
+                disabled={actionLoading === 'auto-seat-alternate'}
+                className="min-h-[44px] px-4 rounded-xl bg-[#31A24C] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 active:opacity-90 disabled:opacity-50 flex-shrink-0"
+              >
+                {actionLoading === 'auto-seat-alternate'
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : <Zap className="w-4 h-4" />}
+                {actionLoading === 'auto-seat-alternate' ? 'Seating...' : 'Auto-Seat Next Alternate'}
               </button>
             </div>
           </div>

@@ -17,6 +17,125 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { isUniqueViolation } from '../../../../src/lib/commander/dbErrors';
 import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
+import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
+
+/**
+ * Non-blocking Automated ITM Payout Cage-Window Slip Dispatch.
+ * Sends SMS (when Twilio is configured and entry has player_phone), push
+ * (when OneSignal is configured and entry has player_id), and records in-app
+ * notification rows for cashable finishes. Never throws or blocks payouts.
+ */
+export async function dispatchPayoutSlips(supabase, { tournament, tournamentId, entries }) {
+  try {
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => {
+      const amt = Number(e?.payout_amount) || 0;
+      const place = Number(e?.finish_position || e?.payout_position) || 0;
+      return amt > 0 && place > 0;
+    });
+    if (list.length === 0) return 0;
+
+    const smsReady = isTwilioConfigured();
+    const pushReady = isOneSignalConfigured();
+    const nowIso = new Date().toISOString();
+    const tournamentName = tournament?.name || 'Tournament';
+
+    const dispatchedIds = new Set();
+    const deliveryTasks = [];
+    const inAppRows = [];
+
+    for (const e of list) {
+      const entryKey = e.id || `${e.player_id || e.player_name || 'entry'}-${e.finish_position || e.payout_position}`;
+      const place = Number(e.finish_position || e.payout_position);
+      const amount = Math.round(Number(e.payout_amount) || 0);
+      const title = `ITM Payout Ready — Place #${place}`;
+      const message = `Place #${place} — $${amount.toLocaleString()} Ready At Cage Window (${tournamentName}).`;
+
+      if (smsReady && e.player_phone) {
+        deliveryTasks.push(
+          sendSMS(e.player_phone, message)
+            .then((smsRes) => {
+              if (smsRes?.success) dispatchedIds.add(entryKey);
+            })
+            .catch((err) => {
+              console.warn('[payout] ITM payout SMS failed:', err?.message || err);
+            })
+        );
+      }
+
+      if (pushReady && e.player_id) {
+        deliveryTasks.push(
+          sendPushNotification({
+            externalUserIds: [e.player_id],
+            title,
+            message,
+            url: `/hub/commander/tournament/${tournamentId}/my-status`,
+            data: {
+              type: 'itm_payout_slip',
+              tournament_id: tournamentId,
+              place,
+              amount
+            }
+          })
+            .then((pushRes) => {
+              if (pushRes?.success) dispatchedIds.add(entryKey);
+            })
+            .catch((err) => {
+              console.warn('[payout] ITM payout push failed:', err?.message || err);
+            })
+        );
+      }
+
+      if (e.player_id) {
+        inAppRows.push({
+          entryKey,
+          row: {
+            player_id: e.player_id,
+            venue_id: tournament?.venue_id ?? null,
+            notification_type: 'custom',
+            title,
+            message,
+            channel: pushReady ? 'push' : (smsReady && e.player_phone ? 'sms' : 'in_app'),
+            status: 'sent',
+            sent_at: nowIso,
+            metadata: {
+              tournament_id: tournamentId,
+              tournament_name: tournamentName,
+              sub_type: 'itm_payout_slip',
+              place,
+              amount
+            }
+          }
+        });
+      }
+    }
+
+    if (deliveryTasks.length > 0) {
+      await Promise.allSettled(deliveryTasks);
+    }
+
+    if (inAppRows.length > 0) {
+      const { error: notifErr } = await supabase
+        .from('commander_notifications')
+        .insert(inAppRows.map((item) => item.row));
+
+      if (notifErr) {
+        console.error('[payout] commander_notifications insert failed', {
+          tournamentId, rows: inAppRows.length, code: notifErr.code, message: notifErr.message
+        });
+      } else {
+        for (const item of inAppRows) {
+          dispatchedIds.add(item.entryKey);
+        }
+      }
+    }
+
+    return dispatchedIds.size;
+  } catch (err) {
+    console.warn('[payout] dispatchPayoutSlips failed:', err?.message || err);
+    return 0;
+  }
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -739,16 +858,18 @@ async function handlePayout(req, res, tournamentId, staff) {
   }
 
   try {
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
       // scheduled_start/actual_start are needed so points only accrue to a
       // season whose window actually contains this event.
       // rebuy_amount/addon_amount/ended_at are needed by the W-2G assessment:
       // the wager it subtracts is the entry's total investment, which falls
       // back to deriving from these prices when total_invested is missing.
-      .select('id, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, ended_at, leaderboard_id, scheduled_start, actual_start')
+      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tErr) throw tErr;
 
     // A missing tournament used to fall straight through here: every field
     // below reads off `tournament?.` and the payout was written anyway,
@@ -825,10 +946,21 @@ async function handlePayout(req, res, tournamentId, staff) {
       await awardTournamentPoints(tournament, tournamentId, entry);
     }
 
+    // Optional non-blocking Automated ITM Payout Cage-Window Slip Dispatch
+    let payoutSlipsDispatched = 0;
+    if (tournament && entry && amount > 0 && req.body?.send_slips !== false) {
+      payoutSlipsDispatched = await dispatchPayoutSlips(getSupabase(), {
+        tournament,
+        tournamentId,
+        entries: [entry]
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         entry,
+        payout_slips_dispatched: payoutSlipsDispatched,
         // Surfaced so the cage screen can stop the player at the window
         // instead of discovering the form after they have left.
         w2g: taxResult ? {
@@ -902,15 +1034,17 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
 
     // Get tournament for leaderboard. settings carries the payout denomination
     // and tournament_type drives the satellite/bounty labelling.
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
       // scheduled_start/actual_start are needed so points only accrue to a
       // season whose window actually contains this event.
       // rebuy_amount/addon_amount/ended_at additionally feed the W-2G
       // assessment below (net of that entry's own total investment).
-      .select('id, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, ended_at, leaderboard_id, scheduled_start, actual_start')
+      .select('id, name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tErr) throw tErr;
 
     // A missing tournament used to fall straight through here: every field
     // below reads off `tournament?.` and the payout was written anyway,
@@ -1184,6 +1318,16 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       }
     }
 
+    // Optional non-blocking Automated ITM Payout Cage-Window Slip Dispatch (finalized payouts only)
+    let payoutSlipsDispatched = 0;
+    if (!dealOnly && !explicitClear && results.length > 0 && req.body?.send_slips !== false) {
+      payoutSlipsDispatched = await dispatchPayoutSlips(getSupabase(), {
+        tournament,
+        tournamentId,
+        entries: results
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1199,6 +1343,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         rounding_remainder: roundingRemainder,
         rounding_adjustments: roundingAdjustments,
         w2g_events: w2gEvents,
+        payout_slips_dispatched: payoutSlipsDispatched,
         message: poolErr
           ? 'Payout Rows Saved, But Updating The Tournament Prize Pool Summary Failed.'
           : (skipped.length > 0

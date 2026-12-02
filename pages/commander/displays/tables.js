@@ -222,9 +222,6 @@ export default function TablesDisplay() {
         if (sd.venue_name && !venueName) {
           setVenueName(sd.venue_name);
         }
-        if (!hrj?.success && sd.desk_customization?.tc_config?.table_house_rules) {
-          setHouseRulesByTable(sd.desk_customization.tc_config.table_house_rules);
-        }
       }
       if (hrj?.success) {
         const hrd = apiData(hrj);
