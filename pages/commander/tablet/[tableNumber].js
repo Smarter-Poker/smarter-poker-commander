@@ -17,10 +17,12 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
-import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete } from 'lucide-react';
+import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getVenueId } from '../../../src/lib/commander/clientAuth';
-import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
+import { getVenueId, getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
+import { buildEscPosReceipt, printEscPosReceipt, connectThermalPrinter, isThermalPrinterConnected } from '../../../src/lib/commander/escposPrinter';
+import { openPrintReport } from '../../../src/lib/commander/reportExport';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
@@ -36,6 +38,20 @@ const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKe
     : null;
 
 const POLL_INTERVAL = 10000;
+
+const SEAT_TIMER_PRESETS = [
+    { kind: 'tmw', label: 'Away / TMW (15m)', shortLabel: 'TMW', durationSec: 900 },
+    { kind: 'meal_45', label: 'Meal Lock (45m)', shortLabel: 'Meal 45m', durationSec: 2700 },
+    { kind: 'meal_60', label: 'Meal Lock (60m)', shortLabel: 'Meal 60m', durationSec: 3600 },
+];
+
+const TABLE_HOUSE_RULE_CHIPS = [
+    { key: 'straddle', label: 'Straddle' },
+    { key: 'bomb_pots', label: 'Bomb Pots' },
+    { key: 'run_it_twice', label: 'Run It Twice' },
+    { key: 'kill_pot', label: 'Kill Pot' },
+    { key: 'no_chop', label: 'No Chop' },
+];
 
 function formatTime(seconds) {
     if (!seconds || seconds <= 0) return '0:00';
@@ -127,8 +143,65 @@ export default function TabletDisplay() {
     const [pinError, setPinError] = useState('');
     const [pinBusy, setPinBusy] = useState(false);
 
+    // Away / TMW (15m), Meal Lock (45m / 60m) Seat Timers & Table House Rules
+    const [seatTimers, setSeatTimers] = useState({});
+    const [activeSeatModal, setActiveSeatModal] = useState(null);
+    const [houseRules, setHouseRules] = useState({});
+    const [houseRuleSaving, setHouseRuleSaving] = useState('');
+    const [pickupCallSeat, setPickupCallSeat] = useState(null);
+    const [printingSlip, setPrintingSlip] = useState(false);
+
     const [fallbackVenueId] = useState(() => getVenueId());
     const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
+
+    const seatTimerStorageKey = tableNumber
+        ? `commander_seat_timers_${venueId || 'default'}_t${tableNumber}`
+        : '';
+    const houseRulesStorageKey = tableNumber
+        ? `commander_table_house_rules_${venueId || 'default'}_t${tableNumber}`
+        : '';
+
+    const reloadLocalSeatTimers = useCallback(() => {
+        if (typeof window === 'undefined' || !seatTimerStorageKey) return;
+        try {
+            const raw = window.localStorage.getItem(seatTimerStorageKey);
+            const parsed = raw ? JSON.parse(raw) : {};
+            setSeatTimers(parsed && typeof parsed === 'object' ? parsed : {});
+        } catch {
+            setSeatTimers({});
+        }
+    }, [seatTimerStorageKey]);
+
+    const reloadLocalHouseRules = useCallback(() => {
+        if (typeof window === 'undefined' || !houseRulesStorageKey) return;
+        try {
+            const raw = window.localStorage.getItem(houseRulesStorageKey);
+            const parsed = raw ? JSON.parse(raw) : {};
+            if (parsed && typeof parsed === 'object') {
+                setHouseRules((prev) => ({ ...prev, ...parsed }));
+            }
+        } catch { /* ignore */ }
+    }, [houseRulesStorageKey]);
+
+    useEffect(() => {
+        reloadLocalSeatTimers();
+        reloadLocalHouseRules();
+        if (typeof window === 'undefined') return;
+        const onStorage = (ev) => {
+            if (ev.key === seatTimerStorageKey) reloadLocalSeatTimers();
+            if (ev.key === houseRulesStorageKey) reloadLocalHouseRules();
+        };
+        window.addEventListener('storage', onStorage);
+        return () => {
+            window.removeEventListener('storage', onStorage);
+        };
+    }, [seatTimerStorageKey, houseRulesStorageKey, reloadLocalSeatTimers, reloadLocalHouseRules]);
+
+    useEffect(() => {
+        if (data?.table?.house_rules && typeof data.table.house_rules === 'object' && !Array.isArray(data.table.house_rules)) {
+            setHouseRules((prev) => ({ ...prev, ...data.table.house_rules }));
+        }
+    }, [data?.table?.house_rules]);
 
     useEffect(() => {
         if (!toastMsg) return;
@@ -172,7 +245,15 @@ export default function TabletDisplay() {
         }
     }, [router.isReady, tableNumber, venue, fallbackVenueId]);
 
-    useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
+    useCommanderSync(
+        venueId,
+        () => {
+            fetchData();
+            reloadLocalSeatTimers();
+            reloadLocalHouseRules();
+        },
+        { entities: ['tables', 'games', 'dealers', 'floor_calls'] }
+    );
 
     useEffect(() => {
         if (!router.isReady || !tableNumber) return;
@@ -369,6 +450,182 @@ export default function TabletDisplay() {
         }
     };
 
+    const startSeatTimer = (seatNum, preset, playerName) => {
+        const key = String(seatNum);
+        const nowMs = Date.now();
+        const entry = {
+            kind: preset.kind,
+            label: preset.label,
+            shortLabel: preset.shortLabel,
+            durationSec: preset.durationSec,
+            startedAt: nowMs,
+            expiresAt: nowMs + preset.durationSec * 1000,
+            playerName: playerName || `Seat ${seatNum}`,
+        };
+        setSeatTimers((prev) => {
+            const next = { ...prev, [key]: entry };
+            if (typeof window !== 'undefined' && seatTimerStorageKey) {
+                try {
+                    window.localStorage.setItem(seatTimerStorageKey, JSON.stringify(next));
+                } catch { /* ignore */ }
+            }
+            return next;
+        });
+        setNow(nowMs);
+        broadcastChange('tables');
+        setToastMsg({ type: 'success', text: `Seat ${seatNum} ${preset.label} Started` });
+    };
+
+    const clearSeatTimer = (seatNum) => {
+        const key = String(seatNum);
+        setSeatTimers((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            if (typeof window !== 'undefined' && seatTimerStorageKey) {
+                try {
+                    window.localStorage.setItem(seatTimerStorageKey, JSON.stringify(next));
+                } catch { /* ignore */ }
+            }
+            return next;
+        });
+        broadcastChange('tables');
+        setToastMsg({ type: 'success', text: `Seat ${seatNum} Timer Cleared` });
+    };
+
+    const callFloorToPickUp = async (seatNum, timerInfo) => {
+        if (!venueId || !tableNumber) {
+            setToastMsg({ type: 'error', text: 'Venue Not Ready Yet' });
+            return;
+        }
+        setPickupCallSeat(seatNum);
+        try {
+            const res = await fetch('/api/commander/services/request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    venue_id: venueId,
+                    table_number: parseInt(tableNumber, 10),
+                    seat_number: parseInt(seatNum, 10),
+                    request_type: 'floor',
+                    source: 'table_tablet',
+                    details: {
+                        notes: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 — Call Floor To Pick Up Chips`,
+                    },
+                }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.success) {
+                setToastMsg({ type: 'error', text: extractErr(json, 'Floor Pick Up Call Failed') });
+                return;
+            }
+            broadcastChange('floor_calls');
+            broadcastChange('tables');
+            setToastMsg({ type: 'success', text: `Floor Called To Pick Up Seat ${seatNum}` });
+        } catch {
+            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+        } finally {
+            setPickupCallSeat(null);
+        }
+    };
+
+    const toggleHouseRule = async (ruleKey, ruleLabel) => {
+        if (houseRuleSaving) return;
+        const nextValue = !houseRules[ruleKey];
+        const nextRules = { ...houseRules, [ruleKey]: nextValue };
+        setHouseRules(nextRules);
+        if (typeof window !== 'undefined' && houseRulesStorageKey) {
+            try {
+                window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
+            } catch { /* ignore */ }
+        }
+        setHouseRuleSaving(ruleKey);
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            const staffSess = getStaffSession();
+            if (staffSess) headers['x-staff-session'] = staffSess;
+            await fetch('/api/commander/tables/house-rules', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    venue_id: venueId || undefined,
+                    table_id: data?.table?.id || undefined,
+                    table_number: parseInt(tableNumber, 10),
+                    house_rules: nextRules,
+                    rules: nextRules,
+                }),
+            });
+            broadcastChange('tables');
+            setToastMsg({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
+        } catch {
+            broadcastChange('tables');
+            setToastMsg({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+        } finally {
+            setHouseRuleSaving('');
+        }
+    };
+
+    const handlePrintSeatSlip = async (seatObj = null) => {
+        if (printingSlip) return;
+        setPrintingSlip(true);
+        try {
+            const activeRulesList = TABLE_HOUSE_RULE_CHIPS
+                .filter((r) => houseRules[r.key])
+                .map((r) => r.label);
+            const targetPlayer = seatObj?.player || null;
+            const lines = [
+                { label: 'Table', value: `Table ${tableNum}` },
+                { label: 'Game', value: `${gameType}${stakes ? ` ${stakes}` : ''}` },
+            ];
+            if (seatObj) {
+                lines.push({ label: 'Seat', value: `Seat ${seatObj.number}` });
+                lines.push({ label: 'Player', value: targetPlayer?.player_name || 'Open Seat' });
+                const timerEntry = seatTimers[String(seatObj.number)];
+                if (timerEntry) {
+                    lines.push({ label: 'Timer', value: timerEntry.label });
+                }
+            } else {
+                lines.push({ label: 'Occupied', value: `${occupiedCount} / ${maxSeats}` });
+                lines.push({ label: 'Dealer', value: dealer?.name || 'Unassigned' });
+                seatArr.filter((s) => s.player).forEach((s) => {
+                    lines.push({ label: `Seat ${s.number}`, value: s.player.player_name });
+                });
+            }
+            if (activeRulesList.length > 0) {
+                lines.push({ label: 'House Rules', value: activeRulesList.join(', ') });
+            }
+            lines.push({ label: 'Printed', value: new Date().toLocaleString() });
+
+            const receiptConfig = {
+                venueName: venueName || 'Club Commander',
+                title: seatObj ? 'TABLE SEAT SLIP' : 'TABLE ROSTER SLIP',
+                lines,
+                footer: ['Club Commander Table Display'],
+            };
+
+            const bytes = buildEscPosReceipt(receiptConfig);
+            if (!isThermalPrinterConnected()) {
+                await connectThermalPrinter();
+            }
+            const printRes = await printEscPosReceipt(bytes);
+            if (printRes.printed) {
+                setToastMsg({ type: 'success', text: seatObj ? `Seat ${seatObj.number} Slip Printed` : `Table ${tableNum} Seat Slip Printed` });
+            } else {
+                const rowsHtml = lines
+                    .map((l) => `<tr><td style="padding:4px 8px;color:#555;">${l.label}</td><td style="padding:4px 8px;font-weight:700;text-align:right;">${l.value}</td></tr>`)
+                    .join('');
+                openPrintReport({
+                    title: `${receiptConfig.venueName} - ${receiptConfig.title}`,
+                    html: `<div style="max-width:340px;margin:0 auto;font-family:monospace;"><h2 style="text-align:center;margin:0 0 8px;">${receiptConfig.venueName}</h2><p style="text-align:center;font-weight:700;margin:0 0 12px;">${receiptConfig.title}</p><table style="width:100%;border-collapse:collapse;font-size:13px;">${rowsHtml}</table></div>`,
+                });
+                setToastMsg({ type: 'success', text: 'Seat Slip Print Preview Opened' });
+            }
+        } catch {
+            setToastMsg({ type: 'error', text: 'Failed To Print Seat Slip' });
+        } finally {
+            setPrintingSlip(false);
+        }
+    };
+
     /* ─── Computed Values ──────────────────────────────────────── */
     const adjustTime = useCallback((apiTimeRemaining, status) => {
         if (apiTimeRemaining == null) return null;
@@ -410,6 +667,14 @@ export default function TabletDisplay() {
         return { number: seatNum, player: player || null };
     });
     const occupiedCount = seatArr.filter(s => s.player).length;
+    const expiredSeatTimers = Object.entries(seatTimers)
+        .map(([seatKey, info]) => {
+            const remSec = now && info?.expiresAt
+                ? Math.max(0, Math.ceil((info.expiresAt - now) / 1000))
+                : (info?.durationSec ?? 0);
+            return { seatNum: parseInt(seatKey, 10), info, remSec };
+        })
+        .filter((item) => Number.isFinite(item.seatNum) && now !== null && item.remSec <= 0);
 
     // Build smooth continuous marquee track (repeat at least 4x so 1-item tracks never jump)
     const rawTickerItems = [
@@ -442,8 +707,47 @@ export default function TabletDisplay() {
             </Head>
 
             <div style={fullScreenStyle}>
-                {/* Corner Floating Controls: Player Service + PIN Dealer Switch */}
+                {/* Top-Left Compact Table House Rules Toggle Chips */}
+                <div style={{ position: 'absolute', top: isTournamentTable ? 68 : 12, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
+                    {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
+                        const active = Boolean(houseRules[rule.key]);
+                        return (
+                            <button
+                                key={rule.key}
+                                type="button"
+                                disabled={houseRuleSaving === rule.key}
+                                onClick={() => toggleHouseRule(rule.key, rule.label)}
+                                aria-pressed={active}
+                                style={{
+                                    padding: '6px 10px', borderRadius: 999,
+                                    background: active ? 'rgba(34,211,238,0.2)' : 'rgba(10,24,41,0.88)',
+                                    border: `1px solid ${active ? '#22D3EE' : '#445E77'}`,
+                                    color: active ? '#22D3EE' : '#BDD0E2',
+                                    fontSize: 11, fontWeight: 700, cursor: 'pointer',
+                                }}
+                            >
+                                {rule.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                {/* Corner Floating Controls: Print Seat Slip + Player Service + PIN Dealer Switch */}
                 <div style={{ position: 'absolute', top: isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                        type="button"
+                        disabled={printingSlip}
+                        onClick={() => handlePrintSeatSlip(null)}
+                        aria-label="Print Seat Slip"
+                        style={{
+                            padding: '8px 12px', borderRadius: 10,
+                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', gap: 6, opacity: printingSlip ? 0.6 : 1
+                        }}
+                    >
+                        <Printer size={14} color="#22D3EE" /> Print Seat Slip
+                    </button>
                     <button
                         type="button"
                         onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
@@ -508,6 +812,50 @@ export default function TabletDisplay() {
                                 </div>
                             </div>
                         </div>
+                    </div>
+                )}
+
+                {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
+                {expiredSeatTimers.length > 0 && (
+                    <div role="alert" style={{
+                        position: 'absolute', top: isTournamentTable ? 116 : 56, left: '50%', transform: 'translateX(-50%)',
+                        zIndex: 28, width: '92%', maxWidth: 680,
+                        background: 'rgba(239,68,68,0.22)', border: '2px solid #EF4444', borderRadius: 14,
+                        padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8,
+                        backdropFilter: 'blur(8px)', boxShadow: '0 8px 28px rgba(239,68,68,0.35)'
+                    }}>
+                        {expiredSeatTimers.map(({ seatNum, info }) => (
+                            <div key={seatNum} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 800, color: '#F2F7FF' }}>
+                                    <AlertTriangle size={16} color="#EF4444" />
+                                    <span>Seat {seatNum} ({info.playerName}) · {info.label} Expired 0:00</span>
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    <button
+                                        type="button"
+                                        disabled={pickupCallSeat === seatNum}
+                                        onClick={() => callFloorToPickUp(seatNum, info)}
+                                        style={{
+                                            padding: '7px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                                            background: '#EF4444', color: '#fff', fontSize: 12, fontWeight: 800,
+                                            display: 'flex', alignItems: 'center', gap: 5
+                                        }}
+                                    >
+                                        <Bell size={13} /> Call Floor To Pick Up
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => clearSeatTimer(seatNum)}
+                                        style={{
+                                            padding: '7px 10px', borderRadius: 8, border: '1px solid #445E77',
+                                            background: '#0A1829', color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer'
+                                        }}
+                                    >
+                                        Clear
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
                     </div>
                 )}
 
@@ -640,22 +988,36 @@ export default function TabletDisplay() {
 
                                     const isExpired = !isPaused && !isMealBreak && seat.player?.is_expired;
                                     const isCritical = !isPaused && !isMealBreak && seat.player?.is_critical;
-                                    const borderColor = isOccupied
-                                        ? (isExpired ? '#EF4444' : isPaused ? '#22D3EE' : isMealBreak ? '#5AA9FF' : isCritical ? '#22D3EE' : 'rgba(25, 129, 236,0.55)')
-                                        : 'rgba(68,94,119,0.5)';
+                                    const seatAwayTimer = seatTimers[String(seat.number)] || null;
+                                    const seatAwayRem = seatAwayTimer && now !== null
+                                        ? Math.max(0, Math.ceil((seatAwayTimer.expiresAt - now) / 1000))
+                                        : null;
+                                    const seatAwayExpired = Boolean(seatAwayTimer && seatAwayRem !== null && seatAwayRem <= 0);
+                                    const borderColor = seatAwayExpired
+                                        ? '#EF4444'
+                                        : seatAwayTimer
+                                            ? '#22D3EE'
+                                            : isOccupied
+                                                ? (isExpired ? '#EF4444' : isPaused ? '#22D3EE' : isMealBreak ? '#5AA9FF' : isCritical ? '#22D3EE' : 'rgba(25, 129, 236,0.55)')
+                                                : 'rgba(68,94,119,0.5)';
 
                                     return (
-                                        <div key={seat.number} className={seatClass(leftPct)} style={{
+                                        <div
+                                            key={seat.number}
+                                            className={seatClass(leftPct)}
+                                            onClick={() => isOccupied && setActiveSeatModal(seat)}
+                                            style={{
                                             position: 'absolute', top: pos.top, left: pos.left,
                                             transform: badgeTransform, zIndex: 2,
                                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(10, 3),
-                                            background: isExpired ? 'rgba(239,68,68,0.18)' : 'rgba(10,24,41,0.92)',
+                                            background: (isExpired || seatAwayExpired) ? 'rgba(239,68,68,0.18)' : 'rgba(10,24,41,0.92)',
                                             borderRadius: sp(14, 6),
                                             padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
                                             border: `2px solid ${borderColor}`,
                                             backdropFilter: 'blur(8px)',
                                             minWidth: sp(90, 30),
-                                            animation: isExpired ? 'pulse-border 1.5s ease-in-out infinite' : 'none'
+                                            cursor: isOccupied ? 'pointer' : 'default',
+                                            animation: (isExpired || seatAwayExpired) ? 'pulse-border 1.5s ease-in-out infinite' : 'none'
                                         }}>
                                             {/* Avatar circle */}
                                             <div className="ca-seat__avatar" style={{
@@ -701,6 +1063,15 @@ export default function TabletDisplay() {
                                                         textTransform: 'uppercase', letterSpacing: 0.5, lineHeight: 1.2
                                                     }}>
                                                         {isMealBreak ? 'Meal Break' : 'Paused'}
+                                                    </div>
+                                                )}
+                                                {seatAwayTimer && seatAwayRem !== null && (
+                                                    <div className="ca-seat__meta" style={{
+                                                        fontSize: sp(11, 8), fontWeight: 900, fontFamily: 'monospace',
+                                                        color: seatAwayExpired ? '#EF4444' : '#22D3EE',
+                                                        letterSpacing: 0.3, lineHeight: 1.2
+                                                    }}>
+                                                        {seatAwayExpired ? 'PICK UP 0:00' : `${seatAwayTimer.shortLabel} ${formatTime(seatAwayRem)}`}
                                                     </div>
                                                 )}
                                                 {isOccupied && seat.player?.is_tournament_player && (
@@ -778,6 +1149,98 @@ export default function TabletDisplay() {
                         {error}
                     </div>
                 )}
+
+                {/* ── Seat Away / TMW / Meal Lock Timer & ESC/POS Slip Modal ─────── */}
+                {activeSeatModal && (() => {
+                    const modalTimer = seatTimers[String(activeSeatModal.number)] || null;
+                    const modalRem = modalTimer && now !== null
+                        ? Math.max(0, Math.ceil((modalTimer.expiresAt - now) / 1000))
+                        : null;
+                    const modalExpired = Boolean(modalTimer && modalRem !== null && modalRem <= 0);
+                    return (
+                        <div onClick={() => setActiveSeatModal(null)} style={{ position: 'fixed', inset: 0, zIndex: 42, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                            <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                    <div>
+                                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>
+                                            Seat {activeSeatModal.number} · {activeSeatModal.player?.player_name || 'Player'}
+                                        </h3>
+                                        {modalTimer && modalRem !== null && (
+                                            <p style={{ margin: '4px 0 0', fontSize: 13, fontWeight: 800, fontFamily: 'monospace', color: modalExpired ? '#EF4444' : '#22D3EE' }}>
+                                                {modalTimer.label} · {modalExpired ? '0:00 EXPIRED' : formatTime(modalRem)}
+                                            </p>
+                                        )}
+                                    </div>
+                                    <button type="button" onClick={() => setActiveSeatModal(null)} aria-label="Close" style={{ background: '#132A42', border: 'none', borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}>
+                                        <X size={18} />
+                                    </button>
+                                </div>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                                    {SEAT_TIMER_PRESETS.map((preset) => (
+                                        <button
+                                            key={preset.kind}
+                                            type="button"
+                                            onClick={() => startSeatTimer(activeSeatModal.number, preset, activeSeatModal.player?.player_name)}
+                                            style={{
+                                                padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
+                                                border: `2px solid ${modalTimer?.kind === preset.kind ? '#22D3EE' : '#445E77'}`,
+                                                background: modalTimer?.kind === preset.kind ? 'rgba(34,211,238,0.16)' : '#040D18',
+                                                color: '#F2F7FF', fontSize: 12, fontWeight: 700,
+                                                display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
+                                            }}
+                                        >
+                                            <Timer size={18} color="#22D3EE" />
+                                            <span>{preset.label}</span>
+                                        </button>
+                                    ))}
+                                </div>
+
+                                {modalTimer && (
+                                    <div style={{ display: 'flex', gap: 8 }}>
+                                        {modalExpired && (
+                                            <button
+                                                type="button"
+                                                disabled={pickupCallSeat === activeSeatModal.number}
+                                                onClick={() => callFloorToPickUp(activeSeatModal.number, modalTimer)}
+                                                style={{
+                                                    flex: 1, padding: '12px', borderRadius: 10, border: 'none', cursor: 'pointer',
+                                                    background: '#EF4444', color: '#fff', fontSize: 13, fontWeight: 800,
+                                                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6
+                                                }}
+                                            >
+                                                <Bell size={16} /> Call Floor To Pick Up
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => clearSeatTimer(activeSeatModal.number)}
+                                            style={{
+                                                flex: 1, padding: '12px', borderRadius: 10, border: '1px solid #445E77',
+                                                background: '#132A42', color: '#BDD0E2', fontSize: 13, fontWeight: 700, cursor: 'pointer'
+                                            }}
+                                        >
+                                            Clear Timer
+                                        </button>
+                                    </div>
+                                )}
+
+                                <button
+                                    type="button"
+                                    disabled={printingSlip}
+                                    onClick={() => handlePrintSeatSlip(activeSeatModal)}
+                                    style={{
+                                        padding: '12px', borderRadius: 12, border: '1px solid #22D3EE', cursor: 'pointer',
+                                        background: 'rgba(12,85,192,0.3)', color: '#F2F7FF', fontSize: 14, fontWeight: 700,
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
+                                    }}
+                                >
+                                    <Printer size={18} color="#22D3EE" /> ESC/POS Print Seat Slip
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {/* ── Player Service Request Modal ──────────────────── */}
                 {serviceOpen && (

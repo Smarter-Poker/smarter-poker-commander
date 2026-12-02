@@ -38,6 +38,7 @@ const DealerTicker = dynamic(() => import('../../../src/components/commander/sha
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
+const TableChangeBoardPanel = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeBoardPanel'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 
@@ -1320,6 +1321,15 @@ export default function WaitlistDesk() {
           }}
           onRefresh={() => fetchData()}
           onToast={setToast}
+        />
+
+        {/* ═══ LAZY-LOADED TABLE-CHANGE SEAT-PREFERENCE BOARD ═══ */}
+        <TableChangeBoardPanel
+          venueId={venueId}
+          tables={tables}
+          nowMs={nowMs}
+          onToast={setToast}
+          onRefresh={() => fetchData()}
         />
 
         {/* ═══ SEARCH + SOURCE FILTER STRIP ═══ */}

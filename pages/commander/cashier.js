@@ -20,7 +20,7 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Receipt, Users, Printer, Clock, Crown,
   Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
-  ShieldAlert,
+  ShieldAlert, Coins, Nfc,
 } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -99,6 +99,10 @@ const CashierSecondaryModals = dynamic(
 );
 const CageComplianceDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageComplianceDrawer'),
+  { ssr: false }
+);
+const ChipFillRunnerDrawer = dynamic(
+  () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
   { ssr: false }
 );
 
@@ -193,6 +197,10 @@ export default function Cashier() {
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
+  const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
+  const [nfcListening, setNfcListening] = useState(false);
+  const [thermalConnected, setThermalConnected] = useState(false);
+  const stopNfcRef = useRef(null);
   const [title31AlertCount, setTitle31AlertCount] = useState(0);
   const [dualCustodyThreshold, setDualCustodyThreshold] = useState(500);
   const [dualCustodyRequired, setDualCustodyRequired] = useState(false);
@@ -1490,9 +1498,111 @@ export default function Cashier() {
     return () => clearTimeout(t);
   }, [message]);
 
+  // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
+  const handleNfcTap = async () => {
+    if (nfcListening) {
+      if (stopNfcRef.current) {
+        stopNfcRef.current();
+        stopNfcRef.current = null;
+      }
+      setNfcListening(false);
+      return;
+    }
+    try {
+      const { isWebNfcSupported, startNfcScan, parseCardPayload } = await import(
+        '../../src/lib/commander/nfcReader'
+      );
+      if (!isWebNfcSupported()) {
+        setMessage({ type: 'warning', text: 'Web NFC Unsupported — Use USB RFID Reader Or QR Search' });
+        setShowPlayerSearch(true);
+        return;
+      }
+      setNfcListening(true);
+      setMessage({ type: 'success', text: 'NFC Reader Ready — Tap Member Card' });
+      stopNfcRef.current = startNfcScan(
+        (code) => {
+          if (stopNfcRef.current) {
+            stopNfcRef.current();
+            stopNfcRef.current = null;
+          }
+          setNfcListening(false);
+          const parsed = parseCardPayload(code);
+          if (parsed) handleScanResult(parsed);
+        },
+        (err) => {
+          setNfcListening(false);
+          setMessage({ type: 'error', text: err?.message || 'NFC Scan Failed' });
+        }
+      );
+    } catch {
+      setNfcListening(false);
+      setMessage({ type: 'error', text: 'Unable To Start NFC Reader' });
+    }
+  };
+
+  const handleThermalToolbarPrint = async () => {
+    try {
+      const {
+        isThermalPrinterConnected,
+        connectThermalPrinter,
+        buildEscPosReceipt,
+        printEscPosReceipt,
+      } = await import('../../src/lib/commander/escposPrinter');
+
+      if (!isThermalPrinterConnected()) {
+        const conn = await connectThermalPrinter();
+        if (!conn.connected) {
+          setThermalConnected(false);
+          setMessage({ type: 'warning', text: conn.error || 'Thermal Printer Not Connected' });
+          return;
+        }
+        setThermalConnected(true);
+        setMessage({ type: 'success', text: 'Thermal Printer Connected' });
+        return;
+      }
+
+      setThermalConnected(true);
+      const latestTx = transactions[0] || null;
+      const lines = latestTx
+        ? [
+            { label: 'Receipt', value: String(latestTx.id || '').slice(0, 8).toUpperCase() || 'CAGE' },
+            { label: 'Player', value: latestTx.player_name || selectedPlayer?.player_name || 'Walk-Up' },
+            { label: 'Type', value: String(latestTx.type || 'Transaction').replace(/_/g, ' ').toUpperCase() },
+            { label: 'Method', value: String(latestTx.payment_method || 'Cash').toUpperCase() },
+            { label: 'Time', value: new Date(latestTx.created_at || Date.now()).toLocaleString() },
+          ]
+        : [
+            { label: 'Station', value: 'Cashier Cage' },
+            { label: 'Player', value: selectedPlayer?.player_name || 'Walk-Up Mode' },
+            { label: 'Time', value: new Date().toLocaleString() },
+          ];
+
+      const escpos = buildEscPosReceipt({
+        venueName: venueName || 'Club Commander',
+        title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
+        lines,
+        total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
+        footer: ['Club Commander Cage Terminal'],
+      });
+      const res = await printEscPosReceipt(escpos);
+      if (res.printed) {
+        setMessage({ type: 'success', text: 'Thermal Receipt Printed' });
+      } else {
+        setThermalConnected(false);
+        setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed — Reconnect Printer' });
+      }
+    } catch {
+      setMessage({ type: 'error', text: 'Thermal Printer Error' });
+    }
+  };
+
   useEffect(() => () => {
     if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
     if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    if (stopNfcRef.current) {
+      stopNfcRef.current();
+      stopNfcRef.current = null;
+    }
   }, []);
 
   const openPrintCardFor = (playerObj = null) => {
@@ -1677,6 +1787,34 @@ export default function Cashier() {
               </div>
             )}
 
+            {/* === COMPACT HARDWARE TOOLBAR (NFC Tap + Direct ESC/POS Thermal Print) === */}
+            <div className="mx-2 mb-2 flex items-center justify-end gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handleNfcTap}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
+                  nfcListening
+                    ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE] animate-pulse'
+                    : 'bg-[#0A1829] border-[#445E77] text-[#86DAFF]'
+                }`}
+              >
+                <Nfc className="w-3.5 h-3.5" aria-hidden="true" />
+                {nfcListening ? 'Listening NFC...' : 'NFC Tap'}
+              </button>
+              <button
+                type="button"
+                onClick={handleThermalToolbarPrint}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${
+                  thermalConnected
+                    ? 'bg-[#31A24C]/15 border-[#31A24C]/50 text-[#31A24C]'
+                    : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2]'
+                }`}
+              >
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                {thermalConnected ? 'Thermal Print Ready' : 'Thermal Print'}
+              </button>
+            </div>
+
             {/* === CASHIER ACTIONS (#SMARTERDESIGN) === */}
             <section className="sd-panel cmd-cashier-actions" aria-label="Cashier Actions">
               {[
@@ -1725,6 +1863,12 @@ export default function Cashier() {
                   Icon: ListOrdered,
                   onClick: () => setShowLog(!showLog),
                   pressed: showLog,
+                },
+                {
+                  label: 'Chip Fills',
+                  Icon: Coins,
+                  onClick: () => setShowChipFillsDrawer(true),
+                  pressed: showChipFillsDrawer,
                 },
                 {
                   label: 'Cage Tools & Title 31',
@@ -1853,6 +1997,17 @@ export default function Cashier() {
             onPinDigit={handlePinDigit}
             onPinDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
             onClosePin={() => { setPinStep(false); setDualCustodyRequired(false); }}
+          />
+        )}
+
+        {/* === CHIP FILL / CREDIT & CHIP RUNNER DISPATCH DRAWER (Lazy-Loaded) === */}
+        {showChipFillsDrawer && (
+          <ChipFillRunnerDrawer
+            venueId={venueId}
+            venueName={venueName}
+            selectedPlayer={selectedPlayer}
+            onClose={() => setShowChipFillsDrawer(false)}
+            onNotify={setMessage}
           />
         )}
 
