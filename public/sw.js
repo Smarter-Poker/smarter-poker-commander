@@ -1,0 +1,214 @@
+/**
+ * Club Commander PWA Service Worker
+ *
+ * - Pre-caches the PWA manifest on install and activates immediately.
+ * - Serves immutable Next.js static assets (/_next/static/) cache-first.
+ * - Serves document navigations network-first with cache fallback and a
+ *   #SMARTERDESIGN dark offline recovery shell so poker room iPads and kiosks
+ *   never display a blank white browser error page.
+ * - Never intercepts non-GET requests, /api/ calls, or cross-origin traffic.
+ */
+
+const CACHE_NAME = 'commander-shell-v1';
+const PRECACHE_URLS = ['/manifest.json'];
+
+const OFFLINE_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Club Commander — Connection Lost</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      background: #040D18;
+      color: #F2F7FF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: #0A1829;
+      border: 1px solid #445E77;
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #132A42;
+      border: 1px solid #2A4560;
+      color: #86DAFF;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      margin-bottom: 18px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #EF4444;
+    }
+    h1 {
+      font-size: 20px;
+      line-height: 1.3;
+      font-weight: 700;
+      color: #F2F7FF;
+      margin-bottom: 10px;
+    }
+    p {
+      font-size: 14px;
+      line-height: 1.5;
+      color: #BDD0E2;
+      margin-bottom: 22px;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 20px;
+      border-radius: 10px;
+      border: 1px solid #1981EC;
+      background: #0C55C0;
+      color: #F2F7FF;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1981EC;
+    }
+    .note {
+      margin-top: 16px;
+      font-size: 12px;
+      color: #9FB3C8;
+    }
+  </style>
+</head>
+<body>
+  <main class="card" role="alert">
+    <div class="badge"><span class="dot" aria-hidden="true"></span><span>Offline Recovery Mode</span></div>
+    <h1>Connection Lost — Retrying Automatically...</h1>
+    <p>Poker Room Network Connection Was Interrupted. This Screen Will Reload Automatically As Soon As Connectivity Returns.</p>
+    <button type="button" onclick="window.location.reload()">Retry Connection Now</button>
+    <div class="note">Club Commander Poker Room Operations</div>
+  </main>
+  <script>
+    (function () {
+      window.addEventListener('online', function () {
+        window.location.reload();
+      });
+      setInterval(function () {
+        if (navigator.onLine) {
+          window.location.reload();
+        }
+      }, 10000);
+    })();
+  </script>
+</body>
+</html>`;
+
+function buildOfflineResponse() {
+  return new Response(OFFLINE_HTML, {
+    status: 503,
+    statusText: 'Service Unavailable',
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .catch(() => {})
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
+      )
+      .catch(() => {})
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (!request || request.method !== 'GET') return;
+
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  // Never intercept cross-origin requests or API routes
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+
+  // Cache-first for immutable Next.js static bundles
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  // Network-first for document navigations with cache fallback and dark offline shell
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
+          }
+          return response;
+        })
+        .catch(() =>
+          caches.match(request).then((cached) => cached || buildOfflineResponse())
+        )
+    );
+  }
+});

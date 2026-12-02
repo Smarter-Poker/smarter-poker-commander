@@ -13,18 +13,25 @@
  *     Acknowledge and sound alert via shared soundEngine.
  *  3. Keyboard Shortcuts Cheat Sheet ('?' key) for Global, Waitlist Desk,
  *     Tables, and Cashier power shortcuts.
+ *  4. Live Offline / Reconnect Status Pill with automatic offline mutation
+ *     queue replay when connectivity returns.
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter } from 'next/router';
 import {
   Search, X, ArrowRight, Bell, Volume2, VolumeX, Keyboard,
-  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles,
+  Table2, Users, CheckCircle2, Command, AlertTriangle, Sparkles, WifiOff,
 } from 'lucide-react';
 import { getStaffSession } from '../../../lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../lib/commander/commanderFetch';
 import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCommanderSync';
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
+import {
+  getPendingOfflineActions,
+  flushOfflineQueue,
+  OFFLINE_QUEUE_EVENT,
+} from '../../../lib/commander/offlineQueue';
 import {
   isAudioMuted,
   toggleAudioMuted,
@@ -192,6 +199,11 @@ export default function CommanderPowerHost() {
   const seenUrgentIdsRef = useRef(new Set());
   const inputRef = useRef(null);
 
+  // Live Offline / Reconnect status & queued action sync
+  const [isOnline, setIsOnline] = useState(true);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [reconnectToast, setReconnectToast] = useState(null);
+
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
   const onFloorCallsPage = router.pathname === '/commander/floor-calls';
@@ -232,6 +244,79 @@ export default function CommanderPowerHost() {
     const t = setTimeout(() => setBannerToast(null), 3200);
     return () => clearTimeout(t);
   }, [bannerToast]);
+
+  useEffect(() => {
+    if (!reconnectToast) return undefined;
+    const t = setTimeout(() => setReconnectToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [reconnectToast]);
+
+  // Monitor browser online/offline state and auto-flush queued mutations on reconnect
+  useEffect(() => {
+    let active = true;
+    const syncQueueCount = () => {
+      if (!active) return;
+      setQueuedCount(getPendingOfflineActions().length);
+    };
+
+    const attemptFlush = () => {
+      const pending = getPendingOfflineActions();
+      if (active) setQueuedCount(pending.length);
+      if (pending.length === 0) return;
+      flushOfflineQueue(commanderFetch)
+        .then(({ flushed, remaining }) => {
+          if (!active) return;
+          setQueuedCount(remaining);
+          if (flushed > 0) {
+            playSuccess();
+            setReconnectToast(
+              `Reconnected — Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
+            );
+          }
+        })
+        .catch(() => {
+          if (active) syncQueueCount();
+        });
+    };
+
+    const handleOffline = () => {
+      if (!active) return;
+      setIsOnline(false);
+      setReconnectToast(null);
+      syncQueueCount();
+    };
+
+    const handleOnline = () => {
+      if (!active) return;
+      setIsOnline(true);
+      attemptFlush();
+    };
+
+    if (typeof navigator !== 'undefined') {
+      const currentlyOnline = navigator.onLine !== false;
+      setIsOnline(currentlyOnline);
+      if (currentlyOnline) {
+        attemptFlush();
+      } else {
+        syncQueueCount();
+      }
+    } else {
+      syncQueueCount();
+    }
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, syncQueueCount);
+    window.addEventListener('storage', syncQueueCount);
+
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, syncQueueCount);
+      window.removeEventListener('storage', syncQueueCount);
+    };
+  }, []);
 
   // Global keyboard listener: Cmd/Ctrl+K for Palette, '?' for Shortcuts, Escape to close
   useEffect(() => {
@@ -513,6 +598,39 @@ export default function CommanderPowerHost() {
 
   return (
     <>
+      {/* Live Offline Status Pill (top-center) */}
+      {!isOnline && (
+        <div
+          role="alert"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#EF4444] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
+        >
+          <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>
+            Offline Mode — Actions Will Queue Until Reconnected
+            {queuedCount > 0 ? ` (${queuedCount} Queued)` : ''}
+          </span>
+        </div>
+      )}
+
+      {/* Reconnect Synced Toast (top-center) */}
+      {isOnline && reconnectToast && (
+        <div
+          role="status"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-[75] max-w-[92vw] px-4 py-2 rounded-full bg-[#31A24C] border border-[#F2F7FF]/25 text-[#F2F7FF] text-xs font-bold shadow-2xl flex items-center gap-2 print:hidden"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{reconnectToast}</span>
+          <button
+            type="button"
+            onClick={() => setReconnectToast(null)}
+            aria-label="Dismiss Reconnect Notice"
+            className="p-0.5 hover:opacity-80"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* Subtle Desktop Quick-Jump Trigger Pill (bottom-left) */}
       <div className="hidden md:flex fixed bottom-4 left-4 z-40 items-center gap-1.5 print:hidden">
         <button

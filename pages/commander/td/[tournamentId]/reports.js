@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
+import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
@@ -269,6 +270,8 @@ export default function TDReports() {
         fetchReport(tab, controller.signal);
         return () => controller.abort();
     }, [router.isReady, tournamentId, tab, fetchReport]);
+
+    useTournamentRealtime(tournamentId, () => fetchReport(tab));
 
     const printReconciliation = async () => {
         if (!tournamentId || !reportData?.variance) return;

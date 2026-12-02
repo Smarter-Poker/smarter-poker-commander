@@ -16,12 +16,13 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
 const FALLBACK_GAME_TYPES = [
   { type: 'NLH', name: "No Limit Hold'em", color: '#1981EC', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
@@ -82,6 +83,7 @@ export default function OpenGame() {
 
   const [opening, setOpening] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -129,10 +131,16 @@ export default function OpenGame() {
       if (tabRes && tabRes.ok) {
         const tabJson = await tabRes.json().catch(() => ({}));
         if (tabJson.success) {
+          setLoadError(null);
           const payload = apiData(tabJson);
           const list = Array.isArray(tabJson.data) ? tabJson.data : asArray(payload.tables);
           setAllTables(list);
+        } else {
+          setLoadError(apiError(tabRes, tabJson, 'Room Tables'));
         }
+      } else {
+        const tabJson = tabRes ? await tabRes.json().catch(() => null) : null;
+        setLoadError(apiError(tabRes, tabJson, 'Room Tables'));
       }
 
       if (wlRes && wlRes.ok) {
@@ -155,6 +163,7 @@ export default function OpenGame() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
+        setLoadError('Could Not Load Room Tables');
       }
     } finally {
       setLoading(false);
@@ -476,6 +485,9 @@ export default function OpenGame() {
         </div>
 
         <div className="p-4 space-y-5 max-w-2xl mx-auto">
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchRoomState()} />
+          )}
           {/* STEP 1: Select Game + Stakes */}
           {step === 1 && (
             <>

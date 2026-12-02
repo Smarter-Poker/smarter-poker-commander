@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard } from 'lucide-react';
@@ -17,6 +18,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData } from '../../../../src/lib/commander/apiShape';
+import { playLevelEnd, playTone } from '../../../../src/lib/commander/soundEngine';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -123,6 +125,7 @@ export default function TDClock() {
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [clockSeconds, setClockSeconds] = useState(null);
   const [actionLoading, setActionLoading] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -151,66 +154,35 @@ export default function TDClock() {
   const timerRef = useRef(null);
   const shotTimerRef = useRef(null);
   const containerRef = useRef(null);
-  const audioCtxRef = useRef(null);
-
-  // Single reusable AudioContext closed cleanly on unmount (prevents hitting the browser 6-context cap)
-  const getAudioContext = useCallback(() => {
-    if (typeof window === 'undefined') return null;
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    if (!Ctor) return null;
-    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-      audioCtxRef.current = new Ctor();
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      audioCtxRef.current.resume().catch(() => {});
-    }
-    return audioCtxRef.current;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
-        audioCtxRef.current.close().catch(() => {});
-        audioCtxRef.current = null;
-      }
-    };
-  }, []);
-
-  const playTone = useCallback((freq = 880, dur = 0.25, delay = 0, volume = 0.25) => {
-    try {
-      const ctx = getAudioContext();
-      if (!ctx) return;
-      const startAt = ctx.currentTime + delay;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.frequency.setValueAtTime(freq, startAt);
-      gain.gain.setValueAtTime(volume, startAt);
-      osc.start(startAt);
-      osc.stop(startAt + dur);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-  }, [getAudioContext]);
 
   const fetchFloor = useCallback(async (signal) => {
     if (!router.isReady) return null;
     if (!tournamentId) return;
+    const isAbortSignal = signal && typeof signal === 'object' && 'aborted' in signal;
     try {
       // Payload split: the TD clock draws the header, the clock, the counts
       // and the break/H4H flags. No entry list, no table map, no chip board.
       const res = await commanderFetch(
         `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,alerts`,
-        { ...(signal ? { signal } : {}) }
+        { ...(isAbortSignal ? { signal } : {}) }
       );
       if (!res.ok) throw new Error(`Request Failed (${res.status})`);
       const json = await res.json();
       if (json.success) {
         const d = apiData(json);
+        setLoadError(null);
         setFloor(d);
         const cs = d.clock?.clock_state;
         if (cs?.remaining_seconds !== undefined) setClockSeconds(cs.remaining_seconds);
+      } else {
+        setLoadError(extractErrorMessage(json?.error, 'Could Not Load Tournament Clock.'));
       }
-    } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError(extractErrorMessage(err, 'Could Not Load Tournament Clock.'));
+      }
+    }
     finally { setLoading(false); }
   }, [router.isReady, tournamentId]);
 
@@ -227,16 +199,15 @@ export default function TDClock() {
       timerRef.current = setInterval(() => {
         setClockSeconds(prev => {
           if (prev === 1) {
-            // Play two-tone level-end alert using the shared AudioContext
-            playTone(880, 0.5, 0, 0.3);
-            playTone(1100, 0.5, 0.6, 0.3);
+            // Play two-tone level-end alert using shared soundEngine
+            playLevelEnd();
           }
           return prev > 0 ? prev - 1 : 0;
         });
       }, 1000);
     }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
-  }, [floor?.clock?.clock_state?.status, playTone]);
+  }, [floor?.clock?.clock_state?.status]);
 
   // ── Seat Change Cards ──
   // Shared template module: identical paper on every screen and at the floor
@@ -259,15 +230,15 @@ export default function TDClock() {
       setShotClockRemaining(prev => {
         if (prev <= 1) {
           setShotClockRunning(false);
-          playTone(660, 0.5);
+          playTone({ freq: 660, duration: 0.5, gain: 0.25 });
           return 0;
         }
-        if (prev === 6) playTone(980, 0.15);
+        if (prev === 6) playTone({ freq: 980, duration: 0.15, gain: 0.25 });
         return prev - 1;
       });
     }, 1000);
     return () => { if (shotTimerRef.current) clearInterval(shotTimerRef.current); };
-  }, [shotClockRunning, playTone]);
+  }, [shotClockRunning]);
 
   const clockAction = useCallback(async (action, extra = {}) => {
     setActionLoading(action);
@@ -332,7 +303,7 @@ export default function TDClock() {
   };
 
   // Keyboard shortcuts for fast desk/tablet operation:
-  // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level
+  // Space = Play/Pause, ArrowRight = +1 Min, ArrowLeft = -1 Min, N = Next Level, P = Prev Level, B = Break
   useEffect(() => {
     const onKeyDown = (e) => {
       if (showMessage || showEndConfirm || actionLoading) return;
@@ -361,6 +332,12 @@ export default function TDClock() {
       } else if (e.key === 'p' || e.key === 'P') {
         e.preventDefault();
         clockAction('prev_level');
+      } else if (e.key === 'b' || e.key === 'B') {
+        e.preventDefault();
+        if (!notStartedNow) {
+          const onManualBreak = !!floor?.alerts?.on_break;
+          clockAction(onManualBreak ? 'end_break' : 'start_break');
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -517,6 +494,21 @@ export default function TDClock() {
       <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
         <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
           <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
+
+  if (loadError && !floor) {
+    return (
+      <CommanderLayout title="Commander - Clock" backHref={`/commander/td/${tournamentId}`}>
+        <SEOHead
+          title="Commander - Clock"
+          description="Club Commander Poker Room Management Tool."
+          noindex={true}
+        />
+        <div className="min-h-[50vh] bg-[#040D18] px-4 py-8">
+          <LoadError message={loadError} onRetry={fetchFloor} />
         </div>
       </CommanderLayout>
     );
@@ -708,7 +700,7 @@ export default function TDClock() {
             {/* Keyboard shortcuts legend */}
             <div className="hidden sm:flex items-center gap-2 text-xs text-[#BDD0E2] mb-5">
               <Keyboard className="w-3.5 h-3.5 text-[#86DAFF]" />
-              <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level</span>
+              <span>Space Play Or Pause • Left Or Right ±1 Min • N Or P Next Or Previous Level • B Toggle Break</span>
             </div>
 
             {/* Direct Level Picker (set_level) & Direct Time Jump (set_time) */}

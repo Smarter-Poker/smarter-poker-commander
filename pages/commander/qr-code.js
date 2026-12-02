@@ -12,6 +12,7 @@ import { QrCode, Download, Maximize2, Copy, CheckCircle2, Printer, Users, Monito
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -80,7 +81,7 @@ function buildQrImageUrl(targetUrl, size = 300) {
 export default function VenueQRCodePage() {
   useEffect(() => { busEmit.sessionStart('commander-qr-code'); }, []);
   const router = useRouter();
-  const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
+  const { clubName, logoUrl: clubLogoUrl, invalidateCache } = useClubBranding();
 
   const [staff, setStaff] = useState(null);
   const [venue, setVenue] = useState(null);
@@ -115,6 +116,8 @@ export default function VenueQRCodePage() {
       router.push('/commander/login').catch(e => console.warn('[qr-code]', e?.message || e));
     }
   }, [router]);
+
+  useCommanderSync(venueId || '', () => invalidateCache(), { entities: ['settings'] });
 
   const activeMode = useMemo(
     () => QR_MODES.find(m => m.id === modeId) || QR_MODES[0],

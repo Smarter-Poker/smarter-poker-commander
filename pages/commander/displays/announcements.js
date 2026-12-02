@@ -25,6 +25,7 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../../src/h
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { playUrgentFloorCall } from '../../../src/lib/commander/soundEngine';
 
 const PRIORITY_RANK = {
   urgent: 0,
@@ -51,22 +52,7 @@ function extractError(json, fallback) {
 }
 
 function playUrgentChime() {
-  try {
-    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.14);
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.45);
-  } catch { /* ignore autoplay restrictions */ }
+  playUrgentFloorCall({ force: true });
 }
 
 const PRIORITY_CONFIG = {

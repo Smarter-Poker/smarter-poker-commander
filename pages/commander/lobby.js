@@ -176,7 +176,10 @@ export default function LobbyDisplay() {
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => fetchData(controller.signal), 30000);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchData(controller.signal);
+    }, 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
     return () => {
       controller.abort();

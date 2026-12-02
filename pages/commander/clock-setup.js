@@ -21,6 +21,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
 import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
+import { playSoundPack } from '../../src/lib/commander/soundEngine';
 
 const DEFAULT_THEME = {
     background: '#0D192E',
@@ -124,35 +125,7 @@ function extractError(json, fallback) {
 }
 
 function playTestSound(pack) {
-    try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return false;
-        const ctx = new AudioCtx();
-        const now = ctx.currentTime;
-        const freqs = pack === 'chime' || pack === 'voice'
-            ? [523.25, 659.25, 783.99]
-            : pack === 'bell'
-                ? [880]
-                : pack === 'arcade'
-                    ? [440, 660, 880, 1100]
-                    : [660, 660];
-        freqs.forEach((f, idx) => {
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = pack === 'arcade' ? 'square' : pack === 'bell' ? 'triangle' : 'sine';
-            osc.frequency.setValueAtTime(f, now + idx * 0.12);
-            gain.gain.setValueAtTime(0.18, now + idx * 0.12);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + (pack === 'bell' ? 0.65 : 0.22));
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now + idx * 0.12);
-            osc.stop(now + idx * 0.12 + (pack === 'bell' ? 0.7 : 0.25));
-        });
-        setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 1200);
-        return true;
-    } catch {
-        return false;
-    }
+    return playSoundPack(pack || 'classic', 'level_end', { force: true });
 }
 
 export default function ClockSetup() {

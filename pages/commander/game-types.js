@@ -18,8 +18,10 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+import { apiError } from '../../src/lib/commander/apiShape';
 
 const PRESET_GAMES = [
   { name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', min_buyin: 100, max_buyin: 500, max_players: 9, color: '#1981EC' },
@@ -74,6 +76,7 @@ export default function GameTypesPage() {
 
   const [gameTypes, setGameTypes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [reordering, setReordering] = useState(false);
   const [toast, setToast] = useState(null);
@@ -119,9 +122,11 @@ export default function GameTypesPage() {
       const res = await commanderFetch('/api/commander/game-types?include_inactive=true', fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
+        setLoadError(apiError(res, json, 'Game Types'));
         setToast({ type: 'error', text: extractErrorMessage(json, `Failed To Load Game Types (${res.status})`) });
         return;
       }
+      setLoadError(null);
       // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
       if (Array.isArray(json.data)) {
         setGameTypes((json.data || []).map(gt => ({ ...gt, color: normalizeSdColor(gt.color, '#1981EC') })));
@@ -131,6 +136,7 @@ export default function GameTypesPage() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
+        setLoadError('Could Not Load Game Types');
         setToast({ type: 'error', text: 'Failed To Load Game Types' });
       }
     } finally {
@@ -395,6 +401,9 @@ export default function GameTypesPage() {
         </PageBar>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-5">
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchGameTypes()} />
+          )}
           {/* Filter + Search Bar */}
           {!loading && gameTypes.length > 0 && (
             <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">

@@ -19,10 +19,11 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import useClientNow from '../../src/hooks/useClientNow';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 
 const HAND_RANKS = [
@@ -367,6 +368,7 @@ export default function HighHands() {
   const [currentHigh, setCurrentHigh] = useState(null);
   const [activePromo, setActivePromo] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState(null);
@@ -431,7 +433,10 @@ export default function HighHands() {
         commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts).catch(() => null),
       ]);
 
-      if (hhJson) {
+      if (apiFailed(null, hhJson)) {
+        setLoadError(apiError(null, hhJson, 'High Hands'));
+      } else {
+        setLoadError(null);
         const hhData = apiData(hhJson);
         const list = asArray(hhJson.high_hands).length > 0 ? asArray(hhJson.high_hands) : asArray(hhData.high_hands);
         const cur = hhJson.current_high || hhData.current_high || null;
@@ -448,6 +453,7 @@ export default function HighHands() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[HighHands] Fetch error:', err?.message || err);
+        setLoadError('Could Not Load High Hands');
       }
     } finally {
       setLoading(false);
@@ -1002,6 +1008,9 @@ export default function HighHands() {
           </div>
         ) : (
           <div className="px-4 py-4 space-y-4 max-w-5xl mx-auto">
+            {loadError && (
+              <LoadError message={loadError} onRetry={() => fetchData()} />
+            )}
             {/* P1-1: Live High-Hand Interval Countdown Clock & Rollover Engine */}
             {activePromo && (
               <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4">

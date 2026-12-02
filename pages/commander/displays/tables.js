@@ -204,7 +204,10 @@ export default function TablesDisplay() {
     if (!venueId) return undefined;
     const controller = new AbortController();
     fetchDisplaySettings(controller.signal);
-    const interval = setInterval(() => fetchDisplaySettings(controller.signal), 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchDisplaySettings(controller.signal);
+    }, 30000);
     return () => { controller.abort(); clearInterval(interval); };
   }, [venueId, fetchDisplaySettings]);
 
@@ -399,6 +402,7 @@ export default function TablesDisplay() {
     fetchData(controller.signal);
     fetchDealers(controller.signal);
     const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchData(controller.signal);
       fetchDealers(controller.signal);
     }, 30000);

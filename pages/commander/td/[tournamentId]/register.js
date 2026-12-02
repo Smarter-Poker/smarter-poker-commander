@@ -22,7 +22,8 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import { buildBuyinReceiptHtml, printHtml } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
-import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
+import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, DEFAULT_PAYMENT_METHOD } from '../../../../src/lib/commander/paymentMethods';
 
 const AUTO_PRINT_STORAGE_KEY = 'commander_td_auto_print_ticket';
@@ -66,6 +67,7 @@ export default function TDRegisterPlayer() {
     const [floorClock, setFloorClock] = useState(null);
     const [entries, setEntries] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(null);
     const [registering, setRegistering] = useState(false);
     const [printingTicket, setPrintingTicket] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState(DEFAULT_PAYMENT_METHOD);
@@ -125,8 +127,12 @@ export default function TDRegisterPlayer() {
                 `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,clock,stats,entries`,
                 { ...(signal ? { signal } : {}) }
             );
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setLoadError(apiError(res, json, 'Tournament Registration'));
+                return;
+            }
+            setLoadError(null);
             if (json.success) {
                 const d = apiData(json);
                 const loadedEntries = asArray(d.entries);
@@ -153,7 +159,12 @@ export default function TDRegisterPlayer() {
                     }
                 }
             }
-        } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                console.warn(err);
+                setLoadError('Could Not Load Tournament Registration');
+            }
+        }
         finally { setLoading(false); }
     }, [router.isReady, tournamentId, reentry]);
 
@@ -531,6 +542,10 @@ export default function TDRegisterPlayer() {
                     status={tournament?.name || 'Tournament'}
                     style={{ marginBottom: 12 }}
                 />
+
+                {loadError && (
+                    <LoadError message={loadError} onRetry={() => fetchTournament()} />
+                )}
 
                 {/* Late-Reg Countdown Banner */}
                 {(floorStats?.late_reg_open || isLateRegClosed) && (

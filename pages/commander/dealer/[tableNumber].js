@@ -25,7 +25,8 @@ import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAu
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
 
@@ -71,6 +72,7 @@ export default function DealerTablet() {
   const [table, setTable] = useState(null);
   const [seatedPlayers, setSeatedPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [handCount, setHandCount] = useState(0);
   const [floorRequested, setFloorRequested] = useState(false);
   const [quickCallBusy, setQuickCallBusy] = useState('');
@@ -130,10 +132,13 @@ export default function DealerTablet() {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       // Fetch table by number (works on PIN-only terminals via guardStaff)
       const tableRes = await commanderFetch(`/api/commander/tables/by-number?tableNumber=${tableNumber}`, fetchOpts);
-      if (!tableRes.ok) throw new Error(`Table Fetch Failed (${tableRes.status})`);
-      const tableJson = await tableRes.json();
-
-      if (!tableJson.success) { setLoading(false); return; }
+      const tableJson = await readJson(tableRes);
+      if (!tableRes.ok || !tableJson?.success) {
+        setLoadError(apiError(tableRes, tableJson, 'Dealer Table'));
+        setLoading(false);
+        return;
+      }
+      setLoadError(null);
       const tbl = apiData(tableJson);
       setTable(tbl);
       setHandCount(tbl.hands_dealt || 0);
@@ -218,7 +223,10 @@ export default function DealerTablet() {
         }
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') console.warn(err);
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Could Not Load Dealer Table');
+      }
     } finally {
       setLoading(false);
     }
@@ -262,6 +270,7 @@ export default function DealerTablet() {
   const [displayPlayers, setDisplayPlayers] = useState([]);
   useEffect(() => {
     const ticker = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const elapsed = Math.floor((Date.now() - lastSyncRef.current) / 1000);
       setDisplayPlayers(seatedPlayers.map(p => {
         const st = p.session_status || p.status || 'active';
@@ -280,7 +289,10 @@ export default function DealerTablet() {
   // Break timer
   useEffect(() => {
     if (!breakTimer) return;
-    const i = setInterval(() => setBreakSeconds(Math.floor((Date.now() - breakTimer) / 1000)), 1000);
+    const i = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setBreakSeconds(Math.floor((Date.now() - breakTimer) / 1000));
+    }, 1000);
     return () => clearInterval(i);
   }, [breakTimer]);
 
@@ -289,6 +301,7 @@ export default function DealerTablet() {
   useEffect(() => {
     if (!tournamentMode) return;
     const i = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const a = clockAnchorRef.current;
       if (a.remaining === null || a.remaining === undefined) { setLevelRemaining(null); return; }
       if (!a.running) { setLevelRemaining(a.remaining); return; }
@@ -1035,6 +1048,12 @@ export default function DealerTablet() {
 
 
         {/* Screen Lock Overlay */}
+        {loadError && !table && (
+          <div className="px-4">
+            <LoadError message={loadError} onRetry={() => fetchTable()} />
+          </div>
+        )}
+
         {screenLocked && (
           <div className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center" onClick={() => setScreenLocked(false)}>
             <div className="text-center">

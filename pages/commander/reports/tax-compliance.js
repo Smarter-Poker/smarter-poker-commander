@@ -22,6 +22,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { yearOfKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
@@ -190,6 +191,10 @@ export default function TaxCompliance() {
     fetchEvents(controller.signal);
     return () => controller.abort();
   }, [fetchEvents]);
+
+  useCommanderSync(staff?.venue_id || '', () => fetchEvents(), {
+    entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
+  });
 
   const printW2G = (w2g) => {
     const win = window.open('', '_blank', 'width=820,height=1000');

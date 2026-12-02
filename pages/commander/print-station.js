@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import { playToneSequence } from '../../src/lib/commander/soundEngine';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
 import { buildJobHtml, printHtml, escapeHtml } from '../../src/lib/commander/receiptTemplates';
@@ -192,22 +195,10 @@ export function buildW2GReceiptHtml(data = {}) {
 }
 
 function playNewJobChime() {
-  try {
-    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(659.25, ctx.currentTime);
-    osc.frequency.setValueAtTime(987.77, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.38);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.38);
-  } catch { /* ignore */ }
+  playToneSequence([
+    { freq: 659.25, delay: 0, duration: 0.12, type: 'triangle', gain: 0.12 },
+    { freq: 987.77, delay: 0.12, duration: 0.26, type: 'triangle', gain: 0.12 },
+  ], { force: true });
 }
 
 function extractError(json, fallback) {
@@ -325,6 +316,7 @@ export default function PrintStation() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [offlineError, setOfflineError] = useState('');
+  const loadError = offlineError || '';
   const [tab, setTab] = useState('queue');
   const [toast, setToast] = useState(null);
   const [autoPrint, setAutoPrint] = useState(false);
@@ -437,7 +429,8 @@ export default function PrintStation() {
 
   /* ─── Load Queue ───────────────────────────────────────────── */
   const fetchJobs = useCallback(async (signal) => {
-    const opts = signal ? { signal } : {};
+    const isAbortSignal = signal && typeof signal === 'object' && 'aborted' in signal;
+    const opts = isAbortSignal ? { signal } : {};
     const s = stationRef.current;
     const filterActive = s.tables.length > 0 || s.jobTypes.length > 0;
 
@@ -523,6 +516,8 @@ export default function PrintStation() {
     const poll = setInterval(() => fetchJobs(controller.signal), POLL_INTERVAL);
     return () => { controller.abort(); clearInterval(poll); };
   }, [fetchJobs]);
+
+  useCommanderSync(venueId, () => fetchJobs(), { entities: ['print_jobs', 'tables'] });
 
   // Supabase Realtime
   useEffect(() => {
@@ -1062,20 +1057,7 @@ export default function PrintStation() {
 
           <div className="p-4 space-y-3">
             {/* Offline / API Error Banner */}
-            {offlineError && (
-              <div className="bg-[#EF4444]/15 border border-[#EF4444] rounded-xl p-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0" />
-                  <p className="text-sm font-bold text-white">{offlineError}</p>
-                </div>
-                <button
-                  onClick={manualRefresh}
-                  className="px-3 py-2 rounded-lg bg-[#EF4444] text-white text-xs font-bold shrink-0"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
+            {loadError && <LoadError message={loadError} onRetry={fetchJobs} />}
 
             {/* Popup Blocked Banner */}
             {popupBlocked && (

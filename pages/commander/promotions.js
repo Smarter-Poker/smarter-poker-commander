@@ -5,6 +5,7 @@
  * interactive Awards approval/payout workflow, High Hands, Promo Codes & Analytics.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { supabase } from '../../src/lib/supabase';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -15,10 +16,9 @@ import {
   Ban, ShieldCheck, AlertTriangle
 } from 'lucide-react';
 import PromotionCard from '../../src/components/commander/promotions/PromotionCard';
-import PromotionEditor from '../../src/components/commander/promotions/PromotionEditor';
-import PromotionBuilder from '../../src/components/commander/promotions/PromotionBuilder';
 import HighHandDisplay from '../../src/components/commander/promotions/HighHandDisplay';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
@@ -29,6 +29,11 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+
+const PromotionEditorModal = dynamic(
+  () => import('../../src/components/commander/promotions/PromotionEditorModal'),
+  { ssr: false }
+);
 
 const HAND_RANKS = [
   { value: 10, label: 'Royal Flush' },
@@ -372,6 +377,7 @@ export default function PromotionsPage() {
   const [currentHighHand, setCurrentHighHand] = useState(null);
   const [jackpots, setJackpots] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingPromo, setEditingPromo] = useState(null);
@@ -473,14 +479,18 @@ export default function PromotionsPage() {
         `/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}`,
         validSignal ? { signal: validSignal } : {}
       );
-      if (json) {
+      if (json && json.success === false) {
+        setLoadError(extractError(json, 'Could Not Load Promotions'));
+      } else if (json) {
         const d = apiData(json);
         const list = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(json.promotions);
         setPromotions(list);
+        setLoadError(null);
       }
     } catch (error) {
       if (error?.name !== 'AbortError') {
         console.warn('Fetch promotions failed:', error);
+        setLoadError(error?.message || 'Could Not Load Promotions');
       }
     } finally {
       setLoading(false);
@@ -1491,6 +1501,9 @@ export default function PromotionsPage() {
 
         {/* Main Content */}
         <main style={{ maxWidth: 960, margin: '0 auto', padding: '20px 20px 40px' }}>
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchPromotions()} />
+          )}
           {activeTab === 'promotions' ? (
             <>
               {/* PR-P1-1: Progressive Bad Beat Jackpot (BBJ) Manager */}
@@ -2518,130 +2531,21 @@ export default function PromotionsPage() {
         </div>
       )}
 
-      {/* Create Promotion Modal (Wizard or Full Editor) */}
-      {showCreateModal && (
-        useWizard ? (
-          <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-            <div className="cmd-panel w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-semibold text-white">Promotion Wizard</h3>
-                <button
-                  type="button"
-                  onClick={() => { setUseWizard(false); setShowCreateModal(false); }}
-                  className="min-w-[44px] min-h-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg"
-                >
-                  <X className="w-5 h-5 text-[#BDD0E2]" />
-                </button>
-              </div>
-              <PromotionBuilder
-                venueId={venueId}
-                onSubmit={async (data) => {
-                  try {
-                    const res = await commanderFetch('/api/commander/promotions', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify(data),
-                    });
-                    const result = await readJson(res);
-                    if (!res.ok) {
-                      setToast({ type: 'error', text: `Create Failed: ${extractError(result, `HTTP ${res.status}`)}` });
-                      return;
-                    }
-                    setToast({ type: 'success', text: 'Promotion Created!' });
-                    broadcastChange('settings');
-                    fetchPromotions();
-                    setShowCreateModal(false);
-                    setUseWizard(false);
-                  } catch (error) {
-                    setToast({ type: 'error', text: `Create Failed: ${error?.message || 'Unknown Error'}` });
-                  }
-                }}
-                onCancel={() => { setUseWizard(false); setShowCreateModal(false); }}
-              />
-            </div>
-          </div>
-        ) : (
-          <PromotionEditor
-            venueId={venueId}
-            onSave={async (data) => {
-              try {
-                const res = await commanderFetch('/api/commander/promotions', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(data),
-                });
-                const result = await readJson(res);
-                if (!res.ok) {
-                  setToast({ type: 'error', text: `Create Failed: ${extractError(result, `HTTP ${res.status}`)}` });
-                  return;
-                }
-                setToast({ type: 'success', text: 'Promotion Created!' });
-                broadcastChange('settings');
-                fetchPromotions();
-                setShowCreateModal(false);
-              } catch (error) {
-                setToast({ type: 'error', text: `Create Failed: ${error?.message || 'Unknown Error'}` });
-              }
-            }}
-            onClose={() => setShowCreateModal(false)}
-          />
-        )
-      )}
-
-      {/* Edit Promotion Modal */}
-      {showEditModal && editingPromo && (
-        <PromotionEditor
-          promotion={editingPromo}
+      {/* Create / Edit Promotion Modal (Lazy-Loaded) */}
+      {(showCreateModal || (showEditModal && editingPromo)) && (
+        <PromotionEditorModal
           venueId={venueId}
-          onSave={async (data) => {
-            try {
-              const res = await commanderFetch(`/api/commander/promotions/${editingPromo.id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data),
-              });
-              const result = await readJson(res);
-              if (!res.ok) {
-                setToast({ type: 'error', text: `Update Failed: ${extractError(result, `HTTP ${res.status}`)}` });
-                return;
-              }
-              setToast({ type: 'success', text: 'Promotion Updated!' });
-              fetchPromotions();
-              broadcastChange('settings');
-              setShowEditModal(false);
-              setEditingPromo(null);
-            } catch (error) {
-              setToast({ type: 'error', text: `Update Failed: ${error?.message || 'Unknown Error'}` });
-            }
-          }}
-          onDelete={async (id) => {
-            const ok = await requestConfirm({
-              title: 'Delete Promotion',
-              message: 'Delete This Promotion? This Action Cannot Be Undone.',
-              confirmLabel: 'Delete',
-              destructive: true,
-            });
-            if (!ok) return;
-            try {
-              const res = await commanderFetch(`/api/commander/promotions/${id}`, { method: 'DELETE' });
-              const json = await readJson(res);
-              if (!res.ok) {
-                setToast({ type: 'error', text: extractError(json, `Failed To Delete Promotion (${res.status})`) });
-                return;
-              }
-              setToast({ type: 'success', text: 'Promotion Deleted' });
-              fetchPromotions();
-              broadcastChange('settings');
-              setShowEditModal(false);
-              setEditingPromo(null);
-            } catch (error) {
-              setToast({ type: 'error', text: error?.message || 'Failed To Delete Promotion. Please Try Again.' });
-            }
-          }}
-          onClose={() => {
-            setShowEditModal(false);
-            setEditingPromo(null);
-          }}
+          showCreateModal={showCreateModal}
+          setShowCreateModal={setShowCreateModal}
+          useWizard={useWizard}
+          setUseWizard={setUseWizard}
+          showEditModal={showEditModal}
+          setShowEditModal={setShowEditModal}
+          editingPromo={editingPromo}
+          setEditingPromo={setEditingPromo}
+          setToast={setToast}
+          fetchPromotions={fetchPromotions}
+          requestConfirm={requestConfirm}
         />
       )}
 

@@ -91,6 +91,17 @@ export default function CommanderApp({ Component, pageProps }) {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
   }, []);
 
+  // Register PWA Service Worker in production for offline shell recovery & static asset caching.
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      process.env.NODE_ENV === 'production'
+    ) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  }, []);
+
   return (
     <PageHelpHost>
       <PageHeaderSlotContext.Provider value={renderPageHeader}>
