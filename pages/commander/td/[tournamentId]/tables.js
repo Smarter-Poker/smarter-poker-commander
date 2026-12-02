@@ -7,12 +7,13 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered, GitMerge } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
@@ -20,6 +21,11 @@ import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+
+const FlightMergeModal = dynamic(
+  () => import('../../../../src/components/commander/td/FlightMergeModal'),
+  { ssr: false }
+);
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -98,6 +104,7 @@ export default function TDTablesMap() {
   // ── Break Order Queue + Post-Break Reprint Summary ──
   const [breakOrderBusy, setBreakOrderBusy] = useState(false);
   const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
+  const [flightModalOpen, setFlightModalOpen] = useState(false);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -156,6 +163,60 @@ export default function TDTablesMap() {
       setToast({ type: 'error', text: 'Popup Blocked. Seat Change Cards Are Waiting At The Print Station.' });
     }
     return printed;
+  };
+
+  const handleExecuteAutoBreakAndPrint = async () => {
+    if (!autoBreak?.break_table) return;
+    setBreakExecuting(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          break_table: autoBreak.break_table,
+          assignments: autoBreak.assignments
+        })
+      });
+      const json = await res.json().catch(() => null);
+      const d = apiData(json);
+      if (res.ok && json?.success) {
+        const returnedReceipts = asArray(d.receipts);
+        const venue = readVenueIdentity();
+        const timestamp = new Date().toISOString();
+        const receipts = returnedReceipts.length > 0
+          ? returnedReceipts
+          : asArray(autoBreak.assignments).map((a) => ({
+              ...venue,
+              tournament_name: floor?.tournament?.name || 'Tournament',
+              buyin_amount: floor?.tournament?.buyin_amount ?? null,
+              player_name: a.player_name || 'Player',
+              from_table: a.from_table ?? autoBreak.break_table,
+              from_seat: a.from_seat ?? null,
+              to_table: a.to_table,
+              to_seat: a.to_seat,
+              chips: a.chips ?? chipsForEntry(a.entry_id),
+              timestamp
+            }));
+        if (receipts.length > 0) {
+          printAutoBreakReceipts({ receipts });
+          setLastBreakReceipts({
+            title: `Table ${autoBreak.break_table} Break Seat-Change Cards`,
+            receipts
+          });
+        }
+        setToast({ type: 'success', text: `Table ${autoBreak.break_table} Broken And Seat Cards Opened.` });
+        setAutoBreak(null);
+        await fetchFloor();
+        broadcastChange('tournaments');
+      } else {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Break Failed. Please Try Again.') });
+      }
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Break Failed. Check Console.' });
+    } finally {
+      setBreakExecuting(false);
+    }
   };
 
   // ── Balance Tables ──────────────────────────────────────────────────────
@@ -718,9 +779,18 @@ export default function TDTablesMap() {
           {/* Realtime health, so the floor knows whether this map is live
               or riding the fallback poll. */}
           <ConnectionPill conn={conn} />
-          <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh">
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setFlightModalOpen(true)}
+              className="min-h-[44px] px-3 rounded-xl bg-[#0C55C0]/25 border border-[#1981EC]/50 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:bg-[#0C55C0]/40"
+            >
+              <GitMerge className="w-4 h-4 text-[#22D3EE]" /> Flights &amp; Satellites
+            </button>
+            <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
+              <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+            </button>
+          </div>
         </PageBar>
 
         {/* Auto-Break Alert */}
@@ -745,40 +815,14 @@ export default function TDTablesMap() {
               ))}
             </div>
             <button
-              onClick={async () => {
-                setBreakExecuting(true);
-                try {
-                  const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      break_table: autoBreak.break_table,
-                      assignments: autoBreak.assignments
-                    })
-                  });
-                  const json = await res.json().catch(() => null);
-                  const d = apiData(json);
-                  if (res.ok && json?.success && d.receipts) {
-                    printAutoBreakReceipts({ receipts: d.receipts });
-                    setLastBreakReceipts({
-                      title: `Table ${autoBreak.break_table} Break Seat-Change Cards`,
-                      receipts: d.receipts
-                    });
-                    setAutoBreak(null);
-                    await fetchFloor();
-                    broadcastChange('tournaments');
-                  } else {
-                    setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Break Failed. Please Try Again.') });
-                  }
-                } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Break Failed. Check Console.' }); }
-                finally { setBreakExecuting(false); }
-              }}
+              type="button"
+              onClick={handleExecuteAutoBreakAndPrint}
               disabled={breakExecuting}
-              className="w-full py-3.5 rounded-xl bg-[#22D3EE] text-black text-sm font-bold flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+              className="w-full py-3.5 rounded-xl bg-[#22D3EE] text-[#040D18] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#86DAFF] disabled:opacity-50"
             >
               {breakExecuting
-                ? <><Loader2 className="w-4 h-4 animate-spin" /> Breaking Table...</>
-                : <><Printer className="w-4 h-4" /> Break Table & Print {(autoBreak.assignments || []).length} Receipts</>
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> Executing Break...</>
+                : <><Printer className="w-4 h-4" /> Execute Break &amp; Print Cards ({(autoBreak.assignments || []).length})</>
               }
             </button>
           </div>
@@ -1657,6 +1701,22 @@ export default function TDTablesMap() {
         </div>
       )}
     
+      {flightModalOpen && (
+        <FlightMergeModal
+          isOpen={flightModalOpen}
+          onClose={() => setFlightModalOpen(false)}
+          tournamentId={tournamentId}
+          tournament={floor?.tournament}
+          entries={floor?.entries || []}
+          venueId={floor?.tournament?.venue_id}
+          onMerged={async () => {
+            await fetchFloor();
+            broadcastChange('tournaments');
+          }}
+          onToast={setToast}
+        />
+      )}
+
       <ConfirmDialog />
     </CommanderLayout>
   );

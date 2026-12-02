@@ -49,6 +49,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 }
 
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
+const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
 
 const TIER_COLORS = {
   daily: '#3B82F6',
@@ -838,21 +839,39 @@ export default function MemberProfile() {
               <div className="p-4">
                 {/* Overview */}
                 {tab === 'overview' && (
-                  <div className="space-y-2">
-                    <InfoRow label="Member Since" value={m.created_at ? new Date(m.created_at).toLocaleDateString() : 'N/A'} />
-                    <InfoRow label="Last Visit" value={m.last_visit ? new Date(m.last_visit).toLocaleDateString() : 'Never'} />
-                    <InfoRow label="Total Hours" value={`${Number(m.total_hours_played || 0).toFixed(1)}h`} />
-                    <InfoRow label="ID Type" value={(m.id_type || 'N/A').replace(/_/g, ' ')} />
-                    {m.id_number && <InfoRow label="ID Number" value={m.id_number} />}
-                    {m.id_state && <InfoRow label="ID State" value={m.id_state} />}
-                    {m.id_expiry && <InfoRow label="ID Expiry" value={formatSafeDate(m.id_expiry)} />}
-                    {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
-                    {m.last_edited_by && (
-                      <InfoRow
-                        label="Last Edited By"
-                        value={`${m.last_edited_by}${m.last_edited_at ? ` (${new Date(m.last_edited_at).toLocaleDateString()})` : ''}`}
-                      />
-                    )}
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <InfoRow label="Member Since" value={m.created_at ? new Date(m.created_at).toLocaleDateString() : 'N/A'} />
+                      <InfoRow label="Last Visit" value={m.last_visit ? new Date(m.last_visit).toLocaleDateString() : 'Never'} />
+                      <InfoRow label="Total Hours" value={`${Number(m.total_hours_played || 0).toFixed(1)}h`} />
+                      <InfoRow label="ID Type" value={(m.id_type || 'N/A').replace(/_/g, ' ')} />
+                      {m.id_number && <InfoRow label="ID Number" value={m.id_number} />}
+                      {m.id_state && <InfoRow label="ID State" value={m.id_state} />}
+                      {m.id_expiry && <InfoRow label="ID Expiry" value={formatSafeDate(m.id_expiry)} />}
+                      {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
+                      {m.last_edited_by && (
+                        <InfoRow
+                          label="Last Edited By"
+                          value={`${m.last_edited_by}${m.last_edited_at ? ` (${new Date(m.last_edited_at).toLocaleDateString()})` : ''}`}
+                        />
+                      )}
+                    </div>
+
+                    <PlayerAiInsightsCard
+                      playerId={m.user_id || m.id}
+                      memberId={m.id}
+                      venueId={venueId}
+                      memberName={memberName || 'Member'}
+                      memberPhone={m.phone || ''}
+                      lastVisit={m.last_visit || null}
+                      totalVisits={m.total_visits || 0}
+                      sessions={sessions}
+                      onOfferSent={({ message }) => {
+                        setToast({ type: 'success', text: message });
+                        fetchMember();
+                        broadcastChange('members');
+                      }}
+                    />
                   </div>
                 )}
 

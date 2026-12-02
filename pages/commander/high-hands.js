@@ -6,11 +6,12 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Plus, Trophy, CheckCircle2, Loader2, RefreshCw, Trash2, Star, X, Crown,
   Clock, DollarSign, Tv, Download, Search, Calendar, AlertTriangle, RotateCcw,
-  Spade, Heart, Diamond, Club, ShieldCheck
+  Spade, Heart, Diamond, Club, ShieldCheck, Vault, ChevronDown, ChevronUp
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -25,6 +26,11 @@ import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson, apiFailed, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
+
+const JackpotPoolLedgerPanel = dynamic(
+  () => import('../../src/components/commander/promotions/JackpotPoolLedgerPanel'),
+  { ssr: false }
+);
 
 const HAND_RANKS = [
   'Royal Flush', 'Straight Flush', 'Four of a Kind', 'Full House',
@@ -376,6 +382,7 @@ export default function HighHands() {
   const [venueId, setVenueId] = useState(null);
   const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
+  const [showLedger, setShowLedger] = useState(false);
 
   // Filters & reconciliation
   const [selectedDate, setSelectedDate] = useState('');
@@ -1172,6 +1179,37 @@ export default function HighHands() {
                 </div>
               </div>
             )}
+
+            {/* Toggleable Promo & BBJ Pool Ledger */}
+            <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowLedger(prev => !prev)}
+                aria-expanded={showLedger}
+                className="w-full min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#132A42]/60 transition-colors"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
+                    <Vault className="w-5 h-5 text-[#22D3EE]" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-[#F2F7FF]">Promo & BBJ Pool Ledger</h3>
+                    <p className="text-xs text-[#9FB3C8]">
+                      Track Bad Beat, Backup Seed, High Hand, And Splash Pot Reserves
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] shrink-0">
+                  {showLedger ? 'Hide Ledger' : 'Open Ledger'}
+                  {showLedger ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+              </button>
+              {showLedger && venueId && (
+                <div className="border-t border-[#2A4560] p-4">
+                  <JackpotPoolLedgerPanel venueId={venueId} staffRole={staffRole} />
+                </div>
+              )}
+            </div>
           </div>
         )}
 

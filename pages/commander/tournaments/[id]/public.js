@@ -23,6 +23,7 @@ import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
 import useTrainingBus from '../../../../src/hooks/useTrainingBus';
 import { getAuthData } from '../../../../src/lib/getAuthToken';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 
 const parseBlinds = (raw) => {
@@ -117,6 +118,54 @@ export const STATUS_CONFIG = {
   cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' },
 };
 
+export function resolveCurrentBigBlind(clock, blindStructure, tournament) {
+  const clockBB = Number(clock?.blinds?.big_blind);
+  if (Number.isFinite(clockBB) && clockBB > 0) return clockBB;
+  const levels = asArray(blindStructure).filter((l) => l && !l.is_break);
+  if (levels.length === 0) return 0;
+  const rawLevel = Number(clock?.current_level ?? tournament?.current_level);
+  const idx = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.min(rawLevel - 1, levels.length - 1) : 0;
+  const bb = Number(levels[idx]?.big_blind);
+  return Number.isFinite(bb) && bb > 0 ? bb : 0;
+}
+
+export function computePublicAverageStackBB(entries, tournament, currentBigBlind) {
+  const t = asObject(tournament);
+  const list = asArray(entries);
+  const active = list.filter((e) => LIVE_PUBLIC_STATUSES.includes(e?.status));
+  const remaining = countRemainingPlayers(list, t);
+  const summedChips = active.reduce((sum, e) => sum + (Number(e?.current_chips) || 0), 0);
+  const fallbackChips =
+    Number(t.total_chips_in_play) ||
+    (list.length || Number(t.current_entries) || 0) * (Number(t.starting_chips) || 0);
+  const totalChips = summedChips > 0 ? summedChips : fallbackChips;
+  const avgStack = remaining > 0
+    ? Math.round(totalChips / remaining)
+    : Math.round(Number(t.average_stack) || 0);
+  const bb = Number(currentBigBlind) || 0;
+  const avgBB = bb > 0 && avgStack > 0 ? Math.round(avgStack / bb) : null;
+  return { avgStack, avgBB };
+}
+
+export function resolveTournamentStageBadge(tournament, remainingCount, paidPlaces) {
+  const t = asObject(tournament);
+  const paid = Number(paidPlaces) || 0;
+  const remaining = Number(remainingCount) || 0;
+  if (t.status === 'completed') {
+    return { key: 'completed', label: 'Completed', color: '#10B981' };
+  }
+  if (paid > 0 && remaining > 0 && remaining <= paid) {
+    return { key: 'itm', label: 'In The Money', color: '#10B981' };
+  }
+  if (t.status === 'hand_for_hand' || (paid > 0 && remaining > 0 && remaining <= paid + 1)) {
+    return { key: 'bubble', label: 'Money Bubble — Hand-For-Hand', color: '#EF4444' };
+  }
+  if (['scheduled', 'registration', 'registering'].includes(t.status)) {
+    return { key: 'registration', label: 'Registration Open', color: '#22D3EE' };
+  }
+  return { key: 'in_progress', label: 'In Progress', color: '#22D3EE' };
+}
+
 export default function TournamentPublic() {
   const router = useRouter();
   const { id } = router.query;
@@ -156,9 +205,9 @@ export default function TournamentPublic() {
     try {
       const fo = signal ? { signal } : {};
       const [tRes, cRes, eRes] = await Promise.all([
-        fetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
-        fetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
-        fetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
+        commanderFetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
+        commanderFetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
       ]);
 
       const tPayload = apiData(tRes);
@@ -282,7 +331,7 @@ export default function TournamentPublic() {
         ? `Tournament Results: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${entries.length || t.current_entries || 0} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
         : `Playing In: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${remainingCount} Players Remaining | ${url}`;
 
-      const res = await fetch(`/api/commander/tournaments/${id}/story`, {
+      const res = await commanderFetch(`/api/commander/tournaments/${id}/story`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
@@ -364,6 +413,12 @@ export default function TournamentPublic() {
   // Live players for chip counts & "Find My Seat / Stack" search
   const livePlayersSorted = [...activeEntries]
     .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0));
+
+  const currentBigBlind = resolveCurrentBigBlind(clock, blindStructure, t);
+  const { avgStack, avgBB } = computePublicAverageStackBB(entries, t, currentBigBlind);
+  const paidPlaces = payoutStructure.length || Number(t.paying_places) || 0;
+  const stageBadge = resolveTournamentStageBadge(t, remainingCount, paidPlaces);
+  const topTenStacks = livePlayersSorted.slice(0, 10);
 
   const trimmedQuery = playerQuery.trim().toLowerCase();
   const filteredPlayers = trimmedQuery
@@ -477,6 +532,106 @@ export default function TournamentPublic() {
             <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
           </div>
         </div>
+
+        {/* Live Status Strip: Tournament Stage Badge + Average Stack In Big Blinds */}
+        {!isCompleted && (
+          <div className="px-4 mt-3">
+            <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border"
+                  style={{
+                    backgroundColor: `${stageBadge.color}20`,
+                    borderColor: `${stageBadge.color}66`,
+                    color: stageBadge.color,
+                  }}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: stageBadge.color }}
+                  />
+                  {stageBadge.label}
+                </span>
+                {paidPlaces > 0 && (
+                  <span className="text-xs text-[#9FB3C8]">
+                    {paidPlaces} Paid Places
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-[#2A4560] pt-2.5 sm:pt-0">
+                <div className="text-left sm:text-right">
+                  <p className="text-xs text-[#9FB3C8]">Average Stack In Big Blinds</p>
+                  <p className="text-base font-bold text-[#22D3EE] tabular-nums">
+                    {avgBB != null ? `${avgBB} BB` : '-- BB'}
+                    {avgStack > 0 && (
+                      <span className="text-xs font-semibold text-[#BDD0E2] ml-2">
+                        ({avgStack.toLocaleString()} Chips)
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Top Chip Counts Wall (Top 10 Active Stacks) */}
+        {!isCompleted && topTenStacks.length > 0 && (
+          <div className="px-4 mt-3">
+            <div className="bg-[#0A1829] border border-[#2A4560] rounded-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#2A4560] flex items-center justify-between bg-[#132A42]/50">
+                <div className="flex items-center gap-2">
+                  <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                  <h2 className="text-sm font-bold text-[#F2F7FF]">Live Top Chip Counts</h2>
+                </div>
+                <span className="text-xs text-[#86DAFF] font-semibold">
+                  Top {topTenStacks.length} Stacks
+                </span>
+              </div>
+              <div className="divide-y divide-[#2A4560]">
+                {topTenStacks.map((e, idx) => {
+                  const chips = Number(e.current_chips) || 0;
+                  const stackBB = currentBigBlind > 0 && chips > 0 ? Math.round(chips / currentBigBlind) : null;
+                  return (
+                    <div key={e.id || idx} className="px-4 py-2.5 flex items-center gap-3">
+                      <span
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
+                          idx === 0
+                            ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                            : idx < 3
+                              ? 'bg-[#0C55C0]/30 text-[#86DAFF]'
+                              : 'bg-[#132A42] text-[#BDD0E2]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-[#F2F7FF] truncate">{getName(e)}</p>
+                        {(e.table_number || e.status === 'bagged') && (
+                          <p className="text-xs text-[#9FB3C8]">
+                            {e.status === 'bagged'
+                              ? 'Bagged'
+                              : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <p className="text-sm font-bold text-[#10B981] tabular-nums">
+                          {chips.toLocaleString()}
+                        </p>
+                        {stackBB != null && (
+                          <p className="text-xs font-semibold text-[#86DAFF] tabular-nums">
+                            {stackBB} BB
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Info cards */}
         <div className="px-4 mt-4 space-y-2">

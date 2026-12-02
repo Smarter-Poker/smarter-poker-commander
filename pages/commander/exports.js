@@ -9,6 +9,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Download, FileText, Loader2, RefreshCw, Clock, Users, Trophy, BarChart3,
   Gift, Shield, X, DollarSign, ListChecks, Sparkles, FileSpreadsheet, RotateCcw, Search,
+  BookOpen, Database,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -16,9 +17,14 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../src/engine/EventBus';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { getStaffData } from '../../src/lib/commander/clientAuth';
-import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { addDaysToKey, businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
+import {
+  buildQuickBooksJournalCsv,
+  buildXeroJournalCsv,
+  triggerTextDownload,
+} from '../../src/lib/commander/accountingExport';
 
 export const EXPORT_TYPES = [
   { value: 'players', label: 'Player Data', icon: Users, desc: 'Player Stats And Visit History', color: '#1981EC' },
@@ -95,7 +101,10 @@ export default function ExportsHub() {
   const [creatingType, setCreatingType] = useState(null);
   const [downloadingExportId, setDownloadingExportId] = useState(null);
   const [downloadingTournamentKey, setDownloadingTournamentKey] = useState(null);
+  const [exportingAccounting, setExportingAccounting] = useState(null);
+  const [downloadingSnapshot, setDownloadingSnapshot] = useState(false);
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('Poker Room');
   const [message, setMessage] = useState(null);
   const [showOptions, setShowOptions] = useState(null);
   const [dateFrom, setDateFrom] = useState('');
@@ -114,6 +123,7 @@ export default function ExportsHub() {
         return;
       }
       setVenueId(s.venue_id);
+      if (s.venue_name) setVenueName(s.venue_name);
     } catch {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
       setLoading(false);
@@ -296,6 +306,146 @@ export default function ExportsHub() {
     }
   };
 
+  const handleAccountingExport = async (provider) => {
+    if (!venueId || exportingAccounting) return;
+    setExportingAccounting(provider);
+    try {
+      const closeJson = await commanderFetchJSON(
+        `/api/commander/close-day?venue_id=${venueId}&limit=1&include_summary=1`
+      );
+      const payload = apiData(closeJson);
+      const liveSummary = asObject(payload.summary);
+      const cage = asObject(liveSummary.cage);
+      const revenue = asObject(liveSummary.revenue);
+      const latestClose = asArray(payload.closes)[0] || null;
+      const latestTotals = asObject(latestClose?.totals);
+      const dateKey = payload.today_key || businessDateKey(new Date());
+
+      const summaryObj = {
+        date: dateKey,
+        venue_name: venueName,
+        time_revenue: asNumber(revenue.time_revenue ?? cage.total_time_sales, 0),
+        membership_revenue: asNumber(revenue.membership_revenue ?? cage.total_memberships, 0),
+        tournament_fees: asNumber(revenue.tournament_fees, 0),
+        comps_redeemed: asNumber(revenue.comps_awarded, 0),
+        cage_variance: latestClose?.close_date === dateKey ? asNumber(latestTotals.cash_variance, 0) : 0,
+        total_cash_in: asNumber(cage.total_buy_ins, 0),
+        total_cash_out: asNumber(cage.total_cash_outs, 0),
+      };
+
+      const isQuickBooks = provider === 'quickbooks';
+      const csv = isQuickBooks
+        ? buildQuickBooksJournalCsv(summaryObj, { venueName })
+        : buildXeroJournalCsv(summaryObj, { venueName });
+      const filename = isQuickBooks
+        ? `quickbooks-gl-journal-${dateKey}.csv`
+        : `xero-manual-journal-${dateKey}.csv`;
+      triggerTextDownload(filename, csv, 'text/csv;charset=utf-8;');
+      setMessage({
+        type: 'success',
+        text: isQuickBooks
+          ? 'QuickBooks Online GL Journal Downloaded'
+          : 'Xero Manual Journal Downloaded',
+      });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err?.message || 'Failed To Export Accounting Journal',
+      });
+    } finally {
+      setExportingAccounting(null);
+    }
+  };
+
+  const handleDownloadRoomSnapshot = async () => {
+    if (!venueId || downloadingSnapshot) return;
+    setDownloadingSnapshot(true);
+    try {
+      const [closeJson, settingsJson, tablesJson, membersJson] = await Promise.all([
+        commanderFetchJSON(`/api/commander/close-day?venue_id=${venueId}&limit=7&include_summary=1`).catch(() => null),
+        commanderFetchJSON(`/api/commander/settings?venue_id=${venueId}`).catch(() => null),
+        commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`).catch(() => null),
+        commanderFetchJSON(`/api/commander/members?venue_id=${venueId}&limit=250`).catch(() => null),
+      ]);
+
+      if (!closeJson && !settingsJson && !tablesJson && !membersJson) {
+        setMessage({ type: 'error', text: 'Could Not Fetch Room Snapshot Data' });
+        return;
+      }
+
+      const closePayload = apiData(closeJson);
+      const settingsPayload = apiData(settingsJson);
+      const rawSettings = asObject(settingsPayload.settings || settingsPayload);
+      const tablesPayload = apiData(tablesJson);
+      const tablesList = asArray(tablesPayload.tables).length > 0
+        ? asArray(tablesPayload.tables)
+        : asArray(tablesJson?.data);
+      const membersPayload = apiData(membersJson);
+      const membersList = asArray(membersPayload.members).length > 0
+        ? asArray(membersPayload.members)
+        : asArray(membersJson?.data);
+
+      const dateKey = closePayload.today_key || businessDateKey(new Date());
+      const snapshot = {
+        snapshot_version: '1.0',
+        generated_at: new Date().toISOString(),
+        business_date: dateKey,
+        venue_id: venueId,
+        venue_name: venueName,
+        summary: asObject(closePayload.summary),
+        recent_closes: asArray(closePayload.closes),
+        settings_metadata: {
+          room_open: Boolean(rawSettings.room_open),
+          default_game_type: rawSettings.default_game_type || null,
+          default_stakes: rawSettings.default_stakes || null,
+          max_tables: asNumber(rawSettings.max_tables, 0),
+          default_seats_per_table: asNumber(rawSettings.default_seats_per_table, 0),
+          time_billing_rate: asNumber(rawSettings.time_billing_rate, 0),
+          auto_comp_rate: asNumber(rawSettings.auto_comp_rate, 0),
+          venue_type: rawSettings.venue_type || null,
+        },
+        tables_metadata: {
+          total_tables: tablesList.length,
+          active_tables: tablesList.filter((t) => ['in_use', 'reserved'].includes(t?.status)).length,
+          tables: tablesList.map((t) => ({
+            id: t.id,
+            table_number: t.table_number,
+            table_name: t.table_name || null,
+            status: t.status || null,
+            mode: t.mode || null,
+            game_type: t.game_type || null,
+            stakes: t.stakes || null,
+            max_seats: t.max_seats ?? null,
+          })),
+        },
+        members_metadata: {
+          returned_count: membersList.length,
+          total_count: asNumber(membersPayload.total ?? membersList.length, membersList.length),
+          members: membersList.map((m) => ({
+            id: m.id,
+            member_number: m.member_number || null,
+            membership_tier: m.membership_tier || null,
+            membership_status: m.membership_status || null,
+            total_visits: asNumber(m.total_visits, 0),
+            last_visit: m.last_visit || null,
+          })),
+        },
+      };
+
+      const stamp = Date.now();
+      const filename = `daily-room-snapshot-${venueId}-${dateKey}-${stamp}.json`;
+      triggerTextDownload(filename, JSON.stringify(snapshot, null, 2), 'application/json;charset=utf-8;');
+      setMessage({ type: 'success', text: 'Daily Room Snapshot Downloaded' });
+    } catch (err) {
+      setMessage({
+        type: 'error',
+        text: err?.message || 'Failed To Download Daily Room Snapshot',
+      });
+    } finally {
+      setDownloadingSnapshot(false);
+    }
+  };
+
   const filteredTournaments = useMemo(() => {
     const q = hendonSearch.trim().toLowerCase();
     const list = q
@@ -370,6 +520,63 @@ export default function ExportsHub() {
                     <p className="text-xs text-[#BDD0E2]">{et.desc}</p>
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Accounting Exports & Daily Room Snapshot */}
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#22D3EE]" />
+                  Accounting Journals &amp; Room Snapshot
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleDownloadRoomSnapshot}
+                  disabled={downloadingSnapshot}
+                  className="px-3.5 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {downloadingSnapshot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Database className="w-4 h-4" />}
+                  {downloadingSnapshot ? 'Building Snapshot...' : 'Download Daily Room Snapshot (JSON)'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => handleAccountingExport('quickbooks')}
+                  disabled={Boolean(exportingAccounting)}
+                  className="bg-[#132A42]/40 rounded-xl p-3.5 text-left hover:bg-[#132A42]/70 border border-[#445E77]/60 hover:border-[#86DAFF]/60 transition-colors disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-2">
+                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#10B981]" />
+                      <span className="text-sm font-semibold text-white">QuickBooks Online GL Journal</span>
+                    </div>
+                    {exportingAccounting === 'quickbooks'
+                      ? <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
+                      : <Download className="w-4 h-4 text-[#86DAFF]" />}
+                  </div>
+                  <p className="text-xs text-[#BDD0E2]">Balanced Double-Entry Journal CSV For QuickBooks Online</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleAccountingExport('xero')}
+                  disabled={Boolean(exportingAccounting)}
+                  className="bg-[#132A42]/40 rounded-xl p-3.5 text-left hover:bg-[#132A42]/70 border border-[#445E77]/60 hover:border-[#86DAFF]/60 transition-colors disabled:opacity-50"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-2">
+                      <FileSpreadsheet className="w-4 h-4 shrink-0 text-[#22D3EE]" />
+                      <span className="text-sm font-semibold text-white">Xero Manual Journal</span>
+                    </div>
+                    {exportingAccounting === 'xero'
+                      ? <Loader2 className="w-4 h-4 text-[#86DAFF] animate-spin" />
+                      : <Download className="w-4 h-4 text-[#86DAFF]" />}
+                  </div>
+                  <p className="text-xs text-[#BDD0E2]">Balanced Double-Entry Manual Journal CSV For Xero</p>
+                </button>
               </div>
             </div>
 

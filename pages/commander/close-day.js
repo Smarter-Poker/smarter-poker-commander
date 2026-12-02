@@ -15,7 +15,8 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   CheckCircle2, XCircle, AlertTriangle, Loader2, Lock, Unlock,
   FileText, ChevronRight, ChevronLeft, Printer, History, ChevronDown,
-  ChevronUp, Users, Trophy, Bell, ArrowRightLeft, DollarSign, RefreshCw
+  ChevronUp, Users, Trophy, Bell, ArrowRightLeft, DollarSign, RefreshCw,
+  FileSpreadsheet, Send
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -26,7 +27,12 @@ import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientDate } from '../../src/hooks/useClientNow';
 import { apiData, asArray, asObject, asNumber, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
-import { formatDateKey } from '../../src/lib/commander/businessDate';
+import { businessDateKey, formatDateKey } from '../../src/lib/commander/businessDate';
+import {
+  buildQuickBooksJournalCsv,
+  buildXeroJournalCsv,
+  triggerTextDownload,
+} from '../../src/lib/commander/accountingExport';
 
 const CLOSE_DAY_STEPS = [
   {
@@ -121,6 +127,11 @@ export default function CloseDay() {
   const [reopenPin, setReopenPin] = useState('');
   const [reopenError, setReopenError] = useState('');
   const [reopening, setReopening] = useState(false);
+
+  // Accounting & Owner Digest state
+  const [digestPhone, setDigestPhone] = useState('');
+  const [sendingDigest, setSendingDigest] = useState(false);
+  const [digestPreview, setDigestPreview] = useState('');
 
   // Toast notification state
   const [toast, setToast] = useState(null);
@@ -242,6 +253,7 @@ export default function CloseDay() {
         peak_tables: asNumber(dailyReport.peak_tables, 0),
         tournaments_run: asNumber(revenue.tournaments_run ?? dailyReport.tournaments_run, 0),
         time_revenue: asNumber(revenue.time_revenue, 0),
+        membership_revenue: asNumber(revenue.membership_revenue ?? cage.total_memberships, 0),
         tournament_revenue: asNumber(revenue.tournament_fees, 0),
         comps_awarded: asNumber(revenue.comps_awarded, 0),
         total_revenue: asNumber(revenue.total_revenue, 0),
@@ -632,6 +644,106 @@ export default function CloseDay() {
     setTimeout(() => win.print(), 250);
   };
 
+  const buildCurrentAccountingSummary = (record = null) => {
+    const srcTotals = record ? asObject(record.totals) : null;
+    const dateKey = record?.close_date || todayKey || businessDateKey(new Date());
+    const timeRev = srcTotals ? asNumber(srcTotals.time_revenue, 0) : asNumber(dayStats.time_revenue, 0);
+    const membershipRev = srcTotals
+      ? asNumber(srcTotals.membership_revenue ?? srcTotals.total_memberships, 0)
+      : asNumber(dayStats.membership_revenue ?? cageStats.total_memberships, 0);
+    const tourneyFees = srcTotals
+      ? asNumber(srcTotals.tournament_fees ?? srcTotals.tournament_revenue, 0)
+      : asNumber(dayStats.tournament_revenue, 0);
+    const compsVal = srcTotals
+      ? asNumber(srcTotals.comps_redeemed ?? srcTotals.comps_awarded, 0)
+      : asNumber(dayStats.comps_awarded, 0);
+    const varianceVal = srcTotals
+      ? asNumber(srcTotals.cage_variance ?? srcTotals.cash_variance, 0)
+      : (hasActualCash ? asNumber(cashVariance, 0) : 0);
+    const cashInVal = srcTotals
+      ? asNumber(srcTotals.total_cash_in ?? srcTotals.total_buy_ins, 0)
+      : asNumber(cageStats.total_buy_ins, 0);
+    const cashOutVal = srcTotals
+      ? asNumber(srcTotals.total_cash_out ?? srcTotals.total_cash_outs, 0)
+      : asNumber(cageStats.total_cash_outs, 0);
+    const peakTablesVal = srcTotals
+      ? asNumber(srcTotals.peak_tables, 0)
+      : asNumber(dayStats.peak_tables || openTables.length, 0);
+    const cageNetVal = srcTotals
+      ? asNumber(srcTotals.net_drop, cashInVal - cashOutVal)
+      : asNumber(cageStats.net_drop, cashInVal - cashOutVal);
+
+    return {
+      date: dateKey,
+      venue_name: staff?.venue_name || 'Poker Room',
+      time_revenue: timeRev,
+      membership_revenue: membershipRev,
+      tournament_fees: tourneyFees,
+      comps_redeemed: compsVal,
+      cage_variance: varianceVal,
+      total_cash_in: cashInVal,
+      total_cash_out: cashOutVal,
+      peak_tables: peakTablesVal,
+      cage_net: cageNetVal,
+    };
+  };
+
+  const handleDownloadQuickBooks = (record = null) => {
+    const summary = buildCurrentAccountingSummary(record);
+    const csv = buildQuickBooksJournalCsv(summary, { venueName: summary.venue_name });
+    triggerTextDownload(`quickbooks-journal-${summary.date}.csv`, csv, 'text/csv;charset=utf-8;');
+    setToast({ type: 'success', text: 'QuickBooks CSV Downloaded' });
+  };
+
+  const handleDownloadXero = (record = null) => {
+    const summary = buildCurrentAccountingSummary(record);
+    const csv = buildXeroJournalCsv(summary, { venueName: summary.venue_name });
+    triggerTextDownload(`xero-journal-${summary.date}.csv`, csv, 'text/csv;charset=utf-8;');
+    setToast({ type: 'success', text: 'Xero CSV Downloaded' });
+  };
+
+  const handleSendOwnerDigest = async (record = null) => {
+    if (!venueId || sendingDigest) return;
+    setSendingDigest(true);
+    try {
+      const summary = buildCurrentAccountingSummary(record);
+      const recipients = digestPhone.trim()
+        ? digestPhone.split(/[,;]+/).map((p) => p.trim()).filter(Boolean)
+        : [];
+      const res = await commanderFetch('/api/commander/notifications/eod-digest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          date: summary.date,
+          recipients,
+          summary,
+        }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorMessage(json, 'Could Not Send Owner EOD Digest') });
+        return;
+      }
+      const payload = apiData(json);
+      if (typeof payload.digest_text === 'string' && payload.digest_text.trim()) {
+        setDigestPreview(payload.digest_text.trim());
+      }
+      const sentCount = asNumber(payload.sent_count, 0);
+      setToast({
+        type: 'success',
+        text: payload.channel === 'sms' && sentCount > 0
+          ? `Owner EOD Digest Sent Via SMS (${sentCount})`
+          : 'Owner EOD Digest Logged And Ready',
+      });
+    } catch (err) {
+      console.warn('[CloseDay] Owner EOD digest error:', err);
+      setToast({ type: 'error', text: 'Failed To Send Owner EOD Digest. Please Try Again.' });
+    } finally {
+      setSendingDigest(false);
+    }
+  };
+
   if (!staff || loading) {
     return (
       <CommanderLayout title="Close Day" backHref="/commander/dashboard">
@@ -923,6 +1035,17 @@ export default function CloseDay() {
                 <StatCard label="Peak Tables" value={dayStats.peak_tables || openTables.length || 0} color="#86DAFF" />
               </div>
 
+              {/* Accounting & Owner Digest Bar */}
+              <AccountingDigestBar
+                digestPhone={digestPhone}
+                onDigestPhoneChange={setDigestPhone}
+                sendingDigest={sendingDigest}
+                digestPreview={digestPreview}
+                onQuickBooks={() => handleDownloadQuickBooks()}
+                onXero={() => handleDownloadXero()}
+                onSendDigest={() => handleSendOwnerDigest()}
+              />
+
               {/* Notes */}
               <div>
                 <label htmlFor="close-shift-notes" className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1.5 font-semibold">
@@ -1041,6 +1164,19 @@ export default function CloseDay() {
                   label="Cash Variance"
                   value={hasActualCash ? `${cashVariance > 0 ? '+' : ''}${formatMoney(cashVariance)}` : 'Not Entered'}
                   color={cashVariance === 0 ? '#31A24C' : cashVariance != null && cashVariance < 0 ? '#EF4444' : '#22D3EE'}
+                />
+              </div>
+
+              {/* Accounting & Owner Digest Bar */}
+              <div className="text-left">
+                <AccountingDigestBar
+                  digestPhone={digestPhone}
+                  onDigestPhoneChange={setDigestPhone}
+                  sendingDigest={sendingDigest}
+                  digestPreview={digestPreview}
+                  onQuickBooks={() => handleDownloadQuickBooks(lastClose)}
+                  onXero={() => handleDownloadXero(lastClose)}
+                  onSendDigest={() => handleSendOwnerDigest(lastClose)}
                 />
               </div>
 
@@ -1263,6 +1399,69 @@ function StatCard({ label, value, color }) {
     <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
       <p className="text-lg font-bold" style={{ color }}>{value}</p>
       <p className="text-xs text-[#BDD0E2] mt-0.5">{label}</p>
+    </div>
+  );
+}
+
+function AccountingDigestBar({
+  digestPhone,
+  onDigestPhoneChange,
+  sendingDigest,
+  digestPreview,
+  onQuickBooks,
+  onXero,
+  onSendDigest,
+}) {
+  return (
+    <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <FileSpreadsheet className="w-4 h-4 text-[#22D3EE]" />
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">Accounting &amp; Owner Digest</h3>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onQuickBooks}
+            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#86DAFF] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#10B981]" /> QuickBooks CSV
+          </button>
+          <button
+            type="button"
+            onClick={onXero}
+            className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] hover:border-[#86DAFF] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-[#22D3EE]" /> Xero CSV
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <input
+          type="tel"
+          value={digestPhone}
+          onChange={(e) => onDigestPhoneChange(e.target.value)}
+          placeholder="Owner SMS Phone (Optional)"
+          aria-label="Owner Phone For SMS Digest"
+          className="flex-1 px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-lg text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:outline-none focus:border-[#1981EC]"
+        />
+        <button
+          type="button"
+          onClick={onSendDigest}
+          disabled={sendingDigest}
+          className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+        >
+          {sendingDigest ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+          {sendingDigest ? 'Sending Digest...' : 'Send Owner EOD Digest'}
+        </button>
+      </div>
+
+      {digestPreview && (
+        <div className="bg-[#040D18] border border-[#2A4560] rounded-lg p-3 text-xs text-[#BDD0E2] whitespace-pre-wrap">
+          {digestPreview}
+        </div>
+      )}
     </div>
   );
 }

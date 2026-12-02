@@ -1,0 +1,259 @@
+/**
+ * Zero-Dependency Accounting Journal & Text Export Utility
+ *
+ * Converts Close Day / Daily Summary figures into balanced double-entry
+ * general ledger journal lines (sum(debits) === sum(credits) to the exact cent)
+ * and formats RFC-4180 + formula-injection-safe CSV files for:
+ *  - QuickBooks Online Journal Entry Import
+ *  - Xero Manual Journal Import
+ *
+ * Also provides triggerTextDownload() for safe browser Blob downloads.
+ */
+import { escapeCsvCell } from './reportExport';
+import { businessDateKey, isDateKey } from './businessDate';
+
+export const DEFAULT_ACCOUNTS = Object.freeze({
+  cashClearing: { code: '1000', name: 'Cash & Merchant Clearing' },
+  cageCashVault: { code: '1010', name: 'Cage Cash Vault' },
+  playerChipLiability: { code: '2100', name: 'Player Chip Liability' },
+  playerCompLiability: { code: '2200', name: 'Player Comp Liability' },
+  timeBillingRevenue: { code: '4000', name: 'Time Billing Revenue' },
+  membershipRevenue: { code: '4010', name: 'Membership Revenue' },
+  tournamentFeeRevenue: { code: '4020', name: 'Tournament Fee Revenue' },
+  compExpense: { code: '5100', name: 'Player Comps Expense' },
+  cashOverShort: { code: '5200', name: 'Cash Over / Short' },
+});
+
+/**
+ * Formula-injection-safe RFC-4180 CSV cell escaper.
+ * Prefixes leading =, +, -, @, tab, or CR with an apostrophe and quotes as needed.
+ */
+export function csvCell(value) {
+  return escapeCsvCell(value);
+}
+
+function toCents(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100);
+}
+
+function fromCents(cents) {
+  return Math.round(cents) / 100;
+}
+
+function resolveDateKey(summary, opts) {
+  const candidate = opts?.date || summary?.date || summary?.close_date || '';
+  if (candidate && isDateKey(String(candidate))) {
+    return String(candidate);
+  }
+  return businessDateKey(new Date(), opts?.timeZone);
+}
+
+function resolveAccounts(opts) {
+  const overrides = opts && typeof opts.accounts === 'object' && opts.accounts ? opts.accounts : {};
+  const merged = {};
+  for (const [key, def] of Object.entries(DEFAULT_ACCOUNTS)) {
+    const custom = overrides[key];
+    merged[key] = {
+      code: custom?.code ? String(custom.code) : def.code,
+      name: custom?.name ? String(custom.name) : def.name,
+    };
+  }
+  return merged;
+}
+
+function pushLine(lines, account, debitCents, creditCents, memo) {
+  if (debitCents === 0 && creditCents === 0) return;
+  lines.push({
+    account_code: account.code,
+    account_name: account.name,
+    debit: fromCents(debitCents),
+    credit: fromCents(creditCents),
+    memo,
+  });
+}
+
+/**
+ * Build balanced double-entry accounting journal lines from a Close Day / Daily Summary object.
+ *
+ * Guarantees sum(debits) === sum(credits) to the exact cent across all inputs.
+ *
+ * @param {object} summary
+ * @param {object} [opts]
+ * @returns {Array<{ account_code: string, account_name: string, debit: number, credit: number, memo: string }>}
+ */
+export function buildAccountingJournalLines(summary = {}, opts = {}) {
+  const src = summary && typeof summary === 'object' ? summary : {};
+  const dateKey = resolveDateKey(src, opts);
+  const accounts = resolveAccounts(opts);
+  const lines = [];
+
+  const timeCents = toCents(src.time_revenue ?? src.total_time_sales ?? 0);
+  const membershipCents = toCents(src.membership_revenue ?? src.total_memberships ?? 0);
+  const tournamentCents = toCents(src.tournament_fees ?? src.tournament_revenue ?? 0);
+  const compsCents = toCents(src.comps_redeemed ?? src.comps_awarded ?? 0);
+  const varianceCents = toCents(src.cage_variance ?? src.cash_variance ?? 0);
+  const cashInCents = toCents(src.total_cash_in ?? src.total_buy_ins ?? src.cash_in ?? 0);
+  const cashOutCents = toCents(src.total_cash_out ?? src.total_cash_outs ?? 0);
+
+  // 1. House Revenue Recognition (Time Billing, Memberships, Tournament Fees)
+  const netRevenueCents = timeCents + membershipCents + tournamentCents;
+  if (netRevenueCents > 0) {
+    pushLine(lines, accounts.cashClearing, netRevenueCents, 0, `Daily House Revenue Receipts - ${dateKey}`);
+  } else if (netRevenueCents < 0) {
+    pushLine(lines, accounts.cashClearing, 0, Math.abs(netRevenueCents), `Daily House Revenue Adjustments - ${dateKey}`);
+  }
+
+  if (timeCents > 0) {
+    pushLine(lines, accounts.timeBillingRevenue, 0, timeCents, `Time Billing Revenue - ${dateKey}`);
+  } else if (timeCents < 0) {
+    pushLine(lines, accounts.timeBillingRevenue, Math.abs(timeCents), 0, `Time Billing Adjustment - ${dateKey}`);
+  }
+
+  if (membershipCents > 0) {
+    pushLine(lines, accounts.membershipRevenue, 0, membershipCents, `Membership Revenue - ${dateKey}`);
+  } else if (membershipCents < 0) {
+    pushLine(lines, accounts.membershipRevenue, Math.abs(membershipCents), 0, `Membership Adjustment - ${dateKey}`);
+  }
+
+  if (tournamentCents > 0) {
+    pushLine(lines, accounts.tournamentFeeRevenue, 0, tournamentCents, `Tournament Entry Fees - ${dateKey}`);
+  } else if (tournamentCents < 0) {
+    pushLine(lines, accounts.tournamentFeeRevenue, Math.abs(tournamentCents), 0, `Tournament Fee Adjustment - ${dateKey}`);
+  }
+
+  // 2. Comps Redeemed / Awarded
+  if (compsCents > 0) {
+    pushLine(lines, accounts.compExpense, compsCents, 0, `Daily Comps Redeemed - ${dateKey}`);
+    pushLine(lines, accounts.playerCompLiability, 0, compsCents, `Player Comp Liability Clearing - ${dateKey}`);
+  } else if (compsCents < 0) {
+    const absComps = Math.abs(compsCents);
+    pushLine(lines, accounts.playerCompLiability, absComps, 0, `Player Comp Reversal - ${dateKey}`);
+    pushLine(lines, accounts.compExpense, 0, absComps, `Daily Comps Reversal - ${dateKey}`);
+  }
+
+  // 3. Cage Cash Flow & Player Chip Bank Movement
+  if (cashInCents > 0) {
+    pushLine(lines, accounts.cageCashVault, cashInCents, 0, `Daily Cage Cash In - ${dateKey}`);
+    pushLine(lines, accounts.playerChipLiability, 0, cashInCents, `Daily Cage Chip Issuance - ${dateKey}`);
+  } else if (cashInCents < 0) {
+    const absIn = Math.abs(cashInCents);
+    pushLine(lines, accounts.playerChipLiability, absIn, 0, `Cage Cash In Adjustment - ${dateKey}`);
+    pushLine(lines, accounts.cageCashVault, 0, absIn, `Cage Cash In Adjustment - ${dateKey}`);
+  }
+
+  if (cashOutCents > 0) {
+    pushLine(lines, accounts.playerChipLiability, cashOutCents, 0, `Daily Cage Chip Redemptions - ${dateKey}`);
+    pushLine(lines, accounts.cageCashVault, 0, cashOutCents, `Daily Cage Cash Out - ${dateKey}`);
+  } else if (cashOutCents < 0) {
+    const absOut = Math.abs(cashOutCents);
+    pushLine(lines, accounts.cageCashVault, absOut, 0, `Cage Cash Out Adjustment - ${dateKey}`);
+    pushLine(lines, accounts.playerChipLiability, 0, absOut, `Cage Cash Out Adjustment - ${dateKey}`);
+  }
+
+  // 4. Cage Cash Over / Short Variance
+  if (varianceCents > 0) {
+    pushLine(lines, accounts.cageCashVault, varianceCents, 0, `Cage Cash Over Adjustment - ${dateKey}`);
+    pushLine(lines, accounts.cashOverShort, 0, varianceCents, `Cage Cash Over Variance - ${dateKey}`);
+  } else if (varianceCents < 0) {
+    const absVar = Math.abs(varianceCents);
+    pushLine(lines, accounts.cashOverShort, absVar, 0, `Cage Cash Short Variance - ${dateKey}`);
+    pushLine(lines, accounts.cageCashVault, 0, absVar, `Cage Cash Short Adjustment - ${dateKey}`);
+  }
+
+  return lines;
+}
+
+/**
+ * Format Close Day / Daily Summary as a QuickBooks Online Journal Entry Import CSV.
+ * Columns: *JournalNo,*JournalDate,AccountName,Debits,Credits,Description,Name
+ */
+export function buildQuickBooksJournalCsv(summary = {}, opts = {}) {
+  const src = summary && typeof summary === 'object' ? summary : {};
+  const dateKey = resolveDateKey(src, opts);
+  const journalNo = opts?.journalNo || `CD-${dateKey.replace(/-/g, '')}`;
+  const venueName = opts?.venueName || src.venue_name || 'Poker Room';
+  const lines = buildAccountingJournalLines(src, { ...opts, date: dateKey });
+
+  const header = '*JournalNo,*JournalDate,AccountName,Debits,Credits,Description,Name';
+  const rows = lines.map((line) => {
+    const debitStr = line.debit > 0 ? line.debit.toFixed(2) : '';
+    const creditStr = line.credit > 0 ? line.credit.toFixed(2) : '';
+    return [
+      csvCell(journalNo),
+      csvCell(dateKey),
+      csvCell(line.account_name),
+      debitStr,
+      creditStr,
+      csvCell(line.memo),
+      csvCell(venueName),
+    ].join(',');
+  });
+
+  return [header, ...rows].join('\n');
+}
+
+/**
+ * Format Close Day / Daily Summary as a Xero Manual Journal Import CSV.
+ * Columns: *Narration,*Date,Description,*AccountCode,*TaxRate,*Amount
+ * Debits are positive amounts; credits are negative amounts (net sum === 0.00).
+ */
+export function buildXeroJournalCsv(summary = {}, opts = {}) {
+  const src = summary && typeof summary === 'object' ? summary : {};
+  const dateKey = resolveDateKey(src, opts);
+  const venueName = opts?.venueName || src.venue_name || 'Poker Room';
+  const narration = opts?.narration || `Close Day Journal - ${venueName} (${dateKey})`;
+  const taxRate = opts?.taxRate || 'Tax Exempt (0%)';
+  const lines = buildAccountingJournalLines(src, { ...opts, date: dateKey });
+
+  const header = '*Narration,*Date,Description,*AccountCode,*TaxRate,*Amount';
+  const rows = lines.map((line) => {
+    const signedCents = toCents(line.debit) - toCents(line.credit);
+    const amountStr = (signedCents / 100).toFixed(2);
+    return [
+      csvCell(narration),
+      csvCell(dateKey),
+      csvCell(line.memo),
+      csvCell(line.account_code),
+      csvCell(taxRate),
+      amountStr,
+    ].join(',');
+  });
+
+  return [header, ...rows].join('\n');
+}
+
+/**
+ * Safe browser Blob download helper for CSV, JSON, or plain text files.
+ * No-ops cleanly in SSR / non-browser environments.
+ */
+export function triggerTextDownload(filename, content, mimeType = 'text/plain;charset=utf-8;') {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const safeName = String(filename || 'export.txt').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const raw = content == null ? '' : String(content);
+  const isCsv = String(mimeType || '').toLowerCase().includes('csv');
+  const payload = isCsv && !raw.startsWith('\uFEFF') ? `\uFEFF${raw}` : raw;
+  const blob = new Blob([payload], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', safeName);
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => {
+    try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+  }, 1000);
+  return true;
+}
+
+export default {
+  DEFAULT_ACCOUNTS,
+  csvCell,
+  buildAccountingJournalLines,
+  buildQuickBooksJournalCsv,
+  buildXeroJournalCsv,
+  triggerTextDownload,
+};

@@ -41,6 +41,8 @@ function csvCell(val) {
   return safe;
 }
 
+const COME_BACK_AMOUNTS = [15, 25, 50];
+
 const RISK_STYLES = {
   high: {
     badgeBg: 'bg-[#EF4444]/15',
@@ -90,6 +92,15 @@ export default function ChurnPrediction() {
   const [compAmount, setCompAmount] = useState('25');
   const [compReason, setCompReason] = useState('Welcome-Back Offer');
   const [submittingOutreach, setSubmittingOutreach] = useState(false);
+
+  // 1-Tap Send Come-Back Offer Drawer/Modal state
+  const [comeBackPlayer, setComeBackPlayer] = useState(null);
+  const [comeBackAmount, setComeBackAmount] = useState(25);
+  const [comeBackPhone, setComeBackPhone] = useState('');
+  const [comeBackSendSms, setComeBackSendSms] = useState(true);
+  const [comeBackMessage, setComeBackMessage] = useState('');
+  const [submittingComeBack, setSubmittingComeBack] = useState(false);
+  const [offerSentIds, setOfferSentIds] = useState({});
 
   useEffect(() => {
     const stored = getStaffSession();
@@ -168,6 +179,114 @@ export default function ChurnPrediction() {
     setOutreachMessage(`Hi ${player.player_name}, we have not seen you in ${player.days_since_visit} days. Stop by this week for a special welcome-back seat!`);
     setCompAmount('25');
     setCompReason('Welcome-Back Offer');
+  };
+
+  const openComeBackDrawer = (player) => {
+    const defaultAmt = 25;
+    setComeBackPlayer(player);
+    setComeBackAmount(defaultAmt);
+    setComeBackPhone(player.phone || '');
+    setComeBackSendSms(Boolean(player.phone || player.profile_id));
+    setComeBackMessage(
+      `Hi ${player.player_name}, We Added $${defaultAmt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`
+    );
+  };
+
+  const selectComeBackAmount = (amt) => {
+    setComeBackAmount(amt);
+    if (comeBackPlayer) {
+      setComeBackMessage(
+        `Hi ${comeBackPlayer.player_name}, We Added $${amt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`
+      );
+    }
+  };
+
+  const handleSendComeBackOffer = async () => {
+    if (!comeBackPlayer || !staff?.venue_id || submittingComeBack) return;
+    const amt = Number(comeBackAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setToast({ type: 'error', text: 'Select A Valid Come-Back Comp Amount' });
+      return;
+    }
+
+    const targetPlayerId = comeBackPlayer.profile_id || comeBackPlayer.member_id || comeBackPlayer.player_id;
+    if (!targetPlayerId) {
+      setToast({ type: 'error', text: 'Player Identifier Required For Come-Back Offer' });
+      return;
+    }
+
+    setSubmittingComeBack(true);
+    try {
+      const compRes = await commanderFetch('/api/commander/comps/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: staff.venue_id,
+          player_id: targetPlayerId,
+          member_id: comeBackPlayer.member_id || undefined,
+          amount: amt,
+          description: `Come-Back Offer ($${amt} Comp Credit)`,
+        }),
+      });
+      const compJson = await readJson(compRes);
+      if (!compRes.ok || compJson?.success === false) {
+        setToast({ type: 'error', text: extractErrorMsg(compJson, 'Failed To Issue Come-Back Comp') });
+        return;
+      }
+
+      let smsSent = false;
+      const targetPhone = comeBackPhone.trim() || comeBackPlayer.phone || '';
+      if (comeBackSendSms && (targetPhone || comeBackPlayer.profile_id)) {
+        const smsText = comeBackMessage.trim()
+          || `Hi ${comeBackPlayer.player_name}, We Added $${amt} In Come-Back Comps To Your Account. Come Back To The Tables Soon!`;
+        try {
+          const smsRes = await commanderFetch('/api/commander/notifications/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: staff.venue_id,
+              player_id: comeBackPlayer.profile_id || undefined,
+              phone: targetPhone || undefined,
+              type: 'promotion',
+              channels: targetPhone ? ['sms', 'in_app'] : ['in_app'],
+              title: 'Special Come-Back Offer',
+              message: smsText,
+              metadata: {
+                source: 'churn_come_back_offer',
+                comp_amount: amt,
+                risk_score: comeBackPlayer.risk_score,
+              },
+            }),
+          });
+          const smsJson = await readJson(smsRes);
+          if (smsRes.ok && smsJson?.success !== false) {
+            smsSent = true;
+          }
+        } catch (smsErr) {
+          console.warn('Come-back SMS dispatch failed:', smsErr);
+        }
+      }
+
+      await logOutreachActivity(
+        comeBackPlayer,
+        'win_back_outreach',
+        `Come-Back Offer ($${amt.toFixed(2)}) Sent To ${comeBackPlayer.player_name}`,
+        smsSent ? 'Comp Credit + SMS Invitation' : 'Comp Credit Issued'
+      );
+      setOfferSentIds((prev) => ({ ...prev, [comeBackPlayer.player_id]: amt }));
+      updateLocalOutreachStatus(comeBackPlayer.player_id, 'contacted');
+      setToast({
+        type: 'success',
+        text: smsSent
+          ? `Sent $${amt} Come-Back Comp & SMS To ${comeBackPlayer.player_name}`
+          : `Issued $${amt} Come-Back Comp To ${comeBackPlayer.player_name}`,
+      });
+      setComeBackPlayer(null);
+    } catch {
+      setToast({ type: 'error', text: 'Failed To Send Come-Back Offer' });
+    } finally {
+      setSubmittingComeBack(false);
+    }
   };
 
   const updateLocalOutreachStatus = (playerId, status) => {
@@ -507,46 +626,80 @@ export default function ChurnPrediction() {
                 const rc = RISK_STYLES[p.risk] || RISK_STYLES.low;
                 const factors = asArray(p.factors);
                 const isExpanded = expandedId === p.player_id;
+                const offerSentAmt = offerSentIds[p.player_id];
+                const isAtRisk = p.risk === 'high' || p.risk === 'medium';
                 return (
                   <div
                     key={p.player_id}
                     className={`bg-[#0A1829] rounded-xl border ${rc.border} overflow-hidden`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
-                      className="w-full p-3.5 flex items-center gap-3 text-left hover:bg-[#132A42]/40 transition-colors"
-                    >
-                      <div className={`w-11 h-11 rounded-full ${rc.badgeBg} flex items-center justify-center shrink-0`}>
-                        <span className={`text-sm font-extrabold ${rc.badgeText}`}>{p.risk_score}</span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-sm text-white truncate">{p.player_name}</span>
-                          {p.outreach_status === 'contacted' && (
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/15 text-[#31A24C] font-semibold">
-                              Contacted
-                            </span>
-                          )}
-                          {p.outreach_status === 'snoozed' && (
-                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] font-semibold">
-                              Snoozed
-                            </span>
-                          )}
+                    <div className="p-3.5 flex flex-wrap sm:flex-nowrap items-center gap-3 hover:bg-[#132A42]/40 transition-colors">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
+                        className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                      >
+                        <div className={`w-11 h-11 rounded-full ${rc.badgeBg} flex items-center justify-center shrink-0`}>
+                          <span className={`text-sm font-extrabold ${rc.badgeText}`}>{p.risk_score}</span>
                         </div>
-                        <div className="text-xs text-[#BDD0E2] flex flex-wrap gap-3 mt-0.5">
-                          <span>{p.days_since_visit}d Ago</span>
-                          <span>{p.visits_last_30} Visits/30d</span>
-                          {p.membership_tier && <span className="text-[#86DAFF] capitalize">{p.membership_tier}</span>}
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-sm text-white truncate">{p.player_name}</span>
+                            {offerSentAmt !== undefined && (
+                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Offer Sent (${offerSentAmt})
+                              </span>
+                            )}
+                            {offerSentAmt === undefined && p.outreach_status === 'contacted' && (
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#31A24C]/15 text-[#31A24C] font-semibold">
+                                Contacted
+                              </span>
+                            )}
+                            {p.outreach_status === 'snoozed' && (
+                              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] font-semibold">
+                                Snoozed
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-[#BDD0E2] flex flex-wrap gap-3 mt-0.5">
+                            <span>{p.days_since_visit}d Ago</span>
+                            <span>{p.visits_last_30} Visits/30d</span>
+                            {p.membership_tier && <span className="text-[#86DAFF] capitalize">{p.membership_tier}</span>}
+                          </div>
                         </div>
+                      </button>
+
+                      <div className="flex items-center gap-2 shrink-0 ml-auto">
+                        {isAtRisk && (
+                          <button
+                            type="button"
+                            onClick={() => openComeBackDrawer(p)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                              offerSentAmt !== undefined
+                                ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                                : 'bg-[#0C55C0] hover:bg-[#1981EC] border-[#1981EC] text-[#F2F7FF]'
+                            }`}
+                          >
+                            <Gift className="w-3.5 h-3.5" />
+                            <span>{offerSentAmt !== undefined ? 'Offer Sent' : 'Send Come-Back Offer'}</span>
+                          </button>
+                        )}
+                        <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${rc.badgeBg} ${rc.badgeText}`}>
+                          {rc.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedId(isExpanded ? null : p.player_id)}
+                          aria-label={isExpanded ? 'Collapse Player Details' : 'Expand Player Details'}
+                          className="p-1.5 rounded-lg hover:bg-[#132A42] text-[#BDD0E2]"
+                        >
+                          {isExpanded
+                            ? <ChevronUp className="w-4 h-4 shrink-0" />
+                            : <ChevronDown className="w-4 h-4 shrink-0" />}
+                        </button>
                       </div>
-                      <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${rc.badgeBg} ${rc.badgeText}`}>
-                        {rc.label}
-                      </span>
-                      {isExpanded
-                        ? <ChevronUp className="w-4 h-4 text-[#BDD0E2] shrink-0" />
-                        : <ChevronDown className="w-4 h-4 text-[#BDD0E2] shrink-0" />}
-                    </button>
+                    </div>
 
                     {isExpanded && (
                       <div className="px-4 pb-4 pt-3 border-t border-[#445E77]/60 space-y-3">
@@ -609,6 +762,14 @@ export default function ChurnPrediction() {
 
                         {/* Actionable Win-Back Bar */}
                         <div className="pt-2 border-t border-[#445E77]/50 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => openComeBackDrawer(p)}
+                            className="px-3.5 py-2 rounded-lg bg-[#1981EC] hover:bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                          >
+                            <Gift className="w-3.5 h-3.5" />
+                            Send Come-Back Offer
+                          </button>
                           <button
                             type="button"
                             onClick={() => openOutreachModal(p, 'message')}
@@ -810,6 +971,117 @@ export default function ChurnPrediction() {
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+        {/* 1-Tap Send Come-Back Offer Drawer / Modal */}
+        {comeBackPlayer && (
+          <div
+            className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send Come-Back Offer"
+          >
+            <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-lg rounded-t-2xl sm:rounded-2xl overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-[#445E77] flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-[#F2F7FF]">Send Come-Back Offer</h2>
+                  <p className="text-xs text-[#BDD0E2]">
+                    {comeBackPlayer.player_name} • Risk Score {comeBackPlayer.risk_score}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setComeBackPlayer(null)}
+                  className="p-2 rounded-lg hover:bg-[#132A42]"
+                  aria-label="Close Offer Drawer"
+                >
+                  <X className="w-5 h-5 text-[#BDD0E2]" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-2">
+                    Quick Come-Back Comp Credit
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {COME_BACK_AMOUNTS.map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => selectComeBackAmount(amt)}
+                        className={`py-3 rounded-xl text-sm font-bold border transition-colors ${
+                          comeBackAmount === amt
+                            ? 'bg-[#1981EC] border-[#86DAFF] text-[#F2F7FF]'
+                            : 'bg-[#132A42] border-[#2A4560] text-[#BDD0E2] hover:text-[#F2F7FF]'
+                        }`}
+                      >
+                        ${amt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium text-[#F2F7FF] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={comeBackSendSms}
+                    onChange={(e) => setComeBackSendSms(e.target.checked)}
+                  />
+                  <span>Include Personalized SMS Invitation</span>
+                </label>
+
+                {comeBackSendSms && (
+                  <>
+                    <div>
+                      <label htmlFor="come-back-phone" className="block text-xs text-[#BDD0E2] mb-1">
+                        Player Phone Number
+                      </label>
+                      <input
+                        id="come-back-phone"
+                        type="tel"
+                        value={comeBackPhone}
+                        onChange={(e) => setComeBackPhone(e.target.value)}
+                        placeholder="(555) 123-4567"
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="come-back-sms-msg" className="block text-xs text-[#BDD0E2] mb-1">
+                        Personalized SMS Invitation
+                      </label>
+                      <textarea
+                        id="come-back-sms-msg"
+                        rows={3}
+                        value={comeBackMessage}
+                        onChange={(e) => setComeBackMessage(e.target.value)}
+                        className="w-full px-3 py-2 bg-[#132A42] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none"
+                      />
+                    </div>
+                  </>
+                )}
+
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setComeBackPlayer(null)}
+                    disabled={submittingComeBack}
+                    className="px-4 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendComeBackOffer}
+                    disabled={submittingComeBack}
+                    className="flex-1 py-3 rounded-xl bg-[#10B981] hover:bg-[#31A24C] text-[#040D18] font-bold text-sm flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {submittingComeBack ? <Loader2 className="w-4 h-4 animate-spin" /> : <Gift className="w-4 h-4" />}
+                    <span>Send ${comeBackAmount} Come-Back Offer</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
