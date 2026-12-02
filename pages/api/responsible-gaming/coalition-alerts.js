@@ -112,11 +112,15 @@ function sanitizePublicAlert(rawAlert, fallbackGroupId) {
 
 async function resolveVenueName(supabase, venueId) {
   try {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('poker_venues')
       .select('name')
       .eq('id', venueId)
       .maybeSingle();
+    if (error) {
+      console.warn('[Coalition Alerts] Venue name lookup warning:', error.message || error);
+      return '';
+    }
     return data?.name ? String(data.name).trim() : '';
   } catch {
     return '';
@@ -145,10 +149,13 @@ async function loadGroupAlerts(supabase, venueId, coalitionConfig) {
   coalitionConfig.alerts.forEach(pushAlert);
 
   try {
-    const { data: settingsRows } = await supabase
+    const { data: settingsRows, error: settingsErr } = await supabase
       .from('commander_venue_settings')
       .select('venue_id, desk_customization')
       .limit(200);
+    if (settingsErr) {
+      console.warn('[Coalition Alerts] Sister venue query warning:', settingsErr.message || settingsErr);
+    }
 
     (Array.isArray(settingsRows) ? settingsRows : []).forEach((row) => {
       if (!row || String(row.venue_id) === String(venueId)) return;
@@ -177,11 +184,14 @@ async function writeCoalitionAudit(supabase, { venueId, staff, action, targetId,
     let staffId = null;
     let userId = staff?.user_id || staff?.linked_user_id || null;
     if (staff?.id) {
-      const { data: staffRow } = await supabase
+      const { data: staffRow, error: staffErr } = await supabase
         .from('commander_staff')
         .select('id')
         .eq('id', staff.id)
         .maybeSingle();
+      if (staffErr) {
+        console.warn('[Coalition Alerts] Staff lookup warning:', staffErr.message || staffErr);
+      }
       if (staffRow?.id) {
         staffId = staffRow.id;
       } else if (!userId) {

@@ -392,7 +392,7 @@ async function fetchTimeClockEntries(sb, venueId, rangeStartIso, rangeEndIso) {
   try {
     const primary = await sb
       .from('commander_time_clock')
-      .select('id, staff_id, clock_in, clock_out, hours_worked, break_minutes')
+      .select('id, staff_id, clock_in, clock_out, hours_worked')
       .eq('venue_id', venueId)
       .gte('clock_in', rangeStartIso)
       .lt('clock_in', rangeEndIso)
@@ -412,7 +412,7 @@ async function fetchTimeClockEntries(sb, venueId, rangeStartIso, rangeEndIso) {
   try {
     const fallback = await sb
       .from('commander_staff_time_entries')
-      .select('id, staff_id, clock_in, clock_out, hours_worked, break_minutes')
+      .select('id, staff_id, clock_in, clock_out, hours_worked')
       .eq('venue_id', venueId)
       .gte('clock_in', rangeStartIso)
       .lt('clock_in', rangeEndIso)
