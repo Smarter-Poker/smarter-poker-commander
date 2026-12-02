@@ -2,204 +2,395 @@
  * Spatial Floor Map - Drag-&-Drop Canvas
  * /commander/floor
  *
- * A 2D canvas where poker table ovals are positioned to
- * mirror the physical room layout. Staff can:
- *  - Toggle Edit Mode to drag tables into position
- *  - Save the layout (position_x/y persisted to Supabase)
- *  - View live game status, seats, and elapsed time
- *  - Tap a table for details in View Mode
+ * Interactive 2D floor layout mirroring the physical poker room:
+ *  - Live per-seat occupancy / meal-break / paused / expired / held dots around every oval
+ *  - Active dealer badge and pulsing Floor Call / Chip Fill alert indicators
+ *  - Edit Mode with 20px Snap-To-Grid toggle, rotation, Auto-Arrange Grid, and single-batch layout save
+ *  - Quick Table Action Sheet (View Table, Dealer View, Open Game, Assign Dealer, Floor Call, Close Table)
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { RefreshCw, Users, Loader2, Lock, Unlock, Save, AlertTriangle, Activity, X, Clock, ZoomIn, ZoomOut, RotateCw } from 'lucide-react';
+import {
+  RefreshCw, Users, Loader2, Lock, Unlock, Save, AlertTriangle, Activity,
+  ZoomIn, ZoomOut, RotateCw, Grid, LayoutGrid, Bell, Check
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../src/lib/commander/apiShape';
+
+const FloorTableActionSheet = dynamic(
+  () => import('../../src/components/commander/tables/FloorTableActionSheet'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
-  in_use: { color: '#31A24C', glow: '0 0 12px rgba(49,162,76,0.5)', label: 'Active' },
+  in_use: { color: '#31A24C', glow: '0 0 12px rgba(49,162,76,0.45)', label: 'Active' },
   available: { color: '#1981EC', glow: '0 0 8px rgba(25, 129, 236,0.3)', label: 'Open' },
-  reserved: { color: '#22D3EE', glow: '0 0 8px rgba(34, 211, 238,0.3)', label: 'Reserved' },
-  maintenance: { color: '#6B7280', glow: '0 0 6px rgba(107,114,128,0.2)', label: 'Maintenance' },
-  breaking: { color: '#EF4444', glow: '0 0 8px rgba(239,68,68,0.3)', label: 'Breaking' } };
+  reserved: { color: '#22D3EE', glow: '0 0 8px rgba(34, 211, 238,0.35)', label: 'Reserved' },
+  maintenance: { color: '#9FB3C8', glow: '0 0 6px rgba(159,179,200,0.2)', label: 'Maintenance' },
+  breaking: { color: '#EF4444', glow: '0 0 8px rgba(239,68,68,0.35)', label: 'Breaking' },
+};
 
 const GAME_COLORS = {
-  'NLH': '#1981EC', 'PLO': '#31A24C', 'MIXED': '#22D3EE',
-  'TOURNAMENT': '#5AA9FF', 'OMAHA': '#EF4444', 'NLO': '#22D3EE' };
+  NLH: '#86DAFF',
+  PLO: '#31A24C',
+  PLO5: '#31A24C',
+  MIXED: '#22D3EE',
+  TOURNAMENT: '#5AA9FF',
+  OMAHA: '#EF4444',
+  NLO: '#22D3EE',
+};
 
-const TABLE_WIDTH = 150;
-const TABLE_HEIGHT = 100;
+const TABLE_WIDTH = 166;
+const TABLE_HEIGHT = 112;
 const GRID_COLS = 5;
+const GRID_SNAP_PX = 20;
+
+function extractErr(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
+
+function getDealerInitials(name) {
+  if (!name) return '';
+  const parts = String(name).trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 6);
+  return `${parts[0]} ${parts[1].charAt(0)}.`;
+}
+
+function formatCallBadge(reason) {
+  if (!reason) return 'Floor Call';
+  if (reason === 'chip_fill') return 'Chip Fill';
+  if (reason === 'buyin') return 'Buy-In';
+  if (reason === 'security') return 'Security';
+  if (reason === 'dispute') return 'Ruling';
+  if (reason === 'dealer_relief') return 'Relief';
+  return 'Floor Call';
+}
 
 export default function FloorMap() {
   const router = useRouter();
-
-  // ── EventBus: Commander session telemetry ──
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-floor'); }, []);
+
   const canvasRef = useRef(null);
+  const dirtyIdsRef = useRef(new Set());
+  const hasChangesRef = useRef(false);
+
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState({});
+  const [sessionsMap, setSessionsMap] = useState({}); // table_number -> sessions[]
+  const [dealerMap, setDealerMap] = useState({}); // table_number -> dealer_name
+  const [dealersList, setDealersList] = useState([]);
+  const [floorCallsMap, setFloorCallsMap] = useState({}); // table_number -> active calls[]
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [editMode, setEditMode] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [venueId, setVenueId] = useState(null);
-  const [venueName, setVenueName] = useState('');
-  const [now, setNow] = useClientNow();
-  const [selectedTable, setSelectedTable] = useState(null);
+  const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
+
+  // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
+  const [now] = useClientNow({ intervalMs: 15000 });
 
   // Drag state
   const [draggingId, setDraggingId] = useState(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [positions, setPositions] = useState({}); // { table_id: { x, y } }
-  const [hasChanges, setHasChanges] = useState(false);
   const [rotations, setRotations] = useState({}); // { table_id: degrees }
-
-  // ── Toast notification state ──
+  const [hasChanges, setHasChanges] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  useEffect(() => { hasChangesRef.current = hasChanges; }, [hasChanges]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Auth
+  // Auth guard (never return Promise from useEffect)
   useEffect(() => {
     try {
       const staff = getStaffSession();
-      if (!staff) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+      if (!staff) {
+        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+        return;
+      }
       const parsed = JSON.parse(staff);
-      if (!parsed.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
+      if (!parsed.venue_id) {
+        router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+        return;
+      }
       setVenueId(parsed.venue_id);
-      setVenueName(parsed.venue_name || '');
-    } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
+    } catch {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
   }, [router]);
 
-  const getHeaders = () => {
-return { };
-  };
-
-  const fetchAll = useCallback(async () => {
-    const controller = new AbortController();
-    const { signal } = controller;
+  const fetchAll = useCallback(async (signal) => {
     if (!venueId) return;
+    const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     try {
-      const headers = getHeaders();
-      // 2026-08-20 audit fix: these three used bare fetch with an empty header
-      // bag, which only worked because the routes were unauthenticated. They
-      // now require a staff session, so go through commanderFetch (which
-      // injects x-staff-session and the Bearer token).
-      const [tablesRes, waitlistRes, gamesRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ success: false })),
-        commanderFetch(`/api/commander/games/venue/${venueId}`, { headers }).then(r => r.json()).catch(() => ({ success: false })),
+      const [tablesRes, waitlistRes, gamesRes, rotRes, fcRes, dealersRes] = await Promise.all([
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/games/venue/${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/floor-calls?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
+        commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt)
+          .then((r) => r.json().catch(() => ({ success: false })))
+          .catch(() => ({ success: false })),
       ]);
 
-      let rawTables = Array.isArray(tablesRes.data) ? tablesRes.data : (tablesRes.data?.tables || []);
-
-      // Merge game data
-      const gamesArr = Array.isArray(gamesRes.data?.games) ? apiData(gamesRes).games
-        : Array.isArray(gamesRes.data) ? gamesRes.data : [];
-      const activeGames = gamesArr.filter(g => g.status === 'running' || g.status === 'waiting');
-
-      if (rawTables.length > 0 && activeGames.length > 0) {
-        rawTables = rawTables.map(t => {
-          const game = activeGames.find(g => g.table_id === t.id);
-          if (game) {
-            return {
-              ...t, status: 'in_use',
-              game_type: (game.game_type || t.game_type || '').toUpperCase(),
-              stakes: game.stakes || t.stakes || '',
-              current_players: game.current_players || 0,
-              max_players: game.max_players || t.max_seats || 9,
-              game_started_at: game.started_at || game.created_at };
-          }
-          return t;
-        });
+      if (tablesRes?.success === false) {
+        setLoadError(extractErr(tablesRes, 'Failed To Load Floor Map'));
+      } else {
+        setLoadError(null);
       }
+
+      let rawTables = Array.isArray(tablesRes?.data)
+        ? tablesRes.data
+        : asArray(apiData(tablesRes).tables);
+
+      // Merge game data + seated_count accurately (P0-20 fix)
+      const gamesArr = Array.isArray(gamesRes?.data?.games)
+        ? apiData(gamesRes).games
+        : Array.isArray(gamesRes?.data) ? gamesRes.data : [];
+      const activeGames = gamesArr.filter((g) => g.status === 'running' || g.status === 'waiting');
+
+      rawTables = rawTables.map((t) => {
+        const game = activeGames.find((g) => g.table_id === t.id);
+        const seatsLen = Array.isArray(t.seats) ? t.seats.length : 0;
+        const baseSeated = Math.max(t.seated_count || 0, seatsLen);
+        if (game) {
+          return {
+            ...t,
+            status: 'in_use',
+            active_game_id: game.id,
+            game_type: (game.game_type || t.game_type || '').toUpperCase(),
+            stakes: game.stakes || t.stakes || '',
+            current_players: Math.max(game.current_players || 0, baseSeated),
+            max_players: game.max_players || t.max_seats || 9,
+            game_started_at: game.started_at || game.created_at,
+          };
+        }
+        return {
+          ...t,
+          current_players: Math.max(t.current_players || 0, baseSeated),
+        };
+      });
 
       setTables(rawTables);
 
-      // Initialize positions from saved data or auto-grid
+      // Sync saved positions & rotations from server whenever there are no unsaved local edits
       const posMap = {};
+      const rotMap = {};
       rawTables.forEach((t, idx) => {
         if (t.position_x != null && t.position_y != null) {
-          posMap[t.id] = { x: t.position_x, y: t.position_y };
+          posMap[t.id] = { x: Number(t.position_x), y: Number(t.position_y) };
         } else {
-          // Auto-grid: 5 columns, spaced 180px apart
           const col = idx % GRID_COLS;
           const row = Math.floor(idx / GRID_COLS);
-          posMap[t.id] = { x: 40 + col * 190, y: 40 + row * 140 };
+          posMap[t.id] = { x: 40 + col * 200, y: 40 + row * 160 };
         }
-      });
-      setPositions(prev => {
-        // Only set if we don't have positions yet or table count changed
-        if (Object.keys(prev || {}).length === 0 || Object.keys(prev || {}).length !== rawTables.length) {
-          return posMap;
-        }
-        return prev;
+        rotMap[t.id] = Number(t.rotation) || 0;
       });
 
-      // Load saved rotations
-      const rotMap = {};
-      rawTables.forEach(t => { rotMap[t.id] = t.rotation || 0; });
-      setRotations(prev => Object.keys(prev || {}).length === 0 ? rotMap : prev);
+      setPositions((prev) => {
+        if (!hasChangesRef.current || Object.keys(prev || {}).length === 0) return posMap;
+        const merged = { ...posMap };
+        dirtyIdsRef.current.forEach((dirtyId) => {
+          if (prev[dirtyId]) merged[dirtyId] = prev[dirtyId];
+        });
+        return merged;
+      });
+      setRotations((prev) => {
+        if (!hasChangesRef.current || Object.keys(prev || {}).length === 0) return rotMap;
+        const merged = { ...rotMap };
+        dirtyIdsRef.current.forEach((dirtyId) => {
+          if (prev[dirtyId] !== undefined) merged[dirtyId] = prev[dirtyId];
+        });
+        return merged;
+      });
 
-      if (waitlistRes.success) {
+      // Waitlist counts
+      if (waitlistRes?.success) {
         const grouped = {};
         const arr = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-        arr.filter(w => w.status === 'waiting').forEach(w => {
-          const game = (w.game_type || 'Unknown').toUpperCase();
-          grouped[game] = (grouped[game] || 0) + 1;
+        arr.filter((w) => w.status === 'waiting').forEach((w) => {
+          const g = (w.game_type || 'Unknown').toUpperCase();
+          grouped[g] = (grouped[g] || 0) + 1;
         });
         setWaitlists(grouped);
       }
-    } catch (err) { console.warn('Floor fetch error:', err); }
-    finally { setLoading(false); }
+
+      // Active dealers map
+      if (rotRes?.success) {
+        const rots = asArray(apiData(rotRes).rotations).length > 0
+          ? asArray(apiData(rotRes).rotations)
+          : asArray(rotRes?.data);
+        const dMap = {};
+        rots.forEach((r) => {
+          if (r.table_number && !r.ended_at) {
+            dMap[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
+          }
+        });
+        setDealerMap(dMap);
+      }
+
+      // Active floor calls per table
+      if (fcRes?.success) {
+        const fcList = asArray(fcRes?.data);
+        const fcMap = {};
+        fcList.forEach((c) => {
+          if (c.table_number && ['pending', 'acknowledged', 'en_route'].includes(c.status)) {
+            if (!fcMap[c.table_number]) fcMap[c.table_number] = [];
+            fcMap[c.table_number].push(c);
+          }
+        });
+        setFloorCallsMap(fcMap);
+      }
+
+      // Dealers roster for Assign Dealer sheet
+      if (dealersRes?.success) {
+        const dList = asArray(apiData(dealersRes).dealers).length > 0
+          ? asArray(apiData(dealersRes).dealers)
+          : asArray(dealersRes?.data);
+        setDealersList(dList);
+      }
+
+      // Batched live sessions for per-seat dots around active ovals
+      const activeNums = rawTables
+        .filter((t) => t.status === 'in_use')
+        .map((t) => t.table_number ?? t.number)
+        .filter((n) => n !== undefined && n !== null);
+      if (activeNums.length > 0) {
+        try {
+          const batchJson = await commanderFetchJSON(
+            `/api/commander/dealer/sessions-batch?tables=${activeNums.join(',')}&venue_id=${venueId}`,
+            sigOpt
+          );
+          if (batchJson?.success && batchJson.data && typeof batchJson.data === 'object') {
+            setSessionsMap(batchJson.data);
+          }
+        } catch { /* non-critical */ }
+      } else {
+        setSessionsMap({});
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('Floor fetch error:', err);
+        setLoadError('Failed To Load Floor Map. Tap To Retry.');
+      }
+    } finally {
+      setLoading(false);
+    }
   }, [venueId]);
 
-  useEffect(() => { if (venueId) fetchAll(); }, [venueId, fetchAll]);
   useEffect(() => {
     if (!venueId) return;
-    const poll = setInterval(fetchAll, 30000); // fallback - real-time sync handles instant updates
-    const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
+    const controller = new AbortController();
+    fetchAll(controller.signal);
+    const poll = setInterval(() => fetchAll(), 30000);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+    };
   }, [venueId, fetchAll]);
 
-  // Cross-tab + cross-device real-time sync
-  useCommanderSync(venueId, fetchAll, { entities: ['tables', 'games', 'waitlist', 'dealers'] });
+  // Cross-tab + cross-device real-time sync (wrapped to avoid passing entity string as AbortSignal)
+  useCommanderSync(venueId, () => fetchAll(), { entities: ['tables', 'games', 'waitlist', 'dealers', 'floor_calls'] });
 
-  // Save positions to API
+  // Single-request batch save for dirty tables (P0-21 fix — never trips 30/min write rate limit)
   const savePositions = async () => {
+    const dirtyIds = Array.from(dirtyIdsRef.current);
+    const targetIds = dirtyIds.length > 0 ? dirtyIds : tables.map((t) => t.id);
+    const updates = targetIds
+      .filter((tid) => positions[tid])
+      .map((tid) => ({
+        id: tid,
+        position_x: Math.round(positions[tid].x),
+        position_y: Math.round(positions[tid].y),
+        rotation: rotations[tid] || 0,
+      }));
+
+    if (updates.length === 0) {
+      setHasChanges(false);
+      return;
+    }
+
     setSaving(true);
     try {
-      const headers = { ...getHeaders(), 'Content-Type': 'application/json' };
-      await Promise.all(tables.map(t => {
-        const pos = positions[t.id];
-        if (!pos) return Promise.resolve();
-        const rot = rotations[t.id] || 0;
-        return commanderFetch(`/api/commander/tables/${t.id}`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ position_x: pos.x, position_y: pos.y, rotation: rot }) }).then(r => { if (!r.ok) throw new Error('fail'); return r; });
-      }));
+      const res = await commanderFetch('/api/commander/tables', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, updates }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        setToast({ type: 'error', text: extractErr(json, 'Failed To Save Floor Layout') });
+        return;
+      }
+      dirtyIdsRef.current.clear();
       setHasChanges(false);
       setSaved(true);
+      setToast({ type: 'success', text: `Saved Layout (${updates.length} ${updates.length === 1 ? 'Table' : 'Tables'})` });
       busEmit.celebration('confetti');
-      setTimeout(() => setSaved(false), 2000);
+      setTimeout(() => setSaved(false), 2500);
       broadcastChange('tables');
-    } catch (err) { console.warn('Save error:', err); setToast({ type: 'error', text: 'Action Failed: Save. Please Try Again.' }); }
-    finally { setSaving(false); }
+      await fetchAll();
+    } catch (err) {
+      console.warn('Save error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Save Layout. Please Try Again.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Auto-Arrange Grid helper in Edit Mode
+  const handleAutoArrange = () => {
+    const nextPos = {};
+    const nextRot = {};
+    const sorted = [...tables].sort((a, b) => (a.table_number || 0) - (b.table_number || 0));
+    sorted.forEach((t, idx) => {
+      const col = idx % GRID_COLS;
+      const row = Math.floor(idx / GRID_COLS);
+      nextPos[t.id] = { x: 40 + col * 200, y: 40 + row * 160 };
+      nextRot[t.id] = 0;
+      dirtyIdsRef.current.add(t.id);
+    });
+    setPositions(nextPos);
+    setRotations(nextRot);
+    setHasChanges(true);
+    setToast({ type: 'success', text: 'Grid Arranged. Tap Save To Persist.' });
   };
 
   // Drag handlers - works for both mouse and touch
@@ -221,7 +412,8 @@ return { };
     setDraggingId(tableId);
     setDragOffset({
       x: clientX - (canvasRect?.left || 0) + scrollLeft - pos.x * zoom,
-      y: clientY - (canvasRect?.top || 0) + scrollTop - pos.y * zoom });
+      y: clientY - (canvasRect?.top || 0) + scrollTop - pos.y * zoom,
+    });
   };
 
   const handleDragMove = useCallback((e) => {
@@ -231,45 +423,52 @@ return { };
     const canvasRect = canvasRef.current.getBoundingClientRect();
     const scrollTop = canvasRef.current.scrollTop || 0;
     const scrollLeft = canvasRef.current.scrollLeft || 0;
-    const newX = (clientX - canvasRect.left + scrollLeft - dragOffset.x) / zoom;
-    const newY = (clientY - canvasRect.top + scrollTop - dragOffset.y) / zoom;
-    setPositions(prev => ({
+    let newX = Math.max(0, (clientX - canvasRect.left + scrollLeft - dragOffset.x) / zoom);
+    let newY = Math.max(0, (clientY - canvasRect.top + scrollTop - dragOffset.y) / zoom);
+    if (snapToGrid) {
+      newX = Math.round(newX / GRID_SNAP_PX) * GRID_SNAP_PX;
+      newY = Math.round(newY / GRID_SNAP_PX) * GRID_SNAP_PX;
+    }
+    dirtyIdsRef.current.add(draggingId);
+    setPositions((prev) => ({
       ...prev,
-      [draggingId]: { x: Math.max(0, newX), y: Math.max(0, newY) } }));
+      [draggingId]: { x: newX, y: newY },
+    }));
     setHasChanges(true);
-  }, [draggingId, dragOffset, zoom]);
+  }, [draggingId, dragOffset, zoom, snapToGrid]);
 
   const handleDragEnd = useCallback(() => {
     setDraggingId(null);
   }, []);
 
   useEffect(() => {
-    if (draggingId) {
-      window.addEventListener('mousemove', handleDragMove);
-      window.addEventListener('mouseup', handleDragEnd);
-      window.addEventListener('touchmove', handleDragMove, { passive: false });
-      window.addEventListener('touchend', handleDragEnd);
-      return () => {
-        window.removeEventListener('mousemove', handleDragMove);
-        window.removeEventListener('mouseup', handleDragEnd);
-        window.removeEventListener('touchmove', handleDragMove);
-        window.removeEventListener('touchend', handleDragEnd);
-      };
-    }
+    if (!draggingId) return;
+    window.addEventListener('mousemove', handleDragMove);
+    window.addEventListener('mouseup', handleDragEnd);
+    window.addEventListener('touchmove', handleDragMove, { passive: false });
+    window.addEventListener('touchend', handleDragEnd);
+    return () => {
+      window.removeEventListener('mousemove', handleDragMove);
+      window.removeEventListener('mouseup', handleDragEnd);
+      window.removeEventListener('touchmove', handleDragMove);
+      window.removeEventListener('touchend', handleDragEnd);
+    };
   }, [draggingId, handleDragMove, handleDragEnd]);
 
   // Computed stats
-  const activeTables = tables.filter(t => t.status === 'in_use');
-  const activeCount = activeTables.length;
-  const cashActive = activeTables.filter(t => (t.mode || t.table_purpose || 'cash') !== 'tournament').length;
-  const tournamentActive = activeTables.filter(t => (t.mode || t.table_purpose) === 'tournament').length;
-  const openCount = tables.filter(t => t.status === 'available').length;
+  const activeTables = tables.filter((t) => t.status === 'in_use');
+  const cashActive = activeTables.filter((t) => (t.mode || t.table_purpose || 'cash') !== 'tournament').length;
+  const tournamentActive = activeTables.filter((t) => (t.mode || t.table_purpose) === 'tournament').length;
+  const openCount = tables.filter((t) => t.status === 'available').length;
   const totalSeats = tables.reduce((s, t) => s + (t.max_seats || 9), 0);
   const occupiedSeats = tables.reduce((s, t) => s + (t.current_players || 0), 0);
   const totalWaiting = Object.values(waitlists || {}).reduce((s, n) => s + n, 0);
+  const totalActiveCalls = Object.values(floorCallsMap || {}).reduce((s, arr) => s + arr.length, 0);
+
+  const selectedTable = tables.find((t) => t.id === selectedTableId) || null;
 
   const getElapsed = (startedAt) => {
-    if (!startedAt) return '';
+    if (!startedAt || !now) return '';
     const diff = Math.floor((now - new Date(startedAt)) / 1000);
     if (diff < 0) return '';
     const h = Math.floor(diff / 3600);
@@ -277,98 +476,216 @@ return { };
     return h > 0 ? `${h}h ${m}m` : `${m}m`;
   };
 
-  // Canvas dimensions based on furthest table position
-  const canvasWidth = Math.max(980, ...Object.values(positions || {}).map(p => p.x + TABLE_WIDTH + 60));
-  const canvasHeight = Math.max(600, ...Object.values(positions || {}).map(p => p.y + TABLE_HEIGHT + 60));
+  // Compute seat dot statuses for a table oval
+  const getSeatDots = (table) => {
+    const maxSeats = table.max_seats || 9;
+    const tNum = table.table_number ?? table.number;
+    const tableSessions = sessionsMap[tNum] || [];
+    const heldMap = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
+    const occupiedSeatsFallback = new Set(
+      (Array.isArray(table.seats) ? table.seats : [])
+        .filter((s) => s.status === 'occupied')
+        .map((s) => Number(s.seat_number))
+    );
+
+    const dots = [];
+    for (let s = 1; s <= maxSeats; s++) {
+      const sess = tableSessions.find((item) => Number(item.seat_number) === s);
+      let color = '#31A24C'; // Open (Emerald)
+      if (sess) {
+        const st = sess.session_status || sess.status || 'active';
+        if (st === 'meal_break' || st === 'paused') color = '#22D3EE'; // Meal/Paused (Cyan)
+        else if (sess.is_expired || sess.is_critical) color = '#EF4444'; // Expired/Critical (Crimson)
+        else color = '#1981EC'; // Active Occupied (Cobalt)
+      } else if (occupiedSeatsFallback.has(s)) {
+        color = '#1981EC';
+      } else if (heldMap[String(s)]) {
+        color = '#22D3EE'; // Held (Cyan)
+      }
+      const angle = ((s - 1) / maxSeats) * 2 * Math.PI - Math.PI / 2;
+      dots.push({
+        seat: s,
+        color,
+        leftPct: 50 + 49 * Math.cos(angle),
+        topPct: 50 + 49 * Math.sin(angle),
+      });
+    }
+    return dots;
+  };
+
+  const canvasWidth = Math.max(1060, ...Object.values(positions || {}).map((p) => p.x + TABLE_WIDTH + 80));
+  const canvasHeight = Math.max(640, ...Object.values(positions || {}).map((p) => p.y + TABLE_HEIGHT + 80));
 
   return (
     <CommanderLayout title="Floor Map" backHref="/commander/dashboard?card=floor">
       <SEOHead title="Commander - Floor Map" description="Spatial Poker Room Floor Map." noindex={true} />
-      <div style={{ minHeight: '100vh', background: '#0D0E10', color: '#F2F7FF', fontFamily: 'Inter, sans-serif', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'Inter, sans-serif', display: 'flex', flexDirection: 'column' }}>
 
         {/* Top bar */}
-        <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, background: '#040D18', borderBottom: '1px solid #2A2B2D', flexShrink: 0 }}>
+        <div data-page-bar="" style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
           <h1 className="sr-only">Floor Map</h1>
           <p role="status" style={{ fontSize: 12, color: '#BDD0E2', fontWeight: 600, margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Activity size={14} color="#31A24C" aria-hidden="true" />
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })} · {tables.length} Tables
           </p>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            {/* Zoom controls */}
-            <button onClick={() => setZoom(z => Math.max(0.5, z - 0.1))} style={btnStyle}>
-              <ZoomOut size={14} color="#BDD0E2" />
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            {/* Zoom controls (44px touch targets) */}
+            <button type="button" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(1)))} aria-label="Zoom Out" style={btnStyle}>
+              <ZoomOut size={16} color="#BDD0E2" />
             </button>
-            <span style={{ fontSize: 11, color: '#9FB3C8', minWidth: 36, textAlign: 'center' }}>{Math.round(zoom * 100)}%</span>
-            <button onClick={() => setZoom(z => Math.min(1.5, z + 0.1))} style={btnStyle}>
-              <ZoomIn size={14} color="#BDD0E2" />
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              aria-label="Reset Zoom To 100 Percent"
+              style={{ ...btnStyle, width: 'auto', padding: '0 10px', fontSize: 12, fontWeight: 700, color: '#BDD0E2' }}
+            >
+              {Math.round(zoom * 100)}%
             </button>
-            <div style={{ width: 1, height: 20, background: '#2A4560', margin: '0 4px' }} />
+            <button type="button" onClick={() => setZoom((z) => Math.min(1.5, +(z + 0.1).toFixed(1)))} aria-label="Zoom In" style={btnStyle}>
+              <ZoomIn size={16} color="#BDD0E2" />
+            </button>
+
+            <div style={{ width: 1, height: 24, background: '#2A4560', margin: '0 2px' }} />
+
+            {/* Snap-To-Grid & Auto-Arrange (Edit Mode) */}
+            {editMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSnapToGrid((v) => !v)}
+                  aria-label="Toggle Snap-To-Grid"
+                  style={{
+                    ...btnStyle,
+                    width: 'auto',
+                    padding: '0 10px',
+                    gap: 5,
+                    background: snapToGrid ? 'rgba(34,211,238,0.18)' : '#0A1829',
+                    border: `1px solid ${snapToGrid ? '#22D3EE' : '#2A4560'}`,
+                    color: snapToGrid ? '#22D3EE' : '#BDD0E2',
+                    fontSize: 12,
+                    fontWeight: 700,
+                  }}
+                >
+                  <Grid size={14} /> Snap-To-Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAutoArrange}
+                  aria-label="Auto-Arrange Grid"
+                  style={{ ...btnStyle, width: 'auto', padding: '0 10px', gap: 5, color: '#BDD0E2', fontSize: 12, fontWeight: 700 }}
+                >
+                  <LayoutGrid size={14} /> Auto-Arrange
+                </button>
+              </>
+            )}
 
             {/* Edit/View toggle */}
-            <button onClick={() => { setEditMode(!editMode); setSelectedTable(null); }}
+            <button
+              type="button"
+              onClick={() => { setEditMode(!editMode); setSelectedTableId(null); }}
               title={editMode ? 'Lock Layout' : 'Unlock To Edit'}
+              aria-label={editMode ? 'Lock Layout' : 'Unlock To Edit'}
               style={{
-                background: 'none', border: 'none', padding: 6,
-                cursor: 'pointer', display: 'flex', alignItems: 'center' }}>
-              {editMode ? <Unlock size={22} color="#22D3EE" /> : <Lock size={22} color="#9FB3C8" />}
+                ...btnStyle,
+                background: editMode ? 'rgba(34,211,238,0.16)' : '#0A1829',
+                border: `1px solid ${editMode ? '#22D3EE' : '#2A4560'}`,
+              }}
+            >
+              {editMode ? <Unlock size={18} color="#22D3EE" /> : <Lock size={18} color="#9FB3C8" />}
             </button>
 
-            {/* Save button (only in edit mode with changes) */}
+            {/* Save button */}
             {editMode && hasChanges && (
-              <button onClick={savePositions} disabled={saving}
-                style={{ ...btnStyle, background: '#1981EC', border: '1px solid #1981EC', padding: '6px 12px', display: 'flex', gap: 4, alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={savePositions}
+                disabled={saving}
+                style={{ ...btnStyle, width: 'auto', background: '#1981EC', border: '1px solid #1981EC', padding: '0 14px', gap: 5 }}
+              >
                 {saving ? <Loader2 size={14} color="#fff" style={{ animation: 'spin 1s linear infinite' }} /> : <Save size={14} color="#fff" />}
-                <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>{saving ? 'Saving...' : 'Save'}</span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>{saving ? 'Saving...' : 'Save Layout'}</span>
               </button>
             )}
             {saved && (
-              <span style={{ fontSize: 11, color: '#31A24C', fontWeight: 600 }}>✓ Saved</span>
+              <span style={{ fontSize: 12, color: '#31A24C', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+                <Check size={14} /> Saved
+              </span>
             )}
 
-            <button onClick={fetchAll} style={btnStyle} aria-label="Refresh">
-              <RefreshCw size={14} color="#BDD0E2" />
+            <button type="button" onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
+              <RefreshCw size={15} color="#BDD0E2" />
             </button>
             <PageHelp
               title="Floor Map"
-              summary="A Live Map Of The Room Laid Out Like The Real Floor. Each Table Shows Its Game, Seats Filled And Status, With Room Totals In The Strip Below. Unlock The Padlock To Drag Tables Into Place, Then Save."
+              summary="A Live Map Of The Room Laid Out Like The Real Floor. Each Table Oval Shows Live Seat Dots, Active Dealer, And Pulsing Floor Call Alerts. Tap Any Table For Quick Actions Or Unlock The Padlock To Drag, Snap-To-Grid, And Save Layout."
             />
           </div>
         </div>
 
-        {/* Stats strip */}
-        <div style={{ padding: '8px 16px', display: 'flex', gap: 12, background: '#040D18', borderBottom: '1px solid #2A2B2D', flexShrink: 0 }}>
-          <StatPill label="Cash" value={cashActive} color="#31A24C" />
-          <StatPill label="Tourney" value={tournamentActive} color="#22D3EE" />
-          <StatPill label="Open" value={openCount} color="#1981EC" />
-          <StatPill label="Seats" value={`${occupiedSeats}/${totalSeats}`} color="#F2F7FF" />
-          {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#22D3EE" />}
-          {Object.entries(waitlists || {}).map(([g, c]) => (
-            <span key={g} style={{ fontSize: 11, color: '#22D3EE', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <AlertTriangle size={10} /> {g}: {c}
-            </span>
-          ))}
+        {/* Stats & Legend strip */}
+        <div style={{ padding: '8px 16px', display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+            <StatPill label="Cash" value={cashActive} color="#31A24C" />
+            <StatPill label="Tourney" value={tournamentActive} color="#22D3EE" />
+            <StatPill label="Open" value={openCount} color="#1981EC" />
+            <StatPill label="Seats" value={`${occupiedSeats}/${totalSeats}`} color="#F2F7FF" />
+            {totalWaiting > 0 && <StatPill label="Waiting" value={totalWaiting} color="#86DAFF" />}
+            {totalActiveCalls > 0 && <StatPill label="Floor Calls" value={totalActiveCalls} color="#EF4444" />}
+            {Object.entries(waitlists || {}).map(([g, c]) => (
+              <span key={g} style={{ fontSize: 11, color: '#22D3EE', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 4 }}>
+                <AlertTriangle size={11} /> {g}: {c}
+              </span>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11, color: '#9FB3C8' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#1981EC')} /> Seated</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#31A24C')} /> Open</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#22D3EE')} /> Break / Held</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><span style={legendDot('#EF4444')} /> Expired / Alert</span>
+          </div>
         </div>
+
+        {/* Error banner */}
+        {loadError && (
+          <div style={{
+            padding: '10px 16px', background: 'rgba(239,68,68,0.15)', borderBottom: '1px solid #EF444450',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+          }}>
+            <span style={{ fontSize: 13, fontWeight: 600, color: '#EF4444' }}>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => fetchAll()}
+              style={{ minHeight: 36, padding: '0 14px', borderRadius: 8, background: '#EF4444', color: '#fff', border: 'none', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {/* Canvas area */}
         {loading ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
+            <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
         ) : (
-          <div ref={canvasRef} style={{
-            flex: 1, overflow: 'auto', position: 'relative',
-            touchAction: editMode ? 'none' : 'auto', overscrollBehavior: 'none',
-            background: `
-              radial-gradient(circle at 50% 50%, rgba(25, 129, 236,0.03) 0%, transparent 70%),
-              linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
-              linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px),
-              #0D0E10
-            `,
-            backgroundSize: '100% 100%, 40px 40px, 40px 40px',
-            cursor: editMode ? 'crosshair' : 'default' }}>
+          <div
+            ref={canvasRef}
+            style={{
+              flex: 1, overflow: 'auto', position: 'relative',
+              touchAction: editMode ? 'none' : 'auto', overscrollBehavior: 'none',
+              background: `
+                radial-gradient(circle at 50% 50%, rgba(25, 129, 236,0.06) 0%, transparent 70%),
+                linear-gradient(rgba(134, 218, 255, 0.04) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(134, 218, 255, 0.04) 1px, transparent 1px),
+                #040D18
+              `,
+              backgroundSize: `100% 100%, ${GRID_SNAP_PX * zoom}px ${GRID_SNAP_PX * zoom}px, ${GRID_SNAP_PX * zoom}px ${GRID_SNAP_PX * zoom}px`,
+              cursor: editMode ? 'crosshair' : 'default',
+            }}
+          >
             <div style={{ width: canvasWidth * zoom, height: canvasHeight * zoom, position: 'relative', transformOrigin: '0 0' }}>
-              {tables.map(table => {
-                const tNum = table.table_number || table.number;
+              {tables.map((table) => {
+                const tNum = table.table_number ?? table.number;
                 const status = table.status || 'available';
                 const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.available;
                 const gameType = (table.game_type || '').toUpperCase();
@@ -379,13 +696,22 @@ return { };
                 const pos = positions[table.id] || { x: 0, y: 0 };
                 const rot = rotations[table.id] || 0;
                 const isDragging = draggingId === table.id;
-                const elapsed = isActive ? getElapsed(table.game_started_at) : '';
+                const dealerName = dealerMap[tNum] || '';
+                const activeCalls = floorCallsMap[tNum] || [];
+                const hasCall = activeCalls.length > 0;
+                const seatDots = getSeatDots(table);
+                const isSelected = selectedTableId === table.id;
 
                 return (
-                  <div key={table.id}
+                  <div
+                    key={table.id}
                     onMouseDown={(e) => handleDragStart(e, table.id)}
                     onTouchStart={(e) => handleDragStart(e, table.id)}
-                    onClick={() => { if (!editMode && !draggingId) setSelectedTable(selectedTable?.id === table.id ? null : table); }}
+                    onClick={() => {
+                      if (!editMode && !draggingId) {
+                        setSelectedTableId(isSelected ? null : table.id);
+                      }
+                    }}
                     style={{
                       position: 'absolute',
                       left: pos.x * zoom,
@@ -395,89 +721,166 @@ return { };
                       transform: rot ? `rotate(${rot}deg)` : undefined,
                       transformOrigin: 'center center',
                       cursor: editMode ? (isDragging ? 'grabbing' : 'grab') : 'pointer',
-                      zIndex: isDragging ? 100 : isActive ? 2 : 1,
-                      transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.3s',
+                      zIndex: isDragging ? 100 : hasCall ? 20 : isSelected ? 15 : isActive ? 2 : 1,
+                      transition: isDragging ? 'none' : 'box-shadow 0.2s, transform 0.25s',
                       userSelect: 'none',
-                      WebkitUserSelect: 'none' }}>
+                      WebkitUserSelect: 'none',
+                    }}
+                  >
+                    {/* Live per-seat dots around oval perimeter */}
+                    {seatDots.map((dot) => (
+                      <div
+                        key={dot.seat}
+                        title={`Seat ${dot.seat}`}
+                        style={{
+                          position: 'absolute',
+                          left: `${dot.leftPct}%`,
+                          top: `${dot.topPct}%`,
+                          transform: 'translate(-50%, -50%)',
+                          width: Math.max(6, 9 * zoom),
+                          height: Math.max(6, 9 * zoom),
+                          borderRadius: '50%',
+                          background: dot.color,
+                          border: '1.5px solid #040D18',
+                          boxShadow: dot.color === '#EF4444' ? '0 0 6px #EF4444' : 'none',
+                          zIndex: 6,
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    ))}
+
                     {/* Table oval */}
-                    <div style={{
-                      width: '100%', height: '100%',
-                      borderRadius: '50%',
-                      background: isActive
-                        ? `radial-gradient(ellipse, rgba(26,92,42,0.9) 0%, rgba(13,51,24,0.95) 100%)`
-                        : status === 'reserved'
-                          ? `radial-gradient(ellipse, rgba(10, 40, 70,0.6) 0%, rgba(40,30,5,0.8) 100%)`
-                          : status === 'maintenance'
-                            ? `radial-gradient(ellipse, rgba(50,50,50,0.6) 0%, rgba(30,30,30,0.8) 100%)`
-                            : `radial-gradient(ellipse, rgba(30,50,80,0.5) 0%, rgba(15,25,40,0.7) 100%)`,
-                      border: `2px solid ${cfg.color}${isActive ? 'AA' : '55'}`,
-                      boxShadow: isDragging ? `0 8px 32px rgba(0,0,0,0.5), ${cfg.glow}` : cfg.glow,
-                      display: 'flex', flexDirection: 'column',
-                      alignItems: 'center', justifyContent: 'center',
-                      padding: `${4 * zoom}px`,
-                      position: 'relative',
-                      overflow: 'hidden' }}>
-                      {/* Gold rim for active tables */}
+                    <div
+                      style={{
+                        width: '100%', height: '100%',
+                        borderRadius: '50%',
+                        background: isActive
+                          ? 'radial-gradient(ellipse, rgba(16, 78, 128, 0.92) 0%, rgba(10, 24, 41, 0.96) 100%)'
+                          : status === 'reserved'
+                            ? 'radial-gradient(ellipse, rgba(14, 116, 144, 0.45) 0%, rgba(10, 24, 41, 0.9) 100%)'
+                            : status === 'maintenance'
+                              ? 'radial-gradient(ellipse, rgba(42, 69, 96, 0.45) 0%, rgba(10, 24, 41, 0.85) 100%)'
+                              : 'radial-gradient(ellipse, rgba(19, 42, 66, 0.75) 0%, rgba(10, 24, 41, 0.92) 100%)',
+                        border: `2.5px solid ${hasCall ? '#EF4444' : isSelected ? '#86DAFF' : cfg.color}${isActive || hasCall || isSelected ? '' : '88'}`,
+                        boxShadow: hasCall
+                          ? '0 0 18px rgba(239,68,68,0.65)'
+                          : isDragging ? `0 8px 32px rgba(0,0,0,0.55), ${cfg.glow}` : cfg.glow,
+                        display: 'flex', flexDirection: 'column',
+                        alignItems: 'center', justifyContent: 'center',
+                        padding: `${6 * zoom}px`,
+                        position: 'relative',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {/* Inner rail accent */}
                       {isActive && (
                         <div style={{
-                          position: 'absolute', inset: 2, borderRadius: '50%',
-                          border: '1px solid rgba(95, 184, 224,0.3)',
-                          pointerEvents: 'none' }} />
+                          position: 'absolute', inset: 4, borderRadius: '50%',
+                          border: '1px solid rgba(134, 218, 255, 0.3)',
+                          pointerEvents: 'none',
+                        }} />
                       )}
 
                       {/* Table number */}
-                      <div style={{ fontSize: Math.max(10, 16 * zoom), fontWeight: 800, color: '#fff', lineHeight: 1, textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}>
+                      <div style={{ fontSize: Math.max(11, 16 * zoom), fontWeight: 800, color: '#F2F7FF', lineHeight: 1.05, textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}>
                         T{tNum}
                       </div>
 
                       {/* Game type + stakes (active) or status (idle) */}
                       {isActive && gameType ? (
-                        <div style={{ fontSize: Math.max(8, 10 * zoom), fontWeight: 700, color: gameColor, marginTop: 2 * zoom, textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+                        <div style={{ fontSize: Math.max(8, 10 * zoom), fontWeight: 700, color: gameColor, marginTop: 2 * zoom }}>
                           {gameType} {table.stakes || ''}
                         </div>
                       ) : (
-                        <div style={{ fontSize: Math.max(7, 9 * zoom), fontWeight: 600, color: cfg.color, marginTop: 2 * zoom, opacity: 0.8 }}>
+                        <div style={{ fontSize: Math.max(7, 9 * zoom), fontWeight: 600, color: cfg.color, marginTop: 2 * zoom }}>
                           {cfg.label}
                         </div>
                       )}
 
                       {/* Seat count */}
-                      <div style={{ fontSize: Math.max(8, 10 * zoom), color: isActive ? '#fff' : '#9FB3C8', fontWeight: 600, marginTop: 2 * zoom, display: 'flex', alignItems: 'center', gap: 2 * zoom }}>
-                        <Users size={Math.max(7, 9 * zoom)} /> {occupied}/{maxSeats}
+                      <div style={{ fontSize: Math.max(8, 10 * zoom), color: isActive ? '#F2F7FF' : '#9FB3C8', fontWeight: 700, marginTop: 2 * zoom, display: 'flex', alignItems: 'center', gap: 3 * zoom }}>
+                        <Users size={Math.max(8, 10 * zoom)} /> {occupied}/{maxSeats}
                       </div>
 
-                      {/* Purpose badge */}
+                      {/* Tournament badge */}
                       {(table.mode || table.table_purpose) === 'tournament' && (
                         <div style={{
-                          position: 'absolute', top: 2 * zoom, right: 6 * zoom,
+                          position: 'absolute', top: 6 * zoom, right: 14 * zoom,
                           fontSize: Math.max(7, 8 * zoom), fontWeight: 800,
-                          color: '#22D3EE', background: 'rgba(34, 211, 238,0.15)',
-                          padding: `${1 * zoom}px ${3 * zoom}px`, borderRadius: 3 * zoom,
-                          border: '1px solid rgba(34, 211, 238,0.3)',
-                          lineHeight: 1, letterSpacing: 0.5 }}>T</div>
+                          color: '#22D3EE', background: 'rgba(34, 211, 238,0.18)',
+                          padding: `${1 * zoom}px ${4 * zoom}px`, borderRadius: 4 * zoom,
+                          border: '1px solid rgba(34, 211, 238,0.45)',
+                          lineHeight: 1.1,
+                        }}>T</div>
                       )}
                     </div>
+
+                    {/* Active Dealer Badge */}
+                    {dealerName && (
+                      <div style={{
+                        position: 'absolute', bottom: -10 * zoom, left: '50%',
+                        transform: 'translateX(-50%)',
+                        background: '#0A1829', border: '1px solid #1981EC',
+                        borderRadius: 999, padding: `${1.5 * zoom}px ${7 * zoom}px`,
+                        fontSize: Math.max(8, 9 * zoom), fontWeight: 700, color: '#86DAFF',
+                        whiteSpace: 'nowrap', zIndex: 8,
+                        boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
+                        pointerEvents: 'none',
+                      }}>
+                        D · {getDealerInitials(dealerName)}
+                      </div>
+                    )}
+
+                    {/* Pulsing Floor Call / Chip Fill Alert Pill */}
+                    {hasCall && (
+                      <div
+                        className="floor-call-pulse"
+                        style={{
+                          position: 'absolute', top: -12 * zoom, left: '50%',
+                          transform: 'translateX(-50%)',
+                          background: '#EF4444', border: '1px solid #F2F7FF',
+                          borderRadius: 999, padding: `${2 * zoom}px ${8 * zoom}px`,
+                          fontSize: Math.max(8, 9 * zoom), fontWeight: 800, color: '#fff',
+                          whiteSpace: 'nowrap', zIndex: 12,
+                          display: 'flex', alignItems: 'center', gap: 3,
+                          boxShadow: '0 0 12px rgba(239,68,68,0.8)',
+                          pointerEvents: 'none',
+                        }}
+                      >
+                        <Bell size={Math.max(8, 9 * zoom)} /> {formatCallBadge(activeCalls[0]?.reason)}
+                      </div>
+                    )}
 
                     {/* Edit mode: drag handle + rotate button */}
                     {editMode && (
                       <>
                         <div style={{
                           position: 'absolute', top: -4, right: -4,
-                          width: 12, height: 12, borderRadius: 6,
-                          background: '#22D3EE', border: '2px solid #0D0E10',
-                          boxShadow: '0 1px 4px rgba(0,0,0,0.4)' }} />
+                          width: 14, height: 14, borderRadius: 7,
+                          background: '#22D3EE', border: '2px solid #040D18',
+                          boxShadow: '0 1px 4px rgba(0,0,0,0.4)', zIndex: 14,
+                        }} />
                         <button
-                          onClick={(e) => { e.stopPropagation(); setRotations(prev => ({ ...prev, [table.id]: ((prev[table.id] || 0) + 90) % 360 })); setHasChanges(true); }}
+                          type="button"
+                          aria-label={`Rotate Table ${tNum}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            dirtyIdsRef.current.add(table.id);
+                            setRotations((prev) => ({ ...prev, [table.id]: ((prev[table.id] || 0) + 90) % 360 }));
+                            setHasChanges(true);
+                          }}
                           onMouseDown={(e) => e.stopPropagation()}
                           onTouchStart={(e) => e.stopPropagation()}
                           style={{
-                            position: 'absolute', bottom: -8, left: '50%', transform: 'translateX(-50%)',
-                            width: 22, height: 22, borderRadius: 11,
-                            background: '#1981EC', border: '2px solid #0D0E10',
+                            position: 'absolute', bottom: -12, right: -6,
+                            width: 28, height: 28, borderRadius: 14,
+                            background: '#1981EC', border: '2px solid #040D18',
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            cursor: 'pointer', zIndex: 10, padding: 0,
-                            boxShadow: '0 2px 6px rgba(0,0,0,0.5)' }}>
-                          <RotateCw size={11} color="#fff" />
+                            cursor: 'pointer', zIndex: 14, padding: 0,
+                            boxShadow: '0 2px 6px rgba(0,0,0,0.5)',
+                          }}
+                        >
+                          <RotateCw size={12} color="#fff" />
                         </button>
                       </>
                     )}
@@ -488,91 +891,39 @@ return { };
           </div>
         )}
 
-        {/* Table detail popup */}
+        {/* Lazy-loaded Quick Table Action Sheet */}
         {selectedTable && !editMode && (
-          <div style={{
-            position: 'fixed', bottom: 0, left: 0, right: 0,
-            background: '#0A1829', borderTop: '2px solid #2A4560',
-            borderRadius: '16px 16px 0 0', padding: '16px 20px',
-            boxShadow: '0 -8px 32px rgba(0,0,0,0.5)',
-            zIndex: 50 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div>
-                <h3 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: 0 }}>
-                  Table {selectedTable.table_number}
-                </h3>
-                {selectedTable.table_name && selectedTable.table_name !== `Table ${selectedTable.table_number}` && (
-                  <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>{selectedTable.table_name}</p>
-                )}
-              </div>
-              <button onClick={() => setSelectedTable(null)} style={{ ...btnStyle, padding: 6 }}>
-                <X size={16} color="#BDD0E2" />
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-              {(() => {
-                const status = selectedTable.status || 'available';
-                const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.available;
-                const isActive = status === 'in_use';
-                const gameType = (selectedTable.game_type || '').toUpperCase();
-                const gameColor = GAME_COLORS[gameType] || '#BDD0E2';
-                const maxSeats = selectedTable.max_seats || 9;
-                const occupied = selectedTable.current_players || 0;
-                const elapsed = isActive ? getElapsed(selectedTable.game_started_at) : '';
-
-                return (
-                  <>
-                    <div style={{ background: `${cfg.color}15`, border: `1px solid ${cfg.color}40`, borderRadius: 10, padding: '8px 14px' }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: cfg.color, textTransform: 'uppercase' }}>{cfg.label}</div>
-                    </div>
-                    {isActive && gameType && (
-                      <div style={{ background: `${gameColor}15`, border: `1px solid ${gameColor}40`, borderRadius: 10, padding: '8px 14px' }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: gameColor }}>{gameType} {selectedTable.stakes || ''}</div>
-                      </div>
-                    )}
-                    <div style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10, padding: '8px 14px', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Users size={14} color="#BDD0E2" />
-                      <span style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>{occupied}/{maxSeats}</span>
-                      {occupied < maxSeats && occupied > 0 && (
-                        <span style={{ fontSize: 11, color: '#31A24C' }}>{maxSeats - occupied} Open</span>
-                      )}
-                    </div>
-                    {elapsed && (
-                      <div style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10, padding: '8px 14px', display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <Clock size={14} color="#9FB3C8" />
-                        <span style={{ fontSize: 12, color: '#9FB3C8' }}>Running {elapsed}</span>
-                      </div>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-
-            <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
-              <button onClick={() => router.push(`/commander/tables`)}
-                style={{ flex: 1, padding: '10px 16px', borderRadius: 10, background: '#1981EC', color: '#fff', fontSize: 13, fontWeight: 600, border: 'none', cursor: 'pointer' }}>
-                Open Tables & Floor
-              </button>
-              <button onClick={() => router.push(`/commander/table-tablets`)}
-                style={{ flex: 1, padding: '10px 16px', borderRadius: 10, background: '#0A1829', color: '#BDD0E2', fontSize: 13, fontWeight: 600, border: '1px solid #2A4560', cursor: 'pointer' }}>
-                Table Tablets
-              </button>
-            </div>
-          </div>
+          <FloorTableActionSheet
+            table={selectedTable}
+            venueId={venueId}
+            dealerName={dealerMap[selectedTable.table_number ?? selectedTable.number] || ''}
+            dealers={dealersList}
+            activeCalls={floorCallsMap[selectedTable.table_number ?? selectedTable.number] || []}
+            elapsed={selectedTable.status === 'in_use' ? getElapsed(selectedTable.game_started_at) : ''}
+            statusConfig={STATUS_CONFIG}
+            gameColors={GAME_COLORS}
+            requestConfirm={requestConfirm}
+            onClose={() => setSelectedTableId(null)}
+            onSuccess={(msg) => {
+              setToast({ type: 'success', text: msg });
+              fetchAll();
+            }}
+            onError={(msg) => setToast({ type: 'error', text: msg })}
+          />
         )}
 
         {/* Edit mode instructions */}
         {editMode && (
           <div style={{
             position: 'fixed', bottom: 16, left: '50%', transform: 'translateX(-50%)',
-            background: 'rgba(34, 211, 238,0.15)', border: '1px solid rgba(34, 211, 238,0.3)',
+            background: 'rgba(10, 24, 41, 0.92)', border: '1px solid #22D3EE60',
             borderRadius: 12, padding: '8px 20px', zIndex: 40,
             display: 'flex', alignItems: 'center', gap: 8,
-            backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)' }}>
+            backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
+          }}>
             <Unlock size={14} color="#22D3EE" />
             <span style={{ fontSize: 12, color: '#22D3EE', fontWeight: 600 }}>
-              Drag Tables To Match Your Room Layout · {hasChanges ? 'Unsaved Changes' : 'No Changes'}
+              Drag Tables To Match Your Room Layout · {snapToGrid ? 'Snap-To-Grid On' : 'Free Placement'} · {hasChanges ? 'Unsaved Changes' : 'Saved'}
             </span>
           </div>
         )}
@@ -580,44 +931,62 @@ return { };
 
       <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes floorPulse { 0%, 100% { transform: translateX(-50%) scale(1); opacity: 1; } 50% { transform: translateX(-50%) scale(1.08); opacity: 0.85; } }
+        .floor-call-pulse { animation: floorPulse 1.4s ease-in-out infinite; }
       `} />
-    
+
+      <ConfirmDialog />
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+          boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{
             background: 'none', border: 'none', color: '#fff',
             cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          }}>x</button>
         </div>
       )}
     </CommanderLayout>
   );
 }
 
-// Helper: stat pill
 function StatPill({ label, value, color }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <span style={{ fontSize: 16, fontWeight: 800, color }}>{value}</span>
-      <span style={{ fontSize: 10, color: '#93A9C0', fontWeight: 600, textTransform: 'uppercase' }}>{label}</span>
+      <span style={{ fontSize: 10, color: '#9FB3C8', fontWeight: 700, textTransform: 'uppercase' }}>{label}</span>
     </div>
   );
 }
 
-// Shared button style
+function legendDot(color) {
+  return {
+    width: 8,
+    height: 8,
+    borderRadius: '50%',
+    background: color,
+    display: 'inline-block',
+  };
+}
+
 const btnStyle = {
-  width: 32, height: 32, borderRadius: 8,
-  background: '#0A1829', border: '1px solid #2A4560',
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  cursor: 'pointer', flexShrink: 0 };
+  minWidth: 44,
+  minHeight: 44,
+  borderRadius: 8,
+  background: '#132A42',
+  border: '1px solid #2A4560',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'pointer',
+  flexShrink: 0,
+};

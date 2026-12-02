@@ -1,51 +1,167 @@
+/**
+ * Single Dealer API - GET/PATCH/DELETE /api/commander/dealers/[id]
+ * Enforces strict venue ownership (zero cross-venue IDOR) and explicit PATCH allowlist.
+ */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
+
+const ALLOWED_PATCH_FIELDS = [
+  'name',
+  'employee_id',
+  'skill_level',
+  'certified_games',
+  'is_active',
+  'current_status',
+  'break_started_at',
+];
+
+const VALID_DEALER_STATUSES = ['available', 'dealing', 'on_break', 'off_duty'];
 
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-  }
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    }
 
-  const _g = await guardStaff(req, res); if (!_g) return;
-  const { id } = req.query;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
-  if (req.method === 'GET') {
-    const { data, error } = await getSupabase().from('commander_dealers').select('*').eq('id', id).maybeSingle();
-    if (error || !data) return res.status(404).json({ success: false, error: 'Dealer Not Found' });
-    return res.json({ success: true, data: { dealer: data } });
-  }
+    res.setHeader('Cache-Control', 'private, no-store');
 
-  if (req.method === 'PATCH') {
-    const updates = req.body;
-    delete updates.id; delete updates.venue_id;
-    const { data, error } = await getSupabase().from('commander_dealers').update(updates).eq('id', id).select().maybeSingle();
-    if (error || !data) return res.status(404).json({ success: false, error: 'Dealer Not Found' });
-    return res.json({ success: true, data: { dealer: data } });
-  }
+    const { id } = req.query;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Dealer ID Is Required' });
+    }
 
-  if (req.method === 'DELETE') {
-    const { error } = await getSupabase().from('commander_dealers').delete().eq('id', id);
-    if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
-    return res.json({ success: true });
-  }
+    // Load dealer and enforce strict venue ownership on every method
+    const { data: existing, error: fetchError } = await getSupabase()
+      .from('commander_dealers')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
 
-  return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    if (fetchError || !existing) {
+      return res.status(404).json({ success: false, error: 'Dealer Not Found' });
+    }
+
+    if (denyCrossVenue(res, staff, existing, 'Dealer')) return;
+
+    if (req.method === 'GET') {
+      return res.status(200).json({ success: true, data: { dealer: existing } });
+    }
+
+    if (req.method === 'PATCH') {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const updates = {};
+
+      for (const field of ALLOWED_PATCH_FIELDS) {
+        if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
+        const val = body[field];
+        if (val === undefined) continue;
+
+        if (field === 'name') {
+          const trimmed = String(val || '').trim();
+          if (!trimmed) {
+            return res.status(400).json({ success: false, error: 'Dealer Name Cannot Be Empty' });
+          }
+          updates.name = trimmed;
+        } else if (field === 'employee_id') {
+          updates.employee_id = val === null || val === '' ? null : String(val).trim();
+        } else if (field === 'skill_level') {
+          const parsed = parseInt(val, 10);
+          if (!Number.isFinite(parsed) || parsed < 1 || parsed > 5) {
+            return res.status(400).json({ success: false, error: 'Skill Level Must Be Between 1 And 5' });
+          }
+          updates.skill_level = parsed;
+        } else if (field === 'certified_games') {
+          if (!Array.isArray(val)) {
+            return res.status(400).json({ success: false, error: 'Certified Games Must Be A List' });
+          }
+          updates.certified_games = val.map(g => String(g).trim().toLowerCase()).filter(Boolean);
+        } else if (field === 'is_active') {
+          updates.is_active = Boolean(val);
+        } else if (field === 'current_status') {
+          if (val !== null && !VALID_DEALER_STATUSES.includes(val)) {
+            return res.status(400).json({ success: false, error: 'Invalid Dealer Status' });
+          }
+          updates.current_status = val;
+        } else if (field === 'break_started_at') {
+          updates.break_started_at = val === null ? null : String(val);
+        }
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ success: false, error: 'No Valid Fields To Update' });
+      }
+
+      // If deactivating dealer, close any open rotation first
+      if (updates.is_active === false) {
+        try {
+          await getSupabase()
+            .from('commander_dealer_rotations')
+            .update({ ended_at: new Date().toISOString() })
+            .eq('dealer_id', id)
+            .eq('venue_id', existing.venue_id)
+            .is('ended_at', null);
+        } catch (rotErr) {
+          console.warn('[dealers/[id]] close rotations warning:', rotErr?.message || rotErr);
+        }
+      }
+
+      const { data, error } = await getSupabase()
+        .from('commander_dealers')
+        .update(updates)
+        .eq('id', id)
+        .eq('venue_id', existing.venue_id)
+        .select()
+        .maybeSingle();
+
+      if (error || !data) {
+        return res.status(500).json({ success: false, error: 'Failed To Update Dealer' });
+      }
+      return res.status(200).json({ success: true, data: { dealer: data } });
+    }
+
+    if (req.method === 'DELETE') {
+      // End any open rotations before removing dealer
+      try {
+        await getSupabase()
+          .from('commander_dealer_rotations')
+          .update({ ended_at: new Date().toISOString() })
+          .eq('dealer_id', id)
+          .eq('venue_id', existing.venue_id)
+          .is('ended_at', null);
+      } catch (rotErr) {
+        console.warn('[dealers/[id]] delete close rotations warning:', rotErr?.message || rotErr);
+      }
+
+      const { error } = await getSupabase()
+        .from('commander_dealers')
+        .delete()
+        .eq('id', id)
+        .eq('venue_id', existing.venue_id);
+
+      if (error) return res.status(500).json({ success: false, error: 'Failed To Delete Dealer' });
+      return res.status(200).json({ success: true, data: { deleted: true } });
+    }
+
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/dealers/[id].js]', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

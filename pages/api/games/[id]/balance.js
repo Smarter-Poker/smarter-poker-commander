@@ -1,47 +1,56 @@
 /**
  * Table Balance API - POST /api/commander/games/[id]/balance
- * Suggests player moves to balance tables for a game type/stakes
- * Reference: ENHANCEMENTS.md - Optimal Table Balancing
+ * Suggests player moves to balance tables for a game type/stakes.
+ * Uses guardStaff so both PIN terminals and owner sessions work with venue isolation.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { requireStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function normalizeStakesKey(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
     if (req.method !== 'POST') {
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
       });
     }
+
+    // Authenticate BEFORE probing database records (supports both PIN & owner staff sessions)
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
     const { id: gameId } = req.query;
 
     if (!gameId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Game ID Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Game ID Required' },
       });
     }
 
     try {
-      // Fetch the reference game to get venue, type, stakes
       const { data: refGame, error: gameError } = await getSupabase()
         .from('commander_games')
         .select('id, venue_id, game_type, stakes, player_count:current_players, max_players, table_id')
@@ -51,42 +60,46 @@ export default async function handler(req, res) {
       if (gameError || !refGame) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'Game Not Found' }
+          error: { code: 'NOT_FOUND', message: 'Game Not Found' },
         });
       }
 
-      // Require staff auth at this venue
-      const staff = await requireStaff(req, res, refGame.venue_id);
-      if (!staff) return;
+      // Enforce multi-tenant venue ownership
+      if (staff.venue_id != null && String(staff.venue_id) !== String(refGame.venue_id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
+        });
+      }
 
-      // Fetch all running games of the same type and stakes at this venue
-      const { data: games, error: gamesError } = await getSupabase()
+      // Fetch all running games of the same type at this venue, then match normalized stakes
+      const { data: candidateGames, error: gamesError } = await getSupabase()
         .from('commander_games')
-        .select('id, table_id, player_count:current_players, max_players, status')
+        .select('id, table_id, game_type, stakes, player_count:current_players, max_players, status')
         .eq('venue_id', refGame.venue_id)
-        .eq('game_type', refGame.game_type)
-        .eq('stakes', refGame.stakes)
-        .eq('status', 'running')
+        .ilike('game_type', refGame.game_type || '')
+        .eq('status', 'running');
 
       if (gamesError) throw gamesError;
 
-      if (!games || games.length < 2) {
+      const refStakesKey = normalizeStakesKey(refGame.stakes);
+      const games = (candidateGames || []).filter(g => normalizeStakesKey(g.stakes) === refStakesKey);
+
+      if (games.length < 2) {
         return res.status(200).json({
           success: true,
           data: {
             balanced: true,
             message: 'Only One Table Running - No Balancing Needed',
-            suggestions: []
-          }
+            suggestions: [],
+          },
         });
       }
 
-      // Calculate ideal player count per table
       const totalPlayers = games.reduce((sum, g) => sum + (g.player_count || 0), 0);
       const tableCount = games.length;
       const idealPerTable = Math.round(totalPlayers / tableCount);
 
-      // Sort tables by player count (most players first)
       const sorted = [...games].sort((a, b) => (b.player_count || 0) - (a.player_count || 0));
 
       const suggestions = [];
@@ -109,7 +122,7 @@ export default async function handler(req, res) {
               to_table_id: under.table_id,
               to_player_count: underCount,
               move_count: moveCount,
-              reason: `Move ${moveCount} player${moveCount > 1 ? 's' : ''} to balance tables (${overCount} -> ${overCount - moveCount}, ${underCount} -> ${underCount + moveCount})`
+              reason: `Move ${moveCount} Player${moveCount > 1 ? 's' : ''} To Balance Tables (${overCount} -> ${overCount - moveCount}, ${underCount} -> ${underCount + moveCount})`,
             });
           }
         }
@@ -130,21 +143,20 @@ export default async function handler(req, res) {
             table_id: g.table_id,
             player_count: g.player_count,
             max_players: g.max_players,
-            deviation: (g.player_count || 0) - idealPerTable
+            deviation: (g.player_count || 0) - idealPerTable,
           })),
-          suggestions
-        }
+          suggestions,
+        },
       });
     } catch (error) {
       console.warn('Table balance error:', error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Calculate Table Balance' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Calculate Table Balance' },
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

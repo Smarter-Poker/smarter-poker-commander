@@ -24,6 +24,7 @@ function getSupabase() {
 // live occupancy of any venue was readable by venue id.
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     const _authResult = await guardStaff(req, res);

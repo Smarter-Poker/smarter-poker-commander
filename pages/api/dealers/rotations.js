@@ -1,7 +1,7 @@
 /**
  * Dealer Rotations API
- * POST /api/commander/dealers/rotations - Create/manage dealer rotation
- * GET /api/commander/dealers/rotations - Get current rotations
+ * POST /api/commander/dealers/rotations - Assign, push, push_string, break, return, clock_off
+ * GET  /api/commander/dealers/rotations - Get current (and optional today history) rotations
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, guardStaff } from '../../../src/lib/commander/auth';
@@ -12,19 +12,21 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
+
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'GET') {
       return getRotations(req, res);
@@ -37,9 +39,8 @@ export default async function handler(req, res) {
     res.setHeader('Allow', ['GET', 'POST']);
     return res.status(405).json({
       success: false,
-      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+      error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
     });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -53,15 +54,10 @@ async function getRotations(req, res) {
   if (!venue_id) {
     return res.status(400).json({
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'venue_id is required' }
+      error: { code: 'MISSING_FIELDS', message: 'Venue ID Is Required' },
     });
   }
 
-  // 2026-08-20 audit fix: this "light auth" JSON.parse'd the raw
-  // x-staff-session header and trusted its venue_id with no signature check, so
-  // any caller could send {"venue_id": N} and read that venue's dealer rotation
-  // (dealer names and employee ids). guardStaff verifies the HMAC and the TTL,
-  // and the venue now comes from the verified session.
   const staff = await guardStaff(req, res);
   if (!staff) return;
 
@@ -69,23 +65,15 @@ async function getRotations(req, res) {
       && String(staff.venue_id) !== String(venue_id)) {
     return res.status(403).json({
       success: false,
-      error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' },
     });
   }
 
-  // History mode (?include_ended=1 or ?history=1) also returns ended rotations
-  // so "Rotation History" / "Total Rotations Today" can populate. It includes
-  // still-active rotations plus rotations that started today, without changing
-  // the default active-only response other callers rely on.
   const includeEnded = ['1', 'true'].includes(String(req.query.include_ended))
     || ['1', 'true'].includes(String(req.query.history));
-  // "Today" is the venue's business day; its start as a real instant (a bare
-  // `YYYY-MM-DDT00:00:00` is UTC midnight, 6 PM the evening before in Central).
   const todayStart = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), venue_id));
 
   try {
-    // Get active dealer assignments - only dealer_id FK exists in rotations table
-    // table_number and dealer_name are stored directly as columns
     let rotations = [];
     try {
       let query = getSupabase()
@@ -95,9 +83,11 @@ async function getRotations(req, res) {
           started_at,
           ended_at,
           dealer_name,
+          table_id,
           table_number,
           dealer_id,
-          commander_dealers:dealer_id (id, name, employee_id)
+          commander_dealers:dealer_id (id, name, employee_id, certified_games, current_status),
+          commander_tables:table_id (id, table_number, game_type, stakes, status)
         `)
         .eq('venue_id', venue_id);
       query = includeEnded
@@ -106,107 +96,433 @@ async function getRotations(req, res) {
       const result = await query.order('started_at', { ascending: false });
 
       if (result.error) throw result.error;
-      rotations = result.data || [];
+      rotations = Array.isArray(result.data) ? result.data : [];
     } catch (joinErr) {
-      console.warn('[Rotations] FK join failed, falling back:', joinErr?.message || joinErr);
-      // Fallback: query without FK join
-      let query = getSupabase()
-        .from('commander_dealer_rotations')
-        .select('id, started_at, ended_at, dealer_name, table_number, dealer_id')
-        .eq('venue_id', venue_id);
-      query = includeEnded
-        ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
-        : query.is('ended_at', null);
-      const result = await query.order('started_at', { ascending: false });
+      console.warn('[Rotations] Full FK join failed, falling back:', joinErr?.message || joinErr);
+      try {
+        let query = getSupabase()
+          .from('commander_dealer_rotations')
+          .select(`
+            id,
+            started_at,
+            ended_at,
+            dealer_name,
+            table_id,
+            table_number,
+            dealer_id,
+            commander_dealers:dealer_id (id, name, employee_id)
+          `)
+          .eq('venue_id', venue_id);
+        query = includeEnded
+          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
+          : query.is('ended_at', null);
+        const result = await query.order('started_at', { ascending: false });
+        if (result.error) throw result.error;
+        rotations = Array.isArray(result.data) ? result.data : [];
+      } catch (fallbackErr) {
+        console.warn('[Rotations] Secondary join failed, using bare select:', fallbackErr?.message || fallbackErr);
+        let query = getSupabase()
+          .from('commander_dealer_rotations')
+          .select('id, started_at, ended_at, dealer_name, table_id, table_number, dealer_id')
+          .eq('venue_id', venue_id);
+        query = includeEnded
+          ? query.or(`ended_at.is.null,started_at.gte.${todayStart}`)
+          : query.is('ended_at', null);
+        const result = await query.order('started_at', { ascending: false });
+        if (result.error) throw result.error;
+        rotations = Array.isArray(result.data) ? result.data : [];
+      }
+    }
 
-      if (result.error) throw result.error;
-      rotations = result.data || [];
+    // Ensure every rotation carries commander_tables & table_id when matching venue table exists
+    const needsTableEnrichment = rotations.some(r => !r.commander_tables || !r.table_id);
+    if (needsTableEnrichment && rotations.length > 0) {
+      try {
+        const { data: venueTables } = await getSupabase()
+          .from('commander_tables')
+          .select('id, table_number, game_type, stakes, status')
+          .eq('venue_id', venue_id);
+        if (Array.isArray(venueTables) && venueTables.length > 0) {
+          const byId = new Map(venueTables.map(t => [String(t.id), t]));
+          const byNum = new Map(venueTables.map(t => [String(t.table_number), t]));
+          rotations = rotations.map(r => {
+            const matched = (r.table_id ? byId.get(String(r.table_id)) : null)
+              || (r.table_number != null ? byNum.get(String(r.table_number)) : null);
+            if (!matched) return r;
+            return {
+              ...r,
+              table_id: r.table_id || matched.id,
+              table_number: r.table_number ?? matched.table_number,
+              commander_tables: r.commander_tables || matched,
+            };
+          });
+        }
+      } catch (enrichErr) {
+        console.warn('[Rotations] Table enrichment warning (non-critical):', enrichErr?.message || enrichErr);
+      }
     }
 
     return res.status(200).json({
       success: true,
-      data: { rotations: rotations || [] }
+      data: { rotations },
     });
   } catch (error) {
     console.warn('Get rotations error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Get Rotations' }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Get Rotations' },
     });
   }
 }
 
-async function createRotation(req, res) {
-  const { venue_id, dealer_id, table_id, game_id, action } = req.body;
+async function endTableRotations(venueId, tableId, tableNumber, nowIso) {
+  await getSupabase()
+    .from('commander_dealer_rotations')
+    .update({ ended_at: nowIso })
+    .eq('venue_id', venueId)
+    .eq('table_id', tableId)
+    .is('ended_at', null);
 
-  if (!venue_id || !dealer_id) {
+  if (tableNumber !== null && tableNumber !== undefined) {
+    await getSupabase()
+      .from('commander_dealer_rotations')
+      .update({ ended_at: nowIso })
+      .eq('venue_id', venueId)
+      .eq('table_number', tableNumber)
+      .is('ended_at', null);
+  }
+}
+
+async function handlePushString(req, res, venue_id) {
+  const { table_ids, incoming_dealer_id } = req.body;
+  if (!Array.isArray(table_ids) || table_ids.length === 0) {
     return res.status(400).json({
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'venue_id and dealer_id are required' }
+      error: { code: 'MISSING_FIELDS', message: 'At Least One Table Is Required To Push String' },
     });
   }
 
-  // Accept the dealer tablet's signed x-staff-session (like sibling dealer
-  // routes, e.g. /api/dealers) instead of a JWT-only guard - PIN terminals
-  // have no JWT and were previously blocked from managing rotations.
+  // Verify all tables belong to this venue and preserve requested string order
+  const { data: venueTables, error: tblErr } = await getSupabase()
+    .from('commander_tables')
+    .select('id, table_number, game_type, stakes, status')
+    .eq('venue_id', venue_id)
+    .in('id', table_ids);
+
+  if (tblErr) throw tblErr;
+
+  const tableById = new Map((venueTables || []).map(t => [String(t.id), t]));
+  const orderedTables = table_ids
+    .map(tid => tableById.get(String(tid)))
+    .filter(Boolean);
+
+  if (orderedTables.length === 0) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'No Valid Tables Found For String' },
+    });
+  }
+
+  // Load active dealers & active rotations + recent ended rotations for longest-resting calculation
+  const [dealersRes, activeRotRes, recentRotRes] = await Promise.all([
+    getSupabase()
+      .from('commander_dealers')
+      .select('id, name, current_status, break_started_at, is_active, certified_games')
+      .eq('venue_id', venue_id)
+      .neq('is_active', false),
+    getSupabase()
+      .from('commander_dealer_rotations')
+      .select('id, dealer_id, dealer_name, table_id, table_number, started_at')
+      .eq('venue_id', venue_id)
+      .is('ended_at', null),
+    getSupabase()
+      .from('commander_dealer_rotations')
+      .select('dealer_id, ended_at')
+      .eq('venue_id', venue_id)
+      .not('ended_at', 'is', null)
+      .order('ended_at', { ascending: false })
+      .limit(200),
+  ]);
+
+  if (dealersRes.error) throw dealersRes.error;
+  if (activeRotRes.error) throw activeRotRes.error;
+
+  const dealers = Array.isArray(dealersRes.data) ? dealersRes.data : [];
+  const activeRots = Array.isArray(activeRotRes.data) ? activeRotRes.data : [];
+  const recentRots = Array.isArray(recentRotRes.data) ? recentRotRes.data : [];
+
+  const dealerById = new Map(dealers.map(d => [String(d.id), d]));
+  const lastEndedByDealer = new Map();
+  for (const r of recentRots) {
+    const key = String(r.dealer_id);
+    if (!lastEndedByDealer.has(key) && r.ended_at) {
+      lastEndedByDealer.set(key, new Date(r.ended_at).getTime());
+    }
+  }
+
+  // Map each string table to its current active dealer
+  const dealingAnywhereIds = new Set(activeRots.map(r => String(r.dealer_id)));
+  const currentDealersInString = orderedTables.map(tbl => {
+    const rot = activeRots.find(r =>
+      (r.table_id && String(r.table_id) === String(tbl.id))
+      || (r.table_number != null && String(r.table_number) === String(tbl.table_number))
+    );
+    if (!rot) return null;
+    return dealerById.get(String(rot.dealer_id)) || { id: rot.dealer_id, name: rot.dealer_name || 'Dealer' };
+  });
+
+  // Identify last table's dealer (cycles to Break)
+  const lastIdx = orderedTables.length - 1;
+  const dealerToBreak = currentDealersInString[lastIdx] || null;
+
+  // Pick longest-resting available dealer for Table 0
+  let incomingDealer = null;
+  if (incoming_dealer_id) {
+    const candidate = dealerById.get(String(incoming_dealer_id));
+    if (candidate && !dealingAnywhereIds.has(String(candidate.id)) && candidate.current_status !== 'off_duty') {
+      incomingDealer = candidate;
+    }
+  }
+  if (!incomingDealer) {
+    const restScore = (d) => {
+      if (d.break_started_at) return new Date(d.break_started_at).getTime();
+      const lastEnd = lastEndedByDealer.get(String(d.id));
+      return lastEnd ?? 0; // never dealt yet => oldest timestamp => highest priority
+    };
+    const eligibleAvailable = dealers
+      .filter(d => !dealingAnywhereIds.has(String(d.id)) && d.current_status !== 'off_duty' && d.current_status !== 'on_break')
+      .sort((a, b) => restScore(a) - restScore(b));
+
+    const eligibleOnBreak = dealers
+      .filter(d => !dealingAnywhereIds.has(String(d.id)) && d.current_status === 'on_break' && (!dealerToBreak || String(d.id) !== String(dealerToBreak.id)))
+      .sort((a, b) => restScore(a) - restScore(b));
+
+    incomingDealer = eligibleAvailable[0] || eligibleOnBreak[0] || null;
+  }
+
+  const hasAnyDealerInString = currentDealersInString.some(Boolean);
+  if (!hasAnyDealerInString && !incomingDealer) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'NO_DEALERS', message: 'No Active Or Available Dealers To Push' },
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+
+  // 1. End open rotations on all tables in the string & for all dealers moving
+  const movingDealerIds = [
+    ...currentDealersInString.filter(Boolean).map(d => d.id),
+    ...(incomingDealer ? [incomingDealer.id] : []),
+  ];
+
+  for (const tbl of orderedTables) {
+    await endTableRotations(venue_id, tbl.id, tbl.table_number, nowIso);
+  }
+  if (movingDealerIds.length > 0) {
+    await getSupabase()
+      .from('commander_dealer_rotations')
+      .update({ ended_at: nowIso })
+      .eq('venue_id', venue_id)
+      .in('dealer_id', movingDealerIds)
+      .is('ended_at', null);
+  }
+
+  // 2. Build new assignments: T_i -> T_{i+1} for i = 0..lastIdx-1, incomingDealer -> T_0
+  const newRows = [];
+  const moves = [];
+
+  if (incomingDealer) {
+    const firstTbl = orderedTables[0];
+    newRows.push({
+      venue_id,
+      dealer_id: incomingDealer.id,
+      dealer_name: incomingDealer.name,
+      table_id: firstTbl.id,
+      table_number: firstTbl.table_number,
+      started_at: nowIso,
+    });
+    moves.push({
+      dealer_id: incomingDealer.id,
+      dealer_name: incomingDealer.name,
+      from_table: 'Available',
+      to_table: firstTbl.table_number,
+    });
+  }
+
+  for (let i = 0; i < lastIdx; i++) {
+    const d = currentDealersInString[i];
+    if (!d) continue;
+    const fromTbl = orderedTables[i];
+    const toTbl = orderedTables[i + 1];
+    newRows.push({
+      venue_id,
+      dealer_id: d.id,
+      dealer_name: d.name,
+      table_id: toTbl.id,
+      table_number: toTbl.table_number,
+      started_at: nowIso,
+    });
+    moves.push({
+      dealer_id: d.id,
+      dealer_name: d.name,
+      from_table: fromTbl.table_number,
+      to_table: toTbl.table_number,
+    });
+  }
+
+  if (newRows.length > 0) {
+    const { error: insErr } = await getSupabase()
+      .from('commander_dealer_rotations')
+      .insert(newRows);
+    if (insErr) throw insErr;
+
+    // Mark moved/incoming dealers as dealing
+    const dealingIds = newRows.map(r => r.dealer_id);
+    try {
+      await getSupabase()
+        .from('commander_dealers')
+        .update({ current_status: 'dealing', break_started_at: null })
+        .eq('venue_id', venue_id)
+        .in('id', dealingIds);
+    } catch (statusErr) {
+      console.warn('[Rotations] push_string status update warning:', statusErr?.message || statusErr);
+    }
+  }
+
+  // 3. Cycle last table's dealer to Break
+  if (dealerToBreak) {
+    try {
+      await getSupabase()
+        .from('commander_dealers')
+        .update({ current_status: 'on_break', break_started_at: nowIso })
+        .eq('venue_id', venue_id)
+        .eq('id', dealerToBreak.id);
+    } catch (breakErr) {
+      console.warn('[Rotations] push_string break update warning:', breakErr?.message || breakErr);
+    }
+  }
+
+  const parts = [];
+  if (moves.length > 0) parts.push(`${moves.length} Moved`);
+  if (dealerToBreak) parts.push(`${dealerToBreak.name} To Break`);
+  if (incomingDealer) parts.push(`${incomingDealer.name} To T${orderedTables[0].table_number}`);
+
+  return res.status(201).json({
+    success: true,
+    data: {
+      moves,
+      to_break: dealerToBreak ? { id: dealerToBreak.id, name: dealerToBreak.name } : null,
+      incoming_dealer: incomingDealer ? { id: incomingDealer.id, name: incomingDealer.name } : null,
+      message: `String Pushed: ${parts.join(', ') || 'Complete'}`,
+    },
+  });
+}
+
+async function createRotation(req, res) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const { venue_id, dealer_id, table_id, action } = body;
+
   const staff = await guardWriteStaff(req, res);
   if (!staff) return;
-  // Preserve venue scoping - the session must belong to this venue.
-  if (String(staff.venue_id) !== String(venue_id)) {
+
+  const effectiveVenueId = venue_id || staff.venue_id;
+  if (!effectiveVenueId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_FIELDS', message: 'Venue ID Is Required' },
+    });
+  }
+
+  if (staff.venue_id !== undefined && staff.venue_id !== null
+      && String(staff.venue_id) !== String(effectiveVenueId)) {
     return res.status(403).json({
       success: false,
-      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
+      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
     });
   }
 
   try {
-    // Verify dealer belongs to venue
+    // Atomic String Push (does not require a single dealer_id)
+    if (action === 'push_string') {
+      return await handlePushString(req, res, effectiveVenueId);
+    }
+
+    if (!dealer_id) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Dealer ID Is Required' },
+      });
+    }
+
+    // Verify dealer belongs to venue and is active
     const { data: dealer, error: dealerError } = await getSupabase()
       .from('commander_dealers')
       .select('id, name')
       .eq('id', dealer_id)
-      .eq('venue_id', venue_id)
+      .eq('venue_id', effectiveVenueId)
       .eq('is_active', true)
       .maybeSingle();
-
-    // Look up table_number from table_id for complete rotation records
-    let resolvedTableNumber = null;
-    if (table_id) {
-      const { data: tbl } = await getSupabase()
-        .from('commander_tables')
-        .select('table_number')
-        .eq('id', table_id)
-        .maybeSingle();
-      resolvedTableNumber = tbl?.table_number || null;
-    }
 
     if (dealerError || !dealer) {
       return res.status(404).json({
         success: false,
-        error: { code: 'NOT_FOUND', message: 'Dealer Not Found' }
+        error: { code: 'NOT_FOUND', message: 'Dealer Not Found' },
       });
     }
 
-    // Handle different actions
+    // Verify table ownership and resolve table_number if table_id provided
+    let resolvedTableNumber = null;
+    if (table_id) {
+      const { data: tbl, error: tblErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, table_number')
+        .eq('id', table_id)
+        .eq('venue_id', effectiveVenueId)
+        .maybeSingle();
+      if (tblErr || !tbl) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Table Not Found At This Venue' },
+        });
+      }
+      resolvedTableNumber = tbl.table_number ?? null;
+    }
+
+    const nowIso = new Date().toISOString();
+
     if (action === 'push') {
-      // End current assignment
+      // End current active rotation for this dealer
       await getSupabase()
         .from('commander_dealer_rotations')
-        .update({ ended_at: new Date().toISOString() })
+        .update({ ended_at: nowIso })
+        .eq('venue_id', effectiveVenueId)
         .eq('dealer_id', dealer_id)
         .is('ended_at', null);
 
-      // Create new assignment if table provided
       if (table_id) {
+        // P0-44 FIX: Cleanly end any displaced dealer's active rotation on the destination table
+        await endTableRotations(effectiveVenueId, table_id, resolvedTableNumber, nowIso);
+
+        try {
+          await getSupabase()
+            .from('commander_dealers')
+            .update({ current_status: 'dealing', break_started_at: null })
+            .eq('id', dealer_id)
+            .eq('venue_id', effectiveVenueId);
+        } catch (statusErr) {
+          console.warn('[Rotations] push dealer status warning:', statusErr?.message || statusErr);
+        }
+
         const { data: assignment, error } = await getSupabase()
           .from('commander_dealer_rotations')
           .insert({
-            venue_id: venue_id,
+            venue_id: effectiveVenueId,
             dealer_id,
             dealer_name: dealer.name,
-            table_id: table_id,
+            table_id,
             table_number: resolvedTableNumber,
-            started_at: new Date().toISOString()
+            started_at: nowIso,
           })
           .select()
           .maybeSingle();
@@ -215,21 +531,34 @@ async function createRotation(req, res) {
 
         return res.status(201).json({
           success: true,
-          data: { assignment, message: `${dealer.name} Pushed To Table ${table_id}` }
+          data: {
+            assignment,
+            message: `${dealer.name} Pushed To Table ${resolvedTableNumber ?? table_id}`,
+          },
         });
+      }
+
+      try {
+        await getSupabase()
+          .from('commander_dealers')
+          .update({ current_status: 'available', break_started_at: null })
+          .eq('id', dealer_id)
+          .eq('venue_id', effectiveVenueId);
+      } catch (statusErr) {
+        console.warn('[Rotations] push-off dealer status warning:', statusErr?.message || statusErr);
       }
 
       return res.status(200).json({
         success: true,
-        data: { message: `${dealer.name} Pushed Off Table` }
+        data: { message: `${dealer.name} Pushed Off Table` },
       });
     }
 
     if (action === 'break') {
-      // End current assignment and mark dealer on break
       await getSupabase()
         .from('commander_dealer_rotations')
-        .update({ ended_at: new Date().toISOString() })
+        .update({ ended_at: nowIso })
+        .eq('venue_id', effectiveVenueId)
         .eq('dealer_id', dealer_id)
         .is('ended_at', null);
 
@@ -237,64 +566,94 @@ async function createRotation(req, res) {
         .from('commander_dealers')
         .update({
           current_status: 'on_break',
-          break_started_at: new Date().toISOString()
+          break_started_at: nowIso,
         })
-        .eq('id', dealer_id);
+        .eq('id', dealer_id)
+        .eq('venue_id', effectiveVenueId);
 
       return res.status(200).json({
         success: true,
-        data: { message: `${dealer.name} Is Now On Break` }
+        data: { message: `${dealer.name} Is Now On Break` },
       });
     }
 
     if (action === 'return') {
-      // Return from break
       await getSupabase()
         .from('commander_dealers')
         .update({
           current_status: 'available',
-          break_started_at: null
+          break_started_at: null,
         })
-        .eq('id', dealer_id);
+        .eq('id', dealer_id)
+        .eq('venue_id', effectiveVenueId);
 
       return res.status(200).json({
         success: true,
-        data: { message: `${dealer.name} Returned From Break` }
+        data: { message: `${dealer.name} Returned To Available` },
       });
     }
 
-    // Default: assign to table
+    if (action === 'clock_off') {
+      await getSupabase()
+        .from('commander_dealer_rotations')
+        .update({ ended_at: nowIso })
+        .eq('venue_id', effectiveVenueId)
+        .eq('dealer_id', dealer_id)
+        .is('ended_at', null);
+
+      await getSupabase()
+        .from('commander_dealers')
+        .update({
+          current_status: 'off_duty',
+          break_started_at: null,
+        })
+        .eq('id', dealer_id)
+        .eq('venue_id', effectiveVenueId);
+
+      return res.status(200).json({
+        success: true,
+        data: { message: `${dealer.name} Clocked Off` },
+      });
+    }
+
+    // Default: assign to exact table
     if (!table_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'table_id is required for assignment' }
+        error: { code: 'MISSING_FIELDS', message: 'Table ID Is Required For Assignment' },
       });
     }
 
     // End any current assignment for this dealer
     await getSupabase()
       .from('commander_dealer_rotations')
-      .update({ ended_at: new Date().toISOString() })
+      .update({ ended_at: nowIso })
+      .eq('venue_id', effectiveVenueId)
       .eq('dealer_id', dealer_id)
       .is('ended_at', null);
 
     // End any current assignment for this table
-    await getSupabase()
-      .from('commander_dealer_rotations')
-      .update({ ended_at: new Date().toISOString() })
-      .eq('table_id', table_id)
-      .is('ended_at', null);
+    await endTableRotations(effectiveVenueId, table_id, resolvedTableNumber, nowIso);
 
-    // Create new assignment
+    try {
+      await getSupabase()
+        .from('commander_dealers')
+        .update({ current_status: 'dealing', break_started_at: null })
+        .eq('id', dealer_id)
+        .eq('venue_id', effectiveVenueId);
+    } catch (statusErr) {
+      console.warn('[Rotations] assign dealer status warning:', statusErr?.message || statusErr);
+    }
+
     const { data: assignment, error } = await getSupabase()
       .from('commander_dealer_rotations')
       .insert({
-        venue_id: venue_id,
+        venue_id: effectiveVenueId,
         dealer_id,
         dealer_name: dealer.name,
-        table_id: table_id,
+        table_id,
         table_number: resolvedTableNumber,
-        started_at: new Date().toISOString()
+        started_at: nowIso,
       })
       .select()
       .maybeSingle();
@@ -303,14 +662,17 @@ async function createRotation(req, res) {
 
     return res.status(201).json({
       success: true,
-      data: { assignment, message: `${dealer.name} Assigned To Table` }
+      data: {
+        assignment,
+        message: `${dealer.name} Assigned To Table ${resolvedTableNumber ?? table_id}`,
+      },
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create rotation error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Failed To Create Rotation' }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Create Rotation' },
     });
   }
 }

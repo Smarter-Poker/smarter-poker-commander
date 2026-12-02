@@ -46,6 +46,7 @@ function getSupabase() {
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -61,6 +62,8 @@ export default async function handler(req, res) {
         return handleGet(req, res, _authResult);
       case 'POST':
         return handlePost(req, res, _authResult);
+      case 'PATCH':
+        return handlePatchBatch(req, res, _authResult);
       default:
         return res.status(405).json({
           success: false,
@@ -90,7 +93,7 @@ async function handleGet(req, res, staff) {
     if (!venue_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'venue_id is required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Is Required' }
       });
     }
 
@@ -158,7 +161,7 @@ async function handleGet(req, res, staff) {
           .from('commander_table_sessions')
           .select('table_number')
           .eq('venue_id', venue_id)
-          .eq('status', 'active')
+          .in('status', ['active', 'paused', 'meal_break'])
           .limit(5000);
         if (liveSessions && data) {
           const countByTable = {};
@@ -231,9 +234,6 @@ async function handleGet(req, res, staff) {
 
 async function handlePost(req, res, _authResult) {
   try {
-    // Note: guardWriteStaff is already called in the main handler (line 21)
-    // so staff auth is already validated. No need for a redundant check here.
-
     const {
       venue_id,
       table_number,
@@ -243,13 +243,14 @@ async function handlePost(req, res, _authResult) {
       position_x,
       position_y,
       game_type,
-      stakes
-    } = req.body;
+      stakes,
+      tables: bulkTables
+    } = req.body || {};
 
-    if (!venue_id || !table_number) {
+    if (!venue_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'venue_id and table_number are required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Is Required' }
       });
     }
 
@@ -257,6 +258,93 @@ async function handlePost(req, res, _authResult) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    // Batch table creation (avoids closing modal mid-loop or hitting rate limits)
+    if (Array.isArray(bulkTables) && bulkTables.length > 0) {
+      if (bulkTables.length > 50) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Maximum 50 Tables Per Batch' }
+        });
+      }
+
+      const { data: existingRows } = await getSupabase()
+        .from('commander_tables')
+        .select('table_number')
+        .eq('venue_id', venue_id);
+      const existingSet = new Set((existingRows || []).map(r => Number(r.table_number)));
+
+      const toInsert = [];
+      const skipped = [];
+      const seenInBatch = new Set();
+
+      for (const item of bulkTables) {
+        const tNum = parseInt(item?.table_number, 10);
+        if (!Number.isInteger(tNum) || tNum < 1) continue;
+        if (existingSet.has(tNum) || seenInBatch.has(tNum)) {
+          skipped.push(tNum);
+          continue;
+        }
+        seenInBatch.add(tNum);
+        const row = {
+          venue_id,
+          table_number: tNum,
+          table_name: item.table_name || `Table ${tNum}`,
+          max_seats: parseInt(item.max_seats, 10) || 9,
+          status: 'available',
+          features: item.features || {}
+        };
+        if (item.position_x !== undefined) row.position_x = item.position_x;
+        if (item.position_y !== undefined) row.position_y = item.position_y;
+        if (item.game_type) row.game_type = String(item.game_type).toUpperCase();
+        if (item.stakes) row.stakes = item.stakes;
+        toInsert.push(row);
+      }
+
+      if (toInsert.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'All Requested Table Numbers Already Exist At This Venue' }
+        });
+      }
+
+      const { data: created, error: bulkErr } = await getSupabase()
+        .from('commander_tables')
+        .insert(toInsert)
+        .select();
+
+      if (bulkErr) {
+        console.warn('Commander bulk table create error:', bulkErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Create Tables' }
+        });
+      }
+
+      if (_authResult && _authResult.id) {
+        await logAction(AuditActions.TABLE_CREATE, {
+          venueId: venue_id,
+          staffId: _authResult.id,
+          targetId: venue_id,
+          targetType: 'commander_tables',
+          targetName: `${(created || []).length} Tables`,
+          metadata: { count: (created || []).length, skipped },
+          req
+        });
+      }
+
+      return res.status(201).json({
+        success: true,
+        data: { tables: created || [], created: (created || []).length, skipped }
+      });
+    }
+
+    if (!table_number) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID And Table Number Are Required' }
       });
     }
 
@@ -322,8 +410,86 @@ async function handlePost(req, res, _authResult) {
       data: { table }
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Commander tables POST error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
+    });
+  }
+}
+
+async function handlePatchBatch(req, res, staff) {
+  try {
+    const { venue_id, updates } = req.body || {};
+    const effectiveVenueId = venue_id ?? staff?.venue_id;
+
+    if (!effectiveVenueId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Is Required' }
+      });
+    }
+
+    if (venueMismatch(staff, effectiveVenueId)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    if (!Array.isArray(updates) || updates.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Layout Updates Array Is Required' }
+      });
+    }
+
+    if (updates.length > 200) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Maximum 200 Tables Per Layout Save' }
+      });
+    }
+
+    let updatedCount = 0;
+    const failedIds = [];
+
+    for (const item of updates) {
+      if (!item || !item.id) continue;
+      const patch = {};
+      if (Number.isFinite(Number(item.position_x))) patch.position_x = Math.round(Number(item.position_x));
+      if (Number.isFinite(Number(item.position_y))) patch.position_y = Math.round(Number(item.position_y));
+      if (Number.isFinite(Number(item.rotation))) patch.rotation = Math.round(Number(item.rotation)) % 360;
+      if (Object.keys(patch).length === 0) continue;
+
+      const { error: uErr } = await getSupabase()
+        .from('commander_tables')
+        .update(patch)
+        .eq('id', item.id)
+        .eq('venue_id', effectiveVenueId);
+
+      if (uErr) {
+        failedIds.push(item.id);
+      } else {
+        updatedCount += 1;
+      }
+    }
+
+    if (failedIds.length > 0 && updatedCount === 0) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Save Floor Layout' }
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: { updated: updatedCount, failed: failedIds.length }
+    });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Commander tables batch PATCH error:', error);
     return res.status(500).json({
       success: false,
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }

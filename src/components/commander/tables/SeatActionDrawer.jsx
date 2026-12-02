@@ -1,0 +1,817 @@
+/**
+ * SeatActionDrawer - Shared Table Captain Seat Management Drawer
+ * Lazy-loaded via next/dynamic on /commander/tables and /commander/table/[id]
+ * so First-Load JS budgets stay strictly compliant.
+ *
+ * Empty Seat: Seat From Waitlist, Hold Seat / Release Hold, Open Dealer View
+ * Occupied Seat: Move Seat, Add Time (+30/+60/+120m), Pause/Resume, Meal Break,
+ *                Missed Blinds, Request Table Change, Confirmed Unseat
+ */
+import { useState, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/router';
+import {
+  X, UserPlus, ArrowRightLeft, Clock, Pause, Play, Utensils,
+  AlertTriangle, Lock, Unlock, UserMinus, ExternalLink, Loader2, Check
+} from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
+
+export function extractApiError(json, fallback = 'Action Failed. Please Try Again.') {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+export function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/[\s$]/g, '').toLowerCase();
+}
+
+function formatTimer(seconds) {
+  if (seconds == null || Number.isNaN(seconds)) return null;
+  const clamped = Math.max(0, Math.floor(seconds));
+  if (clamped <= 0) return 'EXPIRED';
+  const hrs = Math.floor(clamped / 3600);
+  const mins = Math.floor((clamped % 3600) / 60);
+  const secs = clamped % 60;
+  if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export default function SeatActionDrawer({
+  open,
+  onClose,
+  table,
+  game,
+  seatNumber,
+  session,
+  heldInfo,
+  occupiedSeatNumbers = [],
+  waitlist: externalWaitlist,
+  venueId,
+  onActionComplete,
+  onError,
+  requestConfirm,
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [localWaitlist, setLocalWaitlist] = useState([]);
+  const [loadingWaitlist, setLoadingWaitlist] = useState(false);
+  const [showAllWaitlist, setShowAllWaitlist] = useState(false);
+  const [showMoveSeats, setShowMoveSeats] = useState(false);
+  const [confirmUnseatInline, setConfirmUnseatInline] = useState(false);
+  const [holdName, setHoldName] = useState('');
+  const [holdMinutes, setHoldMinutes] = useState(10);
+
+  const tableNum = table?.table_number ?? table?.number ?? null;
+  const maxSeats = table?.max_seats || game?.max_players || 9;
+  const tableGameType = (game?.game_type || table?.game_type || '').toUpperCase();
+  const tableStakes = game?.stakes || table?.stakes || '';
+  const isTournament = (table?.mode || table?.table_purpose) === 'tournament' || Boolean(session?.is_tournament);
+  const isOccupied = Boolean(session);
+  const sessionId = session?.session_id || session?.id || null;
+  const sessionStatus = session?.session_status || session?.status || 'active';
+
+  // Reset inline toggles when seat changes
+  useEffect(() => {
+    setShowMoveSeats(false);
+    setConfirmUnseatInline(false);
+    setShowAllWaitlist(false);
+    setHoldName('');
+    setHoldMinutes(10);
+  }, [open, seatNumber, table?.id]);
+
+  // Fetch waitlist on demand when opening an empty seat without external waitlist
+  useEffect(() => {
+    if (!open || isOccupied || !venueId) return;
+    if (Array.isArray(externalWaitlist)) {
+      setLocalWaitlist(externalWaitlist);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingWaitlist(true);
+    commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, { signal: controller.signal })
+      .then((r) => r.json().catch(() => ({ data: [] })))
+      .then((json) => {
+        const arr = Array.isArray(json?.data) ? json.data : asArray(apiData(json).waitlist);
+        setLocalWaitlist(arr.filter((w) => ['waiting', 'called'].includes(w.status)));
+      })
+      .catch(() => { /* ignore abort/network */ })
+      .finally(() => setLoadingWaitlist(false));
+    return () => controller.abort();
+  }, [open, isOccupied, venueId, externalWaitlist]);
+
+  const effectiveWaitlist = Array.isArray(externalWaitlist) ? externalWaitlist : localWaitlist;
+
+  const { matchingWaitlist, otherWaitlist } = useMemo(() => {
+    const active = (Array.isArray(effectiveWaitlist) ? effectiveWaitlist : []).filter((w) =>
+      ['waiting', 'called'].includes(w.status)
+    );
+    const normTableGame = tableGameType.toLowerCase();
+    const normTableStakes = normalizeStakes(tableStakes);
+    const matching = [];
+    const other = [];
+    for (const w of active) {
+      const wGame = String(w.game_type || '').toLowerCase();
+      const wStakes = normalizeStakes(w.stakes);
+      const gameMatches = !normTableGame || wGame === normTableGame;
+      const stakesMatches = !normTableStakes || !wStakes || wStakes === normTableStakes;
+      if (gameMatches && stakesMatches) matching.push(w);
+      else other.push(w);
+    }
+    return { matchingWaitlist: matching, otherWaitlist: other };
+  }, [effectiveWaitlist, tableGameType, tableStakes]);
+
+  const emptySeats = useMemo(() => {
+    const occupiedSet = new Set(occupiedSeatNumbers.map((n) => Number(n)));
+    const list = [];
+    for (let s = 1; s <= maxSeats; s++) {
+      if (!occupiedSet.has(s) && s !== Number(seatNumber)) list.push(s);
+    }
+    return list;
+  }, [occupiedSeatNumbers, maxSeats, seatNumber]);
+
+  if (!open || !table || !seatNumber) return null;
+
+  const emitSuccess = (msg, entities = ['tables']) => {
+    entities.forEach((ent) => broadcastChange(ent));
+    if (onActionComplete) onActionComplete(msg);
+  };
+
+  const emitError = (msg) => {
+    if (onError) onError(msg);
+  };
+
+  // Helper to update table.features.held_seats
+  const updateHeldSeats = async (nextHeldMap, successMsg) => {
+    setBusy(true);
+    try {
+      const nextFeatures = { ...(table.features && typeof table.features === 'object' ? table.features : {}), held_seats: nextHeldMap };
+      const res = await commanderFetch(`/api/commander/tables/${table.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ features: nextFeatures }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Update Seat Hold'));
+        return false;
+      }
+      emitSuccess(successMsg, ['tables']);
+      onClose();
+      return true;
+    } catch {
+      emitError('Network Error Updating Seat Hold');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleHoldSeat = async (e) => {
+    e.preventDefault();
+    const label = holdName.trim() || 'Reserved Player';
+    const currentHeld = (table.features && typeof table.features.held_seats === 'object' && table.features.held_seats) || {};
+    const expiresAt = new Date(Date.now() + holdMinutes * 60000).toISOString();
+    await updateHeldSeats(
+      {
+        ...currentHeld,
+        [String(seatNumber)]: {
+          player_name: label,
+          held_at: new Date().toISOString(),
+          expires_at: expiresAt,
+          minutes: holdMinutes,
+        },
+      },
+      `Seat ${seatNumber} Held For ${label}`
+    );
+  };
+
+  const handleReleaseHold = async () => {
+    const currentHeld = { ...((table.features && table.features.held_seats) || {}) };
+    delete currentHeld[String(seatNumber)];
+    await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
+  };
+
+  const handleSeatFromWaitlist = async (entry) => {
+    if (!entry?.id || tableNum == null) return;
+    setBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/waitlist/seat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          waitlist_id: entry.id,
+          table_number: tableNum,
+          seat_number: seatNumber,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Seat Player From Waitlist'));
+        return;
+      }
+      // Clear any hold on this seat (non-blocking)
+      if (heldInfo && table.id) {
+        const currentHeld = { ...((table.features && table.features.held_seats) || {}) };
+        delete currentHeld[String(seatNumber)];
+        commanderFetch(`/api/commander/tables/${table.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            features: { ...(table.features || {}), held_seats: currentHeld },
+          }),
+        }).catch(() => {});
+      }
+      emitSuccess(`Seated ${entry.player_name || 'Player'} At Table ${tableNum} Seat ${seatNumber}`, ['tables', 'waitlist', 'games']);
+      onClose();
+    } catch {
+      emitError('Network Error Seating Player');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSessionAction = async (action, extra = {}, successMsg = 'Seat Updated') => {
+    if (tableNum == null) return;
+    setBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/dealer/session-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          table_number: tableNum,
+          seat_number: seatNumber,
+          venue_id: venueId,
+          action,
+          ...extra,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Perform Seat Action'));
+        return;
+      }
+      emitSuccess(successMsg, ['tables', 'games']);
+      onClose();
+    } catch {
+      emitError('Network Error Updating Seat');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddTime = async (minutes) => {
+    setBusy(true);
+    try {
+      let res;
+      if (sessionId && sessionStatus === 'active') {
+        res = await commanderFetch(`/api/commander/dealer/sessions/${sessionId}/add-time`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ minutes }),
+        });
+      } else {
+        res = await commanderFetch('/api/commander/dealer/session-action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            table_number: tableNum,
+            seat_number: seatNumber,
+            venue_id: venueId,
+            action: 'add_time',
+            minutes,
+          }),
+        });
+      }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Add Time'));
+        return;
+      }
+      emitSuccess(`Added ${minutes} Minutes To ${session?.player_name || `Seat ${seatNumber}`}`, ['tables']);
+      onClose();
+    } catch {
+      emitError('Network Error Adding Time');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRequestTableChange = async () => {
+    if (!venueId || !session?.player_name) return;
+    setBusy(true);
+    try {
+      const res = await commanderFetch('/api/commander/waitlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          player_name: session.player_name,
+          game_type: tableGameType || 'NLH',
+          stakes: tableStakes || '$1/$3',
+          signup_method: 'table_change',
+          notes: `Table Change From Table ${tableNum} Seat ${seatNumber}`,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Request Table Change'));
+        return;
+      }
+      emitSuccess(`Added ${session.player_name} To Table Change Queue`, ['waitlist']);
+      onClose();
+    } catch {
+      emitError('Network Error Requesting Table Change');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const executeUnseat = async () => {
+    setBusy(true);
+    try {
+      let succeeded = false;
+      let lastError = 'Failed To Unseat Player';
+
+      // Primary path: end active session via session_id || id
+      if (sessionId && sessionStatus === 'active') {
+        const res = await commanderFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'removed' }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success !== false) {
+          succeeded = true;
+        } else {
+          lastError = extractApiError(json, lastError);
+        }
+      }
+
+      // Fallback path for paused/meal_break sessions or table-seat-only rows
+      if (!succeeded && tableNum != null) {
+        const res = await commanderFetch('/api/commander/dealer/player-unseat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            session_id: sessionId || undefined,
+            table_number: tableNum,
+            seat_number: seatNumber,
+            venue_id: venueId,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success !== false) {
+          succeeded = true;
+        } else {
+          lastError = extractApiError(json, lastError);
+        }
+      }
+
+      if (!succeeded) {
+        emitError(lastError);
+        return;
+      }
+
+      emitSuccess(`Unseated ${session?.player_name || `Seat ${seatNumber}`}`, ['tables', 'games']);
+      onClose();
+    } catch {
+      emitError('Network Error Unseating Player');
+    } finally {
+      setBusy(false);
+      setConfirmUnseatInline(false);
+    }
+  };
+
+  const handleUnseatClick = () => {
+    const label = session?.player_name || `Seat ${seatNumber}`;
+    if (typeof requestConfirm === 'function') {
+      requestConfirm(
+        `Unseat ${label} From Table ${tableNum} Seat ${seatNumber}?`,
+        executeUnseat,
+        { confirmLabel: 'Unseat Player', variant: 'danger' }
+      );
+    } else {
+      setConfirmUnseatInline(true);
+    }
+  };
+
+  const displayList = showAllWaitlist ? [...matchingWaitlist, ...otherWaitlist] : matchingWaitlist;
+  const timerLabel = session?.time_remaining != null && !isTournament ? formatTimer(session.time_remaining) : null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Table ${tableNum} Seat ${seatNumber} Actions`}
+      onClick={onClose}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 120,
+        background: 'rgba(4, 13, 24, 0.78)',
+        display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+        padding: 12,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%', maxWidth: 480, maxHeight: '86vh', overflowY: 'auto',
+          background: '#0A1829', border: '1px solid #445E77',
+          borderRadius: 16, padding: 18,
+          boxShadow: '0 -12px 40px rgba(0, 0, 0, 0.6)',
+          color: '#F2F7FF', fontFamily: 'Inter, sans-serif',
+        }}
+      >
+        {/* Header */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+          <div>
+            <div style={{ fontSize: 16, fontWeight: 800, color: '#F2F7FF' }}>
+              Table {tableNum ?? '--'} · Seat {seatNumber}
+            </div>
+            <div style={{ fontSize: 12, color: '#BDD0E2', marginTop: 2 }}>
+              {isOccupied
+                ? `${session.player_name || 'Seated Player'}${timerLabel ? ` · ${timerLabel}` : ''}`
+                : heldInfo
+                  ? `Held For ${heldInfo.player_name || 'Player'}`
+                  : `Open Seat · ${tableGameType || 'Cash'} ${tableStakes}`.trim()}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Seat Drawer"
+            style={{
+              width: 44, height: 44, borderRadius: 10,
+              background: '#132A42', border: '1px solid #2A4560',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              cursor: 'pointer', color: '#BDD0E2',
+            }}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* OCCUPIED SEAT ACTIONS */}
+        {isOccupied ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Status badges */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <span style={{
+                padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                background: sessionStatus === 'active' ? 'rgba(49,162,76,0.18)' : 'rgba(34,211,238,0.18)',
+                color: sessionStatus === 'active' ? '#31A24C' : '#22D3EE',
+                border: `1px solid ${sessionStatus === 'active' ? '#31A24C50' : '#22D3EE50'}`,
+              }}>
+                {sessionStatus === 'meal_break' ? 'Meal Break' : sessionStatus === 'paused' ? 'Paused' : 'Active'}
+              </span>
+              {(session.missed_blinds || 0) > 0 && (
+                <span style={{
+                  padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                  background: 'rgba(239,68,68,0.18)', color: '#EF4444', border: '1px solid #EF444450',
+                }}>
+                  Missed Blinds: {session.missed_blinds}
+                </span>
+              )}
+              {isTournament && (
+                <span style={{
+                  padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+                  background: 'rgba(25,129,236,0.18)', color: '#86DAFF', border: '1px solid #1981EC50',
+                }}>
+                  Tournament Seat
+                </span>
+              )}
+            </div>
+
+            {/* Add Time */}
+            {!isTournament && (
+              <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Clock size={13} color="#86DAFF" /> Add Time
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {[30, 60, 120].map((mins) => (
+                    <button
+                      key={mins}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleAddTime(mins)}
+                      style={{
+                        flex: 1, minHeight: 44, borderRadius: 8,
+                        background: '#132A42', border: '1px solid #2A4560',
+                        color: '#86DAFF', fontWeight: 700, fontSize: 13,
+                        cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.5 : 1,
+                      }}
+                    >
+                      +{mins}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Pause / Meal Break / Missed Blinds */}
+            {!isTournament && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                {sessionStatus === 'active' ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSessionAction('pause', {}, `Paused Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
+                      style={actionBtn('#132A42', '#22D3EE', '#22D3EE40', busy)}
+                    >
+                      <Pause size={15} /> Pause Timer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSessionAction('meal_break', {}, `Started Meal Break For ${session.player_name || `Seat ${seatNumber}`}`)}
+                      style={actionBtn('#132A42', '#22D3EE', '#22D3EE40', busy)}
+                    >
+                      <Utensils size={15} /> Meal Break
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleSessionAction('resume', {}, `Resumed Timer For ${session.player_name || `Seat ${seatNumber}`}`)}
+                    style={{ ...actionBtn('rgba(49,162,76,0.18)', '#31A24C', '#31A24C50', busy), gridColumn: '1 / -1' }}
+                  >
+                    <Play size={15} /> Resume Timer
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleSessionAction('missed_blinds', {}, `Added Missed Blind For ${session.player_name || `Seat ${seatNumber}`}`)}
+                  style={actionBtn('#132A42', '#F2F7FF', '#2A4560', busy)}
+                >
+                  <AlertTriangle size={15} color="#22D3EE" /> Missed Blind (+1)
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleRequestTableChange}
+                  style={actionBtn('#132A42', '#F2F7FF', '#2A4560', busy)}
+                >
+                  <ArrowRightLeft size={15} color="#86DAFF" /> Table Change
+                </button>
+              </div>
+            )}
+
+            {/* Move Seat */}
+            <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
+              <button
+                type="button"
+                disabled={busy || emptySeats.length === 0}
+                onClick={() => setShowMoveSeats((v) => !v)}
+                style={{
+                  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                  background: 'none', border: 'none', color: '#F2F7FF', fontSize: 13, fontWeight: 700,
+                  cursor: emptySeats.length === 0 ? 'not-allowed' : 'pointer', padding: 0,
+                  opacity: emptySeats.length === 0 ? 0.5 : 1,
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <ArrowRightLeft size={15} color="#86DAFF" /> Move To Another Seat
+                </span>
+                <span style={{ fontSize: 11, color: '#9FB3C8' }}>
+                  {emptySeats.length === 0 ? 'Table Full' : `${emptySeats.length} Open`}
+                </span>
+              </button>
+              {showMoveSeats && emptySeats.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                  {emptySeats.map((targetSeat) => (
+                    <button
+                      key={targetSeat}
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        handleSessionAction(
+                          'move',
+                          { target_seat: targetSeat },
+                          `Moved ${session.player_name || 'Player'} To Seat ${targetSeat}`
+                        )
+                      }
+                      style={{
+                        minWidth: 56, minHeight: 44, padding: '0 10px', borderRadius: 8,
+                        background: '#0C55C0', border: '1px solid #1981EC',
+                        color: '#fff', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+                      }}
+                    >
+                      Seat {targetSeat}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Confirmed Unseat */}
+            {!confirmUnseatInline ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleUnseatClick}
+                style={actionBtn('rgba(239,68,68,0.14)', '#EF4444', '#EF444450', busy)}
+              >
+                <UserMinus size={16} /> Unseat Player
+              </button>
+            ) : (
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmUnseatInline(false)}
+                  style={{ ...actionBtn('#132A42', '#BDD0E2', '#2A4560', busy), flex: 1 }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={executeUnseat}
+                  style={{ ...actionBtn('#EF4444', '#fff', '#EF4444', busy), flex: 2 }}
+                >
+                  {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                  Confirm Unseat
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* EMPTY SEAT ACTIONS */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {/* Existing Hold Banner */}
+            {heldInfo && (
+              <div style={{
+                background: 'rgba(34,211,238,0.12)', border: '1px solid #22D3EE50',
+                borderRadius: 12, padding: 12,
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+              }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Lock size={14} /> Held For {heldInfo.player_name || 'Player'}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#BDD0E2', marginTop: 2 }}>
+                    Seat {seatNumber} Reserved
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleReleaseHold}
+                  style={{
+                    minHeight: 40, padding: '0 12px', borderRadius: 8,
+                    background: '#132A42', border: '1px solid #22D3EE60',
+                    color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', gap: 5,
+                  }}
+                >
+                  <Unlock size={13} /> Release Hold
+                </button>
+              </div>
+            )}
+
+            {/* Seat From Waitlist */}
+            <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <UserPlus size={14} /> Seat From Waitlist
+                </span>
+                {otherWaitlist.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllWaitlist((v) => !v)}
+                    style={{ background: 'none', border: 'none', color: '#9FB3C8', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    {showAllWaitlist ? 'Matching Only' : `Show All (${matchingWaitlist.length + otherWaitlist.length})`}
+                  </button>
+                )}
+              </div>
+
+              {loadingWaitlist ? (
+                <div style={{ padding: 16, textAlign: 'center', color: '#9FB3C8', fontSize: 12 }}>
+                  Loading Waitlist...
+                </div>
+              ) : displayList.length === 0 ? (
+                <div style={{ padding: '10px 4px', color: '#9FB3C8', fontSize: 12 }}>
+                  No Players Waiting For This Game
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                  {displayList.slice(0, 12).map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSeatFromWaitlist(w)}
+                      style={{
+                        width: '100%', minHeight: 44, padding: '8px 12px', borderRadius: 8,
+                        background: '#132A42', border: '1px solid #2A4560',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                        color: '#F2F7FF', cursor: busy ? 'not-allowed' : 'pointer', textAlign: 'left',
+                      }}
+                    >
+                      <span style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {w.player_name || w.name || 'Player'}
+                      </span>
+                      <span style={{ fontSize: 11, color: '#86DAFF', flexShrink: 0 }}>
+                        {(w.game_type || '').toUpperCase()} {w.stakes || ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Hold Seat Form */}
+            <form onSubmit={handleHoldSeat} style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Lock size={14} /> Hold Seat
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                <input
+                  type="text"
+                  value={holdName}
+                  onChange={(e) => setHoldName(e.target.value)}
+                  placeholder="Player Name For Hold"
+                  aria-label="Player Name For Hold"
+                  style={{
+                    flex: 1, minHeight: 44, padding: '0 12px', borderRadius: 8,
+                    background: '#0A1829', border: '1px solid #2A4560',
+                    color: '#F2F7FF', fontSize: 13, outline: 'none',
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {[5, 10, 15].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setHoldMinutes(m)}
+                      style={{
+                        minWidth: 40, minHeight: 44, borderRadius: 8,
+                        background: holdMinutes === m ? '#0C55C0' : '#132A42',
+                        border: `1px solid ${holdMinutes === m ? '#1981EC' : '#2A4560'}`,
+                        color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                      }}
+                    >
+                      {m}m
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                style={{ ...actionBtn('#132A42', '#22D3EE', '#22D3EE50', busy), width: '100%' }}
+              >
+                <Lock size={14} /> Hold Seat {seatNumber}
+              </button>
+            </form>
+
+            {/* Open Dealer View */}
+            {tableNum != null && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  router.push(`/commander/dealer/${tableNum}`);
+                }}
+                style={actionBtn('#0C55C0', '#fff', '#1981EC', false)}
+              >
+                <ExternalLink size={15} /> Open Dealer Tablet (Table {tableNum})
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function actionBtn(bg, color, border, disabled) {
+  return {
+    minHeight: 44,
+    padding: '0 14px',
+    borderRadius: 10,
+    background: bg,
+    color,
+    border: `1px solid ${border}`,
+    fontSize: 13,
+    fontWeight: 700,
+    cursor: disabled ? 'not-allowed' : 'pointer',
+    opacity: disabled ? 0.5 : 1,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  };
+}

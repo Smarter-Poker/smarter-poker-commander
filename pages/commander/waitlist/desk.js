@@ -1,50 +1,52 @@
 /**
  * Waitlist Desk View - The Board
  * /commander/waitlist/desk
- * Professional grid display: black background, uniform colored headers,
- * table numbers sub-row, venue branding, scrolling ticker.
- * 4 games per page, auto-rotates every 10s if more games exist.
- * Click a player name → action buttons. Real-time via Supabase + 15s polling.
- *
- * FULLY CUSTOMIZABLE: Colors, logo, game types via ⚙️ Settings modal.
- * Settings persist to Supabase via /api/commander/settings (desk_customization field).
+ * Table Captain 1:1+ Parity:
+ * - Multi-Game Waitlist Signup (lazy-loaded modal)
+ * - Signup Source Badges (Walk-In, Call-In, Phone, App, Table Change) + Filter + Search + Priority Reorder
+ * - Dedicated Table Change / Transfer Queue (lazy-loaded drawer)
+ * - Live 1-second Call-In Hold Countdown Timer + Re-Call SMS, Hold +5m, Mark Arrived, Seat Player, Pass, No-Show, Remove
+ * - Split-brain-free exact table seating & normalized stakes matching
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import Pagination from '../../../src/components/commander/shared/Pagination';
-
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
-import { Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft, PhoneCall, Armchair, SkipForward, Trash2, MessageSquare, Phone, X, Settings, Upload, Plus, Trash, GripVertical, CheckCircle } from 'lucide-react';
+import {
+  Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
+  PhoneCall, Armchair, SkipForward, Trash2, MessageSquare, Phone,
+  X, Settings, Upload, Plus, Trash, GripVertical, CheckCircle,
+  Search, ArrowUp, ArrowDown, Clock, Pause, Play, AlertTriangle, RefreshCw, UserX
+} from 'lucide-react';
 import dynamic from 'next/dynamic';
-const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
-import { getVenueId, getStaffData } from '../../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
-import { supabase } from '../../../src/lib/supabase'; // 2026-08-04 audit fix: used by the settings logo upload
-import { useConfirmAction } from "../../../src/components/commander/shared/ConfirmModal";
-import { formatPhone, titleCase } from '../../../src/lib/commander/formatters';
+import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
+import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import SdSwatchPicker from '../../../src/components/commander/shared/SdSwatchPicker';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
-import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
+import ClubArenaTableFelt, {
+  clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass,
+  SEAT_BOX_CLASS, SEAT_BOX_STYLE
+} from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData } from '../../../src/lib/commander/apiShape';
 
-// Seat Player badges scale with the seat box; ~658px is its width in the
-// 700px modal on a desktop.
-const sp = seatScale(658);
+const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
+const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
+const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
 
-// formatPhone, titleCase imported from '@/lib/commander/formatters'
-// lighten, darken imported from '@/lib/commander/colorUtils'
+// Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
+const sp = seatScale(658);
 
 const GAMES_PER_PAGE = 4;
 const ROTATE_INTERVAL = 10000;
 
-// Default customization. Every colour is an SD_SWATCHES colour
-// (src/lib/commander/sdPalette.js) so the swatch picker shows it chosen.
-// displays/waitlist.js carries the same defaults for the TV board.
+// Default customization (shared with displays/waitlist.js, every hex is an approved SD_SWATCHES color).
 const DEFAULT_CUSTOM = {
   headerColor: '#3A8FC0',
   accentColor: '#86DAFF',
@@ -54,325 +56,668 @@ const DEFAULT_CUSTOM = {
   borderColor: '#445E77',
   logoUrl: '',
   tickerMessage: '',
-  gameTypes: [],  // empty = auto-detect from tables
-  playerFontSize: 28 };
+  gameTypes: [],
+  playerFontSize: 28
+};
+
+const SOURCE_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'walk_in', label: 'Walk-In' },
+  { id: 'call_in', label: 'Call-In' },
+  { id: 'phone', label: 'Phone' },
+  { id: 'app', label: 'App' },
+  { id: 'table_change', label: 'Table Change' }
+];
+
+function normStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+function extractApiError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error;
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message;
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  return fallback;
+}
+
+function resolveEntrySource(entry) {
+  const notes = typeof entry?.notes === 'string' ? entry.notes : '';
+  const tagMatch = notes.match(/\[SOURCE:([a-z_]+)\]/i);
+  if (tagMatch) return tagMatch[1].toLowerCase();
+  if (/\[TC:/i.test(notes)) return 'table_change';
+  const raw = String(entry?.signup_method || 'walk_in').toLowerCase();
+  if (raw === 'staff' || raw === 'kiosk') return 'walk_in';
+  return raw;
+}
+
+function getSourceBadgeMeta(source) {
+  switch (source) {
+    case 'table_change':
+      return { label: 'Table Change', bg: 'rgba(34,211,238,0.18)', border: '#22D3EE', color: '#22D3EE' };
+    case 'call_in':
+      return { label: 'Call-In', bg: 'rgba(59,130,246,0.2)', border: '#3B82F6', color: '#93C5FD' };
+    case 'phone':
+      return { label: 'Phone', bg: 'rgba(56,189,248,0.18)', border: '#38BDF8', color: '#86DAFF' };
+    case 'app':
+      return { label: 'App', bg: 'rgba(16,185,129,0.18)', border: '#10B981', color: '#4ADE80' };
+    case 'web':
+      return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#3B82F6', color: '#93C5FD' };
+    default:
+      return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
+  }
+}
+
+function cleanDisplayNotes(notes) {
+  if (!notes || typeof notes !== 'string') return '';
+  return notes.replace(/\[SOURCE:[^\]]+\]/gi, '').trim();
+}
+
+function formatCountdownMMSS(remainingMs) {
+  const totalSec = Math.max(0, Math.floor(remainingMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
 
 export default function WaitlistDesk() {
   const router = useRouter();
-
-  // ── EventBus: Commander session telemetry ──
-
-  // ── Toast auto-dismiss ──
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-waitlist-desk'); }, []);
+
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
+  const [venueGameTypes, setVenueGameTypes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [seatModal, setSeatModal] = useState(null);
   const [callLoading, setCallLoading] = useState(null);
   const [smsStatus, setSmsStatus] = useState(null);
   const [showAddWalkIn, setShowAddWalkIn] = useState(false);
+  const [addDefaultSource, setAddDefaultSource] = useState('walk_in');
+  const [showTableChanges, setShowTableChanges] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
+  const [rotatePaused, setRotatePaused] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [custom, setCustom] = useState(DEFAULT_CUSTOM);
+  const [callTimeoutMinutes, setCallTimeoutMinutes] = useState(10);
   const [addGameType, setAddGameType] = useState('');
-  const [editGame, setEditGame] = useState(null); // { oldLabel, gameType, stakes }
+  const [editGame, setEditGame] = useState(null);
   const [showAddGame, setShowAddGame] = useState(false);
   const [newGameType, setNewGameType] = useState('');
   const [newGameStakes, setNewGameStakes] = useState('');
   const [newGameTable, setNewGameTable] = useState('');
-  const [mustMoveData, setMustMoveData] = useState(null); // Must-move groups from the API
+  const [mustMoveData, setMustMoveData] = useState(null);
   const [moveLoading, setMoveLoading] = useState(null);
-  // ── Hardening: optimistic UI lock ──
-  const [actionLock, setActionLock] = useState(null); // entry.id being processed
-  // 2026-08-04 audit fix: several catch blocks call setToast but no toast state
-  // existed in this component - error paths crashed with a ReferenceError.
+  const [actionLock, setActionLock] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Search & Source Filter
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const searchInputRef = useRef(null);
+
+  // Hydration-safe 1-second live clock for Call-In & Hold countdowns
+  const [nowMs, setNowMs] = useState(null);
+  useEffect(() => {
+    setNowMs(Date.now());
+    const iv = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(iv);
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  const showBanner = useCallback((type, text, undoEntry = null) => {
+    setSmsStatus({ type, text, undoEntry });
+  }, []);
+
+  useEffect(() => {
+    if (!smsStatus) return;
+    const t = setTimeout(() => setSmsStatus(null), smsStatus.undoEntry ? 7000 : 4000);
+    return () => clearTimeout(t);
+  }, [smsStatus]);
+
   const genIdempotencyKey = () => `wl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-  // Load venue info + saved desk customization
+  // Staff session guard + load settings & venue game types
   useEffect(() => {
     try {
+      const session = getStaffSession();
+      if (!session) {
+        router.replace('/commander/login');
+        return;
+      }
       const staff = getStaffData();
-      if (staff.venue_name) setVenueName(staff.venue_name);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      if (staff?.venue_name) setVenueName(staff.venue_name);
+    } catch (e) {
+      console.warn('[App] Handled exception:', e?.message || e);
+    }
 
-    // Fetch saved settings
     const controller = new AbortController();
     (async () => {
       try {
-const json = await commanderFetchJSON('/api/commander/settings', { signal: controller.signal });
-        if (json.success && json.data?.desk_customization) {
-          // Saved colours are read through normalizeSdColor (#SMARTERDESIGN):
-          // a banned hue saved before the swatch picker renders in-palette.
-          setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
+        const [setRes, gtRes] = await Promise.all([
+          commanderFetch('/api/commander/settings', { signal: controller.signal }).catch(() => null),
+          commanderFetch('/api/commander/game-types', { signal: controller.signal }).catch(() => null)
+        ]);
+        if (setRes) {
+          const json = await setRes.json().catch(() => ({}));
+          const settingsPayload = apiData(json);
+          if (json.success && settingsPayload.desk_customization) {
+            setCustom(prev => ({
+              ...prev,
+              ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS)
+            }));
+          }
+          const timeoutVal = Number(settingsPayload.call_timeout_minutes);
+          if (json.success && timeoutVal > 0) {
+            setCallTimeoutMinutes(timeoutVal);
+          }
         }
-      } catch (e) { if (e.name !== 'AbortError') console.warn(e); }
+        if (gtRes) {
+          const gtJson = await gtRes.json().catch(() => ({}));
+          const gtPayload = apiData(gtJson);
+          const list = Array.isArray(gtJson.data)
+            ? gtJson.data
+            : (Array.isArray(gtPayload.game_types) ? gtPayload.game_types : []);
+          if (gtJson.success && Array.isArray(list)) {
+            setVenueGameTypes(list);
+          }
+        }
+      } catch (e) {
+        if (e?.name !== 'AbortError') console.warn(e);
+      }
     })();
     return () => controller.abort();
-  }, []);
+  }, [router]);
 
   const saveCustomization = async (newCustom) => {
     setCustom(newCustom);
     try {
-const res = await commanderFetch('/api/commander/settings', {
+      const res = await commanderFetch('/api/commander/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ desk_customization: newCustom })
       });
-      if (!res.ok) throw new Error('Request Failed');
-    } catch (err) { console.warn('Failed to save customization:', err); setToast({ type: 'error', text: 'Action Failed: Failed To Save Customization. Please Try Again.' }); }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setToast({ type: 'error', text: extractApiError(json, 'Failed To Save Customization') });
+      }
+    } catch (err) {
+      console.warn('Failed to save customization:', err);
+      setToast({ type: 'error', text: 'Failed To Save Customization. Please Try Again.' });
+    }
   };
 
-  const CALL_EXPIRY_MINUTES = 10; // Auto-delete called entries after 10 minutes
+  const callTimeoutRef = useRef(callTimeoutMinutes);
+  useEffect(() => { callTimeoutRef.current = callTimeoutMinutes; }, [callTimeoutMinutes]);
 
   const fetchData = useCallback(async (signal) => {
     try {
-const staffData = getStaffData();
-      const vid = staffData.venue_id || '';
-      const headers = { };
-      const fetchOpts = (signal instanceof AbortSignal) ? { headers, signal } : { headers }; // 2026-08-04 audit fix: useCommanderSync passes an entity string, not an AbortSignal
+      const staffData = getStaffData();
+      const vid = staffData?.venue_id || '';
+      if (!vid) {
+        setLoading(false);
+        return;
+      }
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
       const [tabRes, wlRes, mmRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts).then(r => { if (!r.ok) throw new Error(`tables ${r.status}`); return r; }).catch(() => ({ json: async () => ({ success: false }) })),
-        commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, fetchOpts).then(r => { if (!r.ok) throw new Error(`waitlist ${r.status}`); return r; }).catch(() => ({ json: async () => ({ success: false }) })),
-        commanderFetch(`/api/commander/games/must-move-status?venue_id=${vid}`, fetchOpts).catch(() => ({ json: async () => ({ success: false }) }))
+        commanderFetch(`/api/commander/tables?venue_id=${vid}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/games/must-move-status?venue_id=${vid}`, fetchOpts).catch(() => null)
       ]);
-      const tabJson = await tabRes.json();
-      const wlJson = await wlRes.json();
-      const mmJson = await mmRes.json();
-      if (tabJson.success) setTables(tabJson.data?.tables || tabJson.data || []);
-      if (mmJson.success) setMustMoveData(mmJson.data);
+
+      const tabJson = tabRes ? await tabRes.json().catch(() => ({})) : { success: false };
+      const wlJson = wlRes ? await wlRes.json().catch(() => ({})) : { success: false };
+      const mmJson = mmRes ? await mmRes.json().catch(() => ({})) : { success: false };
+
+      if ((!tabRes || !tabRes.ok || !tabJson.success) && (!wlRes || !wlRes.ok || !wlJson.success)) {
+        setLoadError(extractApiError(wlJson, extractApiError(tabJson, 'Failed To Load Waitlist Board')));
+      } else {
+        setLoadError(null);
+      }
+
+      if (tabJson.success) {
+        const tabPayload = apiData(tabJson);
+        const nextTables = Array.isArray(tabPayload.tables)
+          ? tabPayload.tables
+          : (Array.isArray(tabJson.data) ? tabJson.data : []);
+        setTables(nextTables);
+      }
+      if (mmJson.success && mmJson.data) {
+        setMustMoveData(mmJson.data);
+      }
       if (wlJson.success) {
-        const entries = wlJson.data || [];
-        // Auto-delete called entries older than 10 minutes
+        const entries = Array.isArray(wlJson.data) ? wlJson.data : [];
+        const timeoutMs = Math.max(1, callTimeoutRef.current || 10) * 60 * 1000;
         const now = Date.now();
+        // P0-8: Non-destructive auto-mark as no_show instead of hard-DELETE
         const expiredCalled = entries.filter(e =>
-          e.status === 'called' && e.last_called_at &&
-          (now - new Date(e.last_called_at).getTime()) > CALL_EXPIRY_MINUTES * 60 * 1000
+          e && e.status === 'called' && e.last_called_at &&
+          (now - new Date(e.last_called_at).getTime()) > timeoutMs
         );
         if (expiredCalled.length > 0) {
           await Promise.all(expiredCalled.map(e =>
             commanderFetch(`/api/commander/waitlist/${e.id}`, {
-              method: 'DELETE'}).then(r => { if (!r.ok) console.warn('Non-critical cleanup err'); }).catch(e => { console.warn('[App] Handled promise rejection:', e?.message || e); })
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: 'no_show' })
+            }).catch(err => { console.warn('[App] Non-critical no-show update:', err?.message || err); })
           ));
-          // Filter out expired entries from the display
           const expiredIds = new Set(expiredCalled.map(e => e.id));
           setWaitlists(entries.filter(e => !expiredIds.has(e.id)));
         } else {
           setWaitlists(entries);
         }
       }
-    } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
-    finally { setLoading(false); }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Network Error Loading Waitlist Desk');
+      }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const interval = setInterval(() => fetchData(controller.signal), 30000); // fallback - real-time sync handles instant updates
+    const interval = setInterval(() => fetchData(controller.signal), 30000);
     return () => { controller.abort(); clearInterval(interval); };
   }, [fetchData]);
 
-  const [venueId] = useState(() => {
-    return getVenueId();
-  });
-  useCommanderSync(venueId, fetchData, { entities: ['waitlist', 'tables', 'games'] });
+  const [venueId] = useState(() => getVenueId());
+  useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
 
-  // ── ACTION HANDLERS ─────────────────────────────────────────────
+  // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (e.key === 'Escape') {
+        setSeatModal(null);
+        setShowAddWalkIn(false);
+        setShowAddGame(false);
+        setEditGame(null);
+        setShowSettings(false);
+        setShowTableChanges(false);
+        setSelectedPlayer(null);
+        return;
+      }
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // ── ACTION HANDLERS (All parse JSON BEFORE checking !res.ok) ─────
   const handleCall = async (entry) => {
-    if (actionLock) return; // Optimistic lock - prevent double-tap
+    if (actionLock) return;
     if (!entry.player_phone) {
-      alert(`NO PHONE NUMBER\n\n${titleCase(entry.player_name || '')} does not have a phone number on file. Please page them verbally in the room.`);
+      setToast({
+        type: 'error',
+        text: `${titleCase(entry.player_name || 'Player')} Has No Phone On File — Page Verbally`
+      });
     }
-    setActionLock(entry.id); setCallLoading(entry.id); setSmsStatus(null);
+    setActionLock(entry.id);
+    setCallLoading(entry.id);
     setSelectedPlayer(null);
     try {
-const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/call`, {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/call`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
         body: JSON.stringify({ notify_sms: true, notify_push: true })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        console.warn('Call API error:', json);
-        setSmsStatus({ type: 'none', text: json.error?.message || json.error || 'Call Failed' });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', extractApiError(json, `Call Failed (${res.status})`));
         await fetchData();
         return;
       }
-      // Update UI with the [id]/call response shape
-      setWaitlists(prev => prev.map(e => e.id === entry.id ? { ...e, status: 'called' } : e));
+      const nextCount = json.data?.call_count || ((entry.call_count || 0) + 1);
+      const isRecall = !!json.data?.is_recall;
+      setWaitlists(prev => prev.map(e => e.id === entry.id
+        ? { ...e, status: 'called', call_count: nextCount, last_called_at: new Date().toISOString() }
+        : e));
       const notifCount = json.data?.notifications_sent || 0;
-      if (notifCount > 0) setSmsStatus({ type: 'sent', text: `${titleCase(entry.player_name)} Notified (${notifCount} Notification${notifCount > 1 ? 's' : ''})` });
-      else if (!entry.player_phone) setSmsStatus({ type: 'none', text: 'No Phone - Verbal Page Only' });
-      else setSmsStatus({ type: 'none', text: 'Called - Notifications Unavailable' });
+      if (notifCount > 0) {
+        showBanner('sent', `${titleCase(entry.player_name)} ${isRecall ? 'Re-Called' : 'Called'} (${nextCount}x)`);
+      } else if (!entry.player_phone) {
+        showBanner('none', `${titleCase(entry.player_name)} Marked Called — Verbal Page Only`);
+      } else {
+        showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
+      }
       busEmit.waitlistPlayerCalled(entry.player_name, entry.game_type);
       await fetchData();
       broadcastChange('waitlist');
       busEmit.screenFlash('#1981EC', 300);
-      setTimeout(() => setSmsStatus(null), 3000);
-    } catch (err) { console.warn('Call error:', err); setSmsStatus({ type: 'none', text: 'Network Error' }); setTimeout(() => setSmsStatus(null), 3000); }
-    finally { setCallLoading(null); setActionLock(null); }
+    } catch (err) {
+      console.warn('Call error:', err);
+      showBanner('none', 'Network Error Calling Player');
+    } finally {
+      setCallLoading(null);
+      setActionLock(null);
+    }
   };
 
-  const handleSeat = async (entry, tableNumber, seatNumber) => {
-    if (actionLock) return; // Optimistic lock - prevent double-tap
+  const handleHoldExtend = async (entry, extraMinutes = 5) => {
+    if (actionLock) return;
     setActionLock(entry.id);
     try {
-const res = await commanderFetch('/api/commander/waitlist/seat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
-        body: JSON.stringify({ waitlist_id: entry.id, table_number: tableNumber, seat_number: seatNumber })
+      const baseMs = entry.last_called_at ? new Date(entry.last_called_at).getTime() : Date.now();
+      const shiftedIso = new Date(Math.max(Date.now(), baseMs) + extraMinutes * 60 * 1000).toISOString();
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ last_called_at: shiftedIso })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        console.warn('Seat API error:', json);
-        setSmsStatus({ type: 'none', text: 'Seat Failed: ' + (json.error?.message || json.error || 'Unknown Error') });
-        setTimeout(() => setSmsStatus(null), 4000);
-      } else {
-        // Only remove from UI after confirmed success
-        setWaitlists(prev => prev.filter(e => e.id !== entry.id));
-        setSeatModal(null); setSelectedPlayer(null);
-        busEmit.waitlistPlayerSeated(entry.player_name, tableNumber, seatNumber);
-        busEmit.celebration('confetti');
-        setSmsStatus({ type: 'sent', text: `${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}` });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', extractApiError(json, 'Failed To Extend Hold'));
+        return;
+      }
+      setWaitlists(prev => prev.map(e => e.id === entry.id ? { ...e, last_called_at: shiftedIso } : e));
+      showBanner('sent', `Hold Extended +${extraMinutes}m For ${titleCase(entry.player_name)}`);
+      broadcastChange('waitlist');
+    } catch (err) {
+      console.warn('Hold error:', err);
+      showBanner('none', 'Network Error Extending Hold');
+    } finally {
+      setActionLock(null);
+    }
+  };
+
+  const handleNoShow = async (entry) => {
+    if (actionLock) return;
+    setActionLock(entry.id);
+    setSelectedPlayer(null);
+    try {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'no_show' })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showBanner('none', extractApiError(json, 'Failed To Mark No-Show'));
+        return;
+      }
+      setWaitlists(prev => prev.filter(e => e.id !== entry.id));
+      showBanner('none', `${titleCase(entry.player_name)} Marked No-Show`, entry);
+      broadcastChange('waitlist');
+    } catch (err) {
+      console.warn('No-show error:', err);
+      showBanner('none', 'Network Error Marking No-Show');
+    } finally {
+      setActionLock(null);
+    }
+  };
+
+  const handleUndoNoShow = async (entry) => {
+    if (!entry?.id) return;
+    try {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'waiting' })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        setSmsStatus(null);
+        setToast({ type: 'success', text: `${titleCase(entry.player_name)} Restored To Waitlist` });
         await fetchData();
         broadcastChange('waitlist');
       }
-    } catch (err) { console.warn('Seat error:', err); setSmsStatus({ type: 'none', text: 'Seat Failed: ' + err.message }); setTimeout(() => setSmsStatus(null), 4000); await fetchData(); }
-    finally { setActionLock(null); }
+    } catch (err) {
+      console.warn('Undo no-show error:', err);
+    }
+  };
+
+  const handleSeat = async (entry, tableObj, seatNumber) => {
+    if (actionLock) return;
+    const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
+    const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
+    setActionLock(entry.id);
+    try {
+      const res = await commanderFetch('/api/commander/waitlist/seat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
+        body: JSON.stringify({
+          waitlist_id: entry.id,
+          table_number: tableNumber,
+          table_id: tableId,
+          seat_number: seatNumber
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showBanner('none', `Seat Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
+        await fetchData();
+        return;
+      }
+      setWaitlists(prev => prev.filter(e => e.id !== entry.id));
+      setSeatModal(null);
+      setSelectedPlayer(null);
+      busEmit.waitlistPlayerSeated(entry.player_name, tableNumber, seatNumber);
+      busEmit.celebration('confetti');
+      showBanner('sent', `${titleCase(entry.player_name)} Seated At Table ${tableNumber} Seat ${seatNumber}`);
+      await fetchData();
+      broadcastChange('waitlist');
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn('Seat error:', err);
+      showBanner('none', `Seat Failed: ${err?.message || 'Network Error'}`);
+      await fetchData();
+    } finally {
+      setActionLock(null);
+    }
   };
 
   const handlePass = async (entry) => {
-    if (actionLock) return; // Optimistic lock
+    if (actionLock) return;
     setActionLock(entry.id);
     setSelectedPlayer(null);
     try {
-const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/pass`, {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}/pass`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() }
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        console.warn('Pass API error:', json);
-        setSmsStatus({ type: 'none', text: 'Pass Failed: ' + (json.error?.message || json.error || 'Unknown Error') });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', `Pass Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
         await fetchData();
-      } else {
-        // Move player to bottom of their game column upon success
-        setWaitlists(prev => {
-          const sameGame = prev.filter(e => e.game_type === entry.game_type && e.stakes === entry.stakes);
-          const maxPos = Math.max(...sameGame.map(e => e.position || 0), 0);
-          return prev.map(e => e.id === entry.id ? { ...e, position: maxPos + 1, status: 'waiting' } : e);
-        });
-        await fetchData();
-        broadcastChange('waitlist');
+        return;
       }
-    } catch (err) { console.warn('Pass error:', err); setToast({ type: 'error', text: 'Action Failed: Pass. Please Try Again.' }); await fetchData(); }
-    finally { setActionLock(null); }
+      const remaining = json.data?.passes_remaining;
+      showBanner(
+        'sent',
+        `${titleCase(entry.player_name)} Passed To Bottom${typeof remaining === 'number' ? ` (${remaining} Left)` : ''}`
+      );
+      await fetchData();
+      broadcastChange('waitlist');
+    } catch (err) {
+      console.warn('Pass error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Pass. Please Try Again.' });
+      await fetchData();
+    } finally {
+      setActionLock(null);
+    }
   };
 
   const handleRemove = async (entry) => {
-    if (actionLock) return; // Optimistic lock
+    if (actionLock) return;
     setActionLock(entry.id);
     setSelectedPlayer(null);
     try {
-const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'DELETE',
         headers: { 'x-idempotency-key': genIdempotencyKey() }
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        console.warn('Remove API error:', json);
-        setSmsStatus({ type: 'none', text: 'Delete Failed: ' + (json.error?.message || json.error || 'Unknown Error') });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', `Remove Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
         await fetchData();
-      } else {
-        // Only remove from UI after confirmed success
-        setWaitlists(prev => prev.filter(e => e.id !== entry.id));
-        busEmit.screenShake('light');
-        await fetchData();
-        broadcastChange('waitlist');
+        return;
       }
-    } catch (err) { console.warn('Remove error:', err); setToast({ type: 'error', text: 'Action Failed: Remove. Please Try Again.' }); await fetchData(); }
-    finally { setActionLock(null); }
+      setWaitlists(prev => prev.filter(e => e.id !== entry.id));
+      busEmit.screenShake('light');
+      await fetchData();
+      broadcastChange('waitlist');
+    } catch (err) {
+      console.warn('Remove error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Remove. Please Try Again.' });
+      await fetchData();
+    } finally {
+      setActionLock(null);
+    }
   };
 
   const handleCheckIn = async (entry) => {
+    if (actionLock) return;
+    setActionLock(entry.id);
     try {
-const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+      const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ checked_in_at: new Date().toISOString() })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        setSmsStatus({ type: 'none', text: 'Check-In Failed: ' + (json.error?.message || json.error || 'Unknown Error') });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', `Check-In Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
       } else {
-        setSmsStatus({ type: 'sent', text: `${titleCase(entry.player_name)} Checked In` });
-        setTimeout(() => setSmsStatus(null), 3000);
+        showBanner('sent', `${titleCase(entry.player_name)} Marked Arrived`);
       }
-      setSelectedPlayer(null); await fetchData();
+      setSelectedPlayer(null);
+      await fetchData();
       broadcastChange('waitlist');
-    } catch (err) { console.warn(err); setSmsStatus({ type: 'none', text: 'Check-In Failed: Network Error' }); setTimeout(() => setSmsStatus(null), 4000); }
+    } catch (err) {
+      console.warn(err);
+      showBanner('none', 'Check-In Failed: Network Error');
+    } finally {
+      setActionLock(null);
+    }
   };
 
+  // Up/Down Priority Reorder within a game column
+  const handleReorder = async (entry, direction, listInColumn) => {
+    if (actionLock || !Array.isArray(listInColumn)) return;
+    const idx = listInColumn.findIndex(e => e.id === entry.id);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= listInColumn.length) return;
+
+    const neighbor = listInColumn[swapIdx];
+    const posA = entry.position ?? (idx + 1);
+    const posB = neighbor.position ?? (swapIdx + 1);
+    const newPosForEntry = posA === posB ? (direction === 'up' ? Math.max(0, posB - 1) : posB + 1) : posB;
+    const newPosForNeighbor = posA === posB ? posA : posA;
+
+    setActionLock(entry.id);
+    try {
+      const [r1, r2] = await Promise.all([
+        commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ position: newPosForEntry })
+        }),
+        commanderFetch(`/api/commander/waitlist/${neighbor.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ position: newPosForNeighbor })
+        })
+      ]);
+      const j1 = await r1.json().catch(() => ({}));
+      const j2 = await r2.json().catch(() => ({}));
+      if (!r1.ok || !j1.success || !r2.ok || !j2.success) {
+        showBanner('none', extractApiError(j1, extractApiError(j2, 'Failed To Reorder Player')));
+        return;
+      }
+      await fetchData();
+      broadcastChange('waitlist');
+    } catch (err) {
+      console.warn('Reorder error:', err);
+      showBanner('none', 'Network Error Reordering Waitlist');
+    } finally {
+      setActionLock(null);
+    }
+  };
+
+  // Multi-Game Waitlist Signup (P1-1) with non-blocking ConfirmDialog duplicate guard (P0-9)
   const handleAddWalkIn = async (playerData) => {
-    // ── Hardening: Duplicate-name guard --
+    const gamesToJoin = Array.isArray(playerData.games) && playerData.games.length > 0
+      ? playerData.games
+      : [playerData.game_type || 'NLH $1/$3'];
+
     const nameNorm = (playerData.player_name || '').trim().toLowerCase();
     const duplicate = waitlists.find(w =>
       (w.status === 'waiting' || w.status === 'called') &&
       (w.player_name || '').trim().toLowerCase() === nameNorm
     );
     if (duplicate) {
-      const proceed = confirm(`"${titleCase(playerData.player_name)}" is already on the waitlist for ${duplicate.game_type || 'a game'}. Add them again?`);
+      const proceed = await requestConfirm({
+        title: 'Player Already On Waitlist',
+        message: `${titleCase(playerData.player_name)} Is Already On ${String(duplicate.game_type || '').toUpperCase()} ${duplicate.stakes || ''}. Add To Selected Lists Anyway?`,
+        confirmText: 'Add Player',
+        cancelText: 'Cancel'
+      });
       if (!proceed) return;
     }
+
     try {
-const staffData = getStaffData();
-      const parts = (playerData.game_type || 'NLH 1/3').split(' ');
-      const gameType = parts[0] || 'NLH';
-      const stakes = parts.slice(1).join(' ') || '1/3';
-      const res = await commanderFetch('/api/commander/waitlist', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
-        body: JSON.stringify({
-          venue_id: staffData.venue_id, player_name: playerData.player_name,
-          game_type: gameType, stakes: stakes,
-          player_phone: playerData.phone || null, signup_method: 'staff'
-        })
-      });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
+      const staffData = getStaffData();
+      const results = await Promise.all(gamesToJoin.map(async (label) => {
+        const parts = String(label || 'NLH $1/$3').trim().split(/\s+/);
+        const gameType = parts[0] || 'NLH';
+        const stakes = parts.slice(1).join(' ') || '$1/$3';
+        const res = await commanderFetch('/api/commander/waitlist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
+          body: JSON.stringify({
+            venue_id: staffData?.venue_id,
+            player_name: playerData.player_name,
+            game_type: gameType,
+            stakes,
+            player_phone: playerData.phone || null,
+            signup_method: playerData.signup_method || 'walk_in',
+            notes: playerData.notes || null
+          })
+        });
+        const json = await res.json().catch(() => ({}));
+        return { ok: res.ok && json.success, label, error: extractApiError(json, `Failed (${res.status})`) };
+      }));
+
+      const added = results.filter(r => r.ok);
+      const failed = results.filter(r => !r.ok);
+
+      if (added.length > 0) {
         setShowAddWalkIn(false);
-        busEmit.waitlistPlayerAdded(playerData.player_name, `${gameType} ${stakes}`);
-        setSmsStatus({ type: 'sent', text: `${titleCase(playerData.player_name)} Added To Waitlist` });
-        setTimeout(() => setSmsStatus(null), 3000);
-        await fetchData(); broadcastChange('waitlist');
+        busEmit.waitlistPlayerAdded(playerData.player_name, added.map(a => a.label).join(', '));
+        const suffix = failed.length > 0 ? ` (${failed.length} Failed)` : '';
+        showBanner('sent', `${titleCase(playerData.player_name)} Added To ${added.length} List${added.length > 1 ? 's' : ''}${suffix}`);
+        await fetchData();
+        broadcastChange('waitlist');
       } else {
-        setSmsStatus({ type: 'none', text: json.error?.message || json.error || 'Failed To Add Player' });
-        setTimeout(() => setSmsStatus(null), 4000);
+        showBanner('none', failed[0]?.error || 'Failed To Add Player');
       }
-    } catch (err) { console.warn(err); setSmsStatus({ type: 'none', text: 'Failed To Add Player: Network Error' }); setTimeout(() => setSmsStatus(null), 4000); }
+    } catch (err) {
+      console.warn(err);
+      showBanner('none', 'Failed To Add Player: Network Error');
+    }
   };
 
-  // ── RENAME GAME: Batch-update all entries for old game to new name/stakes ──
+  // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes) ──
   const handleRenameGame = async () => {
     if (!editGame) return;
     const { oldLabel, gameType, stakes } = editGame;
@@ -380,123 +725,255 @@ const staffData = getStaffData();
     const newStakes = (stakes || '').trim();
     if (!newGameType || !newStakes) return;
 
-    const oldParts = oldLabel.split(' ');
-    const oldGameType = oldParts[0];
+    const oldParts = oldLabel.split(/\s+/);
+    const oldGameType = (oldParts[0] || '').toUpperCase();
     const oldStakes = oldParts.slice(1).join(' ');
+    const newLabel = `${newGameType} ${newStakes}`;
 
-    // Skip if nothing changed
-    if (newGameType === oldGameType && newStakes === oldStakes) {
+    if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
       setEditGame(null);
       return;
     }
 
     try {
-// Find all entries that match the old game/stakes
       const entriesToUpdate = waitlists.filter(w =>
         (w.game_type || '').toUpperCase() === oldGameType &&
-        (w.stakes || '') === oldStakes &&
+        normStakes(w.stakes) === normStakes(oldStakes) &&
         (w.status === 'waiting' || w.status === 'called')
       );
-      // Batch update each entry
       await Promise.all(entriesToUpdate.map(entry =>
         commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ game_type: newGameType, stakes: newStakes })
-        }).then(r => { if (!r.ok) console.warn('err'); })
+        }).then(async r => {
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok || !j.success) console.warn('Rename entry err:', j);
+        })
       ));
+
+      // Update custom.gameTypes so old empty column does NOT stay orphaned
+      if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
+        const replaced = custom.gameTypes.map(lbl => lbl === oldLabel ? newLabel : lbl);
+        const deduped = [...new Set(replaced)];
+        await saveCustomization({ ...custom, gameTypes: deduped });
+      }
+
       setEditGame(null);
       await fetchData();
       broadcastChange('waitlist');
-    } catch (err) { console.warn('Rename game error:', err); setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' }); }
+      showBanner('sent', `Renamed ${oldLabel} To ${newLabel}`);
+    } catch (err) {
+      console.warn('Rename game error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Rename Game. Please Try Again.' });
+    }
   };
 
-  // ── ADD GAME: Create a new game column (interest list) ──
+  // ── ADD GAME (P0-6: opens commander_games on existing table if table already exists) ──
   const handleAddGame = async () => {
     const gt = (newGameType || '').trim().toUpperCase();
     const st = (newGameStakes || '').trim();
     const tn = (newGameTable || '').trim();
     if (!gt || !st) return;
     const label = `${gt} ${st}`;
-    // Add to customization gameTypes for persistence
+
     const updatedGameTypes = [...new Set([...(custom.gameTypes || []), label])];
-    saveCustomization({ ...custom, gameTypes: updatedGameTypes });
-    // Auto-create table if a table number was provided
+    await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
+
     if (tn) {
       try {
-const staffData = getStaffData();
-        const r = await commanderFetch('/api/commander/tables', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ venue_id: staffData.venue_id, table_number: parseInt(tn) || tn, table_name: `Table ${tn}`, max_seats: 9, game_type: gt, stakes: st })
-        });
-        if (!r.ok) console.warn('Auto table err');
-      } catch { /* table may already exist - ignore */ }
-      await fetchData();
-    } else {
-      await fetchData();
+        const staffData = getStaffData();
+        const tableNumInt = parseInt(tn, 10);
+        let existingTable = tables.find(t => Number(t.table_number) === tableNumInt);
+
+        if (!existingTable) {
+          const tRes = await commanderFetch('/api/commander/tables', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: staffData?.venue_id,
+              table_number: tableNumInt || tn,
+              table_name: `Table ${tn}`,
+              max_seats: 9,
+              game_type: gt,
+              stakes: st
+            })
+          });
+          const tJson = await tRes.json().catch(() => ({}));
+          if (tRes.ok && tJson.success) {
+            existingTable = tJson.data?.table || tJson.data;
+          } else {
+            setToast({ type: 'error', text: extractApiError(tJson, `Could Not Create Table ${tn}`) });
+          }
+        }
+
+        if (existingTable?.id) {
+          const gRes = await commanderFetch('/api/commander/games', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              venue_id: staffData?.venue_id,
+              table_id: existingTable.id,
+              game_type: gt.toLowerCase(),
+              stakes: st,
+              max_players: existingTable.max_seats || 9
+            })
+          });
+          const gJson = await gRes.json().catch(() => ({}));
+          if (!gRes.ok || !gJson.success) {
+            setToast({ type: 'error', text: extractApiError(gJson, `Table ${tn} Linked To Board`) });
+          }
+        }
+      } catch (err) {
+        console.warn('Add game table error:', err);
+      }
     }
-    setNewGameType(''); setNewGameStakes(''); setNewGameTable(''); setShowAddGame(false);
+
+    await fetchData();
+    setNewGameType('');
+    setNewGameStakes('');
+    setNewGameTable('');
+    setShowAddGame(false);
     broadcastChange('waitlist');
+    broadcastChange('tables');
   };
 
-  // ── REMOVE GAME: Delete all waitlist entries for a game + remove from custom ──
+  // ── REMOVE GAME (P0-9: uses ConfirmDialog, no native confirm) ──
   const handleRemoveGame = async (gameLabel) => {
-    if (!confirm(`Remove "${gameLabel}" And All Its Waitlist Entries?`)) return;
+    const ok = await requestConfirm({
+      title: 'Remove Game Column',
+      message: `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
+      confirmText: 'Remove Game',
+      cancelText: 'Cancel'
+    });
+    if (!ok) return;
+
     try {
-const parts = gameLabel.split(' ');
-      const gameType = parts[0];
+      const parts = gameLabel.split(/\s+/);
+      const gameType = (parts[0] || '').toUpperCase();
       const stakes = parts.slice(1).join(' ');
-      // Delete all matching waitlist entries
       const entriesToDelete = waitlists.filter(w =>
         (w.game_type || '').toUpperCase() === gameType &&
-        (w.stakes || '') === stakes &&
+        normStakes(w.stakes) === normStakes(stakes) &&
         (w.status === 'waiting' || w.status === 'called')
       );
       await Promise.all(entriesToDelete.map(entry =>
-        commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-          method: 'DELETE'}).then(r => { if (!r.ok) throw new Error('Delete Failed'); })
+        commanderFetch(`/api/commander/waitlist/${entry.id}`, { method: 'DELETE' })
+          .then(async r => {
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || !j.success) throw new Error(extractApiError(j, 'Delete Failed'));
+          })
       ));
-      // Remove from custom gameTypes
       const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
-      saveCustomization({ ...custom, gameTypes: updatedGameTypes });
+      await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
       setEditGame(null);
       await fetchData();
       broadcastChange('waitlist');
-    } catch (err) { console.warn('Remove game error:', err); setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' }); }
+      showBanner('sent', `Removed ${gameLabel}`);
+    } catch (err) {
+      console.warn('Remove game error:', err);
+      setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' });
+    }
   };
 
-  // ── GROUP & SORT ────────────────────────────────────────────────
-  const waitlistByGame = {};
-  // First, seed with custom game types so empty columns persist
-  if (custom.gameTypes && custom.gameTypes.length > 0) {
-    custom.gameTypes.forEach(label => {
-      if (!waitlistByGame[label]) waitlistByGame[label] = [];
+  // ── MOVE MUST-MOVE PLAYER FROM DESK ──
+  const handleMoveMustMove = async (mmGame, targetGame) => {
+    if (moveLoading || !mmGame || !targetGame) return;
+    setMoveLoading(mmGame.id);
+    try {
+      const res = await commanderFetch('/api/commander/games/must-move-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ must_move_game_id: mmGame.id, target_game_id: targetGame.id })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        showBanner('none', extractApiError(json, `Move Failed (${res.status})`));
+        return;
+      }
+      showBanner('sent', apiData(json)?.message || 'Player Moved');
+      await fetchData();
+      broadcastChange('games');
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn('Desk must-move error:', err);
+      showBanner('none', 'Network Error Moving Player');
+    } finally {
+      setMoveLoading(null);
+    }
+  };
+
+  // ── FILTER & GROUP WITH NORMALIZED STAKES ───────────────────────
+  const activeWaitlist = waitlists.filter(w => w && (w.status === 'waiting' || w.status === 'called'));
+
+  // Dedicated Table Change queue entries (FIFO sorted)
+  const tableChangeEntries = activeWaitlist
+    .filter(w => resolveEntrySource(w) === 'table_change')
+    .sort((a, b) => {
+      const posA = a.position ?? 9999;
+      const posB = b.position ?? 9999;
+      if (posA !== posB) return posA - posB;
+      return new Date(a.created_at) - new Date(b.created_at);
     });
+
+  const searchLower = searchQuery.trim().toLowerCase();
+  const filteredWaitlist = activeWaitlist.filter(w => {
+    const src = resolveEntrySource(w);
+    if (sourceFilter !== 'all' && src !== sourceFilter) return false;
+    if (searchLower) {
+      const nameMatch = String(w.player_name || '').toLowerCase().includes(searchLower);
+      const phoneMatch = String(w.player_phone || '').toLowerCase().includes(searchLower);
+      const noteMatch = String(w.notes || '').toLowerCase().includes(searchLower);
+      if (!nameMatch && !phoneMatch && !noteMatch) return false;
+    }
+    return true;
+  });
+
+  // Canonicalize column keys by normalized (game_type + stakes) so "$1/$3" and "1/3" merge cleanly!
+  const canonicalLabelByNormKey = {};
+  const waitlistByGame = {};
+  const ensureColumn = (rawLabel) => {
+    const parts = String(rawLabel || '').trim().split(/\s+/);
+    const gt = (parts[0] || '').toUpperCase();
+    const st = parts.slice(1).join(' ').trim();
+    if (!gt) return null;
+    const normKey = `${gt}|${normStakes(st)}`;
+    if (!canonicalLabelByNormKey[normKey]) {
+      canonicalLabelByNormKey[normKey] = st ? `${gt} ${st}` : gt;
+    }
+    const label = canonicalLabelByNormKey[normKey];
+    if (!waitlistByGame[label]) waitlistByGame[label] = [];
+    return label;
+  };
+
+  if (Array.isArray(custom.gameTypes)) {
+    custom.gameTypes.forEach(label => ensureColumn(label));
   }
-  // Also seed from active tables - auto-sync with live floor
   tables.forEach(t => {
-    // Skip inactive or maintenance tables
-    if (t.is_active === false || t.status === 'maintenance') return;
-    // Get game info from table directly OR from joined commander_games
+    if (!t || t.is_active === false || t.status === 'maintenance') return;
     const games = Array.isArray(t.commander_games) ? t.commander_games : [];
-    const activeGame = games.find(g => g.status !== 'closed') || games[0];
+    const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
     const gameType = (t.game_type || activeGame?.game_type || '').toUpperCase();
     const stakes = (t.stakes || activeGame?.stakes || '').trim();
-    if (!gameType) return; // No game assigned to this table
-    const key = stakes ? `${gameType} ${stakes}` : gameType;
-    if (!waitlistByGame[key]) waitlistByGame[key] = [];
+    if (!gameType) return;
+    ensureColumn(stakes ? `${gameType} ${stakes}` : gameType);
   });
-  waitlists.filter(w => w.status === 'waiting' || w.status === 'called').forEach(w => {
-    const key = w.stakes ? `${(w.game_type || 'NLH').toUpperCase()} ${w.stakes}` : (w.game_type || 'Unknown').toUpperCase();
-    if (!waitlistByGame[key]) waitlistByGame[key] = [];
-    waitlistByGame[key].push(w);
+  filteredWaitlist.forEach(w => {
+    const gt = (w.game_type || 'NLH').toUpperCase();
+    const st = (w.stakes || '').trim();
+    const label = ensureColumn(st ? `${gt} ${st}` : gt);
+    if (label) waitlistByGame[label].push(w);
   });
-  Object.values(waitlistByGame || {}).forEach(entries => {
+
+  // Sort entries in each column: Called first, then Table Change priority, then position, then created_at
+  Object.values(waitlistByGame).forEach(entries => {
     entries.sort((a, b) => {
       if (a.status === 'called' && b.status !== 'called') return -1;
       if (b.status === 'called' && a.status !== 'called') return 1;
-      // Sort by position first, then by created_at as tiebreaker
+      const aTc = resolveEntrySource(a) === 'table_change';
+      const bTc = resolveEntrySource(b) === 'table_change';
+      if (aTc && !bTc) return -1;
+      if (bTc && !aTc) return 1;
       const posA = a.position ?? 9999;
       const posB = b.position ?? 9999;
       if (posA !== posB) return posA - posB;
@@ -505,35 +982,35 @@ const parts = gameLabel.split(' ');
   });
 
   const getTableNums = (gameLabel) => {
-    const parts = gameLabel.split(' ');
-    const gameType = parts[0];
-    const stakes = parts.slice(1).join(' ');
-    const cleanStakes = stakes.replace(/\$/g, '');
-    const cleanLabel = gameLabel.replace(/\$/g, '');
+    const parts = gameLabel.split(/\s+/);
+    const gameType = (parts[0] || '').toUpperCase();
+    const cleanStakes = normStakes(parts.slice(1).join(' '));
     return tables
       .filter(t => {
-        if (t.is_active === false || t.status === 'maintenance') return false;
+        if (!t || t.is_active === false || t.status === 'maintenance') return false;
         const games = Array.isArray(t.commander_games) ? t.commander_games : [];
-        const activeGame = games.find(g => g.status !== 'closed') || games[0];
+        const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
         const tGame = (t.game_type || activeGame?.game_type || '').toUpperCase();
-        const tStakes = (t.stakes || activeGame?.stakes || '').trim();
-        const cleanTStakes = tStakes.replace(/\$/g, '');
-        if (tGame === gameType && cleanTStakes === cleanStakes) return true;
-        if (tGame === gameType && !cleanTStakes && !cleanStakes) return true;
-        return `${tGame} ${cleanTStakes}`.trim() === cleanLabel;
+        const tStakes = normStakes(t.stakes || activeGame?.stakes || '');
+        return tGame === gameType && tStakes === cleanStakes;
       })
       .map(t => t.table_number)
       .sort((a, b) => a - b);
   };
 
   const breakTables = tables
-    .filter(t => t.status === 'break' || t.status === 'dealer_break')
+    .filter(t => t && (t.status === 'break' || t.status === 'dealer_break'))
     .map(t => t.table_number)
     .sort((a, b) => a - b);
 
-  const activeTables = tables.filter(t => t.is_active !== false && t.status !== 'maintenance');
-  const totalWaiting = waitlists.filter(w => w.status === 'waiting').length;
-  const gameEntries = Object.entries(waitlistByGame || {});
+  const activeTables = tables.filter(t => t && t.is_active !== false && t.status !== 'maintenance');
+  const totalWaiting = activeWaitlist.filter(w => w.status === 'waiting').length;
+  const totalCalled = activeWaitlist.filter(w => w.status === 'called').length;
+
+  let gameEntries = Object.entries(waitlistByGame);
+  if (searchLower || sourceFilter !== 'all') {
+    gameEntries = gameEntries.filter(([, entries]) => entries.length > 0);
+  }
 
   // ── PAGINATION ─────────────────────────────────────────────────
   const totalPages = Math.max(1, Math.ceil(gameEntries.length / GAMES_PER_PAGE));
@@ -543,14 +1020,13 @@ const parts = gameLabel.split(' ');
   );
 
   useEffect(() => {
-    if (totalPages <= 1) return;
-    // Freeze rotation while staff is interacting with a player
-    if (selectedPlayer || seatModal || showAddWalkIn) return;
+    if (totalPages <= 1 || rotatePaused) return;
+    if (selectedPlayer || seatModal || showAddWalkIn || showTableChanges || showSettings || searchLower) return;
     const timer = setInterval(() => {
       setCurrentPage(prev => (prev + 1) % totalPages);
     }, ROTATE_INTERVAL);
     return () => clearInterval(timer);
-  }, [totalPages, selectedPlayer, seatModal, showAddWalkIn]);
+  }, [totalPages, rotatePaused, selectedPlayer, seatModal, showAddWalkIn, showTableChanges, showSettings, searchLower]);
 
   useEffect(() => {
     if (currentPage >= totalPages) setCurrentPage(0);
@@ -561,14 +1037,10 @@ const parts = gameLabel.split(' ');
   if (breakTables.length > 0) tickerParts.push(`BREAK ${breakTables.join('--')}`);
   if (custom.tickerMessage) tickerParts.push(custom.tickerMessage);
   else tickerParts.push('Download The Smarter Poker App For Live Waitlist Updates');
-  tickerParts.push(`${totalWaiting} players currently waiting`);
-  // 2026-07-25 audit fix: build the non-breaking-space separator from a named
-  // constant instead of inline unicode escape sequences. Identical output,
-  // but keeps the source free of escapes that deploy tooling can mangle.
+  tickerParts.push(`${totalWaiting} Players Currently Waiting`);
   const NBSP = String.fromCharCode(160);
   const tickerMessage = tickerParts.join(`   ${NBSP}${NBSP}${NBSP}-${NBSP}${NBSP}${NBSP}   `);
 
-  // ── DYNAMIC STYLES ──────────────────────────────────────────────
   const c = custom;
   const headerGradient = `linear-gradient(180deg, ${lighten(c.headerColor, 15)}, ${c.headerColor}, ${darken(c.headerColor, 25)})`;
   const headerBorderBottom = `2px solid ${darken(c.headerColor, 30)}`;
@@ -577,7 +1049,7 @@ const parts = gameLabel.split(' ');
     return (
       <div style={{ minHeight: '100vh', background: '#040D18', padding: '16px' }}>
         <div style={{ maxWidth: 900, margin: '0 auto' }}>
-          <div style={{ background: '#2A2B2C', height: 24, width: 200, borderRadius: 6, marginBottom: 16 }} />
+          <div style={{ background: '#132A42', height: 24, width: 200, borderRadius: 6, marginBottom: 16 }} />
           <SkeletonDark variant="stat-cards" count={3} />
           <div style={{ marginTop: 16 }}>
             <SkeletonDark variant="waitlist" rows={8} />
@@ -595,190 +1067,458 @@ const parts = gameLabel.split(' ');
         {/* ═══ TOP BAR ═══ */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 0 auto' }}>
-            <button onClick={() => router.back()} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center' }}>
-              <ArrowLeft size={16} color={c.accentColor} />
+            <button type="button" onClick={() => router.back()} aria-label="Go Back" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }}>
+              <ArrowLeft size={18} color={c.accentColor} />
             </button>
-            {c.logoUrl && <img src={c.logoUrl} alt="" style={{ height: '64px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
-            <span style={{ fontSize: '22px', fontWeight: 700, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: '280px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {c.logoUrl && <img src={c.logoUrl} alt="Club Logo" style={{ height: '56px', width: 'auto', borderRadius: '6px', objectFit: 'contain' }} loading="lazy" />}
+            <span style={{ fontSize: '20px', fontWeight: 700, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase', maxWidth: '240px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {venueName || 'Poker Room'}
             </span>
           </div>
           <div style={{ flex: 1, textAlign: 'center' }}>
-            <span style={{ fontSize: '36px', fontWeight: 800, color: c.accentColor, letterSpacing: '4px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-              POKER WAITING LIST
+            <span style={{ fontSize: '30px', fontWeight: 800, color: c.accentColor, letterSpacing: '3px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+              Poker Waiting List
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: '0 0 auto' }}>
-            <span style={{ fontSize: '13px', color: `${c.textColor}88`, textAlign: 'right', lineHeight: '1.3', letterSpacing: '0.3px', textTransform: 'uppercase' }}>
+            <span style={{ fontSize: '12px', color: `${c.textColor}99`, textAlign: 'right', lineHeight: '1.3', letterSpacing: '0.3px', textTransform: 'uppercase' }}>
               Powered By<br /><strong>Club Commander</strong>
             </span>
           </div>
         </div>
 
-        {/* ═══ CONTROLS BAR ═══ */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 16px', borderBottom: `1px solid ${c.borderColor}33`, background: c.cardBgColor }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <span style={{ fontSize: '18px', color: `${c.textColor}88`, fontWeight: 600 }}>
-              {totalWaiting} waiting &bull; {gameEntries.length} game{gameEntries.length !== 1 ? 's' : ''}
+        {/* ═══ CONTROLS & TABLE CAPTAIN FILTER BAR ═══ */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '8px 16px', borderBottom: `1px solid ${c.borderColor}33`, background: c.cardBgColor }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '15px', color: `${c.textColor}BB`, fontWeight: 700 }}>
+              {totalWaiting} Waiting · {totalCalled} Called · {gameEntries.length} Game{gameEntries.length !== 1 ? 's' : ''}
             </span>
             <Pagination
               currentPage={currentPage + 1}
               totalPages={totalPages}
               onPageChange={(p) => setCurrentPage(p - 1)}
             />
+            {totalPages > 1 && (
+              <button
+                type="button"
+                onClick={() => setRotatePaused(p => !p)}
+                title={rotatePaused ? 'Resume Auto-Rotate' : 'Pause Auto-Rotate'}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 10px',
+                  borderRadius: '6px', background: rotatePaused ? '#0C55C0' : '#0F2236',
+                  border: `1px solid ${c.borderColor}`, color: '#F2F7FF', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                }}
+              >
+                {rotatePaused ? <Play size={13} /> : <Pause size={13} />}
+                {rotatePaused ? 'Paused' : 'Auto'}
+              </button>
+            )}
           </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={() => setShowAddWalkIn(true)} style={makeBtn(c)}>
-              <UserPlus size={18} /> Add Player
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setShowTableChanges(true)}
+              style={{
+                ...makeBtn(c),
+                background: tableChangeEntries.length > 0 ? 'rgba(34,211,238,0.18)' : '#0F2236',
+                border: `2px solid ${tableChangeEntries.length > 0 ? '#22D3EE' : c.borderColor}`,
+                color: '#22D3EE',
+                fontSize: '13px', padding: '7px 12px'
+              }}
+            >
+              <ArrowRightLeft size={15} /> Table Changes ({tableChangeEntries.length})
             </button>
-            <button onClick={() => setShowAddGame(true)} style={{ ...makeBtn(c), background: `${c.accentColor}22`, border: `1px solid ${c.accentColor}`, color: c.accentColor }}>
-              <Plus size={18} /> Add Game
+            <button
+              type="button"
+              onClick={() => { setAddDefaultSource('walk_in'); setAddGameType(''); setShowAddWalkIn(true); }}
+              style={{ ...makeBtn(c), fontSize: '13px', padding: '7px 14px' }}
+            >
+              <UserPlus size={15} /> Add Player
             </button>
-            <button onClick={() => setShowSettings(true)} style={makeBtn(c)} title="Customize Desk">
-              <Settings size={18} />
+            <button
+              type="button"
+              onClick={() => setShowAddGame(true)}
+              style={{ ...makeBtn(c), fontSize: '13px', padding: '7px 12px', background: `${c.accentColor}22`, border: `1px solid ${c.accentColor}`, color: c.accentColor }}
+            >
+              <Plus size={15} /> Add Game
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              style={{ ...makeBtn(c), padding: '7px 10px' }}
+              title="Customize Desk"
+              aria-label="Customize Desk"
+            >
+              <Settings size={16} />
             </button>
           </div>
         </div>
 
-        {/* ═══ SMS TOAST ═══ */}
-        {smsStatus && (
-          <div style={{ margin: '6px 16px 0', padding: '6px 12px', fontSize: '12px', fontWeight: 600, color: c.accentColor, background: c.cardBgColor, border: `1px solid ${c.borderColor}55`, borderRadius: '3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            {smsStatus.type === 'sent' ? <MessageSquare size={14} /> : <Phone size={14} />}
-            {smsStatus.text}
+        {/* ═══ SEARCH + SOURCE FILTER STRIP ═══ */}
+        <div style={{
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px',
+          padding: '6px 16px', background: '#071422', borderBottom: `1px solid ${c.borderColor}33`
+        }}>
+          <div style={{ position: 'relative', minWidth: '200px', flex: '0 1 260px' }}>
+            <Search size={14} color="#9FB3C8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search Player Or Phone (/)"
+              aria-label="Search Waitlist Players"
+              style={{
+                width: '100%', height: '34px', padding: '0 28px 0 30px',
+                background: '#0F2236', border: `1px solid ${c.borderColor}`,
+                borderRadius: '6px', color: '#F2F7FF', fontSize: '13px', outline: 'none', boxSizing: 'border-box'
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear Search"
+                style={{
+                  position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)',
+                  background: 'none', border: 'none', color: '#9FB3C8', cursor: 'pointer', padding: '2px'
+                }}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+            {SOURCE_FILTERS.map(f => {
+              const active = sourceFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setSourceFilter(f.id)}
+                  style={{
+                    padding: '5px 10px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
+                    cursor: 'pointer',
+                    background: active ? c.accentColor : '#0F2236',
+                    color: active ? '#040D18' : '#BDD0E2',
+                    border: `1px solid ${active ? c.accentColor : c.borderColor}`
+                  }}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ═══ LOAD ERROR BANNER ═══ */}
+        {loadError && (
+          <div style={{
+            margin: '8px 16px 0', padding: '10px 14px', borderRadius: '8px',
+            background: 'rgba(239,68,68,0.14)', border: '1px solid rgba(239,68,68,0.4)',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#F87171', fontSize: '13px', fontWeight: 700 }}>
+              <AlertTriangle size={15} />
+              <span>{loadError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => fetchData()}
+              style={{
+                padding: '6px 12px', borderRadius: '6px', background: '#0C55C0', color: '#FFFFFF',
+                border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
+                display: 'inline-flex', alignItems: 'center', gap: '4px'
+              }}
+            >
+              <RefreshCw size={12} /> Retry
+            </button>
           </div>
         )}
 
-        {/* ═══ BRAVO GRID ═══ */}
+        {/* ═══ SMS / ACTION STATUS BANNER (With Optional Undo For No-Show) ═══ */}
+        {smsStatus && (
+          <div style={{
+            margin: '6px 16px 0', padding: '8px 12px', fontSize: '13px', fontWeight: 700,
+            color: c.accentColor, background: '#0A1829', border: `1px solid ${c.borderColor}`,
+            borderRadius: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px'
+          }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              {smsStatus.type === 'sent' ? <MessageSquare size={14} /> : <Phone size={14} />}
+              {smsStatus.text}
+            </span>
+            {smsStatus.undoEntry && (
+              <button
+                type="button"
+                onClick={() => handleUndoNoShow(smsStatus.undoEntry)}
+                style={{
+                  padding: '4px 10px', borderRadius: '5px', background: '#0C55C0', color: '#FFFFFF',
+                  border: 'none', fontSize: '12px', fontWeight: 700, cursor: 'pointer'
+                }}
+              >
+                Undo No-Show
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* ═══ BRAVO GRID (with overflowX: auto) ═══ */}
         {gameEntries.length === 0 ? (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '80px 20px' }}>
             <Users size={40} color={`${c.textColor}33`} />
-            <p style={{ color: `${c.textColor}66`, marginTop: '12px', fontSize: '16px' }}>No Games - Tap "Add Game" To Create An Interest List</p>
+            <p style={{ color: `${c.textColor}88`, marginTop: '12px', fontSize: '16px', fontWeight: 600 }}>
+              {searchLower || sourceFilter !== 'all'
+                ? 'No Waitlist Players Match Current Filter'
+                : 'No Games - Tap "Add Game" To Create An Interest List'}
+            </p>
           </div>
         ) : (
-          <div style={{ flex: 1, display: 'flex', padding: '12px 16px', gap: '2px', alignItems: 'stretch' }}>
+          <div style={{ flex: 1, display: 'flex', padding: '12px 16px', gap: '4px', alignItems: 'stretch', overflowX: 'auto' }}>
             {visibleGames.map(([gameLabel, entries]) => {
               const tableNums = getTableNums(gameLabel);
 
-              // ── Find must-move chain for this game ──
-              const mmGroups = mustMoveData?.must_move_groups || [];
-              const glParts = gameLabel.split(' ');
-              const colGameType = glParts[0].toLowerCase();
-              const colStakes = glParts.slice(1).join(' ');
-              const mmGroup = mmGroups.find(g => {
-                const gt = (g.game_type || '').toLowerCase();
-                const st = (g.stakes || '').trim();
-                return gt === colGameType && st === colStakes;
-              });
-              // Build must-move tables from the chain (skip index 0 = main game)
-              const chain = mmGroup?.chain || [];
-              const mmTables = chain.filter((g, i) => i > 0 && g.is_must_move && (g.seats || []).length > 0);
-
-              // Calculate column width - shrink to fit must-move columns
-              const totalCols = 1 + mmTables.length; // game col + must-move cols
-              const baseWidth = totalCols > 1 ? `calc(25% - 2px)` : `calc(25% - 2px)`;
+              // Find must-move chain for this game using NORMALIZED stakes (P0-2)
+              const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
+              const glParts = gameLabel.split(/\s+/);
+              const colGameType = (glParts[0] || '').toLowerCase();
+              const colStakesNorm = normStakes(glParts.slice(1).join(' '));
+              const mmGroup = mmGroups.find(g =>
+                (g.game_type || '').toLowerCase() === colGameType &&
+                normStakes(g.stakes) === colStakesNorm
+              );
+              const chain = Array.isArray(mmGroup?.chain) ? mmGroup.chain : [];
+              const mmTables = chain.filter((g, i) => i > 0 && g.is_must_move && Array.isArray(g.seats) && g.seats.length > 0);
 
               return (
-                <div key={gameLabel} style={{ display: 'flex', gap: '2px', flex: mmTables.length > 0 ? `0 0 calc(${25 * (1 + mmTables.length * 0.6)}% - 2px)` : '0 0 calc(25% - 2px)', maxWidth: mmTables.length > 0 ? `calc(${25 * (1 + mmTables.length * 0.6)}% - 2px)` : 'calc(25% - 2px)', minWidth: '140px' }}>
+                <div
+                  key={gameLabel}
+                  style={{
+                    display: 'flex', gap: '4px',
+                    flex: mmTables.length > 0 ? `0 0 calc(${25 * (1 + mmTables.length * 0.6)}% - 4px)` : '0 0 calc(25% - 4px)',
+                    minWidth: mmTables.length > 0 ? '340px' : '220px'
+                  }}
+                >
                   {/* ═══ WAITLIST COLUMN ═══ */}
-                  <div style={{ flex: '1 1 0', minWidth: '140px', border: `3px solid ${c.borderColor}`, borderRadius: '4px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                    {/* Header - Click to edit game name/stakes */}
+                  <div style={{ flex: '1 1 0', minWidth: '200px', border: `3px solid ${c.borderColor}`, borderRadius: '6px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                    {/* Column Header - Click to Edit */}
                     <div
                       onClick={() => {
-                        const parts = gameLabel.split(' ');
+                        const parts = gameLabel.split(/\s+/);
                         setEditGame({ oldLabel: gameLabel, gameType: parts[0], stakes: parts.slice(1).join(' ') });
                       }}
-                      style={{ padding: '14px 10px', textAlign: 'center', fontWeight: 800, fontSize: '26px', color: '#fff', textTransform: 'uppercase', letterSpacing: '1px', background: headerGradient, textShadow: '0 2px 4px rgba(0,0,0,0.5)', borderBottom: headerBorderBottom, cursor: 'pointer', position: 'relative' }}
+                      style={{
+                        padding: '12px 10px', textAlign: 'center', fontWeight: 800, fontSize: '24px',
+                        color: '#FFFFFF', textTransform: 'uppercase', letterSpacing: '1px',
+                        background: headerGradient, textShadow: '0 2px 4px rgba(0,0,0,0.5)',
+                        borderBottom: headerBorderBottom, cursor: 'pointer'
+                      }}
                       title="Click To Edit Game Name & Stakes"
                     >
                       {gameLabel}
                     </div>
-                    {/* Table Numbers with Main/Feeder labels */}
-                    <div style={{ padding: '4px 8px', textAlign: 'center', fontSize: '14px', color: `${c.textColor}99`, borderBottom: `1px solid ${c.borderColor}55`, background: c.cardBgColor, fontWeight: 600, letterSpacing: '0.5px' }}>
+
+                    {/* Active Table Numbers Sub-Row */}
+                    <div style={{ padding: '5px 8px', textAlign: 'center', fontSize: '13px', color: `${c.textColor}AA`, borderBottom: `1px solid ${c.borderColor}55`, background: c.cardBgColor, fontWeight: 700, letterSpacing: '0.5px' }}>
                       {tableNums.length > 0 ? tableNums.map((tn, i) => (
                         <span key={tn}>
                           {i > 0 && ' · '}
-                          <span style={{ color: i === 0 ? c.accentColor : `${c.textColor}77` }}>
-                            T{tn}{tableNums.length > 1 ? (i === 0 ? ' ★' : ' ⇢') : ''}
+                          <span style={{ color: i === 0 ? c.accentColor : `${c.textColor}88` }}>
+                            T{tn}{tableNums.length > 1 ? (i === 0 ? ' Main' : ' Feeder') : ''}
                           </span>
                         </span>
-                      )) : '-'}
+                      )) : 'Interest List'}
                     </div>
-                    {/* Player Names */}
+
+                    {/* Player Rows */}
                     <div style={{ flex: 1, background: c.bgColor }}>
-                      {entries.map((entry) => {
+                      {entries.map((entry, entryIdx) => {
                         const isCalled = entry.status === 'called';
                         const isSelected = selectedPlayer?.id === entry.id;
-                        const hasApp = entry.signup_method === 'app';
-                        const isWeb = entry.signup_method === 'web';
+                        const source = resolveEntrySource(entry);
+                        const badgeMeta = getSourceBadgeMeta(source);
                         const isCheckedIn = !!entry.checked_in_at;
-                        // Calculate web check-in countdown (1 hour from creation)
-                        const webMinutesLeft = isWeb && !isCheckedIn && entry.created_at
-                          ? Math.max(0, Math.ceil((new Date(entry.created_at).getTime() + 60 * 60 * 1000 - Date.now()) / 60000))
+                        const isRemoteHold = (source === 'web' || source === 'call_in' || source === 'phone') && !isCheckedIn;
+                        const displayNote = cleanDisplayNotes(entry.notes);
+
+                        // Call-In / Web arrival hold countdown (60 min)
+                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.created_at
+                          ? (new Date(entry.created_at).getTime() + 60 * 60 * 1000) - nowMs
                           : null;
-                        const isExpired = webMinutesLeft !== null && webMinutesLeft <= 0;
-                        // Calculate texted countdown (10 min from last_called_at)
-                        const calledMinutesLeft = isCalled && entry.last_called_at
-                          ? Math.max(0, Math.ceil((new Date(entry.last_called_at).getTime() + CALL_EXPIRY_MINUTES * 60 * 1000 - Date.now()) / 60000))
+                        const isArrivalExpired = arrivalRemainingMs !== null && arrivalRemainingMs <= 0;
+
+                        // Called seat hold countdown (venue callTimeoutMinutes, live mm:ss)
+                        const calledRemainingMs = isCalled && nowMs && entry.last_called_at
+                          ? (new Date(entry.last_called_at).getTime() + callTimeoutMinutes * 60 * 1000) - nowMs
                           : null;
+                        const isCallUrgent = calledRemainingMs !== null && calledRemainingMs <= 2 * 60 * 1000;
+
                         return (
                           <div key={entry.id}>
                             <div
                               onClick={() => setSelectedPlayer(isSelected ? null : entry)}
                               style={{
-                                padding: '8px 12px', borderBottom: `1px solid ${c.bgColor === '#000000' ? '#1a1a1a' : c.borderColor + '22'}`,
+                                padding: '8px 10px',
+                                borderBottom: `1px solid ${c.bgColor === '#000000' ? '#132A42' : c.borderColor + '22'}`,
                                 cursor: 'pointer', display: 'flex', alignItems: 'center',
-                                justifyContent: 'space-between', transition: 'background-color 0.1s',
-                                backgroundColor: isCalled ? `${c.accentColor}14` : isExpired ? 'rgba(239,68,68,0.08)' : isSelected ? 'rgba(255,255,255,0.04)' : 'transparent'
+                                justifyContent: 'space-between', gap: '6px',
+                                backgroundColor: isCalled
+                                  ? `${c.accentColor}16`
+                                  : isArrivalExpired
+                                    ? 'rgba(239,68,68,0.1)'
+                                    : isSelected
+                                      ? 'rgba(134,218,255,0.08)'
+                                      : 'transparent'
                               }}
                             >
-                              <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                {hasApp && <span style={{ color: c.accentColor, fontSize: '16px' }}>♦</span>}
-                                {isWeb && !isCheckedIn && (
-                                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#fff', background: isExpired ? '#EF4444' : '#3B82F6', padding: '1px 5px', borderRadius: '3px', letterSpacing: '0.5px', lineHeight: '16px' }}>
-                                    {isExpired ? '⚠ EXPIRED' : 'WEB'}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, flex: 1 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span style={{
+                                    fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.2px',
+                                    color: isCalled ? c.accentColor : isArrivalExpired ? '#F87171' : c.textColor,
+                                    lineHeight: 1.15
+                                  }}>
+                                    {titleCase(entry.player_name)}
                                   </span>
-                                )}
-                                {isWeb && isCheckedIn && (
-                                  <CheckCircle size={14} style={{ color: '#10B981' }} />
-                                )}
-                                <span style={{ fontSize: `${c.playerFontSize}px`, fontWeight: 700, letterSpacing: '0.3px', color: isCalled ? c.accentColor : isExpired ? '#EF4444' : c.textColor }}>
-                                  {titleCase(entry.player_name)}
-                                </span>
-                                {isWeb && !isCheckedIn && webMinutesLeft !== null && !isExpired && (
-                                  <span style={{ fontSize: '12px', color: webMinutesLeft <= 10 ? '#22D3EE' : '#9FB3C8', fontWeight: 600 }}>
-                                    {webMinutesLeft}m
+                                  {isCheckedIn && <CheckCircle size={14} color="#10B981" title="Arrived" />}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+                                  <span style={{
+                                    fontSize: '10px', fontWeight: 800, padding: '1px 6px', borderRadius: '4px',
+                                    background: badgeMeta.bg, border: `1px solid ${badgeMeta.border}`,
+                                    color: badgeMeta.color, letterSpacing: '0.3px'
+                                  }}>
+                                    {badgeMeta.label}
                                   </span>
-                                )}
-                              </span>
+                                  {isRemoteHold && arrivalRemainingMs !== null && (
+                                    <span style={{
+                                      fontSize: '11px', fontWeight: 700,
+                                      color: isArrivalExpired ? '#F87171' : arrivalRemainingMs <= 10 * 60 * 1000 ? '#22D3EE' : '#9FB3C8',
+                                      display: 'inline-flex', alignItems: 'center', gap: '3px'
+                                    }}>
+                                      <Clock size={11} />
+                                      {isArrivalExpired ? 'Expired' : `${Math.ceil(arrivalRemainingMs / 60000)}m`}
+                                    </span>
+                                  )}
+                                  {(entry.call_count || 0) > 1 && (
+                                    <span style={{
+                                      fontSize: '10px', fontWeight: 800, padding: '1px 5px', borderRadius: '4px',
+                                      background: '#132A42', color: '#86DAFF'
+                                    }}>
+                                      {entry.call_count}x
+                                    </span>
+                                  )}
+                                  {displayNote && (
+                                    <span style={{ fontSize: '11px', color: '#9FB3C8', maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={displayNote}>
+                                      {displayNote}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
                               {isCalled && (
-                                <span style={{ fontSize: '12px', fontWeight: 800, color: c.bgColor, background: calledMinutesLeft !== null && calledMinutesLeft <= 3 ? '#EF4444' : c.accentColor, padding: '2px 6px', borderRadius: '3px', letterSpacing: '0.5px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                  TEXTED{calledMinutesLeft !== null ? ` ${calledMinutesLeft}m` : ''}
+                                <span style={{
+                                  fontSize: '12px', fontWeight: 800, flexShrink: 0,
+                                  color: isCallUrgent ? '#FFFFFF' : '#040D18',
+                                  background: isCallUrgent ? '#EF4444' : c.accentColor,
+                                  padding: '3px 7px', borderRadius: '4px', letterSpacing: '0.4px',
+                                  display: 'inline-flex', alignItems: 'center', gap: '4px'
+                                }}>
+                                  <Clock size={11} />
+                                  {calledRemainingMs !== null ? formatCountdownMMSS(calledRemainingMs) : 'Called'}
                                 </span>
                               )}
                             </div>
 
+                            {/* Expanded Action Bar */}
                             {isSelected && (
-                              <div style={{ display: 'flex', padding: '8px 12px', gap: '8px', background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 5)}, ${c.cardBgColor})`, borderBottom: `2px solid ${c.borderColor}55`, flexWrap: 'wrap' }}>
-                                {isWeb && !isCheckedIn && (
-                                  <button onClick={(e) => { e.stopPropagation(); handleCheckIn(entry); }} style={makeActionBtnGreen(c)}>
-                                    <CheckCircle size={18} /> Check In
+                              <div style={{
+                                display: 'flex', padding: '8px 10px', gap: '6px',
+                                background: '#0A1829', borderBottom: `2px solid ${c.borderColor}`,
+                                flexWrap: 'wrap'
+                              }}>
+                                {!isCheckedIn && (
+                                  <button
+                                    type="button"
+                                    disabled={actionLock === entry.id}
+                                    onClick={(e) => { e.stopPropagation(); handleCheckIn(entry); }}
+                                    style={makeActionBtnGreen()}
+                                  >
+                                    <CheckCircle size={14} /> Mark Arrived
                                   </button>
                                 )}
-                                {entry.status !== 'called' && (
-                                  <button onClick={(e) => { e.stopPropagation(); handleCall(entry); }}
-                                    disabled={callLoading === entry.id} style={makeActionBtn(c)}>
-                                    {callLoading === entry.id ? <Loader2 size={18} className="animate-spin" /> : <PhoneCall size={18} />}
-                                    Text
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleCall(entry); }}
+                                  disabled={callLoading === entry.id || actionLock === entry.id}
+                                  style={makeActionBtn(c)}
+                                >
+                                  {callLoading === entry.id ? <Loader2 size={14} className="animate-spin" /> : <PhoneCall size={14} />}
+                                  {isCalled ? 'Re-Call SMS' : 'Call SMS'}
+                                </button>
+                                {isCalled && (
+                                  <button
+                                    type="button"
+                                    disabled={actionLock === entry.id}
+                                    onClick={(e) => { e.stopPropagation(); handleHoldExtend(entry, 5); }}
+                                    style={makeActionBtn(c)}
+                                  >
+                                    <Clock size={14} /> Hold +5m
                                   </button>
                                 )}
-                                <button onClick={(e) => { e.stopPropagation(); setSeatModal(entry); }} style={makeActionBtnGreen(c)}>
-                                  <Armchair size={18} /> Seat
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id}
+                                  onClick={(e) => { e.stopPropagation(); setSeatModal(entry); }}
+                                  style={makeActionBtnGreen()}
+                                >
+                                  <Armchair size={14} /> Seat Player
                                 </button>
-                                <button onClick={(e) => { e.stopPropagation(); handlePass(entry); }} style={makeActionBtn(c)}>
-                                  <SkipForward size={18} /> Pass
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id}
+                                  onClick={(e) => { e.stopPropagation(); handlePass(entry); }}
+                                  style={makeActionBtn(c)}
+                                >
+                                  <SkipForward size={14} /> Pass
                                 </button>
-                                <button onClick={(e) => { e.stopPropagation(); handleRemove(entry); }} style={makeActionBtnRed(c)}>
-                                  <Trash2 size={18} />
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id || entryIdx === 0}
+                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'up', entries); }}
+                                  aria-label="Move Player Up"
+                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: entryIdx === 0 ? 0.4 : 1 }}
+                                >
+                                  <ArrowUp size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id || entryIdx === entries.length - 1}
+                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'down', entries); }}
+                                  aria-label="Move Player Down"
+                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: entryIdx === entries.length - 1 ? 0.4 : 1 }}
+                                >
+                                  <ArrowDown size={14} />
+                                </button>
+                                {isCalled && (
+                                  <button
+                                    type="button"
+                                    disabled={actionLock === entry.id}
+                                    onClick={(e) => { e.stopPropagation(); handleNoShow(entry); }}
+                                    style={makeActionBtnRed()}
+                                  >
+                                    <UserX size={14} /> No-Show
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={actionLock === entry.id}
+                                  onClick={(e) => { e.stopPropagation(); handleRemove(entry); }}
+                                  aria-label="Remove Player"
+                                  style={makeActionBtnRed()}
+                                >
+                                  <Trash2 size={14} /> Remove
                                 </button>
                               </div>
                             )}
@@ -787,92 +1527,103 @@ const parts = gameLabel.split(' ');
                       })}
                     </div>
 
-                    {/* Join Wait List Button */}
+                    {/* Join Wait List CTA */}
                     <div style={{ padding: '8px', background: c.cardBgColor, borderTop: `1px solid ${c.borderColor}44`, marginTop: 'auto' }}>
                       <button
+                        type="button"
                         onClick={() => {
                           setAddGameType(gameLabel);
+                          setAddDefaultSource('walk_in');
                           setShowAddWalkIn(true);
                         }}
                         style={{
-                          width: '100%', padding: '12px 8px', fontSize: '16px', fontWeight: 800,
+                          width: '100%', padding: '11px 8px', fontSize: '15px', fontWeight: 800,
                           letterSpacing: '1px', textTransform: 'uppercase',
                           background: `linear-gradient(180deg, ${lighten(c.headerColor, 15)}, ${c.headerColor})`,
                           border: `2px solid ${c.accentColor}`,
-                          borderRadius: '6px', color: '#fff', cursor: 'pointer',
-                          boxShadow: `0 2px 8px ${c.accentColor}33, inset 0 1px 0 rgba(255,255,255,0.15)`,
-                          textShadow: '0 1px 3px rgba(0,0,0,0.5)' }}
+                          borderRadius: '6px', color: '#FFFFFF', cursor: 'pointer',
+                          boxShadow: `0 2px 8px ${c.accentColor}33`,
+                          textShadow: '0 1px 3px rgba(0,0,0,0.5)'
+                        }}
                       >
                         Join Wait List
                       </button>
                     </div>
                   </div>
 
-                  {/* ═══ MUST-MOVE COLUMNS - Separate columns next to the game ═══ */}
+                  {/* ═══ MUST-MOVE SIDE COLUMNS ═══ */}
                   {mmTables.map(mmGame => {
-                    const seats = mmGame.seats || [];
-                    const targetGame = chain.find(g => g.id === mmGame.move_target_game_id) || chain[0];
-                    const targetOpenSeats = targetGame ? (targetGame.max_seats - targetGame.player_count) : 0;
-                    const canMove = targetOpenSeats > 0 && seats.length > 0;
+                    const seats = Array.isArray(mmGame.seats) ? mmGame.seats : [];
+                    const targetGame = chain.find(g => String(g.id) === String(mmGame.move_target_game_id)) || chain[0];
+                    const targetOpenSeats = Array.isArray(targetGame?.open_seats)
+                      ? targetGame.open_seats.length
+                      : (targetGame ? Math.max(0, (targetGame.max_seats || 9) - (targetGame.player_count || 0)) : 0);
+                    const canMove = targetOpenSeats > 0 && seats.length > 0 && targetGame;
                     const nextPlayer = seats[0] || null;
                     const mmTimeAgo = (dateStr) => {
-                      if (!dateStr) return '';
-                      const diff = Date.now() - new Date(dateStr).getTime();
-                      const mins = Math.floor(diff / 60000);
-                      if (mins < 60) return `${mins}m`;
-                      return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+                      if (!dateStr || !nowMs) return '';
+                      const mins = Math.max(0, Math.floor((nowMs - new Date(dateStr).getTime()) / 60000));
+                      return mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h ${mins % 60}m`;
                     };
 
                     return (
-                      <div key={`mm-${mmGame.id}`} style={{
-                        flex: '0 0 180px', minWidth: '140px',
-                        border: `3px solid ${c.accentColor}44`,
-                        borderRadius: '4px',
-                        display: 'flex', flexDirection: 'column', overflow: 'hidden',
-                        background: c.bgColor }}>
-                        {/* Must-Move Header */}
+                      <div
+                        key={`mm-${mmGame.id}`}
+                        style={{
+                          flex: '0 0 180px', minWidth: '150px',
+                          border: `3px solid ${c.accentColor}44`,
+                          borderRadius: '6px', display: 'flex', flexDirection: 'column',
+                          overflow: 'hidden', background: c.bgColor
+                        }}
+                      >
                         <div style={{
                           padding: '10px 8px', textAlign: 'center',
                           background: `linear-gradient(180deg, ${c.accentColor}25, ${c.accentColor}10)`,
-                          borderBottom: `2px solid ${c.accentColor}33` }}>
+                          borderBottom: `2px solid ${c.accentColor}33`
+                        }}>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginBottom: '2px' }}>
                             <ArrowRightLeft size={14} color={c.accentColor} />
-                            <span style={{ fontSize: '13px', fontWeight: 800, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-                              Must Move List
+                            <span style={{ fontSize: '12px', fontWeight: 800, color: c.accentColor, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+                              Must-Move List
                             </span>
                           </div>
-                          <div style={{ fontSize: '11px', color: `${c.textColor}77`, fontWeight: 600 }}>
-                            T{mmGame.table_number} → T{targetGame?.table_number || '?'}
+                          <div style={{ fontSize: '11px', color: `${c.textColor}88`, fontWeight: 700 }}>
+                            T{mmGame.table_number} → T{targetGame?.table_number ?? '?'}
                           </div>
                         </div>
 
-                        {/* Player Queue (FIFO ordered) */}
                         <div style={{ flex: 1, overflow: 'auto' }}>
                           {seats.map((seat, idx) => {
                             const isNext = idx === 0;
                             return (
-                              <div key={seat.id} style={{
-                                padding: '6px 8px', display: 'flex', alignItems: 'center', gap: '6px',
-                                borderBottom: `1px solid ${c.bgColor === '#000000' ? '#1a1a1a' : c.borderColor + '22'}`,
-                                background: isNext ? `${c.accentColor}12` : 'transparent' }}>
+                              <div
+                                key={seat.id}
+                                style={{
+                                  padding: '6px 8px', display: 'flex', alignItems: 'center', gap: '6px',
+                                  borderBottom: `1px solid ${c.bgColor === '#000000' ? '#132A42' : c.borderColor + '22'}`,
+                                  background: isNext ? `${c.accentColor}14` : 'transparent'
+                                }}
+                              >
                                 <span style={{
                                   width: '20px', height: '20px', borderRadius: '4px', flexShrink: 0,
                                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                                   fontSize: '10px', fontWeight: 800,
-                                  background: isNext ? c.accentColor : `${c.textColor}15`,
-                                  color: isNext ? c.bgColor : `${c.textColor}66` }}>
+                                  background: isNext ? c.accentColor : '#132A42',
+                                  color: isNext ? '#040D18' : '#BDD0E2'
+                                }}>
                                   {idx + 1}
                                 </span>
                                 <span style={{ flex: 1, minWidth: 0 }}>
                                   <span style={{
-                                    fontSize: `${Math.max(14, c.playerFontSize - 8)}px`,
+                                    fontSize: `${Math.max(13, c.playerFontSize - 10)}px`,
                                     fontWeight: isNext ? 700 : 500,
-                                    color: isNext ? c.accentColor : `${c.textColor}99`,
-                                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}>
+                                    color: isNext ? c.accentColor : `${c.textColor}AA`,
+                                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block'
+                                  }}>
                                     {titleCase(seat.player_name || 'Unknown')}
                                   </span>
                                   {seat.seated_at && (
-                                    <span style={{ fontSize: '10px', color: `${c.textColor}44` }}>
+                                    <span style={{ fontSize: '10px', color: '#9FB3C8' }}>
                                       {mmTimeAgo(seat.seated_at)}
                                     </span>
                                   )}
@@ -880,10 +1631,11 @@ const parts = gameLabel.split(' ');
                                 {isNext && (
                                   <span style={{
                                     padding: '2px 5px', borderRadius: '3px', fontSize: '9px', fontWeight: 800,
-                                    letterSpacing: '0.5px', flexShrink: 0,
+                                    letterSpacing: '0.4px', flexShrink: 0,
                                     background: canMove ? c.accentColor : '#EF4444',
-                                    color: canMove ? c.bgColor : '#fff' }}>
-                                    {canMove ? 'NEXT' : 'FULL'}
+                                    color: canMove ? '#040D18' : '#FFFFFF'
+                                  }}>
+                                    {canMove ? 'Next' : 'Full'}
                                   </span>
                                 )}
                               </div>
@@ -891,45 +1643,23 @@ const parts = gameLabel.split(' ');
                           })}
                         </div>
 
-                        {/* Move button */}
                         {canMove && nextPlayer && (
                           <div style={{ padding: '6px 8px', borderTop: `1px solid ${c.accentColor}22` }}>
                             <button
+                              type="button"
                               disabled={moveLoading === mmGame.id}
-                              onClick={async () => {
-                                setMoveLoading(mmGame.id);
-                                try {
-const res = await commanderFetch('/api/commander/games/must-move-status', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ must_move_game_id: mmGame.id, target_game_id: targetGame.id })
-                                  });
-                                  if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-                                  const json = await res.json();
-                                  if (json.success) {
-                                    setSmsStatus({ type: 'sent', text: apiData(json).message });
-                                    setTimeout(() => setSmsStatus(null), 4000);
-                                    await fetchData();
-                                    broadcastChange('games');
-                                  } else {
-                                    setSmsStatus({ type: 'none', text: json.error || 'Move Failed' });
-                                    setTimeout(() => setSmsStatus(null), 4000);
-                                  }
-                                } catch { setSmsStatus({ type: 'none', text: 'Network Error' }); setTimeout(() => setSmsStatus(null), 4000); }
-                                finally { setMoveLoading(null); }
-                              }}
+                              onClick={() => handleMoveMustMove(mmGame, targetGame)}
                               style={{
-                                width: '100%', padding: '7px 6px', fontSize: '11px', fontWeight: 800,
+                                width: '100%', padding: '8px 6px', fontSize: '11px', fontWeight: 800,
                                 letterSpacing: '0.3px', textTransform: 'uppercase',
                                 background: `linear-gradient(180deg, ${lighten(c.headerColor, 10)}, ${darken(c.headerColor, 10)})`,
                                 border: `1px solid ${c.accentColor}`, borderRadius: '4px',
-                                color: '#fff', cursor: 'pointer',
+                                color: '#FFFFFF', cursor: 'pointer',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px',
-                                opacity: moveLoading === mmGame.id ? 0.6 : 1 }}
+                                opacity: moveLoading === mmGame.id ? 0.6 : 1
+                              }}
                             >
-                              {moveLoading === mmGame.id
-                                ? <Loader2 size={12} className="animate-spin" />
-                                : <ArrowRight size={12} />}
+                              {moveLoading === mmGame.id ? <Loader2 size={12} className="animate-spin" /> : <ArrowRight size={12} />}
                               Move → T{targetGame?.table_number}
                             </button>
                           </div>
@@ -937,7 +1667,6 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
                       </div>
                     );
                   })}
-
                 </div>
               );
             })}
@@ -963,10 +1692,10 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
         )}
 
         {/* ═══ SCROLLING TICKER ═══ */}
-        <div style={{ padding: '18px 0', borderTop: `2px solid ${c.borderColor}55`, background: c.cardBgColor, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
+        <div style={{ padding: '16px 0', borderTop: `2px solid ${c.borderColor}55`, background: c.cardBgColor, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
           <div style={{ display: 'inline-flex', animation: 'tickerScroll 30s linear infinite' }}>
-            <span style={{ fontSize: '39px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
-            <span style={{ fontSize: '39px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
+            <span style={{ fontSize: '36px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
+            <span style={{ fontSize: '36px', color: c.accentColor, fontWeight: 700, letterSpacing: '1px', paddingRight: '150px', whiteSpace: 'nowrap' }}>{tickerMessage}</span>
           </div>
         </div>
 
@@ -980,23 +1709,27 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
           showBorder={true}
         />
 
-        {/* ═══ SEAT MODAL - Oval Poker Table Visual ═══ */}
+        {/* ═══ SEAT MODAL - Club Arena Oval Poker Table Visual ═══ */}
         {seatModal && (() => {
-          // Filter tables to match the player's game type
           const seatGameType = (seatModal.game_type || '').toUpperCase();
-          const seatStakes = (seatModal.stakes || '').trim();
+          const seatStakesRaw = (seatModal.stakes || '').trim();
+          const seatStakesNorm = normStakes(seatStakesRaw);
+
+          // Normalized game+stakes table matching (P0-2)
           const matchingTables = activeTables.filter(t => {
-            const tGame = (t.game_type || t.current_game_type || '').toUpperCase();
-            const tStakes = (t.stakes || t.current_stakes || '').trim();
-            return tGame === seatGameType && tStakes === seatStakes;
+            const games = Array.isArray(t.commander_games) ? t.commander_games : [];
+            const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
+            const tGame = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
+            const tStakes = normStakes(t.stakes || t.current_stakes || activeGame?.stakes || '');
+            return tGame === seatGameType && tStakes === seatStakesNorm;
           });
           const tablesToShow = matchingTables.length > 0 ? matchingTables : activeTables;
           const tablesWithOpen = tablesToShow.filter(t => {
-            const seated = (t.seats || []).filter(s => s.status === 'occupied').length;
+            const seated = Array.isArray(t.seats) ? t.seats.filter(s => s.status === 'occupied').length : 0;
             return seated < (t.max_seats || 9);
           });
 
-          // Arc-length parameterized ellipse for equal visual spacing (same as Club Arena)
+          // Arc-length parameterized ellipse for equal visual spacing
           const rx = 47, ry = 22, cxE = 50, cyE = 50;
           const STEPS = 360;
           const startAngle = Math.PI / 2;
@@ -1017,7 +1750,8 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
             const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
             allPos.push({
               top: `${cyE + ry * Math.sin(angle)}%`,
-              left: `${cxE + rx * Math.cos(angle)}%` });
+              left: `${cxE + rx * Math.cos(angle)}%`
+            });
           }
           const dealerPos = allPos[0];
           const seatPositions = allPos.slice(1);
@@ -1029,137 +1763,142 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
                   <div>
                     <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Seat Player</h3>
-                    <p style={{ fontSize: '14px', color: `${c.textColor}88`, margin: '2px 0 0' }}>
-                      {titleCase(seatModal.player_name)} - {seatStakes} {seatGameType}
+                    <p style={{ fontSize: '14px', color: `${c.textColor}99`, margin: '2px 0 0' }}>
+                      {titleCase(seatModal.player_name)} - {seatStakesRaw} {seatGameType}
                     </p>
                   </div>
-                  <button onClick={() => setSeatModal(null)} style={modalCloseStyle(c)}><X size={14} /></button>
+                  <button type="button" onClick={() => setSeatModal(null)} aria-label="Close Seat Modal" style={modalCloseStyle(c)}><X size={14} /></button>
                 </div>
                 <div style={{ maxHeight: '70vh', overflowY: 'auto' }}>
                   {tablesWithOpen.length === 0 ? (
-                    <p style={{ color: `${c.textColor}66`, textAlign: 'center', padding: '24px', fontSize: '14px' }}>No Tables With Open Seats For {seatStakes} {seatGameType}</p>
+                    <p style={{ color: `${c.textColor}88`, textAlign: 'center', padding: '24px', fontSize: '14px' }}>
+                      No Tables With Open Seats For {seatStakesRaw} {seatGameType}
+                    </p>
                   ) : tablesWithOpen.map((table, tIdx) => {
                     const maxSeats = table.max_seats || 9;
-                    const seats = table.seats || [];
+                    const seats = Array.isArray(table.seats) ? table.seats : [];
                     const isMain = tIdx === 0 && tablesWithOpen.length > 1;
                     const isFeeder = tIdx > 0 && tablesWithOpen.length > 1;
-                    const tGame = (table.game_type || table.current_game_type || '').toUpperCase();
-                    const tStakes = (table.stakes || table.current_stakes || '').trim();
+                    const games = Array.isArray(table.commander_games) ? table.commander_games : [];
+                    const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
+                    const tGame = (table.game_type || table.current_game_type || activeGame?.game_type || '').toUpperCase();
+                    const tStakes = (table.stakes || table.current_stakes || activeGame?.stakes || '').trim();
                     const occupiedCount = seats.filter(s => s.status === 'occupied').length;
                     const openCount = maxSeats - occupiedCount;
                     const seatArr = Array.from({ length: maxSeats }, (_, i) => {
-                      const taken = seats.find(s => s.seat_number === i + 1 && s.status === 'occupied');
+                      const taken = seats.find(s => Number(s.seat_number) === i + 1 && s.status === 'occupied');
                       return { number: i + 1, taken };
                     });
 
                     return (
-                      <div key={table.table_number} style={{ background: '#0a0f1a', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
-                        {/* Table Header */}
-                        <div style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div key={table.id || table.table_number} style={{ background: '#0A1829', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
+                        <div style={{ padding: '10px 16px', background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', color: '#FFFFFF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <div>
                             <div style={{ fontSize: '15px', fontWeight: 800 }}>Table {table.table_number}</div>
-                            <div style={{ fontSize: '12px', opacity: 0.9 }}>{tGame} · {tStakes} · {maxSeats}-max</div>
+                            <div style={{ fontSize: '12px', opacity: 0.92 }}>{tGame} · {tStakes} · {maxSeats}-Max</div>
                           </div>
                           <div style={{ textAlign: 'right' }}>
-                            {isMain && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.25)', marginRight: 6 }}>MAIN</span>}
-                            {isFeeder && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', marginRight: 6 }}>FEEDER</span>}
-                            <div style={{ fontSize: 11, marginTop: 4, opacity: 0.85 }}>
+                            {isMain && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.25)', marginRight: 6 }}>Main</span>}
+                            {isFeeder && <span style={{ padding: '3px 10px', borderRadius: 12, fontSize: 11, fontWeight: 700, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', marginRight: 6 }}>Feeder</span>}
+                            <div style={{ fontSize: 11, marginTop: 4, opacity: 0.9 }}>
                               {occupiedCount}/{maxSeats} Seated
                               {openCount > 0 && <span style={{ color: '#86efac', marginLeft: 4 }}>({openCount} Open)</span>}
                             </div>
                           </div>
                         </div>
 
-                        {/* Oval Poker Table */}
                         <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '60%', overflow: 'hidden' })}>
-                        <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-20%' }}>
-                          {/* Club Arena table skin (felt + rail) */}
-                          <ClubArenaTableFelt />
+                          <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-20%' }}>
+                            <ClubArenaTableFelt />
 
-                          {/* Center Info */}
-                          <div className="ca-seat-center" style={{ position: 'absolute', top: '48%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
-                            <div style={{ fontSize: sp(12, 9), fontWeight: 600, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
-                              Table {table.table_number}
+                            <div className="ca-seat-center" style={{ position: 'absolute', top: '48%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
+                              <div style={{ fontSize: sp(12, 9), fontWeight: 600, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: 1.5, marginBottom: 4 }}>
+                                Table {table.table_number}
+                              </div>
+                              <div style={{ fontSize: sp(18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.9)', textTransform: 'uppercase', letterSpacing: 1 }}>
+                                {tStakes} {tGame}
+                              </div>
+                              <div style={{ fontSize: sp(12, 9), color: '#4ADE80', marginTop: 6, fontWeight: 700 }}>
+                                Tap An Open Seat To Assign
+                              </div>
                             </div>
-                            <div style={{ fontSize: sp(18, 12), fontWeight: 800, color: 'rgba(255,255,255,0.85)', textTransform: 'uppercase', letterSpacing: 1 }}>
-                              {tStakes} {tGame}
+
+                            <div className={seatClass(50, 'ca-seat--dealer')} style={{ position: 'absolute', top: dealerPos.top, left: dealerPos.left, transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(70, 30), zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                              <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(44, 20), { margin: '0 auto 2px' })}>D</div>
                             </div>
-                            <div style={{ fontSize: sp(12, 9), color: '#4CAF50', marginTop: 6, fontWeight: 700 }}>
-                              Tap An Open Seat To Assign
-                            </div>
-                          </div>
 
-                          {/* Dealer */}
-                          <div className={seatClass(50, 'ca-seat--dealer')} style={{ position: 'absolute', top: dealerPos.top, left: dealerPos.left, transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(70, 30), zIndex: 3, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                            <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(44, 20), { margin: '0 auto 2px' })}>D</div>
-                          </div>
+                            {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
+                              const pos = seatPositions[idx];
+                              const isOccupied = !!seat.taken;
+                              const firstName = seat.taken?.player_name?.split(' ')[0] || '';
+                              const initial = firstName ? firstName[0].toUpperCase() : '';
+                              const leftPct = parseFloat(pos.left);
+                              const isLeftSide = leftPct < 25;
+                              const isRightSide = leftPct > 75;
+                              const badgeTransform = isLeftSide
+                                ? `translate(calc(-1 * ${sp(14)}), -50%)`
+                                : isRightSide
+                                  ? `translate(calc(-100% + ${sp(14)}), -50%)`
+                                  : 'translate(-50%, -50%)';
+                              const badgeDirection = isRightSide ? 'row-reverse' : 'row';
 
-                          {/* Player Seats */}
-                          {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
-                            const pos = seatPositions[idx];
-                            const isOccupied = !!seat.taken;
-                            const firstName = seat.taken?.player_name?.split(' ')[0] || '';
-                            const initial = firstName ? firstName[0].toUpperCase() : '';
-                            const leftPct = parseFloat(pos.left);
-                            const isLeftSide = leftPct < 25;
-                            const isRightSide = leftPct > 75;
-                            const badgeTransform = isLeftSide
-                              ? `translate(calc(-1 * ${sp(14)}), -50%)`
-                              : isRightSide
-                                ? `translate(calc(-100% + ${sp(14)}), -50%)`
-                                : 'translate(-50%, -50%)';
-                            const badgeDirection = isRightSide ? 'row-reverse' : 'row';
+                              if (isOccupied) {
+                                return (
+                                  <div key={seat.number} className={seatClass(leftPct)} style={{
+                                    position: 'absolute', top: pos.top, left: pos.left,
+                                    transform: badgeTransform, zIndex: 2,
+                                    display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
+                                    background: 'rgba(10,24,41,0.92)', borderRadius: sp(12, 6),
+                                    padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
+                                    border: '2px solid rgba(25,129,236,0.55)',
+                                    backdropFilter: 'blur(6px)', minWidth: sp(60, 30)
+                                  }}>
+                                    <div className="ca-seat__avatar" style={{
+                                      width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
+                                      background: 'linear-gradient(135deg, #1981EC, #0C55C0)',
+                                      border: '2px solid rgba(25,129,236,0.6)',
+                                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                      fontSize: sp(18, 9), fontWeight: 800, color: '#FFFFFF'
+                                    }}>{initial}</div>
+                                    <div className="ca-seat__name" style={{ fontSize: sp(11, 9), fontWeight: 600, color: '#F2F7FF', maxWidth: sp(70, 30), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {firstName}
+                                    </div>
+                                  </div>
+                                );
+                              }
 
-                            if (isOccupied) {
                               return (
-                                <div key={seat.number} className={seatClass(leftPct)} style={{
-                                  position: 'absolute', top: pos.top, left: pos.left,
-                                  transform: badgeTransform, zIndex: 2,
-                                  display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
-                                  background: 'rgba(36,37,38,0.9)', borderRadius: sp(12, 6),
-                                  padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
-                                  border: '2px solid rgba(25, 129, 236,0.5)',
-                                  backdropFilter: 'blur(6px)', minWidth: sp(60, 30) }}>
+                                <button
+                                  key={seat.number}
+                                  type="button"
+                                  className={seatClass(leftPct)}
+                                  disabled={actionLock === seatModal.id}
+                                  onClick={() => handleSeat(seatModal, table, seat.number)}
+                                  style={{
+                                    position: 'absolute', top: pos.top, left: pos.left,
+                                    transform: badgeTransform, zIndex: 2,
+                                    display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
+                                    background: 'rgba(10,24,41,0.8)', borderRadius: sp(12, 6),
+                                    padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
+                                    border: '2px solid rgba(74,222,128,0.55)',
+                                    backdropFilter: 'blur(6px)', minWidth: sp(60, 30),
+                                    cursor: 'pointer', transition: 'all 0.2s'
+                                  }}
+                                >
                                   <div className="ca-seat__avatar" style={{
                                     width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
-                                    background: 'linear-gradient(135deg, #1981EC, #1565c0)',
-                                    border: '2px solid rgba(25, 129, 236,0.6)',
+                                    background: 'rgba(74,222,128,0.18)',
+                                    border: '2px solid rgba(74,222,128,0.5)',
                                     display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    fontSize: sp(18, 9), fontWeight: 800, color: '#fff' }}>{initial}</div>
-                                  <div className="ca-seat__name" style={{ fontSize: sp(11, 9), fontWeight: 600, color: '#F2F7FF', maxWidth: sp(70, 30), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                    {firstName}
+                                    fontSize: sp(16, 8), fontWeight: 800, color: '#4ADE80'
+                                  }}>{seat.number}</div>
+                                  <div className="ca-seat__name" style={{ fontSize: sp(10, 8), fontWeight: 700, color: '#4ADE80', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                                    Open
                                   </div>
-                                </div>
+                                </button>
                               );
-                            }
-
-                            // Open seat - clickable to assign player
-                            return (
-                              <button key={seat.number} className={seatClass(leftPct)} onClick={() => handleSeat(seatModal, table.table_number, seat.number)} style={{
-                                position: 'absolute', top: pos.top, left: pos.left,
-                                transform: badgeTransform, zIndex: 2,
-                                display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(6, 2),
-                                background: 'rgba(36,37,38,0.7)', borderRadius: sp(12, 6),
-                                padding: `${sp(4, 2)} ${sp(10, 4)} ${sp(4, 2)} ${sp(4, 2)}`,
-                                border: '2px solid rgba(76,175,80,0.5)',
-                                backdropFilter: 'blur(6px)', minWidth: sp(60, 30),
-                                cursor: 'pointer', transition: 'all 0.2s' }}
-                                onMouseEnter={e => { e.currentTarget.style.background = 'rgba(76,175,80,0.2)'; e.currentTarget.style.borderColor = '#4CAF50'; e.currentTarget.style.boxShadow = '0 0 12px rgba(76,175,80,0.5)'; }}
-                                onMouseLeave={e => { e.currentTarget.style.background = 'rgba(36,37,38,0.7)'; e.currentTarget.style.borderColor = 'rgba(76,175,80,0.5)'; e.currentTarget.style.boxShadow = 'none'; }}
-                              >
-                                <div className="ca-seat__avatar" style={{
-                                  width: sp(44, 20), height: sp(44, 20), borderRadius: '50%', flexShrink: 0,
-                                  background: 'rgba(76,175,80,0.15)',
-                                  border: '2px solid rgba(76,175,80,0.4)',
-                                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                  fontSize: sp(16, 8), fontWeight: 800, color: '#4CAF50' }}>{seat.number}</div>
-                                <div className="ca-seat__name" style={{ fontSize: sp(10, 8), fontWeight: 700, color: '#4CAF50', textTransform: 'uppercase', letterSpacing: 0.5 }}>
-                                  Open
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
+                            })}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1170,54 +1909,77 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
           );
         })()}
 
-        {/* ═══ ADD PLAYER MODAL ═══ */}
+        {/* ═══ LAZY-LOADED MULTI-GAME ADD PLAYER MODAL ═══ */}
         {showAddWalkIn && (
-          <div style={overlayStyle} onClick={() => setShowAddWalkIn(false)}>
-            <div style={modalStyle(c)} onClick={e => e.stopPropagation()}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-                <h3 style={{ fontSize: '16px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Player To Waitlist</h3>
-                <button onClick={() => setShowAddWalkIn(false)} style={modalCloseStyle(c)}><X size={14} /></button>
-              </div>
-              <WalkInForm onSubmit={handleAddWalkIn} activeTables={activeTables} custom={custom} defaultGame={addGameType} />
-            </div>
-          </div>
+          <AddPlayerModal
+            onSubmit={handleAddWalkIn}
+            onClose={() => setShowAddWalkIn(false)}
+            activeTables={activeTables}
+            venueGameTypes={venueGameTypes}
+            custom={custom}
+            defaultGame={addGameType}
+            defaultSource={addDefaultSource}
+          />
+        )}
+
+        {/* ═══ LAZY-LOADED TABLE CHANGE QUEUE DRAWER ═══ */}
+        {showTableChanges && (
+          <TableChangeDrawer
+            entries={tableChangeEntries}
+            nowMs={nowMs}
+            custom={custom}
+            actionLock={actionLock}
+            onClose={() => setShowTableChanges(false)}
+            onAddNew={() => {
+              setShowTableChanges(false);
+              setAddDefaultSource('table_change');
+              setShowAddWalkIn(true);
+            }}
+            onCall={handleCall}
+            onSeat={(entry) => { setShowTableChanges(false); setSeatModal(entry); }}
+            onRemove={handleRemove}
+            onReorder={(entry, dir) => handleReorder(entry, dir, tableChangeEntries)}
+          />
         )}
 
         {/* ═══ EDIT GAME MODAL ═══ */}
         {editGame && (
           <div onClick={() => setEditGame(null)} style={overlayStyle}>
             <div onClick={e => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
-              <button onClick={() => setEditGame(null)} style={modalCloseStyle(c)}><X size={16} /></button>
-              <h3 style={{ fontSize: '20px', fontWeight: 700, color: c.accentColor, marginBottom: '16px', textAlign: 'center' }}>Edit Game</h3>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Edit Game</h3>
+                <button type="button" onClick={() => setEditGame(null)} aria-label="Close Edit Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div>
-                  <label style={{ fontSize: '13px', color: `${c.textColor}88`, marginBottom: '4px', display: 'block' }}>Game Type</label>
+                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
                   <input
                     value={editGame.gameType}
                     onChange={e => setEditGame(prev => ({ ...prev, gameType: e.target.value }))}
-                    placeholder="NLH, PLO, etc."
+                    placeholder="NLH, PLO, Etc."
                     style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
                     autoFocus
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '13px', color: `${c.textColor}88`, marginBottom: '4px', display: 'block' }}>Stakes</label>
+                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
                   <input
                     value={editGame.stakes}
                     onChange={e => setEditGame(prev => ({ ...prev, stakes: e.target.value }))}
-                    placeholder="$1/$2, $2/$5, etc."
+                    placeholder="$1/$3, $2/$5, Etc."
                     style={formInputStyle(c)}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                  <button onClick={() => setEditGame(null)} style={{ ...makeBtn(c), flex: 1, background: `${c.textColor}22`, color: c.textColor }}>Cancel</button>
-                  <button onClick={handleRenameGame} style={{ ...makeBtn(c), flex: 1, background: c.accentColor, color: '#000', fontWeight: 700 }}>Save</button>
+                  <button type="button" onClick={() => setEditGame(null)} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
+                  <button type="button" onClick={handleRenameGame} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
                 </div>
                 <button
+                  type="button"
                   onClick={() => handleRemoveGame(editGame.oldLabel)}
-                  style={{ ...makeBtn(c), width: '100%', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', color: '#EF4444', fontWeight: 700, marginTop: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                  style={{ ...makeBtn(c), width: '100%', justifyContent: 'center', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', color: '#F87171', fontWeight: 700, marginTop: '6px' }}
                 >
-                  <Trash size={16} /> Remove This Game
+                  <Trash size={15} /> Remove This Game
                 </button>
               </div>
             </div>
@@ -1228,42 +1990,44 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
         {showAddGame && (
           <div onClick={() => setShowAddGame(false)} style={overlayStyle}>
             <div onClick={e => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
-              <button onClick={() => setShowAddGame(false)} style={modalCloseStyle(c)}><X size={16} /></button>
-              <h3 style={{ fontSize: '20px', fontWeight: 700, color: c.accentColor, marginBottom: '16px', textAlign: 'center' }}>Add Game / Interest List</h3>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
+                <button type="button" onClick={() => setShowAddGame(false)} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
+              </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div>
-                  <label style={{ fontSize: '13px', color: `${c.textColor}88`, marginBottom: '4px', display: 'block' }}>Game Type</label>
+                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
                   <input
                     value={newGameType}
                     onChange={e => setNewGameType(e.target.value)}
-                    placeholder="NLH, PLO, etc."
+                    placeholder="NLH, PLO, Etc."
                     style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
                     autoFocus
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '13px', color: `${c.textColor}88`, marginBottom: '4px', display: 'block' }}>Stakes</label>
+                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
                   <input
                     value={newGameStakes}
                     onChange={e => setNewGameStakes(e.target.value)}
-                    placeholder="$1/$2, $2/$5, etc."
+                    placeholder="$1/$3, $2/$5, Etc."
                     style={formInputStyle(c)}
                   />
                 </div>
                 <div>
-                  <label style={{ fontSize: '13px', color: `${c.textColor}88`, marginBottom: '4px', display: 'block' }}>Table Number</label>
+                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
                   <input
                     value={newGameTable}
                     onChange={e => setNewGameTable(e.target.value)}
-                    placeholder="1, 2, 3... (assigns table)"
+                    placeholder="Table Number"
                     type="number"
                     min="1"
                     style={formInputStyle(c)}
                   />
                 </div>
                 <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                  <button onClick={() => setShowAddGame(false)} style={{ ...makeBtn(c), flex: 1, background: `${c.textColor}22`, color: c.textColor }}>Cancel</button>
-                  <button onClick={handleAddGame} disabled={!newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, background: c.accentColor, color: '#000', fontWeight: 700, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
+                  <button type="button" onClick={() => setShowAddGame(false)} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
+                  <button type="button" onClick={handleAddGame} disabled={!newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
                 </div>
               </div>
             </div>
@@ -1281,24 +2045,26 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
         )}
       </div>
 
-      {/* TOAST - error feedback for action handlers (2026-08-04 audit fix) */}
+      {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
+          boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
+          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 380
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss Toast" style={{
+            background: 'none', border: 'none', color: '#FFFFFF',
+            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8
           }}>×</button>
         </div>
       )}
+
+      {/* P0-9: Mounted ConfirmDialog */}
+      <ConfirmDialog />
 
       <InlineStyle css={`
         @keyframes tickerScroll {
@@ -1310,123 +2076,86 @@ const res = await commanderFetch('/api/commander/games/must-move-status', {
   );
 }
 
-// ── WALK-IN FORM ──────────────────────────────────────────────────
-function WalkInForm({ onSubmit, activeTables, custom: c, defaultGame }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [gameType, setGameType] = useState(defaultGame || 'NLH 1/3');
-  const [submitting, setSubmitting] = useState(false);
-
-  let gameTypes = [...new Set(activeTables.map(t => t.game_type).filter(Boolean))];
-  // Merge custom game types
-  if (c.gameTypes && c.gameTypes.length > 0) {
-    gameTypes = [...new Set([...c.gameTypes, ...gameTypes])];
-  }
-  if (gameTypes.length === 0) gameTypes.push('NLH 1/3', 'NLH 2/5', 'PLO 1/3');
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    setSubmitting(true);
-    await onSubmit({ player_name: name.trim(), phone: phone.trim(), game_type: gameType });
-    setSubmitting(false);
-  };
-
-  return (
-    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-      <div>
-        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: c.textColor, marginBottom: '4px' }}>Player Name *</label>
-        <input type="text" value={name} onChange={e => setName(e.target.value)}
-          placeholder="e.g., Mike S." autoFocus required style={formInputStyle(c)} />
-      </div>
-      <div>
-        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: c.textColor, marginBottom: '4px' }}>Phone <span style={{ color: `${c.textColor}55` }}>(for SMS)</span></label>
-        <input type="tel" value={phone} onChange={e => setPhone(e.target.value)}
-          placeholder="(555) 123-4567" style={formInputStyle(c)} />
-      </div>
-      <div>
-        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: c.textColor, marginBottom: '4px' }}>Game</label>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {gameTypes.map(g => (
-            <button key={g} type="button" onClick={() => setGameType(g)}
-              style={{
-                padding: '6px 14px', borderRadius: '4px', border: `1px solid ${c.borderColor}`,
-                fontSize: '12px', fontWeight: 600, cursor: 'pointer',
-                background: gameType === g ? c.accentColor : c.cardBgColor,
-                color: gameType === g ? '#000' : c.textColor
-              }}>{g}</button>
-          ))}
-        </div>
-      </div>
-      <button type="submit" disabled={!name.trim() || submitting} style={{
-        width: '100%', height: '40px', background: c.accentColor, color: '#000',
-        borderRadius: '4px', border: 'none', fontWeight: 700, fontSize: '14px', cursor: 'pointer'
-      }}>
-        {submitting ? 'Adding...' : 'Add To Waitlist'}
-      </button>
-    </form>
-  );
-}
-
 // ══════════════════════════════════════════════════════════════════
-// ⚙️ DESK SETTINGS MODAL
+// DESK SETTINGS MODAL (P0-3: PIN-safe base64 logo upload + Cancel snapshot revert)
 // ══════════════════════════════════════════════════════════════════
 function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
+  const initialCustomRef = useRef({ ...DEFAULT_CUSTOM, ...custom });
   const [draft, setDraft] = useState({ ...DEFAULT_CUSTOM, ...custom });
   const [activeTab, setActiveTab] = useState('colors');
   const [newGame, setNewGame] = useState('');
   const [uploading, setUploading] = useState(false);
-
-  // ── Toast notification state ──
   const [toast, setToast] = useState(null);
+  const logoInputRef = useRef(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
-  const logoInputRef = useRef(null);
 
+  const handleCancel = () => {
+    onUpdate(initialCustomRef.current);
+    onClose();
+  };
+
+  // P0-3: Upload via commanderFetch('/api/commander/settings/logo') as base64 JSON (works for PIN staff!)
   const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      setToast({ type: 'error', text: 'File Too Large. Maximum 5MB.' });
+      return;
+    }
     setUploading(true);
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-      formData.append('folder', 'logos');
-      formData.append('prefix', 'waitlist-desk');
-      const { data: { session: _deskSess } } = await supabase.auth.getSession();
-      const res = await fetch('/api/social/upload', {
+      const base64Data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const idx = result.indexOf(',');
+          resolve(idx >= 0 ? result.slice(idx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed To Read Image File'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await commanderFetch('/api/commander/settings/logo', {
         method: 'POST',
-        headers: _deskSess?.access_token ? { Authorization: `Bearer ${_deskSess.access_token}` } : {},
-        body: formData });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success && json.url) {
-        update('logoUrl', json.url);
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          data: base64Data,
+          filename: file.name || 'logo.png',
+          contentType: file.type || 'image/png'
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      const uploadedUrl = json.data?.club_logo_url || json.url;
+      if (res.ok && json.success && uploadedUrl) {
+        update('logoUrl', uploadedUrl);
+        setToast({ type: 'success', text: 'Club Logo Uploaded' });
       } else {
-        setToast({ type: 'error', text: 'Upload Failed: ' + (json.error || 'Unknown Error') });
+        setToast({ type: 'error', text: `Upload Failed: ${extractApiError(json, `Request Failed (${res.status})`)}` });
       }
     } catch (err) {
       console.warn('Logo upload error:', err);
       setToast({ type: 'error', text: 'Upload Failed' });
+    } finally {
+      setUploading(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
     }
-    setUploading(false);
-    if (logoInputRef.current) logoInputRef.current.value = '';
   };
 
   const update = (field, value) => {
     const next = { ...draft, [field]: value };
     setDraft(next);
-    onUpdate(next); // live preview
+    onUpdate(next);
   };
 
   const tabs = [
     { id: 'colors', label: 'Colors' },
     { id: 'branding', label: 'Logo & Branding' },
-    { id: 'games', label: 'Game Types' },
+    { id: 'games', label: 'Game Types' }
   ];
 
   const colorFields = [
@@ -1435,32 +2164,32 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
     { key: 'bgColor', label: 'Background' },
     { key: 'cardBgColor', label: 'Bar Background' },
     { key: 'textColor', label: 'Player Text' },
-    { key: 'borderColor', label: 'Borders' },
+    { key: 'borderColor', label: 'Borders' }
   ];
 
   return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div style={{ background: '#111', border: '1px solid #444', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
+    <div style={overlayStyle} onClick={handleCancel}>
+      <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
         {/* Header */}
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid #333', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <Settings size={20} color="#86DAFF" />
-            <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#fff' }}>Desk Customization</h3>
+            <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#F2F7FF' }}>Desk Customization</h3>
           </div>
-          <button onClick={onClose} style={{ width: '32px', height: '32px', borderRadius: '6px', background: '#222', border: '1px solid #444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#888' }}>
+          <button type="button" onClick={handleCancel} aria-label="Close Settings" style={{ width: '32px', height: '32px', borderRadius: '6px', background: '#132A42', border: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#BDD0E2' }}>
             <X size={16} />
           </button>
         </div>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', borderBottom: '1px solid #333', background: '#0a0a0a' }}>
+        <div style={{ display: 'flex', borderBottom: '1px solid #2A4560', background: '#040D18' }}>
           {tabs.map(t => (
-            <button key={t.id} onClick={() => setActiveTab(t.id)}
+            <button key={t.id} type="button" onClick={() => setActiveTab(t.id)}
               style={{
                 flex: 1, padding: '10px 8px', background: 'transparent', border: 'none',
                 borderBottom: activeTab === t.id ? '2px solid #86DAFF' : '2px solid transparent',
-                color: activeTab === t.id ? '#86DAFF' : '#888', fontSize: '13px',
-                fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s'
+                color: activeTab === t.id ? '#86DAFF' : '#9FB3C8', fontSize: '13px',
+                fontWeight: 600, cursor: 'pointer'
               }}>
               {t.label}
             </button>
@@ -1469,19 +2198,19 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
 
         {/* Content */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
-
           {activeTab === 'colors' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {colorFields.map(cf => (
                 <div key={cf.key}>
-                  <p style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 600, color: '#ccc' }}>{cf.label}</p>
+                  <p style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 600, color: '#BDD0E2' }}>{cf.label}</p>
                   <SdSwatchPicker label={cf.label} value={draft[cf.key]} onChange={hex => update(cf.key, hex)} />
                 </div>
               ))}
-              <button onClick={() => {
-                setDraft({ ...draft, ...DEFAULT_CUSTOM });
-                onUpdate({ ...draft, ...DEFAULT_CUSTOM });
-              }} style={{ marginTop: '8px', padding: '8px 16px', background: '#222', border: '1px solid #444', borderRadius: '6px', color: '#888', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+              <button type="button" onClick={() => {
+                const resetDraft = { ...draft, ...DEFAULT_CUSTOM };
+                setDraft(resetDraft);
+                onUpdate(resetDraft);
+              }} style={{ marginTop: '8px', padding: '8px 16px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
                 Reset To Defaults
               </button>
             </div>
@@ -1490,44 +2219,43 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
           {activeTab === 'branding' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#ccc', marginBottom: '8px' }}>Club Logo</label>
+                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#BDD0E2', marginBottom: '8px' }}>Club Logo</label>
                 <input type="file" ref={logoInputRef} accept="image/*" onChange={handleLogoUpload} style={{ display: 'none' }} />
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <button
+                    type="button"
                     onClick={() => logoInputRef.current?.click()}
                     disabled={uploading}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 20px',
-                      background: 'linear-gradient(180deg, #1a1a1a, #0a0a0a)', border: '2px solid #86DAFF',
+                      background: '#0F2236', border: '2px solid #86DAFF',
                       borderRadius: '8px', color: '#86DAFF', fontSize: '14px', fontWeight: 700,
-                      cursor: uploading ? 'wait' : 'pointer',
-                      boxShadow: '0 2px 8px rgba(134, 218, 255,0.2)',
-                      opacity: uploading ? 0.6 : 1
+                      cursor: uploading ? 'wait' : 'pointer', opacity: uploading ? 0.6 : 1
                     }}
                   >
                     {uploading ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}
                     {uploading ? 'Uploading...' : 'Upload Logo'}
                   </button>
                   {draft.logoUrl && (
-                    <button onClick={() => update('logoUrl', '')} style={{ padding: '8px 12px', background: '#1a0a0a', border: '1px solid #C62828', borderRadius: '6px', color: '#EF5350', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                    <button type="button" onClick={() => update('logoUrl', '')} style={{ padding: '8px 12px', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', borderRadius: '6px', color: '#F87171', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
                       Remove
                     </button>
                   )}
                 </div>
                 {draft.logoUrl && (
-                  <div style={{ marginTop: '12px', padding: '16px', background: '#0a0a0a', borderRadius: '8px', border: '1px solid #333', textAlign: 'center' }}>
+                  <div style={{ marginTop: '12px', padding: '16px', background: '#040D18', borderRadius: '8px', border: '1px solid #2A4560', textAlign: 'center' }}>
                     <img src={draft.logoUrl} alt="Logo Preview" style={{ maxHeight: '80px', maxWidth: '240px', objectFit: 'contain' }} onError={e => { e.target.style.display = 'none'; }} />
                   </div>
                 )}
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#ccc', marginBottom: '8px' }}>Ticker Message</label>
+                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#BDD0E2', marginBottom: '8px' }}>Ticker Message</label>
                 <input
                   type="text"
                   value={draft.tickerMessage}
                   onChange={e => update('tickerMessage', e.target.value)}
                   placeholder="Download The Smarter Poker App For Live Waitlist Updates"
-                  style={{ width: '100%', padding: '10px 12px', background: '#1a1a1a', border: '1px solid #444', borderRadius: '6px', color: '#fff', fontSize: '14px', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '10px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px', boxSizing: 'border-box' }}
                 />
               </div>
             </div>
@@ -1535,17 +2263,17 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
 
           {activeTab === 'games' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <p style={{ fontSize: '13px', color: '#888', margin: 0 }}>
+              <p style={{ fontSize: '13px', color: '#9FB3C8', margin: 0 }}>
                 Add Custom Game Types. If Empty, Games Auto-Detect From Your Active Tables.
               </p>
               {(draft.gameTypes || []).map((g, i) => (
                 <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <GripVertical size={16} color="#555" />
-                  <span style={{ flex: 1, padding: '8px 12px', background: '#1a1a1a', border: '1px solid #333', borderRadius: '4px', color: '#fff', fontSize: '14px' }}>{g}</span>
-                  <button onClick={() => {
+                  <GripVertical size={16} color="#445E77" />
+                  <span style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}>{g}</span>
+                  <button type="button" aria-label={`Remove ${g}`} onClick={() => {
                     const next = draft.gameTypes.filter((_, idx) => idx !== i);
                     update('gameTypes', next);
-                  }} style={{ width: '32px', height: '32px', borderRadius: '4px', background: '#1a0a0a', border: '1px solid #C62828', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#EF5350' }}>
+                  }} style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#F87171' }}>
                     <Trash size={14} />
                   </button>
                 </div>
@@ -1555,56 +2283,52 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
                   type="text"
                   value={newGame}
                   onChange={e => setNewGame(e.target.value)}
-                  placeholder="e.g., NLH 5/10"
+                  placeholder="NLH $5/$10"
                   onKeyDown={e => {
                     if (e.key === 'Enter' && newGame.trim()) {
                       update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
                       setNewGame('');
                     }
                   }}
-                  style={{ flex: 1, padding: '8px 12px', background: '#1a1a1a', border: '1px solid #444', borderRadius: '4px', color: '#fff', fontSize: '14px' }}
+                  style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}
                 />
-                <button onClick={() => {
+                <button type="button" onClick={() => {
                   if (newGame.trim()) {
                     update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
                     setNewGame('');
                   }
-                }} style={{ padding: '8px 14px', background: '#86DAFF', color: '#000', borderRadius: '4px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                }} style={{ padding: '8px 14px', background: '#86DAFF', color: '#040D18', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Plus size={14} /> Add
                 </button>
               </div>
             </div>
           )}
-
         </div>
 
         {/* Footer */}
-        <div style={{ padding: '16px 20px', borderTop: '1px solid #333', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-          <button onClick={onClose} style={{ padding: '10px 20px', background: '#222', border: '1px solid #444', borderRadius: '6px', color: '#ccc', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
+        <div style={{ padding: '16px 20px', borderTop: '1px solid #2A4560', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+          <button type="button" onClick={handleCancel} style={{ padding: '10px 20px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
             Cancel
           </button>
-          <button onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#000', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
+          <button type="button" onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
             Save Settings
           </button>
         </div>
       </div>
 
-      {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
+          boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
+          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss Toast" style={{
+            background: 'none', border: 'none', color: '#FFFFFF',
+            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8
           }}>×</button>
         </div>
       )}
@@ -1612,75 +2336,68 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
   );
 }
 
-// lighten, darken imported from '@/lib/commander/colorUtils'
-
 function makeBtn(c) {
   return {
-    display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
+    display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px',
     background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 8)}, ${c.cardBgColor})`,
     border: `2px solid ${c.accentColor}`, borderRadius: '6px', color: c.accentColor,
-    fontSize: '16px', fontWeight: 700, cursor: 'pointer',
-    boxShadow: `0 2px 8px ${c.accentColor}33, inset 0 1px 0 rgba(255,255,255,0.05)`,
-    textTransform: 'uppercase', letterSpacing: '0.5px'
+    fontSize: '14px', fontWeight: 700, cursor: 'pointer',
+    boxShadow: `0 2px 8px ${c.accentColor}33`,
+    textTransform: 'uppercase', letterSpacing: '0.4px'
   };
 }
 
 function makeActionBtn(c) {
   return {
-    display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-    borderRadius: '6px', border: `2px solid ${c.borderColor}`, fontSize: '18px',
+    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
+    borderRadius: '6px', border: `1px solid ${c.borderColor}`, fontSize: '13px',
     fontWeight: 700, cursor: 'pointer',
-    background: `linear-gradient(180deg, ${lighten(c.cardBgColor, 10)}, ${c.cardBgColor})`, color: c.textColor,
-    boxShadow: '0 3px 8px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08)',
-    textTransform: 'uppercase', letterSpacing: '0.5px'
+    background: '#132A42', color: '#F2F7FF'
   };
 }
 
-function makeActionBtnGreen(c) {
+function makeActionBtnGreen() {
   return {
-    display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-    borderRadius: '6px', border: '2px solid #2E7D32', fontSize: '18px',
+    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
+    borderRadius: '6px', border: '1px solid #31A24C', fontSize: '13px',
     fontWeight: 700, cursor: 'pointer',
-    background: 'linear-gradient(180deg, #1a2e1a, #0a1a0a)', color: '#4CAF50',
-    boxShadow: '0 3px 8px rgba(46,125,50,0.3), inset 0 1px 0 rgba(255,255,255,0.05)',
-    textTransform: 'uppercase', letterSpacing: '0.5px'
+    background: 'rgba(49,162,76,0.2)', color: '#4ADE80'
   };
 }
 
-function makeActionBtnRed(c) {
+function makeActionBtnRed() {
   return {
-    display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
-    borderRadius: '6px', border: '2px solid #C62828', fontSize: '18px',
+    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
+    borderRadius: '6px', border: '1px solid #EF4444', fontSize: '13px',
     fontWeight: 700, cursor: 'pointer',
-    background: 'linear-gradient(180deg, #2a1a1a, #1a0a0a)', color: '#EF5350',
-    boxShadow: '0 3px 8px rgba(198,40,40,0.3), inset 0 1px 0 rgba(255,255,255,0.05)'
+    background: 'rgba(239,68,68,0.16)', color: '#F87171'
   };
 }
 
 const overlayStyle = {
-  position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,0.85)',
+  position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(4,13,24,0.85)',
   display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px'
 };
 
 function modalStyle(c) {
   return {
-    background: '#111', border: `1px solid ${c.borderColor}`, borderRadius: '8px',
+    background: '#0A1829', border: `1px solid ${c.borderColor}`, borderRadius: '10px',
     width: '100%', maxWidth: '420px', padding: '20px'
   };
 }
 
 function modalCloseStyle(c) {
   return {
-    width: '28px', height: '28px', borderRadius: '4px', background: '#222',
+    width: '30px', height: '30px', borderRadius: '6px', background: '#132A42',
     border: `1px solid ${c.borderColor}`, display: 'flex', alignItems: 'center',
-    justifyContent: 'center', cursor: 'pointer', color: `${c.textColor}88`
+    justifyContent: 'center', cursor: 'pointer', color: '#BDD0E2'
   };
 }
 
 function formInputStyle(c) {
   return {
-    width: '100%', height: '40px', padding: '0 10px', background: '#1a1a1a',
-    border: `1px solid ${c.borderColor}`, borderRadius: '4px', color: '#fff',
+    width: '100%', height: '40px', padding: '0 10px', background: '#0F2236',
+    border: `1px solid ${c.borderColor}`, borderRadius: '6px', color: '#F2F7FF',
     fontSize: '14px', outline: 'none', boxSizing: 'border-box'
   };
 }

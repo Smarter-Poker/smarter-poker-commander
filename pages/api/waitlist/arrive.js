@@ -19,7 +19,6 @@ function getSupabase() {
   return _supabase;
 }
 
-// Anon client for JWT verification
 const supabaseAnon = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -27,13 +26,17 @@ const supabaseAnon = createClient(
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (req.method !== 'POST') {
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+      });
     }
 
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    // === Auth: Extract and verify JWT ===
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({
@@ -58,15 +61,14 @@ export default async function handler(req, res) {
       });
     }
 
-    const { venue_id } = req.body;
+    const { venue_id } = req.body || {};
     if (!venue_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_VENUE', message: 'venue_id is required' }
+        error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' }
       });
     }
 
-    // Update ALL active entries for this player at this venue
     const now = new Date().toISOString();
     const { data: updated, error: updateError } = await getSupabase()
       .from('commander_waitlist')
@@ -95,10 +97,13 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[arrive] Error:', err);
     if (!res.headersSent) {
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
+      });
     }
   }
 }

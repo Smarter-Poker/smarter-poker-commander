@@ -1,8 +1,8 @@
 /**
  * Call Waitlist Player
  * POST /api/commander/waitlist/call
- * Marks player as 'called', sends an SMS when a phone number is on file, and
- * fires a seat-ready push to app users (who frequently have no phone on file).
+ * Marks player as 'called' (supports re-calling already called players),
+ * sends an SMS when a phone number is on file, and fires a seat-ready push to app users.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { sendSeatNotification, isTwilioConfigured } from '../../../src/lib/commander/twilio';
@@ -14,73 +14,111 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF_WRITE - requires staff write access
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
     const _g = await guardWriteStaff(req, res); if (!_g) return;
 
-    if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    if (req.method !== 'POST') {
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+      });
+    }
 
     try {
-      const staff = _g; // from guardWriteStaff
-      const { waitlist_id, table_number } = req.body;
-      if (!waitlist_id) return res.status(400).json({ success: false, error: 'waitlist_id required' });
+      const staff = _g;
+      const { waitlist_id, table_number } = req.body || {};
+      if (!waitlist_id) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Waitlist ID Is Required' }
+        });
+      }
 
-      // Get current waitlist entry
       const { data: entry } = await getSupabase()
         .from('commander_waitlist')
         .select('*')
         .eq('id', waitlist_id)
         .maybeSingle();
 
-      if (!entry) return res.status(404).json({ success: false, error: 'Waitlist Entry Not Found' });
-      if (entry.status !== 'waiting') {
-        return res.status(400).json({ success: false, error: `Player Already ${entry.status}` });
+      if (!entry) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' }
+        });
       }
 
-      // Update status to called
+      // Fail-closed venue ownership verification
+      if (
+        staff.venue_id === undefined || staff.venue_id === null ||
+        entry.venue_id === undefined || entry.venue_id === null ||
+        String(staff.venue_id) !== String(entry.venue_id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+        });
+      }
+
+      if (!['waiting', 'called'].includes(entry.status)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Entry Is Not Eligible To Be Called' }
+        });
+      }
+
+      const isRecall = entry.status === 'called';
+      const nextCallCount = (entry.call_count || 0) + 1;
+
       const { data, error } = await getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
           last_called_at: new Date().toISOString(),
-          call_count: (entry.call_count || 0) + 1
+          call_count: nextCallCount
         })
         .eq('id', waitlist_id)
         .select()
         .maybeSingle();
 
-      if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      if (error) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Internal Server Error' }
+        });
+      }
 
-      // Resolve venue name + game label ONCE - both the SMS and the push use them.
-      // (These used to live inside the phone-only branch, so the push path below
-      // could not reuse them.)
-      let venueName = 'Your poker room';
+      let venueName = 'Your Poker Room';
+      let timeoutMinutes = 5;
       try {
-        const { data: venue } = await getSupabase()
-          .from('poker_venues')
-          .select('name')
-          .eq('id', entry.venue_id)
-          .maybeSingle();
+        const [{ data: venue }, { data: venueSettings }] = await Promise.all([
+          getSupabase().from('poker_venues').select('name').eq('id', entry.venue_id).maybeSingle(),
+          getSupabase().from('commander_venue_settings').select('call_timeout_minutes').eq('venue_id', entry.venue_id).maybeSingle()
+        ]);
         if (venue?.name) venueName = venue.name;
+        if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
+          timeoutMinutes = Number(venueSettings.call_timeout_minutes);
+        }
       } catch (e) { console.warn('[App] Handled exception:', e); }
 
       const gameLabel = `${entry.stakes || ''} ${(entry.game_type || 'Cash Game').toUpperCase()}`.trim();
       const tableInfo = table_number ? ` at Table ${table_number}` : '';
 
-      // Send SMS notification if phone on file
       let smsResult = null;
       if (entry.player_phone) {
         if (isTwilioConfigured()) {
@@ -88,16 +126,13 @@ export default async function handler(req, res) {
             entry.player_phone,
             venueName,
             `${gameLabel}${tableInfo}`,
-            { timeout: 5 }
+            { timeout: timeoutMinutes }
           );
         } else {
           smsResult = { success: false, reason: 'Twilio not configured' };
         }
       }
 
-      // Seat-ready push for app users. notifySeatReady already existed but was
-      // never called, so remote joiners without a phone number received nothing.
-      // Non-fatal: a push failure must never fail the call itself.
       let pushResult = null;
       if (entry.player_id) {
         try {
@@ -113,21 +148,23 @@ export default async function handler(req, res) {
         }
       }
 
-      // Audit log
-      await logAction(AuditActions.WAITLIST_CALL, {
-        venueId: staff.venue_id,
-        staffId: staff.id,
-        targetId: waitlist_id,
-        targetType: 'commander_waitlist',
-        targetName: entry.player_name || 'Player',
-        metadata: { table_number },
-        req
-      });
+      try {
+        await logAction(AuditActions.WAITLIST_CALL, {
+          venueId: staff.venue_id,
+          staffId: staff.id,
+          targetId: waitlist_id,
+          targetType: 'commander_waitlist',
+          targetName: entry.player_name || 'Player',
+          metadata: { table_number, is_recall: isRecall, call_count: nextCallCount },
+          req
+        });
+      } catch { /* audit non-blocking */ }
 
       return res.status(200).json({
         success: true,
         data: {
           ...data,
+          is_recall: isRecall,
           sms_sent: smsResult?.success || false,
           sms_status: smsResult?.success ? 'sent' : (entry.player_phone ? (smsResult?.reason || 'no_config') : 'no_phone'),
           push_sent: pushResult?.success || false,
@@ -136,12 +173,15 @@ export default async function handler(req, res) {
       });
     } catch (err) {
       console.warn('Waitlist call error:', err);
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
+      });
     }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
   }
 }

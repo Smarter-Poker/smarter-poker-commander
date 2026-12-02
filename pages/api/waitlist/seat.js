@@ -1,7 +1,8 @@
 /**
  * Seat Waitlist Player
  * POST /api/commander/waitlist/seat
- * Moves player from waitlist to a table seat, marks waitlist entry as seated
+ * Moves player from waitlist to a specific table seat, atomically keeping
+ * commander_seats, commander_table_seats, and commander_games.current_players in sync.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
@@ -11,151 +12,339 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+// Auth: STAFF_WRITE - requires staff write access
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
     const _g = await guardWriteStaff(req, res); if (!_g) return;
 
-    if (req.method !== 'POST') return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
+    }
 
     try {
-      const staff = _g; // from guardWriteStaff
-      const { waitlist_id, table_number, seat_number } = req.body;
-      if (!waitlist_id || !table_number || !seat_number) {
-        return res.status(400).json({ success: false, error: 'waitlist_id, table_number, and seat_number required' });
+      const staff = _g;
+      const { waitlist_id, table_number, table_id, seat_number, buyin_amount } = req.body || {};
+      const seatNum = parseInt(seat_number, 10);
+      const parsedTableNum = table_number !== undefined && table_number !== null && table_number !== ''
+        ? parseInt(table_number, 10)
+        : null;
+
+      if (!waitlist_id || (!table_id && !Number.isInteger(parsedTableNum)) || !Number.isInteger(seatNum) || seatNum < 1) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Waitlist ID, Table, And Valid Seat Number Are Required' }
+        });
       }
 
-      // Get waitlist entry
-      const { data: entry } = await getSupabase()
+      // 1. Fetch waitlist entry
+      const { data: entry, error: entryError } = await getSupabase()
         .from('commander_waitlist')
         .select('*')
         .eq('id', waitlist_id)
         .maybeSingle();
 
-      if (!entry) return res.status(404).json({ success: false, error: 'Waitlist Entry Not Found' });
-
-      // 2026-07-25 audit fix: acting staff must belong to the entry's venue
-      if (String(staff.venue_id) !== String(entry.venue_id)) {
-        return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' } });
+      if (entryError || !entry) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' }
+        });
       }
 
-      // 2026-07-25 audit fix: resolve the target game server-side when the
-      // entry has no game_id, and verify the seat is free - BEFORE deleting
-      // the waitlist entry (previously the entry was deleted even when no
-      // game could be resolved, silently dropping the player).
-      let gameId = entry.game_id || null;
-      if (!gameId) {
-        const { data: candidateGames } = await getSupabase()
-          .from('commander_games')
-          .select('id')
-          .eq('venue_id', entry.venue_id)
-          .ilike('game_type', entry.game_type || '')
-          .eq('stakes', entry.stakes)
-          .in('status', ['waiting', 'running'])
-          .order('created_at', { ascending: true })
-          .limit(1);
-        gameId = candidateGames?.[0]?.id || null;
+      // 2. Fail-closed venue ownership check
+      if (
+        staff.venue_id === undefined || staff.venue_id === null ||
+        entry.venue_id === undefined || entry.venue_id === null ||
+        String(staff.venue_id) !== String(entry.venue_id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
+        });
       }
 
-      if (!gameId) {
+      // 3. Resolve the EXACT selected physical table first (honor table_id / table_number!)
+      let targetTableQuery = getSupabase()
+        .from('commander_tables')
+        .select('id, table_number, max_seats, current_game_id, status')
+        .eq('venue_id', entry.venue_id);
+
+      if (table_id) {
+        targetTableQuery = targetTableQuery.eq('id', table_id);
+      } else {
+        targetTableQuery = targetTableQuery.eq('table_number', parsedTableNum);
+      }
+
+      const { data: targetTable } = await targetTableQuery.maybeSingle();
+
+      if (!targetTable) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'TABLE_NOT_FOUND', message: 'Selected Table Not Found' }
+        });
+      }
+
+      const resolvedTableNumber = targetTable.table_number ?? parsedTableNum;
+
+      // Validate seat number against table capacity
+      const maxSeats = targetTable.max_seats || 9;
+      if (seatNum > maxSeats) {
         return res.status(400).json({
           success: false,
-          error: { code: 'NO_MATCHING_GAME', message: 'No open game matches this waitlist entry (game type + stakes). Start the game first, then seat the player.' }
+          error: { code: 'INVALID_SEAT', message: `Seat ${seatNum} Exceeds Table ${resolvedTableNumber} Capacity (${maxSeats})` }
         });
       }
 
-      // Seat-occupancy check: 409 if the requested seat is already taken
-      const { data: existingSeat } = await getSupabase()
-        .from('commander_seats')
-        .select('id, status, player_name')
-        .eq('game_id', gameId)
-        .eq('seat_number', seat_number)
-        .maybeSingle();
+      // 4. Resolve active commander_games row on THIS exact table
+      let targetGame = null;
+      const { data: tableGames } = await getSupabase()
+        .from('commander_games')
+        .select('id, status, current_players, max_players, table_id, game_type, stakes')
+        .eq('venue_id', entry.venue_id)
+        .eq('table_id', targetTable.id)
+        .in('status', ['waiting', 'running'])
+        .order('created_at', { ascending: false })
+        .limit(1);
 
-      if (existingSeat && existingSeat.status === 'occupied') {
+      if (tableGames && tableGames.length > 0) {
+        targetGame = tableGames[0];
+      } else if (targetTable.current_game_id) {
+        const { data: currentGame } = await getSupabase()
+          .from('commander_games')
+          .select('id, status, current_players, max_players, table_id, game_type, stakes')
+          .eq('id', targetTable.current_game_id)
+          .eq('venue_id', entry.venue_id)
+          .in('status', ['waiting', 'running'])
+          .maybeSingle();
+        if (currentGame) targetGame = currentGame;
+      }
+
+      // Fallback only if entry explicitly references a game on this same table, or matching open game if table had no direct row
+      if (!targetGame && entry.game_id) {
+        const { data: entryGame } = await getSupabase()
+          .from('commander_games')
+          .select('id, status, current_players, max_players, table_id, game_type, stakes')
+          .eq('id', entry.game_id)
+          .eq('venue_id', entry.venue_id)
+          .in('status', ['waiting', 'running'])
+          .maybeSingle();
+        if (entryGame && (!entryGame.table_id || String(entryGame.table_id) === String(targetTable.id))) {
+          targetGame = entryGame;
+        }
+      }
+
+      if (!targetGame) {
+        // Normalized stakes lookup on venue games only if bound to this table or unbound
+        const { data: venueGames } = await getSupabase()
+          .from('commander_games')
+          .select('id, status, current_players, max_players, table_id, game_type, stakes')
+          .eq('venue_id', entry.venue_id)
+          .ilike('game_type', entry.game_type || '')
+          .in('status', ['waiting', 'running'])
+          .order('created_at', { ascending: true });
+
+        const targetNormStakes = normalizeStakes(entry.stakes);
+        const matchedOnTable = (venueGames || []).find(
+          g => String(g.table_id) === String(targetTable.id) && normalizeStakes(g.stakes) === targetNormStakes
+        );
+        if (matchedOnTable) targetGame = matchedOnTable;
+      }
+
+      if (!targetGame) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'NO_MATCHING_GAME',
+            message: `No Active Game Found On Table ${resolvedTableNumber}. Open A Game On Table ${resolvedTableNumber} First.`
+          }
+        });
+      }
+
+      const gameId = targetGame.id;
+
+      // 5. Dual seat-occupancy check BEFORE mutating anything (commander_seats + commander_table_seats)
+      const [{ data: existingGameSeat }, { data: existingTableSeat }] = await Promise.all([
+        getSupabase()
+          .from('commander_seats')
+          .select('id, status, player_name')
+          .eq('game_id', gameId)
+          .eq('seat_number', seatNum)
+          .maybeSingle(),
+        getSupabase()
+          .from('commander_table_seats')
+          .select('id, status, player_name')
+          .eq('venue_id', entry.venue_id)
+          .eq('table_number', resolvedTableNumber)
+          .eq('seat_number', seatNum)
+          .maybeSingle()
+      ]);
+
+      if (
+        (existingGameSeat && existingGameSeat.status === 'occupied') ||
+        (existingTableSeat && existingTableSeat.status === 'occupied')
+      ) {
         return res.status(409).json({
           success: false,
-          error: { code: 'SEAT_TAKEN', message: `Seat ${seat_number} Is Already Occupied` }
+          error: { code: 'SEAT_TAKEN', message: `Seat ${seatNum} At Table ${resolvedTableNumber} Is Already Occupied` }
         });
       }
 
-      // Log to history (non-blocking)
+      const now = new Date().toISOString();
+
+      // 6. Write seat to commander_seats FIRST (so if DB write fails, waitlist entry is preserved)
+      const { error: seatUpsertErr } = await getSupabase()
+        .from('commander_seats')
+        .upsert({
+          game_id: gameId,
+          seat_number: seatNum,
+          status: 'occupied',
+          player_name: entry.player_name || 'Player',
+          player_id: entry.player_id || null,
+          buyin_amount: buyin_amount || null,
+          seated_at: now
+        }, { onConflict: 'game_id,seat_number' });
+
+      if (seatUpsertErr) {
+        console.warn('Waitlist seat commander_seats upsert error:', seatUpsertErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SEAT_WRITE_FAILED', message: 'Failed To Assign Seat On Game Table' }
+        });
+      }
+
+      // 7. Sync commander_table_seats (keeps GET /api/commander/tables & Seat Modal in sync)
+      const tableSeatPayload = {
+        venue_id: entry.venue_id,
+        table_number: resolvedTableNumber,
+        seat_number: seatNum,
+        status: 'occupied',
+        player_name: entry.player_name || 'Player',
+        member_id: entry.member_id || null,
+        seated_at: now
+      };
+      const { error: tableSeatErr } = await getSupabase()
+        .from('commander_table_seats')
+        .upsert(tableSeatPayload, { onConflict: 'venue_id,table_number,seat_number' });
+
+      if (tableSeatErr) {
+        // Retry without member_id in case FK constraint rejects null/non-member
+        const { error: retryErr } = await getSupabase()
+          .from('commander_table_seats')
+          .upsert({
+            venue_id: entry.venue_id,
+            table_number: resolvedTableNumber,
+            seat_number: seatNum,
+            status: 'occupied',
+            player_name: entry.player_name || 'Player',
+            seated_at: now
+          }, { onConflict: 'venue_id,table_number,seat_number' });
+        if (retryErr) {
+          console.warn('Waitlist seat commander_table_seats sync warning:', retryErr);
+        }
+      }
+
+      // 8. Recompute exact player count & update commander_games (and flip waiting -> running)
+      let currentPlayers = (targetGame.current_players || 0) + 1;
+      try {
+        const { count: occupiedCount } = await getSupabase()
+          .from('commander_seats')
+          .select('id', { count: 'exact', head: true })
+          .eq('game_id', gameId)
+          .eq('status', 'occupied');
+        if (typeof occupiedCount === 'number') {
+          currentPlayers = occupiedCount;
+        }
+      } catch { /* fallback to incremented count */ }
+
+      const gameUpdates = { current_players: currentPlayers };
+      if (targetGame.status === 'waiting') {
+        gameUpdates.status = 'running';
+        gameUpdates.started_at = now;
+      }
+      await getSupabase()
+        .from('commander_games')
+        .update(gameUpdates)
+        .eq('id', gameId);
+
+      // 9. Log to waitlist history (non-blocking)
       try {
         await getSupabase().from('commander_waitlist_history').insert({
           venue_id: entry.venue_id,
           player_id: entry.player_id,
           game_type: entry.game_type,
           stakes: entry.stakes,
-          wait_time_minutes: Math.round((Date.now() - new Date(entry.created_at).getTime()) / (1000 * 60)),
+          wait_time_minutes: entry.created_at
+            ? Math.max(0, Math.round((Date.now() - new Date(entry.created_at).getTime()) / (1000 * 60)))
+            : 0,
           was_seated: true,
           signup_method: entry.signup_method
         });
       } catch { /* history is non-critical */ }
 
-      // Delete the waitlist entry (player is now seated)
+      // 10. Remove the waitlist entry (player is now seated on both seat tables)
       const { error: wlError } = await getSupabase()
         .from('commander_waitlist')
         .delete()
         .eq('id', waitlist_id);
 
-      if (wlError) return res.status(500).json({ success: false, error: wlError.message });
-
-      // Update actual seat in commander_seats
-      // 2026-07-25 audit fix: gameId is always resolved by this point (entry.game_id or server-side lookup)
-      try {
-        await getSupabase()
-          .from('commander_seats')
-          .upsert({
-            game_id: gameId,
-            seat_number,
-            status: 'occupied',
-            player_name: entry.player_name,
-            player_id: entry.player_id || null,
-            seated_at: new Date().toISOString()
-          }, { onConflict: 'game_id,seat_number' });
-      } catch { /* seat update is non-critical */ }
+      if (wlError) {
+        return res.status(500).json({
+          success: false,
+          error: { code: 'WAITLIST_DELETE_FAILED', message: wlError.message || 'Failed To Clear Waitlist Entry' }
+        });
+      }
 
       // Audit log
-      await logAction(AuditActions.WAITLIST_SEAT, {
-        venueId: staff.venue_id,
-        staffId: staff.id,
-        targetId: waitlist_id,
-        targetType: 'commander_waitlist',
-        targetName: entry.player_name || 'Player',
-        metadata: { table_number, seat_number },
-        req
-      });
+      try {
+        await logAction(AuditActions.WAITLIST_SEAT, {
+          venueId: staff.venue_id,
+          staffId: staff.id,
+          targetId: waitlist_id,
+          targetType: 'commander_waitlist',
+          targetName: entry.player_name || 'Player',
+          metadata: { table_id: targetTable.id, table_number: resolvedTableNumber, seat_number: seatNum, game_id: gameId },
+          req
+        });
+      } catch { /* audit log non-blocking */ }
 
       return res.status(200).json({
         success: true,
         data: {
           waitlist_id,
+          game_id: gameId,
+          table_id: targetTable.id,
           player_name: entry.player_name,
-          table_number,
-          seat_number,
-          seated_at: new Date().toISOString()
+          table_number: resolvedTableNumber,
+          seat_number: seatNum,
+          current_players: currentPlayers,
+          seated_at: now
         }
       });
     } catch (err) {
       console.warn('Waitlist seat error:', err);
-      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+      return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
     }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
   }
 }

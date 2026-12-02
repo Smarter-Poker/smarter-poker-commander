@@ -21,8 +21,15 @@ function getSupabase() {
 
 const VALID_STATUSES = ['available', 'in_use', 'reserved', 'maintenance'];
 
+function venueMismatch(staff, venueId) {
+  if (!staff || staff === true) return false;
+  if (staff.venue_id === undefined || staff.venue_id === null) return false;
+  return String(staff.venue_id) !== String(venueId);
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -99,9 +106,29 @@ async function handleGet(req, res, tableId) {
       });
     }
 
+    if (venueMismatch(authResult.staff, table.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    // Attach occupied commander_table_seats rows for parity with GET /api/tables
+    let seats = [];
+    try {
+      const { data: tableSeats } = await getSupabase()
+        .from('commander_table_seats')
+        .select('table_number, seat_number, status, player_name, member_id, seated_at')
+        .eq('venue_id', table.venue_id)
+        .eq('table_number', table.table_number)
+        .eq('status', 'occupied')
+        .limit(50);
+      if (Array.isArray(tableSeats)) seats = tableSeats;
+    } catch { /* non-critical */ }
+
     return res.status(200).json({
       success: true,
-      data: { table }
+      data: { table: { ...table, seats } }
     });
   } catch (error) {
     console.warn('Commander table GET error:', error);
@@ -128,7 +155,7 @@ async function handlePatch(req, res, tableId) {
     // Verify table exists
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_tables')
-      .select('id, status, current_game_id')
+      .select('id, status, current_game_id, venue_id, table_number')
       .eq('id', tableId)
       .maybeSingle();
 
@@ -136,6 +163,13 @@ async function handlePatch(req, res, tableId) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Table Not Found' }
+      });
+    }
+
+    if (venueMismatch(authResult.staff, existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
       });
     }
 
@@ -151,7 +185,7 @@ async function handlePatch(req, res, tableId) {
     if (stakes !== undefined) updates.stakes = stakes;
     if (table_purpose !== undefined) updates.table_purpose = table_purpose;
     if (mode !== undefined) updates.mode = mode;
-    // Bidirectional sync: table_purpose ↔ mode
+    // Bidirectional sync: table_purpose <-> mode
     // If table_purpose is set but mode is not, derive mode from table_purpose
     if (table_purpose !== undefined && mode === undefined) {
       updates.mode = table_purpose === 'tournament' ? 'tournament' : 'cash';
@@ -295,6 +329,13 @@ async function handleDelete(req, res, tableId) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Table Not Found' }
+      });
+    }
+
+    if (venueMismatch(authResult.staff, table.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
       });
     }
 
