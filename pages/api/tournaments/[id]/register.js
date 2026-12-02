@@ -692,7 +692,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 }
 
 async function handleUnregister(req, res, tournamentId, staff) {
-  const { player_id } = req.body;
+  const { player_id } = req.body || {};
 
   if (!player_id) {
     return res.status(400).json({

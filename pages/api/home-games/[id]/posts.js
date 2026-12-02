@@ -121,7 +121,7 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'POST') {
-        const { content, post_type = 'announcement', image_urls, video_url, is_pinned = false, visible_to = 'members' } = req.body;
+        const { content, post_type = 'announcement', image_urls, video_url, is_pinned = false, visible_to = 'members' } = req.body || {};
 
         if (!content || typeof content !== 'string') {
           return res.status(400).json({

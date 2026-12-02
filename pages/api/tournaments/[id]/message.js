@@ -68,7 +68,7 @@ export default async function handler(req, res) {
       // another room's tournament. See src/lib/commander/venueScope.js.
       if (denyCrossVenue(res, _g, tournament)) return;
 
-      const { message, type, duration_seconds } = req.body;
+      const { message, type, duration_seconds } = req.body || {};
       if (!message || typeof message !== 'string' || message.trim().length === 0) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Message Text Required' } });
       }

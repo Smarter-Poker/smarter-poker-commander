@@ -156,7 +156,7 @@ async function handlePost(req, res, staff) {
       details = {},
       notes,
       priority = 0
-    } = req.body;
+    } = req.body || {};
 
     if (!venue_id || !request_type) {
       return res.status(400).json({

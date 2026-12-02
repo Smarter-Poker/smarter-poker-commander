@@ -302,7 +302,7 @@ function generateAssignments(playersToMove, destinationTables) {
 
 // POST: Execute the break
 async function handleExecute(req, res, tournament, staff) {
-  const { break_table, assignments } = req.body;
+  const { break_table, assignments } = req.body || {};
 
   if (!break_table || !Array.isArray(assignments) || assignments.length === 0) {
     return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'break_table And assignments Array Required' } });

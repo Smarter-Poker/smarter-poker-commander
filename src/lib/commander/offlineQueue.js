@@ -27,6 +27,29 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
   'floor_call_create',
 ]);
 
+export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
+  waitlist_join: '/api/commander/waitlist',
+  chip_fill_log: '/api/commander/cashier/fills',
+  floor_call: '/api/commander/floor-calls',
+  table_change: '/api/commander/waitlist/table-changes',
+  table_concierge: '/api/commander/player/table-concierge',
+  house_rules: '/api/commander/tables/house-rules',
+  dealer_hand_count: '/api/commander/dealer/hand-count',
+  service_request: '/api/commander/services/request',
+});
+
+export function resolveOfflineActionUrl(actionType, explicitUrl = '') {
+  const trimmedUrl = typeof explicitUrl === 'string' ? explicitUrl.trim() : '';
+  if (trimmedUrl.startsWith('/api/')) {
+    return trimmedUrl;
+  }
+  const normalizedAction = typeof actionType === 'string' ? actionType.trim().toLowerCase() : '';
+  if (normalizedAction && Object.prototype.hasOwnProperty.call(OFFLINE_ACTION_ROUTE_MAP, normalizedAction)) {
+    return OFFLINE_ACTION_ROUTE_MAP[normalizedAction];
+  }
+  return null;
+}
+
 const ADDITIVE_ACTION_SET = new Set(ADDITIVE_OFFLINE_ACTIONS);
 
 let activeFlushPromise = null;
@@ -195,7 +218,8 @@ function normalizeIdbMutation(input = {}) {
     ? input.action_type.trim()
     : (typeof input.action === 'string' ? input.action.trim() : '');
 
-  if (!url && !actionType) return null;
+  const resolvedUrl = resolveOfflineActionUrl(actionType, url);
+  if (!resolvedUrl) return null;
 
   const now = Date.now();
   const queuedAt = toEpochMs(input.queuedAt) ?? now;
@@ -210,7 +234,7 @@ function normalizeIdbMutation(input = {}) {
   return {
     id,
     idempotency_key: idempotencyKey,
-    url: url || `/api/commander/offline/${actionType}`,
+    url: resolvedUrl,
     method: String(input.method || 'POST').toUpperCase(),
     body: input.body === undefined ? null : input.body,
     headers: input.headers && typeof input.headers === 'object' ? { ...input.headers } : {},
@@ -630,18 +654,69 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
   if (activeFlushPromise) return activeFlushPromise;
 
   const runner = (async () => {
-    const snapshot = getPendingOfflineActions();
-    if (snapshot.length === 0) {
+    const idbSnapshot = await listIdbMutations();
+    const legacySnapshot = getPendingOfflineActions();
+    if (idbSnapshot.length === 0 && legacySnapshot.length === 0) {
       return { flushed: 0, failed: 0, remaining: 0 };
     }
 
     const fetcher = typeof fetchImpl === 'function' ? fetchImpl : commanderFetch;
-    const processedIds = new Set(snapshot.map((item) => item.id));
-    const kept = [];
+    const processedIdbIds = new Set();
     let flushed = 0;
     let failed = 0;
 
-    for (const item of snapshot) {
+    // 1. Drain IndexedDB / IDB-fallback mutations
+    for (const item of idbSnapshot) {
+      processedIdbIds.add(item.id);
+      const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
+      if (!resolvedUrl) {
+        failed += 1;
+        await removeIdbMutation(item.id);
+        continue;
+      }
+
+      const init = {
+        method: item.method || 'POST',
+        headers: item.headers && typeof item.headers === 'object' ? { ...item.headers } : {},
+      };
+      if (item.idempotency_key && !init.headers['X-Idempotency-Key'] && !init.headers['x-idempotency-key']) {
+        init.headers['X-Idempotency-Key'] = item.idempotency_key;
+      }
+      if (item.body !== null && item.body !== undefined) {
+        init.body = typeof item.body === 'string' ? item.body : JSON.stringify(item.body);
+      }
+
+      try {
+        const res = await fetcher(resolvedUrl, init);
+        const status = Number(res?.status);
+        const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
+
+        if (isSuccess) {
+          flushed += 1;
+          await removeIdbMutation(item.id);
+        } else if (isPermanentClientError(status)) {
+          failed += 1;
+          await removeIdbMutation(item.id);
+        } else {
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+
+    // 2. Drain legacy localStorage queue
+    const processedLegacyIds = new Set(legacySnapshot.map((item) => item.id));
+    const keptLegacy = [];
+
+    for (const item of legacySnapshot) {
+      if (processedIdbIds.has(item.id)) continue;
+      const resolvedUrl = resolveOfflineActionUrl(item.action_type, item.url);
+      if (!resolvedUrl) {
+        failed += 1;
+        continue;
+      }
+
       const init = {
         method: item.method || 'POST',
         headers: item.headers && typeof item.headers === 'object' ? { ...item.headers } : {},
@@ -652,7 +727,7 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
       }
 
       try {
-        const res = await fetcher(item.url, init);
+        const res = await fetcher(resolvedUrl, init);
         const status = Number(res?.status);
         const isSuccess = Boolean(res?.ok) || (status >= 200 && status < 300);
 
@@ -662,22 +737,26 @@ export async function flushOfflineQueue(fetchImpl = commanderFetch) {
           failed += 1;
         } else {
           failed += 1;
-          kept.push(item);
+          keptLegacy.push(item);
         }
       } catch {
         failed += 1;
-        kept.push(item);
+        keptLegacy.push(item);
       }
     }
 
-    // Preserve any new actions enqueued while the flush was running
-    const latest = getPendingOfflineActions();
-    const newlyAdded = latest.filter((item) => !processedIds.has(item.id));
-    const finalQueue = [...kept, ...newlyAdded].slice(-MAX_QUEUE_ITEMS);
+    // Preserve any new legacy actions enqueued while the flush was running
+    const latestLegacy = getPendingOfflineActions();
+    const newlyAddedLegacy = latestLegacy.filter((item) => !processedLegacyIds.has(item.id));
+    const finalLegacyQueue = [...keptLegacy, ...newlyAddedLegacy].slice(-MAX_QUEUE_ITEMS);
+    if (legacySnapshot.length > 0 || finalLegacyQueue.length !== latestLegacy.length) {
+      writeRawQueue(finalLegacyQueue);
+    }
 
-    writeRawQueue(finalQueue);
-    const result = { flushed, failed, remaining: finalQueue.length };
-    dispatchQueueChange({ count: finalQueue.length, ...result });
+    const latestIdb = await listIdbMutations();
+    const totalRemaining = latestIdb.length + finalLegacyQueue.length;
+    const result = { flushed, failed, remaining: totalRemaining };
+    dispatchQueueChange({ count: totalRemaining, ...result });
     return result;
   })();
 
@@ -701,6 +780,8 @@ const offlineQueue = {
   IDB_DB_VERSION,
   IDB_FALLBACK_KEY,
   ADDITIVE_OFFLINE_ACTIONS,
+  OFFLINE_ACTION_ROUTE_MAP,
+  resolveOfflineActionUrl,
   enqueueOfflineAction,
   getPendingOfflineActions,
   flushOfflineQueue,

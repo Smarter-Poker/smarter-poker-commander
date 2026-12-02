@@ -324,33 +324,34 @@ export default function WaitlistStatus() {
     setActionBusy('on_my_way');
     setNotice(null);
 
-    const expiresAt = Date.now() + HOLD_DURATION_SEC * 1000;
-    setHoldExpiresAtMs(expiresAt);
-    try {
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.setItem(`commander_waitlist_hold_${id}`, String(expiresAt));
-      }
-    } catch {
-      // ignore storage errors
-    }
-
     try {
       const headers = { 'Content-Type': 'application/json' };
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch('/api/commander/waitlist/arrive', {
+      const res = await fetch(`/api/commander/waitlist/${id}/self-action`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           venue_id: entry.venue_id,
-          waitlist_id: entry.id,
           action: 'on_my_way',
-          hold_minutes: 10,
         }),
       });
       const json = await res.json().catch(() => ({}));
-      if (res.ok && json.success) {
+      if (res.ok && json?.success) {
+        const resultData = apiData(json);
+        const serverExpiryMs = resultData?.hold_expires_at ? Date.parse(resultData.hold_expires_at) : Number.NaN;
+        const expiresAt = Number.isFinite(serverExpiryMs) && serverExpiryMs > Date.now()
+          ? serverExpiryMs
+          : Date.now() + HOLD_DURATION_SEC * 1000;
+        setHoldExpiresAtMs(expiresAt);
+        try {
+          if (typeof window !== 'undefined') {
+            window.sessionStorage.setItem(`commander_waitlist_hold_${id}`, String(expiresAt));
+          }
+        } catch {
+          // ignore storage errors
+        }
         setNotice({
           type: 'success',
           text: 'On My Way Confirmed! 10-Minute Arrival Hold Is Active With The Front Desk.',
@@ -358,21 +359,14 @@ export default function WaitlistStatus() {
         await fetchStatus();
         return;
       }
-      if (res.status === 401) {
-        setNotice({
-          type: 'info',
-          text: '10-Minute Arrival Hold Timer Started. Confirm Your Arrival At The Front Desk.',
-        });
-        return;
-      }
       setNotice({
-        type: 'info',
-        text: extractErr(json, '10-Minute Arrival Hold Started. Confirm At The Front Desk Upon Arrival.'),
+        type: 'error',
+        text: extractErr(json, 'Could Not Confirm Arrival Hold. Please Notify The Front Desk.'),
       });
     } catch {
       setNotice({
-        type: 'info',
-        text: '10-Minute Arrival Hold Timer Started Locally. Confirm At The Front Desk Upon Arrival.',
+        type: 'error',
+        text: 'Connection Error. Could Not Confirm Arrival Hold. Please Try Again.',
       });
     } finally {
       setActionBusy('');
@@ -380,7 +374,7 @@ export default function WaitlistStatus() {
   };
 
   const handlePassStayOnList = async () => {
-    if (!id) return;
+    if (!entry?.venue_id || !id) return;
     setActionBusy('pass');
     setNotice(null);
     try {
@@ -388,27 +382,22 @@ export default function WaitlistStatus() {
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch(`/api/commander/waitlist/${id}/pass`, {
+      const res = await fetch(`/api/commander/waitlist/${id}/self-action`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ self_pass: true, keep_on_list: true }),
+        body: JSON.stringify({
+          venue_id: entry.venue_id,
+          action: 'pass',
+        }),
       });
       const json = await res.json().catch(() => ({}));
-      if (res.ok && json.success) {
+      if (res.ok && json?.success) {
         setPassRequested(true);
         setNotice({
           type: 'success',
           text: 'Seat Passed — You Remain Active On The Waitlist For The Next Opening.',
         });
         await fetchStatus();
-        return;
-      }
-      if (res.status === 401 || res.status === 403) {
-        setPassRequested(true);
-        setNotice({
-          type: 'info',
-          text: 'Pass Request Noted — Confirm With The Front Desk Or Reply PASS By SMS To Stay On List.',
-        });
         return;
       }
       setNotice({

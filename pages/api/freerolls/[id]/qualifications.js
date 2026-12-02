@@ -128,7 +128,7 @@ async function upsertQualification(req, res, freerollId) {
     const {
         player_id, player_name, hours_logged, points_earned,
         custom_value, is_qualified, manually_added, notes
-    } = req.body;
+    } = req.body || {};
 
     if (!player_id && !player_name) {
         return res.status(400).json({

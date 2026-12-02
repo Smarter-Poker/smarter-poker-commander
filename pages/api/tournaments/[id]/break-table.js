@@ -176,7 +176,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { table_number, assignments } = req.body;
+      const { table_number, assignments } = req.body || {};
       if (table_number === undefined || !Array.isArray(assignments)) {
         return res.status(400).json({
           success: false,

@@ -121,7 +121,7 @@ async function handleGet(req, res, sessionId) {
 
 async function handlePatch(req, res, sessionId) {
   try {
-    const { action, games_played, total_buyin, comps_earned, notes } = req.body;
+    const { action, games_played, total_buyin, comps_earned, notes } = req.body || {};
 
     // Get current session
     const { data: session, error: fetchError } = await getSupabase()

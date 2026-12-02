@@ -151,7 +151,7 @@ async function getProfile(req, res, user) {
 
 async function updateProfile(req, res, user) {
   try {
-    const { preferences, ...profileUpdates } = req.body;
+    const { preferences, ...profileUpdates } = req.body || {};
 
     // Update profile if there are updates
     if (Object.keys(profileUpdates || {}).length > 0) {

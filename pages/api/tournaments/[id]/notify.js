@@ -69,7 +69,7 @@ export default async function handler(req, res) {
       }
 
       const { id: tournamentId } = req.query;
-      const { type, player_id, message: customMessage, table_number, seat_number } = req.body;
+      const { type, player_id, message: customMessage, table_number, seat_number } = req.body || {};
 
       if (!type || !NOTIFICATION_TYPES.includes(type)) {
           return res.status(400).json({

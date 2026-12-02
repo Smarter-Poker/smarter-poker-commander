@@ -45,7 +45,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-        const { venue_id, user_id, scan_type } = req.body;
+        const { venue_id, user_id, scan_type } = req.body || {};
 
         if (!venue_id) {
             return res.status(400).json({ success: false, error: 'venue_id is required' });

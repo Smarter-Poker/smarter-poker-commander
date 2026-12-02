@@ -146,7 +146,7 @@ async function createFreeroll(req, res, guard) {
         qualification_period, qualification_game_types, qualification_min_stakes,
         qualification_rules_text, scheduled_date, prize_pool, prize_description,
         max_qualifiers, status
-    } = req.body;
+    } = req.body || {};
 
     if (qualification_type === 'tournament_points') {
         return res.status(400).json({ success: false, error: POINTS_REWARDS_RETIRED });

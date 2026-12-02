@@ -20,7 +20,7 @@ import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
 import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete, Printer, Timer, Bell, AlertTriangle, Hand, QrCode } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getVenueId, getStaffSession } from '../../../src/lib/commander/clientAuth';
+import { getVenueId, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { buildEscPosReceipt, printEscPosReceipt, connectThermalPrinter, isThermalPrinterConnected } from '../../../src/lib/commander/escposPrinter';
 import { openPrintReport } from '../../../src/lib/commander/reportExport';
@@ -81,6 +81,15 @@ function extractErr(json, fallback) {
     if (!e) return json?.message || fallback;
     if (typeof e === 'string') return e;
     return e.message || fallback;
+}
+
+function buildTabletAuthHeaders(extra = {}) {
+    const headers = { ...extra };
+    const staffSess = getStaffSession();
+    if (staffSess) headers['x-staff-session'] = staffSess;
+    const token = getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
 }
 
 function computeSeatPositions(maxSeats) {
@@ -418,9 +427,7 @@ export default function TabletDisplay() {
     const fetchHandForHand = useCallback(async (signal) => {
         if (!tournamentId) return;
         try {
-            const headers = {};
-            const staffSess = getStaffSession();
-            if (staffSess) headers['x-staff-session'] = staffSess;
+            const headers = buildTabletAuthHeaders();
             const fetchOpts = {
                 headers,
                 ...(signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {})
@@ -479,9 +486,7 @@ export default function TabletDisplay() {
         const nextAction = isCurrentlyComplete ? 'table_in_progress' : 'table_complete';
         setH4hBusy(true);
         try {
-            const headers = { 'Content-Type': 'application/json' };
-            const staffSess = getStaffSession();
-            if (staffSess) headers['x-staff-session'] = staffSess;
+            const headers = buildTabletAuthHeaders({ 'Content-Type': 'application/json' });
             const res = await fetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
                 method: 'POST',
                 headers,
@@ -658,20 +663,14 @@ export default function TabletDisplay() {
 
     const toggleHouseRule = async (ruleKey, ruleLabel) => {
         if (houseRuleSaving) return;
+        const prevRules = { ...houseRules };
         const nextValue = !houseRules[ruleKey];
         const nextRules = { ...houseRules, [ruleKey]: nextValue };
         setHouseRules(nextRules);
-        if (typeof window !== 'undefined' && houseRulesStorageKey) {
-            try {
-                window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
-            } catch { /* ignore */ }
-        }
         setHouseRuleSaving(ruleKey);
         try {
-            const headers = { 'Content-Type': 'application/json' };
-            const staffSess = getStaffSession();
-            if (staffSess) headers['x-staff-session'] = staffSess;
-            await fetch('/api/commander/tables/house-rules', {
+            const headers = buildTabletAuthHeaders({ 'Content-Type': 'application/json' });
+            const res = await fetch('/api/commander/tables/house-rules', {
                 method: 'POST',
                 headers,
                 body: JSON.stringify({
@@ -682,11 +681,30 @@ export default function TabletDisplay() {
                     rules: nextRules,
                 }),
             });
+            const json = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+                setHouseRules(prevRules);
+                setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Table House Rules' });
+                setPinValue('');
+                setPinError('');
+                setPinOpen(true);
+                return;
+            }
+            if (!res.ok || !json?.success) {
+                setHouseRules(prevRules);
+                setToastMsg({ type: 'error', text: extractErr(json, `Failed To Update ${ruleLabel}`) });
+                return;
+            }
+            if (typeof window !== 'undefined' && houseRulesStorageKey) {
+                try {
+                    window.localStorage.setItem(houseRulesStorageKey, JSON.stringify(nextRules));
+                } catch { /* ignore */ }
+            }
             broadcastChange('tables');
             setToastMsg({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
         } catch {
-            broadcastChange('tables');
-            setToastMsg({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'} Locally` });
+            setHouseRules(prevRules);
+            setToastMsg({ type: 'error', text: `Connection Error — Failed To Update ${ruleLabel}` });
         } finally {
             setHouseRuleSaving('');
         }

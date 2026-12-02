@@ -36,7 +36,7 @@ export default async function handler(req, res) {
       }
 
       try {
-          const { venue_id, qr_code, table_number, game_id } = req.body;
+          const { venue_id, qr_code, table_number, game_id } = req.body || {};
           if (!venue_id || !qr_code) {
               return res.status(400).json({ success: false, error: 'venue_id and qr_code required' });
           }

@@ -48,7 +48,7 @@ export default async function handler(req, res) {
           const staff = await guardStaff(req, res);
           if (!staff) return;
 
-          const { table_number, action } = req.body;
+          const { table_number, action } = req.body || {};
           if (!table_number) return res.status(400).json({ success: false, error: 'table_number required' });
           if (!['increment', 'reset'].includes(action)) {
               return res.status(400).json({ success: false, error: 'action must be increment or reset' });

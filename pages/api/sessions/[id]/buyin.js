@@ -51,7 +51,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { amount } = req.body;
+      const { amount } = req.body || {};
 
       // 2026-07-28 audit fix: `!amount || amount <= 0` passed strings straight
       // through - "50" is truthy and "50" <= 0 is false - and the total below was

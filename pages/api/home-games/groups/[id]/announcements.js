@@ -159,7 +159,7 @@ async function createAnnouncement(req, res, groupId) {
       related_game_id,
       send_push = true,
       send_now = true
-    } = req.body;
+    } = req.body || {};
 
     if (!title || !message) {
       return res.status(400).json({ error: 'Title And Message Are Required' });

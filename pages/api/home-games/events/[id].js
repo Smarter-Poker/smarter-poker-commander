@@ -206,7 +206,7 @@ async function updateEvent(req, res, id) {
       return res.status(403).json({ success: false, error: 'Only The Host Or Admins Can Update This Event' });
     }
 
-    const { action } = req.body;
+    const { action } = req.body || {};
 
     // Handle special actions
     if (action === 'start') {

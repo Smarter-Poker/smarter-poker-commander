@@ -183,7 +183,6 @@ export default function TableConciergeQueuePanel({
     setBusyId(item.id);
     setErrorText('');
     try {
-      const staffSess = getStaffSession();
       const payload = {
         venue_id: Number(venueId),
         request_id: item.id,
@@ -195,9 +194,7 @@ export default function TableConciergeQueuePanel({
         body: JSON.stringify(payload),
       };
 
-      const res = staffSess
-        ? await commanderFetch('/api/commander/player/table-concierge', reqOpts)
-        : await fetch('/api/commander/player/table-concierge', reqOpts);
+      const res = await commanderFetch('/api/commander/player/table-concierge', reqOpts);
 
       const json = await readJson(res);
       if (res.status === 401 || res.status === 403) {
