@@ -27,6 +27,7 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -81,12 +82,12 @@ export default async function handler(req, res) {
       const isExpiredByDate = member.membership_expires &&
         new Date(member.membership_expires) < new Date();
 
-      // Check if already seated at another table
+      // Check if already seated at another table (include paused & meal_break)
       const { data: existingSessions } = await getSupabase()
         .from('commander_table_sessions')
-        .select('table_number, seat_number')
+        .select('table_number, seat_number, status')
         .eq('member_id', member.id)
-        .eq('status', 'active')
+        .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
 
       const alreadySeated = existingSessions?.[0] || null;

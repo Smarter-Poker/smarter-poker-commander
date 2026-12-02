@@ -3,7 +3,8 @@
  * POST /api/commander/services/request - Submit a service request
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardUser } from '../../../src/lib/commander/auth';
+import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -17,9 +18,10 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: PLAYER - verified Bearer user submits their own service request
+// Auth: PLAYER (Bearer), STAFF (x-staff-session dealer tablet), OR verified TABLET kiosk
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -31,31 +33,85 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2026-07-25 audit fix: this is the player in-seat service request endpoint;
-    // the guardOwnerStaff gate blocked players entirely. Require a verified
-    // player user instead - player_id below is derived from this user.
-    const user = await guardUser(req, res);
-    if (!user) return;
+    const body = req.body || {};
+    const {
+      venue_id,
+      request_type,
+      details,
+      table_id,
+      table_number,
+      seat_number,
+      player_name,
+      source
+    } = body;
+
+    // Resolve caller: staff tablet, authenticated player, or verified table-tablet kiosk
+    let staff = null;
+    let user = null;
+    try {
+      const staffRes = await verifyStaffSession(req);
+      if (!staffRes.error && staffRes.staff) staff = staffRes.staff;
+    } catch { /* check user/tablet */ }
+
+    if (!staff) {
+      try {
+        user = await getUser(req, res);
+      } catch { /* check tablet */ }
+    }
+
+    const isTableTablet = !staff && !user && source === 'table_tablet' && !!venue_id && !!table_number;
+    if (!staff && !user && !isTableTablet) {
+      return res.status(401).json({
+        success: false,
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
+      });
+    }
+
+    if (isTableTablet) {
+      const fwd = req.headers['x-forwarded-for'];
+      const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
+      const rl = checkMemoryRateLimit(`tablet-service:${ip}:${venue_id}:${table_number}`, 6, 60000);
+      if (!rl.allowed) {
+        return res.status(429).json({
+          success: false,
+          error: { code: 'RATE_LIMITED', message: 'Too Many Service Requests. Please Wait A Moment.' }
+        });
+      }
+      // Verify the table actually exists at this venue
+      const { data: tableRow } = await getSupabase()
+        .from('commander_tables')
+        .select('id')
+        .eq('venue_id', venue_id)
+        .eq('table_number', parseInt(table_number, 10))
+        .maybeSingle();
+      if (!tableRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Table Not Found At This Venue' }
+        });
+      }
+    }
+
+    if (staff && staff.venue_id !== undefined && staff.venue_id !== null
+        && venue_id && String(staff.venue_id) !== String(venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    const effectiveVenueId = (staff && staff.venue_id) ? staff.venue_id : venue_id;
 
     try {
-      const {
-        venue_id,
-        request_type,
-        details,
-        table_id,
-        table_number,
-        seat_number
-      } = req.body;
-
-      if (!venue_id || !request_type) {
+      if (!effectiveVenueId || !request_type) {
         return res.status(400).json({
           success: false,
-          error: { code: 'MISSING_FIELDS', message: 'venue_id and request_type are required' }
+          error: { code: 'MISSING_FIELDS', message: 'Venue ID And Request Type Are Required' }
         });
       }
 
       // Validate request type
-      const validTypes = ['food', 'chips', 'table_change', 'cashout', 'floor'];
+      const validTypes = ['food', 'drink', 'chips', 'table_change', 'cashout', 'floor'];
       if (!validTypes.includes(request_type)) {
         return res.status(400).json({
           success: false,
@@ -63,35 +119,39 @@ export default async function handler(req, res) {
         });
       }
 
-      // Check for existing pending request of same type
-      const { data: existingRequest } = await getSupabase()
-        .from('commander_service_requests')
-        .select('id')
-        .eq('player_id', user.id)
-        .eq('venue_id', venue_id)
-        .eq('request_type', request_type)
-        .in('status', ['pending', 'in_progress'])
-        .maybeSingle();
+      // Check for existing pending request of same type for authenticated player
+      if (user?.id) {
+        const { data: existingRequest } = await getSupabase()
+          .from('commander_service_requests')
+          .select('id')
+          .eq('player_id', user.id)
+          .eq('venue_id', effectiveVenueId)
+          .eq('request_type', request_type)
+          .in('status', ['pending', 'in_progress'])
+          .maybeSingle();
 
-      if (existingRequest) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'DUPLICATE_REQUEST', message: 'You Already Have A Pending Request Of This Type' }
-        });
+        if (existingRequest) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'DUPLICATE_REQUEST', message: 'You Already Have A Pending Request Of This Type' }
+          });
+        }
       }
 
       // Create the service request
       const { data: request, error } = await getSupabase()
         .from('commander_service_requests')
         .insert({
-          player_id: user.id,
-          venue_id: venue_id,
+          player_id: user?.id || null,
+          venue_id: effectiveVenueId,
           request_type,
           details: {
             ...(details || {}),
-            table_id: table_id ? parseInt(table_id) : null,
-            table_number,
-            seat_number
+            table_id: table_id ? parseInt(table_id, 10) : null,
+            table_number: table_number ? parseInt(table_number, 10) : null,
+            seat_number: seat_number ? parseInt(seat_number, 10) : null,
+            ...(player_name ? { player_name } : {}),
+            ...(source ? { source } : staff ? { source: 'dealer_tablet' } : {})
           },
           status: 'pending'
         })

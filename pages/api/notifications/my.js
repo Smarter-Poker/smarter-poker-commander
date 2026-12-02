@@ -1,10 +1,11 @@
 /**
- * Player Notifications API
+ * Player & Venue Notifications API
  * GET /api/commander/notifications/my
+ *
+ * NT-P0-1: Resolve verifyStaffSession() FIRST (whenever x-staff-session is present)
+ * so signed-in venue owners & managers see venue notifications instead of only
+ * personal player_id rows. Falls back to Bearer/cookie getUser() for players.
  */
-// 2026-07-25 audit fix: dual auth - a Bearer user sees their own rows, a
-// verified staff session (PIN terminal or owner) sees the venue's rows. The
-// old JWT-only path locked out PIN-terminal staff.
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -12,16 +13,18 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -31,15 +34,25 @@ export default async function handler(req, res) {
       });
     }
 
-    // 2026-07-25 audit fix: accept a Bearer user OR a verified staff session
-    const user = await getUser(req, res);
+    // NT-P0-1: Check verified staff session FIRST so signed-in owners/managers
+    // calling via commanderFetch (which sends both x-staff-session + Bearer)
+    // receive venue-scoped notifications rather than personal player rows.
     let staff = null;
-    if (!user) {
+    let user = null;
+    const preferPersonal = req.query?.scope === 'personal';
+
+    if (!preferPersonal && req.headers?.['x-staff-session']) {
       const sessionResult = await verifyStaffSession(req);
-      if (sessionResult.staff) staff = sessionResult.staff;
+      if (sessionResult?.staff) {
+        staff = sessionResult.staff;
+      }
     }
 
-    if (!user && !staff) {
+    if (!staff) {
+      user = await getUser(req, res);
+    }
+
+    if (!staff && !user) {
       return res.status(401).json({
         success: false,
         error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
@@ -47,7 +60,9 @@ export default async function handler(req, res) {
     }
 
     try {
-      const { unread_only, limit = 50 } = req.query;
+      const { unread_only, channel, status, notification_type, type, limit = 50 } = req.query || {};
+      const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 500);
+      const filterType = notification_type || type;
 
       let query = getSupabase()
         .from('commander_notifications')
@@ -56,21 +71,28 @@ export default async function handler(req, res) {
           poker_venues (id, name)
         `)
         .order('created_at', { ascending: false })
-        .limit(Math.min(parseInt(limit) || 50, 500));
+        .limit(parsedLimit);
 
-      // 2026-07-25 audit fix: players see their own rows, staff see the venue's
-      if (user) {
-        query = query.eq('player_id', user.id);
-      } else {
+      if (staff) {
         query = query.eq('venue_id', staff.venue_id);
+      } else {
+        query = query.eq('player_id', user.id);
       }
 
       if (unread_only === 'true') {
         query = query.is('read_at', null);
       }
+      if (channel && channel !== 'all') {
+        query = query.eq('channel', channel);
+      }
+      if (status && status !== 'all') {
+        query = query.eq('status', status);
+      }
+      if (filterType && filterType !== 'all') {
+        query = query.eq('notification_type', filterType);
+      }
 
       const { data: notifications, error } = await query;
-
       if (error) throw error;
 
       // Count unread with the same scope
@@ -78,10 +100,10 @@ export default async function handler(req, res) {
         .from('commander_notifications')
         .select('id', { count: 'exact', head: true })
         .is('read_at', null);
-      if (user) {
-        countQuery = countQuery.eq('player_id', user.id);
-      } else {
+      if (staff) {
         countQuery = countQuery.eq('venue_id', staff.venue_id);
+      } else {
+        countQuery = countQuery.eq('player_id', user.id);
       }
       const { count: unreadCount } = await countQuery;
 
@@ -89,7 +111,8 @@ export default async function handler(req, res) {
         success: true,
         data: {
           notifications: notifications || [],
-          unread_count: unreadCount || 0
+          unread_count: unreadCount || 0,
+          scope: staff ? 'venue' : 'personal'
         }
       });
     } catch (error) {
@@ -99,9 +122,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Notifications' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

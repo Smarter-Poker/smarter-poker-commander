@@ -89,8 +89,28 @@ export default async function handler(req, res) {
           if (idx >= 0) queuePosition = idx + 1;
         }
 
+        // Fetch venue call timeout (default 10 min, matching displays/waitlist.js)
+        let callTimeoutMinutes = 10;
+        if (data.venue_id) {
+          try {
+            const { data: venueSettings } = await getSupabase()
+              .from('commander_venue_settings')
+              .select('waitlist_call_timeout_minutes')
+              .eq('venue_id', data.venue_id)
+              .maybeSingle();
+            const parsedTimeout = Number(venueSettings?.waitlist_call_timeout_minutes);
+            if (Number.isFinite(parsedTimeout) && parsedTimeout > 0) {
+              callTimeoutMinutes = parsedTimeout;
+            }
+          } catch { /* use default 10 */ }
+        }
+
         if (isVenueStaff || isOwnEntry) {
-          return res.status(200).json({ success: true, data, queue_position: queuePosition });
+          return res.status(200).json({
+            success: true,
+            data: { ...data, call_timeout: callTimeoutMinutes },
+            queue_position: queuePosition
+          });
         }
 
         return res.status(200).json({
@@ -106,7 +126,9 @@ export default async function handler(req, res) {
             checked_in_at: data.checked_in_at,
             seated_at: data.seated_at,
             last_called_at: data.last_called_at || data.last_called,
-            estimated_wait_minutes: data.estimated_wait_minutes
+            estimated_wait_minutes: data.estimated_wait_minutes,
+            call_timeout: callTimeoutMinutes,
+            can_self_leave: !data.player_id && ['waiting', 'called'].includes(data.status)
           },
           queue_position: queuePosition
         });
@@ -169,6 +191,11 @@ export default async function handler(req, res) {
               authorized = true;
             }
           }
+        }
+
+        // Allow walk-in / kiosk entries (no player_id) to leave cleanly from their private status link
+        if (!authorized && !entry.player_id && req.body?.self_leave === true && ['waiting', 'called'].includes(entry.status)) {
+          authorized = true;
         }
 
         if (!authorized) {

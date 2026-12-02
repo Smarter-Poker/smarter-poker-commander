@@ -1,487 +1,1352 @@
 /**
- * ═══════════════════════════════════════════════════════════════════════════════
  * Leaderboard Builder - Staff Management Page
  * /commander/leaderboard-builder
- * ═══════════════════════════════════════════════════════════════════════════════
- * 
- * Staff can:
- * - Create custom leaderboards (name, type, period, prizes)
- * - Add/edit entries (pick player, set score/points/hours)
- * - Set boards active/inactive for display rotation
- * - Delete old boards
- * - View current boards on the TV display
- *
- * Uses existing API:
- *   POST /api/commander/leaderboards - create board
- *   PUT  /api/commander/leaderboards/[id] - update board
- *   POST /api/commander/leaderboards/[id]/entries - add/update entry
- *   GET  /api/commander/leaderboards - list all boards
- * ═══════════════════════════════════════════════════════════════════════════════
+ * Full Leaderboard CRUD, Qualification Rules, Structured Prize Payouts,
+ * Auto-Calculate (Hours, Sessions, High Hands, Tournament Points),
+ * Searchable Member Picker, Inline +/- Adjustments, Finalize & CSV Export.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/router';
+import {
+  Trophy, Clock, Award, Users, Star, ListOrdered, Plus, Minus, Edit3, Trash2,
+  Download, Search, Calculator, CheckCircle2, Tv, ChevronDown, X, Loader2,
+  RefreshCw, ShieldCheck
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
-import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 const BOARD_TYPES = [
-    { value: 'custom', label: 'Custom Points', icon: '', desc: 'Manually Assign Points To Players' },
-    { value: 'hours_played', label: 'Hours Played', icon: '', desc: 'Auto-Calculated From Player Sessions' },
-    { value: 'sessions', label: 'Session Count', icon: '', desc: 'Number Of Play Sessions' },
-    { value: 'high_hand', label: 'High Hand', icon: '', desc: 'High Hand Promotion Tracker' },
-    { value: 'tournament_points', label: 'Tournament Points', icon: '', desc: 'Points From Tournament Finishes' },
-    { value: 'referrals', label: 'Referral Count', icon: '', desc: 'Player Referral Leaderboard' },
+  { value: 'custom', label: 'Custom Points', Icon: Star, desc: 'Manually Assign Points To Players' },
+  { value: 'hours_played', label: 'Hours Played', Icon: Clock, desc: 'Auto-Calculated From Table And Player Sessions' },
+  { value: 'sessions', label: 'Session Count', Icon: ListOrdered, desc: 'Number Of Qualifying Play Sessions' },
+  { value: 'high_hand', label: 'High Hand', Icon: Award, desc: 'Auto-Calculated From Verified High Hands' },
+  { value: 'tournament_points', label: 'Tournament Points', Icon: Trophy, desc: 'Auto-Calculated From Tournament Finishes' },
+  { value: 'referrals', label: 'Referral Count', Icon: Users, desc: 'Player Referral Leaderboard' },
 ];
+
+const AUTO_CALC_TYPES = ['hours_played', 'sessions', 'high_hand', 'tournament_points'];
 
 const PERIOD_TYPES = [
-    { value: 'daily', label: 'Daily' },
-    { value: 'weekly', label: 'Weekly' },
-    { value: 'monthly', label: 'Monthly' },
-    { value: 'quarterly', label: 'Quarterly' },
-    { value: 'yearly', label: 'Annual' },
-    { value: 'custom', label: 'Custom Dates' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'quarterly', label: 'Quarterly' },
+  { value: 'yearly', label: 'Annual' },
+  { value: 'custom', label: 'Custom Dates' },
 ];
 
-/* Page Help tour (Dan, 2026-10-17: the header words moved behind the "?"). */
+const ELIGIBLE_GAME_OPTIONS = ['NLH', 'PLO', 'Limit', 'Mixed', 'Stud', 'Tournament'];
+
 const BUILDER_STEPS = [
-    {
-        title: 'Create Or Preview',
-        body: 'Create Board Starts A New Leaderboard. Preview Display Opens The TV Screen In A New Tab.',
-        target: '[data-tour="lb-actions"]',
-    },
-    {
-        title: 'Your Boards',
-        body: 'Tap A Board To Expand It, Add Players And Scores, Or Switch It Active So It Shows On The TV.',
-    },
-    {
-        title: 'How Boards Score',
-        body: 'Custom Boards Take Manual Scores. Hours And Sessions Boards Can Auto Calculate From Session History.',
-        target: '[data-tour="lb-info"]',
-    },
+  {
+    title: 'Create Or Preview',
+    body: 'Create Board Starts A New Leaderboard With Qualification Rules And Prize Tiers. Preview Display Opens The TV Screen.',
+    target: '[data-tour="lb-actions"]',
+  },
+  {
+    title: 'Your Boards',
+    body: 'Tap A Board To Expand It, Search Any Club Member, Adjust Points, Export CSV, Or Switch It Active For The TV.',
+  },
+  {
+    title: 'How Boards Score',
+    body: 'Hours, Sessions, High Hand, And Tournament Boards Auto-Calculate Directly From Live Venue Records.',
+    target: '[data-tour="lb-info"]',
+  },
 ];
+
+function extractError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error;
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message;
+  if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  return fallback;
+}
+
+function emptyBoardForm() {
+  return {
+    name: '',
+    description: '',
+    leaderboard_type: 'custom',
+    period_type: 'monthly',
+    start_date: '',
+    end_date: '',
+    min_hours: '',
+    min_sessions: '',
+    eligible_games: [],
+    prizes: [{ place: '1st Place', amount: '' }],
+    rules_description: '',
+    status: 'active',
+  };
+}
+
+function boardToForm(board) {
+  const rawPrizes = asArray(board?.prizes);
+  const mappedPrizes = rawPrizes.length > 0
+    ? rawPrizes.map((p, i) => ({
+        place: p.place || p.position ? `${p.place || `${p.position}`}` : `Place ${i + 1}`,
+        amount: p.amount !== undefined && p.amount !== null ? String(p.amount) : (p.description || ''),
+      }))
+    : [{ place: '1st Place', amount: '' }];
+  return {
+    name: board?.name || '',
+    description: board?.description || '',
+    leaderboard_type: board?.leaderboard_type || 'custom',
+    period_type: board?.period_type || 'monthly',
+    start_date: board?.start_date ? String(board.start_date).slice(0, 10) : '',
+    end_date: board?.end_date ? String(board.end_date).slice(0, 10) : '',
+    min_hours: board?.min_hours !== null && board?.min_hours !== undefined ? String(board.min_hours) : '',
+    min_sessions: board?.min_sessions !== null && board?.min_sessions !== undefined ? String(board.min_sessions) : '',
+    eligible_games: asArray(board?.eligible_games),
+    prizes: mappedPrizes,
+    rules_description: board?.rules_description || '',
+    status: board?.status || 'active',
+  };
+}
+
+function serializePrizes(prizeRows) {
+  return (prizeRows || [])
+    .filter(r => String(r.place || '').trim() || String(r.amount || '').trim())
+    .map((r, i) => {
+      const amtNum = Number(String(r.amount || '').replace(/[^0-9.]/g, ''));
+      const placeLabel = String(r.place || `Place ${i + 1}`).trim();
+      const rawAmt = String(r.amount || '').trim();
+      return {
+        position: i + 1,
+        place: placeLabel,
+        amount: Number.isFinite(amtNum) && amtNum > 0 ? amtNum : null,
+        description: rawAmt ? `${placeLabel}: ${rawAmt}` : placeLabel,
+      };
+    });
+}
 
 export default function LeaderboardBuilder() {
-    const venueTimeZone = useVenueTimeZone();
-    useEffect(() => { busEmit.sessionStart('commander-leaderboard-builder'); }, []);
-    const [boards, setBoards] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [expandedId, setExpandedId] = useState(null);
-    const [entries, setEntries] = useState({});
-    const [members, setMembers] = useState([]);
-    const [showCreate, setShowCreate] = useState(false);
-    const [toast, setToast] = useState(null);
+  const router = useRouter();
+  const venueTimeZone = useVenueTimeZone();
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  // ── Toast auto-dismiss ──
+  useEffect(() => { busEmit.sessionStart('commander-leaderboard-builder'); }, []);
+
+  const [venueId, setVenueId] = useState(null);
+  const [boards, setBoards] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [expandedId, setExpandedId] = useState(null);
+  const [entries, setEntries] = useState({});
+  const [toast, setToast] = useState(null);
+
+  // Filters
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [boardSearch, setBoardSearch] = useState('');
+
+  // Create / Edit Board state
+  const [showBoardForm, setShowBoardForm] = useState(false);
+  const [editingBoardId, setEditingBoardId] = useState(null);
+  const [boardForm, setBoardForm] = useState(emptyBoardForm);
+  const [savingBoard, setSavingBoard] = useState(false);
+
+  // Action busy locks (LB-P0-3 double-submit protection)
+  const [busyBoardId, setBusyBoardId] = useState(null);
+  const [calculatingId, setCalculatingId] = useState(null);
+  const [busyEntryId, setBusyEntryId] = useState(null);
+  const [addingEntry, setAddingEntry] = useState(false);
+
+  // Searchable Player Picker state (LB-P0-7 + LB-P1-3)
+  const [memberQuery, setMemberQuery] = useState('');
+  const [memberResults, setMemberResults] = useState([]);
+  const [membersSearching, setMembersSearching] = useState(false);
+  const [selectedMember, setSelectedMember] = useState(null);
+  const [addEntry, setAddEntry] = useState({ player_id: '', score: '', hours_played: '', sessions_count: '' });
+
+  // Single cleaned toast auto-dismiss (LB-P0-5: no competing setTimeout in flash)
   useEffect(() => {
-    if (!toast) return;
+    if (!toast) return undefined;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-    // Create form state
-    const [newBoard, setNewBoard] = useState({
-        name: '', description: '', leaderboard_type: 'custom',
-        period_type: 'monthly', start_date: '', end_date: '',
-        prizes: '', rules_description: '', status: 'active' });
+  const flash = useCallback((type, msg) => {
+    setToast({ type, msg });
+  }, []);
 
-    // Add entry form
-    const [addEntry, setAddEntry] = useState({ player_id: '', score: '', hours_played: '', sessions_count: '' });
-
-    const [venueId] = useState(() => {
-        return getVenueId();
-    });
-
-    const flash = (type, msg) => { setToast({ type, msg }); setTimeout(() => setToast(null), 4000); };
-
-    // ── Fetch boards ──
-    const fetchBoards = useCallback(async (signal) => {
-        try {
-            // 2026-08-04 audit fix: without venue_id the list API returns every
-            // venue's leaderboards - scope the builder to this venue's boards.
-            const res = await commanderFetch(`/api/commander/leaderboards?status=all${venueId ? `&venue_id=${encodeURIComponent(venueId)}` : ''}`, { ...(signal ? { signal } : {}) });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
-            setBoards(json?.leaderboards || json?.data || []);
-        } catch (err) { console.warn(err); }
+  // Auth guard + hydration-safe venueId (LB-P0-5)
+  useEffect(() => {
+    const raw = getStaffSession();
+    if (!raw) {
+      setLoading(false);
+      router.push('/commander/login').catch(e => console.warn('[LeaderboardBuilder] Redirect:', e?.message || e));
+      return;
+    }
+    try {
+      const s = getStaffData();
+      if (!s || !s.venue_id) {
         setLoading(false);
-    }, [venueId]);
+        router.push('/commander/login').catch(() => {});
+        return;
+      }
+      setVenueId(s.venue_id);
+    } catch {
+      setLoading(false);
+      router.push('/commander/login').catch(() => {});
+    }
+  }, [router]);
 
-    // ── Fetch members for dropdown ──
-    const fetchMembers = useCallback(async (signal) => {
-        if (!venueId) return;
-        try {
-            const res = await commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=200`, { ...(signal ? { signal } : {}) });
-            if (!res.ok) throw new Error('err');
-            const json = await res.json();
-            setMembers(json?.data?.members || json?.members || []);
-        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-    }, [venueId]);
+  const fetchBoards = useCallback(async (signal) => {
+    if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    try {
+      const res = await commanderFetch(
+        `/api/commander/leaderboards?status=all&venue_id=${encodeURIComponent(venueId)}`,
+        validSignal ? { signal: validSignal } : {}
+      );
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Failed To Load Boards (${res.status})`));
+        return;
+      }
+      const d = apiData(json);
+      const list = asArray(json?.leaderboards).length > 0 ? asArray(json?.leaderboards) : asArray(d.leaderboards);
+      setBoards(list);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[LeaderboardBuilder] Fetch boards error:', err);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId, flash]);
 
-    // ── Fetch entries for a board ──
-    const fetchEntries = async (boardId) => {
-        try {
-            const json = await commanderFetchJSON(`/api/commander/leaderboards/${boardId}/entries`, {});
-            setEntries(prev => ({ ...prev, [boardId]: (json?.entries || json?.data || []).sort((a, b) => (b.score || 0) - (a.score || 0)) }));
-        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+  const fetchEntries = useCallback(async (boardId, signal) => {
+    if (!boardId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    try {
+      const json = await commanderFetchJSON(
+        `/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries`,
+        validSignal ? { signal: validSignal } : {}
+      );
+      if (!json) return;
+      const d = apiData(json);
+      const rawList = asArray(json.entries).length > 0 ? asArray(json.entries) : asArray(d.entries);
+      const sorted = [...rawList].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+      setEntries(prev => ({ ...prev, [boardId]: sorted }));
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[LeaderboardBuilder] Fetch entries error:', err);
+      }
+    }
+  }, []);
+
+  // Debounced server-side member search (removes 200-member cap!)
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setMembersSearching(true);
+      try {
+        const qParam = memberQuery.trim() ? `&search=${encodeURIComponent(memberQuery.trim())}` : '';
+        const res = await commanderFetch(
+          `/api/commander/members?venue_id=${encodeURIComponent(venueId)}&status=active&limit=30${qParam}`,
+          { signal: controller.signal }
+        );
+        const json = await readJson(res);
+        if (res.ok && json) {
+          const d = apiData(json);
+          const list = asArray(d.members).length > 0 ? asArray(d.members) : asArray(json.members);
+          setMemberResults(list);
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          console.warn('[LeaderboardBuilder] Member search failed:', err);
+        }
+      } finally {
+        setMembersSearching(false);
+      }
+    }, memberQuery.trim() ? 250 : 0);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
     };
+  }, [venueId, memberQuery]);
 
-    useEffect(() => { const c = new AbortController(); fetchBoards(c.signal); fetchMembers(c.signal); return () => c.abort(); }, [fetchBoards, fetchMembers]);
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const c = new AbortController();
+    fetchBoards(c.signal);
+    return () => c.abort();
+  }, [venueId, fetchBoards]);
 
-    // ── Create board ──
-    const handleCreate = async () => {
-        if (!newBoard.name.trim()) { flash('error', 'Board Name Required'); return; }
-        try {
-// Default period: today through the end of this month, at the venue.
-            const today = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
-            const endOfMonth = endOfMonthKey(today);
+  // LB-P0-4: Subscribe to cross-tab & cross-device sync
+  useCommanderSync(
+    venueId,
+    () => {
+      fetchBoards();
+      if (expandedId) fetchEntries(expandedId);
+    },
+    { tables: ['commander_leaderboards', 'commander_leaderboard_entries'], poll: { fastMs: 20000 } }
+  );
 
-            const res = await commanderFetch('/api/commander/leaderboards', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    venue_id: venueId,
-                    name: newBoard.name,
-                    description: newBoard.description || null,
-                    leaderboard_type: newBoard.leaderboard_type,
-                    period_type: newBoard.period_type,
-                    start_date: newBoard.start_date || today,
-                    end_date: newBoard.end_date || endOfMonth,
-                    prizes: newBoard.prizes ? [{ description: newBoard.prizes }] : [],
-                    rules_description: newBoard.rules_description || null,
-                    status: newBoard.status }) });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
-            if (res.ok) {
-                flash('success', `Board "${newBoard.name}" Created!`);
-                setShowCreate(false);
-                setNewBoard({ name: '', description: '', leaderboard_type: 'custom', period_type: 'monthly', start_date: '', end_date: '', prizes: '', rules_description: '', status: 'active' });
-                fetchBoards();
-                broadcastChange('leaderboards');
-            } else {
-                flash('error', json.error || 'Failed To Create Board');
-            }
-        } catch (err) { flash('error', 'Network Error'); }
-    };
+  // Open Create or Edit Board modal
+  const openCreateForm = () => {
+    setEditingBoardId(null);
+    setBoardForm(emptyBoardForm());
+    setShowBoardForm(true);
+  };
 
-    // ── Add entry to board ──
-    const handleAddEntry = async (boardId) => {
-        if (!addEntry.player_id) { flash('error', 'Select A Player'); return; }
-        try {
-const res = await commanderFetch(`/api/commander/leaderboards/${boardId}/entries`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    player_id: addEntry.player_id,
-                    score: Number(addEntry.score) || 0,
-                    hours_played: Number(addEntry.hours_played) || 0,
-                    sessions_count: Number(addEntry.sessions_count) || 0,
-                    points_earned: Number(addEntry.score) || 0 }) });
-            if (res.ok) {
-                flash('success', 'Entry Added!');
-                setAddEntry({ player_id: '', score: '', hours_played: '', sessions_count: '' });
-                fetchEntries(boardId);
-                broadcastChange('leaderboards');
-            } else {
-                const json = await res.json();
-                flash('error', json.error || 'Failed To Add Entry');
-            }
-        } catch { flash('error', 'Network Error'); }
-    };
+  const openEditForm = (board) => {
+    setEditingBoardId(board.id);
+    setBoardForm(boardToForm(board));
+    setShowBoardForm(true);
+  };
 
-    // ── Toggle status ──
-    const toggleStatus = async (board) => {
-        const newStatus = board.status === 'active' ? 'completed' : 'active';
-        try {
-const res = await commanderFetch(`/api/commander/leaderboards/${board.id}`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ status: newStatus }) });
-            if (res.ok) {
-                flash('success', `Board ${newStatus === 'active' ? 'Activated' : 'Deactivated'}`);
-                fetchBoards();
-                broadcastChange('leaderboards');
-            } else {
-                const json = await res.json().catch(() => ({}));
-                flash('error', json.error || `Failed To Update (${res.status})`);
-            }
-        } catch { flash('error', 'Failed To Update'); }
-    };
+  const toggleEligibleGame = (game) => {
+    setBoardForm(prev => {
+      const exists = prev.eligible_games.includes(game);
+      return {
+        ...prev,
+        eligible_games: exists
+          ? prev.eligible_games.filter(g => g !== game)
+          : [...prev.eligible_games, game],
+      };
+    });
+  };
 
-    // ── Auto-calculate ──
-    const autoCalculate = async (boardId) => {
-        try {
-const res = await commanderFetch(`/api/commander/leaderboards/${boardId}/entries`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'calculate' }) });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json().catch(() => ({}));
-            if (res.ok) {
-                flash('success', `Calculated ${json.entries_updated || 0} Entries`);
-                broadcastChange('leaderboards');
-            } else {
-                flash('error', json.error || `Calculation Failed (${res.status})`);
-            }
-            fetchEntries(boardId);
-        } catch { flash('error', 'Calculation Failed'); }
-    };
+  const handleSaveBoard = async () => {
+    if (!boardForm.name.trim()) {
+      flash('error', 'Board Name Required');
+      return;
+    }
+    setSavingBoard(true);
+    try {
+      const todayKey = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
+      const endOfMonth = endOfMonthKey(todayKey);
 
-    const expandBoard = (id) => {
-        if (expandedId === id) { setExpandedId(null); return; }
-        setExpandedId(id);
-        if (!entries[id]) fetchEntries(id);
-    };
+      const payload = {
+        venue_id: venueId,
+        name: boardForm.name.trim(),
+        description: boardForm.description.trim() || null,
+        leaderboard_type: boardForm.leaderboard_type,
+        period_type: boardForm.period_type,
+        start_date: boardForm.start_date || todayKey,
+        end_date: boardForm.end_date || endOfMonth,
+        min_hours: boardForm.min_hours !== '' ? Number(boardForm.min_hours) : null,
+        min_sessions: boardForm.min_sessions !== '' ? parseInt(boardForm.min_sessions, 10) : null,
+        eligible_games: boardForm.eligible_games.length > 0 ? boardForm.eligible_games : null,
+        prizes: serializePrizes(boardForm.prizes),
+        rules_description: boardForm.rules_description.trim() || null,
+        status: boardForm.status,
+      };
 
-    // ═══════════════════════════════════════════════════════════════
-    // RENDER
-    // ═══════════════════════════════════════════════════════════════
-    const s = {
-        card: { background: '#1a1a2e', border: '2px solid rgba(255,255,255,0.15)', borderRadius: '12px', padding: '20px', marginBottom: '12px' },
-        btn: { padding: '8px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
-        input: { background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 14px', color: 'white', width: '100%', fontSize: '14px', outline: 'none', boxSizing: 'border-box' },
-        select: { background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', borderRadius: '8px', padding: '10px 14px', color: 'white', width: '100%', fontSize: '14px', outline: 'none', boxSizing: 'border-box' },
-        label: { display: 'block', fontSize: '12px', color: 'rgba(255,255,255,0.5)', marginBottom: '6px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' } };
+      const url = editingBoardId
+        ? `/api/commander/leaderboards/${encodeURIComponent(editingBoardId)}`
+        : '/api/commander/leaderboards';
+      const method = editingBoardId ? 'PUT' : 'POST';
 
-    return (
-        <CommanderLayout title="Leaderboard Builder" backHref="/commander/dashboard?card=displays">
-            <SEOHead
-                title="Commander - Leaderboard Builder"
-                description="Club Commander Poker Room Management Tool."
-                noindex={true}
-            />
-            <div style={{ minHeight: '100vh', background: '#0a0a1a', padding: '20px', fontFamily: 'Inter, sans-serif', color: 'white' }}>
-                {/* Toast */}
-                {toast && (
-                    <div style={{ position: 'fixed', top: 80, right: 20, zIndex: 999, padding: '12px 20px', borderRadius: '10px', background: toast.type === 'error' ? '#EF4444' : '#31A24C', color: 'white', fontWeight: 600, fontSize: '14px', boxShadow: '0 4px 20px rgba(0,0,0,0.5)' }}>
-                        {toast.msg}
-                    </div>
-                )}
+      const res = await commanderFetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Failed To Save Board (${res.status})`));
+        return;
+      }
 
-                {/* HEADER: actions on the left, page help top right */}
-                <PageBar
-                    title="Leaderboard Builder"
-                    summary="Create And Manage Custom Leaderboards For The TV Display."
-                    steps={BUILDER_STEPS}
-                    style={{ marginBottom: '24px' }}
-                >
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }} data-tour="lb-actions">
-                        <button onClick={() => setShowCreate(!showCreate)} style={{ ...s.btn, background: '#1981EC', color: 'white' }}>
-                            {showCreate ? '✕ Cancel' : '+ Create Board'}
-                        </button>
-                        <a href="/commander/displays/leaderboard" target="_blank" rel="noopener" style={{ ...s.btn, background: 'rgba(255,255,255,0.1)', color: 'white', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                            Preview Display
-                        </a>
-                    </div>
-                </PageBar>
+      flash('success', editingBoardId ? `Board "${payload.name}" Updated!` : `Board "${payload.name}" Created!`);
+      setShowBoardForm(false);
+      setEditingBoardId(null);
+      setBoardForm(emptyBoardForm());
+      fetchBoards();
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Network Error');
+    } finally {
+      setSavingBoard(false);
+    }
+  };
 
-                {/* CREATE FORM */}
-                {showCreate && (
-                    <div style={{ ...s.card, border: '2px solid #1981EC' }}>
-                        <h3 style={{ fontSize: '16px', fontWeight: 700, marginBottom: '16px' }}>Create New Leaderboard</h3>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                            <div>
-                                <label style={s.label}>Board Name *</label>
-                                <input style={s.input} placeholder="E.g. February Points Race" value={newBoard.name} onChange={e => setNewBoard({ ...newBoard, name: e.target.value })} />
-                            </div>
-                            <div>
-                                <label style={s.label}>Board Type</label>
-                                <select style={s.select} value={newBoard.leaderboard_type} onChange={e => setNewBoard({ ...newBoard, leaderboard_type: e.target.value })}>
-                                    {BOARD_TYPES.map(t => <option key={t.value} value={t.value}>{t.icon} {t.label}</option>)}
-                                </select>
-                            </div>
-                            <div style={{ gridColumn: '1 / -1' }}>
-                                <label style={s.label}>Description</label>
-                                <input style={s.input} placeholder="What Does This Leaderboard Track?" value={newBoard.description} onChange={e => setNewBoard({ ...newBoard, description: e.target.value })} />
-                            </div>
-                            <div>
-                                <label style={s.label}>Period</label>
-                                <select style={s.select} value={newBoard.period_type} onChange={e => setNewBoard({ ...newBoard, period_type: e.target.value })}>
-                                    {PERIOD_TYPES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-                                </select>
-                            </div>
-                            <div>
-                                <label style={s.label}>Status</label>
-                                <select style={s.select} value={newBoard.status} onChange={e => setNewBoard({ ...newBoard, status: e.target.value })}>
-                                    <option value="active">Active (Shows On Display)</option>
-                                    <option value="upcoming">Upcoming (Hidden)</option>
-                                    <option value="completed">Completed (Archived)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label style={s.label}>Start Date</label>
-                                <input type="date" style={s.input} value={newBoard.start_date} onChange={e => setNewBoard({ ...newBoard, start_date: e.target.value })} />
-                            </div>
-                            <div>
-                                <label style={s.label}>End Date</label>
-                                <input type="date" style={s.input} value={newBoard.end_date} onChange={e => setNewBoard({ ...newBoard, end_date: e.target.value })} />
-                            </div>
-                            <div>
-                                <label style={s.label}>Prizes (Optional)</label>
-                                <input style={s.input} placeholder="E.g. 1st: $500, 2nd: $250" value={newBoard.prizes} onChange={e => setNewBoard({ ...newBoard, prizes: e.target.value })} />
-                            </div>
-                            <div>
-                                <label style={s.label}>Rules (Optional)</label>
-                                <input style={s.input} placeholder="E.g. Min 4 Hours Played To Qualify" value={newBoard.rules_description} onChange={e => setNewBoard({ ...newBoard, rules_description: e.target.value })} />
-                            </div>
-                        </div>
+  const handleDeleteBoard = async (board) => {
+    const ok = await requestConfirm({
+      title: 'Delete Leaderboard',
+      message: `Delete "${board.name}" And All Its Entries? This Action Cannot Be Undone.`,
+      confirmLabel: 'Delete Board',
+      destructive: true,
+    });
+    if (!ok) return;
 
-                        <div style={{ marginTop: '16px', display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                            <button onClick={() => setShowCreate(false)} style={{ ...s.btn, background: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.6)' }}>Cancel</button>
-                            <button onClick={handleCreate} style={{ ...s.btn, background: '#1981EC', color: 'white' }}>Create Board</button>
-                        </div>
-                    </div>
-                )}
+    setBusyBoardId(board.id);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(board.id)}`, {
+        method: 'DELETE',
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Failed To Delete Board (${res.status})`));
+        return;
+      }
+      flash('success', `Board "${board.name}" Deleted`);
+      if (expandedId === board.id) setExpandedId(null);
+      fetchBoards();
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Failed To Delete Board');
+    } finally {
+      setBusyBoardId(null);
+    }
+  };
 
-                {/* BOARD LIST */}
-                {loading ? (
-                    <div style={{ textAlign: 'center', padding: '60px', color: 'rgba(255,255,255,0.3)' }}>Loading Boards...</div>
-                ) : boards.length === 0 ? (
-                    <div style={{ ...s.card, textAlign: 'center', padding: '60px' }}>
-                        <div style={{ fontSize: '48px', marginBottom: '16px' }}></div>
-                        <p style={{ fontSize: '18px', fontWeight: 600, color: 'rgba(255,255,255,0.4)' }}>No Custom Boards Yet</p>
-                        <p style={{ fontSize: '14px', color: 'rgba(255,255,255,0.25)', maxWidth: '400px', margin: '8px auto 0' }}>Click "Create Board" To Build Your First Custom Leaderboard. It Will Automatically Appear On The TV Display.</p>
-                    </div>
-                ) : (
-                    boards.map(board => {
-                        const isExpanded = expandedId === board.id;
-                        const boardEntries = entries[board.id] || [];
-                        const typeInfo = BOARD_TYPES.find(t => t.value === board.leaderboard_type) || BOARD_TYPES[0];
-                        const isActive = board.status === 'active';
+  const toggleStatus = async (board) => {
+    const newStatus = board.status === 'active' ? 'completed' : 'active';
+    setBusyBoardId(board.id);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(board.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Failed To Update (${res.status})`));
+        return;
+      }
+      flash('success', `Board ${newStatus === 'active' ? 'Activated' : 'Completed'}`);
+      fetchBoards();
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Failed To Update Board');
+    } finally {
+      setBusyBoardId(null);
+    }
+  };
 
-                        return (
-                            <div key={board.id} style={{ ...s.card, borderLeft: isActive ? '4px solid #31A24C' : '4px solid #9FB3C8' }}>
-                                {/* Board header */}
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => expandBoard(board.id)}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                        <span style={{ fontSize: '24px' }}>{typeInfo.icon}</span>
-                                        <div>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                <h3 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>{board.name}</h3>
-                                                <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '99px', background: isActive ? 'rgba(49,162,76,0.15)' : 'rgba(100,116,139,0.15)', color: isActive ? '#31A24C' : '#9FB3C8' }}>
-                                                    {isActive ? 'ON DISPLAY' : board.status?.toUpperCase()}
-                                                </span>
-                                            </div>
-                                            <p style={{ fontSize: '12px', color: 'rgba(255,255,255,0.35)', margin: '2px 0 0' }}>
-                                                {typeInfo.label} • {board.period_type}{board.description ? ` • ${board.description}` : ''}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                        <button onClick={e => { e.stopPropagation(); toggleStatus(board); }} style={{ ...s.btn, background: isActive ? 'rgba(239,68,68,0.15)' : 'rgba(49,162,76,0.15)', color: isActive ? '#EF4444' : '#31A24C', fontSize: '12px', padding: '6px 12px' }}>
-                                            {isActive ? 'Deactivate' : 'Activate'}
-                                        </button>
-                                        <span style={{ fontSize: '18px', color: 'rgba(255,255,255,0.3)', transform: isExpanded ? 'rotate(180deg)' : 'rotate(0)', transition: 'transform 0.2s' }}>▼</span>
-                                    </div>
-                                </div>
+  const handleFinalizeBoard = async (board) => {
+    const ok = await requestConfirm({
+      title: 'Finalize And Mark Prizes Paid',
+      message: `Finalize "${board.name}" And Mark All Leaderboard Prizes As Paid?`,
+      confirmLabel: 'Finalize Board',
+    });
+    if (!ok) return;
 
-                                {/* Expanded: entries + add form */}
-                                {isExpanded && (
-                                    <div style={{ marginTop: '16px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '16px' }}>
-                                        {/* Auto-calculate button for session-based types */}
-                                        {['hours_played', 'sessions'].includes(board.leaderboard_type) && (
-                                            <div style={{ marginBottom: '16px' }}>
-                                                <button onClick={() => autoCalculate(board.id)} style={{ ...s.btn, background: 'rgba(99,102,241,0.15)', color: '#3B82F6', fontSize: '12px' }}>
-                                                    Auto-Calculate From Player Sessions
-                                                </button>
-                                                <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.25)', marginLeft: '10px' }}>
-                                                    Pulls Data From Player Session History
-                                                </span>
-                                            </div>
-                                        )}
+    setBusyBoardId(board.id);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(board.id)}/entries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'finalize' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Finalize Failed (${res.status})`));
+        return;
+      }
+      flash('success', json?.message || 'Leaderboard Finalized And Prizes Marked Paid');
+      fetchBoards();
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Finalize Failed');
+    } finally {
+      setBusyBoardId(null);
+    }
+  };
 
-                                        {/* Entries table */}
-                                        {boardEntries.length > 0 ? (
-                                            <div style={{ marginBottom: '16px' }}>
-                                                <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                                                    <thead>
-                                                        <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-                                                            <th style={{ textAlign: 'left', padding: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)', fontWeight: 600 }}>RANK</th>
-                                                            <th style={{ textAlign: 'left', padding: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)', fontWeight: 600 }}>PLAYER</th>
-                                                            <th style={{ textAlign: 'right', padding: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)', fontWeight: 600 }}>SCORE</th>
-                                                            <th style={{ textAlign: 'right', padding: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)', fontWeight: 600 }}>HOURS</th>
-                                                            <th style={{ textAlign: 'right', padding: '8px', fontSize: '11px', color: 'rgba(255,255,255,0.3)', fontWeight: 600 }}>SESSIONS</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody>
-                                                        {boardEntries.map((e, i) => (
-                                                            <tr key={e.id || i} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
-                                                                <td style={{ padding: '8px', color: i < 3 ? '#22D3EE' : 'rgba(255,255,255,0.5)', fontWeight: 700 }}>{i + 1}</td>
-                                                                <td style={{ padding: '8px', fontWeight: 600 }}>{e.player_name || e.profiles?.display_name || 'Player'}</td>
-                                                                <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#3B82F6' }}>{e.score || 0}</td>
-                                                                <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)' }}>{e.hours_played ? `${Number(e.hours_played).toFixed(1)}h` : '-'}</td>
-                                                                <td style={{ padding: '8px', textAlign: 'right', fontFamily: 'monospace', color: 'rgba(255,255,255,0.4)' }}>{e.sessions_count || '-'}</td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                        ) : (
-                                            <p style={{ fontSize: '13px', color: 'rgba(255,255,255,0.25)', marginBottom: '16px' }}>No Entries Yet. Add Players Below Or Auto-Calculate.</p>
-                                        )}
+  const autoCalculate = async (boardId) => {
+    setCalculatingId(boardId);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'calculate' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Calculation Failed (${res.status})`));
+        return;
+      }
+      const updated = json?.entries_updated ?? apiData(json).entries_updated ?? 0;
+      flash('success', `Calculated ${updated} Qualifying Entries`);
+      broadcastChange('leaderboards');
+      fetchBoards();
+      fetchEntries(boardId);
+    } catch (err) {
+      flash('error', err?.message || 'Calculation Failed');
+    } finally {
+      setCalculatingId(null);
+    }
+  };
 
-                                        {/* Add entry form */}
-                                        <div style={{ background: 'rgba(255,255,255,0.03)', borderRadius: '10px', padding: '14px', border: '1px solid rgba(255,255,255,0.12)' }}>
-                                            <p style={{ fontSize: '12px', fontWeight: 600, color: 'rgba(255,255,255,0.4)', marginBottom: '10px' }}>+ ADD PLAYER ENTRY</p>
-                                            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: '10px', alignItems: 'end' }}>
-                                                <div>
-                                                    <label style={{ ...s.label, fontSize: '10px' }}>Player</label>
-                                                    <select style={s.select} value={addEntry.player_id} onChange={e => setAddEntry({ ...addEntry, player_id: e.target.value })}>
-                                                        <option value="">Select Player...</option>
-                                                        {members.filter(m => m.membership_status === 'active').map(m => (
-                                                            <option key={m.id} value={m.id}>{m.first_name} {m.last_name}</option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                                <div>
-                                                    <label style={{ ...s.label, fontSize: '10px' }}>Score/Points</label>
-                                                    <input type="number" style={s.input} placeholder="0" value={addEntry.score} onChange={e => setAddEntry({ ...addEntry, score: e.target.value })} />
-                                                </div>
-                                                <div>
-                                                    <label style={{ ...s.label, fontSize: '10px' }}>Hours</label>
-                                                    <input type="number" step="0.1" style={s.input} placeholder="0" value={addEntry.hours_played} onChange={e => setAddEntry({ ...addEntry, hours_played: e.target.value })} />
-                                                </div>
-                                                <div>
-                                                    <label style={{ ...s.label, fontSize: '10px' }}>Sessions</label>
-                                                    <input type="number" style={s.input} placeholder="0" value={addEntry.sessions_count} onChange={e => setAddEntry({ ...addEntry, sessions_count: e.target.value })} />
-                                                </div>
-                                                <button onClick={() => handleAddEntry(board.id)} style={{ ...s.btn, background: '#1981EC', color: 'white', whiteSpace: 'nowrap' }}>+ Add</button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })
-                )}
+  const handleAddEntry = async (boardId) => {
+    if (!addEntry.player_id) {
+      flash('error', 'Select A Player');
+      return;
+    }
+    setAddingEntry(true);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_id: addEntry.player_id,
+          score: Number(addEntry.score) || 0,
+          hours_played: Number(addEntry.hours_played) || 0,
+          sessions_count: parseInt(addEntry.sessions_count, 10) || 0,
+          points_earned: Number(addEntry.score) || 0,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Failed To Save Entry (${res.status})`));
+        return;
+      }
+      flash('success', 'Entry Saved!');
+      setAddEntry({ player_id: '', score: '', hours_played: '', sessions_count: '' });
+      setSelectedMember(null);
+      setMemberQuery('');
+      fetchEntries(boardId);
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Network Error');
+    } finally {
+      setAddingEntry(false);
+    }
+  };
 
-                {/* INFO SECTION */}
-                <div data-tour="lb-info" style={{ ...s.card, marginTop: '24px', background: 'rgba(25, 129, 236,0.05)', border: '2px solid rgba(25, 129, 236,0.25)' }}>
-                    <h3 style={{ fontSize: '14px', fontWeight: 700, marginBottom: '12px' }}>How Leaderboards Work</h3>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', fontSize: '13px', color: 'rgba(255,255,255,0.5)' }}>
-                        <div>
-                            <p style={{ fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: '4px' }}>Custom Boards</p>
-                            <p>Boards You Create Here Appear On The TV Display Automatically When Set To "Active". Add Players And Scores Manually.</p>
-                        </div>
-                        <div>
-                            <p style={{ fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: '4px' }}>Auto-Calculate</p>
-                            <p>For Hours/Sessions Types, Click "Auto-Calculate" To Pull Data From Player Session History.</p>
-                        </div>
-                        <div>
-                            <p style={{ fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: '4px' }}>League Boards</p>
-                            <p>League Standings From Commander → Leagues Also Appear On The Display Automatically.</p>
-                        </div>
-                        <div>
-                            <p style={{ fontWeight: 600, color: 'rgba(255,255,255,0.7)', marginBottom: '4px' }}>Display Priority</p>
-                            <p>Custom Boards Show First, Then League Standings, Then Auto-Generated Boards (Visits, Hours, VIP).</p>
-                        </div>
-                    </div>
-                </div>
+  const handleAdjustEntry = async (boardId, entry, delta) => {
+    setBusyEntryId(entry.id || entry.player_id);
+    try {
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'adjust',
+          player_id: entry.player_id,
+          score_delta: delta,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Adjustment Failed (${res.status})`));
+        return;
+      }
+      fetchEntries(boardId);
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Adjustment Failed');
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const handleDeleteEntry = async (boardId, entry) => {
+    const ok = await requestConfirm({
+      title: 'Remove Player Entry',
+      message: `Remove ${entry.player_name || entry.profiles?.display_name || 'Player'} From This Leaderboard?`,
+      confirmLabel: 'Remove Entry',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    setBusyEntryId(entry.id || entry.player_id);
+    try {
+      const queryParam = entry.id
+        ? `entry_id=${encodeURIComponent(entry.id)}`
+        : `player_id=${encodeURIComponent(entry.player_id)}`;
+      const res = await commanderFetch(`/api/commander/leaderboards/${encodeURIComponent(boardId)}/entries?${queryParam}`, {
+        method: 'DELETE',
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        flash('error', extractError(json, `Remove Failed (${res.status})`));
+        return;
+      }
+      flash('success', 'Entry Removed');
+      fetchEntries(boardId);
+      broadcastChange('leaderboards');
+    } catch (err) {
+      flash('error', err?.message || 'Remove Failed');
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const exportBoardCsv = (board) => {
+    const list = entries[board.id] || [];
+    const prizes = asArray(board.prizes);
+    const rows = [
+      ['Rank', 'Player', 'Score', 'Hours Played', 'Sessions', 'Qualifying Events', 'Projected Prize'],
+      ...list.map((e, i) => [
+        e.rank || i + 1,
+        e.player_name || e.profiles?.display_name || 'Player',
+        e.score || 0,
+        e.hours_played ? Number(e.hours_played).toFixed(1) : '0',
+        e.sessions_count || 0,
+        e.qualifying_events || 0,
+        prizes[i]?.description || '',
+      ]),
+    ];
+    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `leaderboard-${String(board.name || board.id).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const expandBoard = (id) => {
+    if (expandedId === id) { setExpandedId(null); return; }
+    setExpandedId(id);
+    fetchEntries(id);
+  };
+
+  const filteredBoards = useMemo(() => {
+    const q = boardSearch.trim().toLowerCase();
+    return boards.filter(b => {
+      if (statusFilter !== 'all' && b.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${b.name || ''} ${b.description || ''} ${b.leaderboard_type || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [boards, statusFilter, boardSearch]);
+
+  return (
+    <CommanderLayout title="Leaderboard Builder" backHref="/commander/dashboard?card=displays">
+      <SEOHead
+        title="Commander - Leaderboard Builder"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 sm:p-5">
+        {/* Toast */}
+        {toast && (
+          <div className={`fixed top-20 right-5 z-50 px-5 py-3 rounded-xl font-semibold text-sm shadow-2xl border ${
+            toast.type === 'error'
+              ? 'bg-[#EF4444] text-white border-[#EF4444]'
+              : 'bg-[#10B981] text-[#040D18] border-[#10B981]'
+          }`}>
+            {toast.msg}
+          </div>
+        )}
+
+        <div className="max-w-5xl mx-auto space-y-5">
+          <PageBar
+            title="Leaderboard Builder"
+            summary="Create, Edit, Auto-Calculate, Finalize, And Export Custom Venue Leaderboards For TV Displays."
+            steps={BUILDER_STEPS}
+            status={`${boards.length} Board${boards.length !== 1 ? 's' : ''}`}
+            className="bg-[#0A1829] border border-[#2A4560] rounded-2xl px-4 py-2"
+          >
+            <div className="flex flex-wrap items-center gap-2 ml-auto" data-tour="lb-actions">
+              <button
+                type="button"
+                onClick={() => fetchBoards()}
+                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center text-[#BDD0E2] hover:text-white"
+                aria-label="Refresh Leaderboards"
+              >
+                <RefreshCw className="w-4 h-4" />
+              </button>
+              <a
+                href="/commander/displays/leaderboard"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-sm font-semibold flex items-center gap-1.5"
+              >
+                <Tv className="w-4 h-4 text-[#22D3EE]" />
+                Preview Display
+              </a>
+              <button
+                type="button"
+                onClick={openCreateForm}
+                className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold flex items-center gap-1.5 hover:bg-[#0C55C0]"
+              >
+                <Plus className="w-4 h-4" />
+                Create Board
+              </button>
             </div>
-        </CommanderLayout>
-    );
+          </PageBar>
+
+          {/* Status Filter Pills & Search */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={boardSearch}
+                onChange={e => setBoardSearch(e.target.value)}
+                placeholder="Search Leaderboards..."
+                className="w-full min-h-[44px] pl-10 pr-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white placeholder-[#93A9C0] focus:border-[#22D3EE] focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {[
+                { key: 'all', label: 'All' },
+                { key: 'active', label: 'Active' },
+                { key: 'upcoming', label: 'Upcoming' },
+                { key: 'completed', label: 'Completed' },
+              ].map(pill => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setStatusFilter(pill.key)}
+                  className={`min-h-[40px] px-4 rounded-xl text-xs font-bold border transition-colors ${
+                    statusFilter === pill.key
+                      ? 'bg-[#1981EC] text-white border-[#1981EC]'
+                      : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560] hover:border-[#445E77]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* CREATE / EDIT BOARD MODAL */}
+          {showBoardForm && (
+            <div
+              className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={e => { if (e.target === e.currentTarget) setShowBoardForm(false); }}
+            >
+              <div className="bg-[#0A1829] border border-[#2A4560] w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92vh] overflow-y-auto">
+                <div className="px-5 py-4 border-b border-[#2A4560] flex items-center justify-between sticky top-0 bg-[#0A1829] z-10">
+                  <h2 className="text-lg font-bold text-white">
+                    {editingBoardId ? 'Edit Leaderboard' : 'Create New Leaderboard'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowBoardForm(false)}
+                    className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center hover:bg-[#132A42]"
+                    aria-label="Close Modal"
+                  >
+                    <X className="w-5 h-5 text-[#BDD0E2]" />
+                  </button>
+                </div>
+
+                <div className="p-5 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Board Name *</label>
+                      <input
+                        type="text"
+                        value={boardForm.name}
+                        onChange={e => setBoardForm({ ...boardForm, name: e.target.value })}
+                        placeholder="E.g., Monthly Hours Race"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Board Type</label>
+                      <select
+                        value={boardForm.leaderboard_type}
+                        onChange={e => setBoardForm({ ...boardForm, leaderboard_type: e.target.value })}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      >
+                        {BOARD_TYPES.map(t => (
+                          <option key={t.value} value={t.value}>{t.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Description</label>
+                      <input
+                        type="text"
+                        value={boardForm.description}
+                        onChange={e => setBoardForm({ ...boardForm, description: e.target.value })}
+                        placeholder="What Does This Leaderboard Track?"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Period</label>
+                      <select
+                        value={boardForm.period_type}
+                        onChange={e => setBoardForm({ ...boardForm, period_type: e.target.value })}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      >
+                        {PERIOD_TYPES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Status</label>
+                      <select
+                        value={boardForm.status}
+                        onChange={e => setBoardForm({ ...boardForm, status: e.target.value })}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      >
+                        <option value="active">Active (Shows On Display)</option>
+                        <option value="upcoming">Upcoming (Hidden)</option>
+                        <option value="completed">Completed (Archived)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">Start Date</label>
+                      <input
+                        type="date"
+                        value={boardForm.start_date}
+                        onChange={e => setBoardForm({ ...boardForm, start_date: e.target.value })}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-1.5">End Date</label>
+                      <input
+                        type="date"
+                        value={boardForm.end_date}
+                        onChange={e => setBoardForm({ ...boardForm, end_date: e.target.value })}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* LB-P1-1: Qualification Rules */}
+                  <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
+                    <h3 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">Qualification Rules</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-[#BDD0E2] mb-1">Minimum Hours Played</label>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={boardForm.min_hours}
+                          onChange={e => setBoardForm({ ...boardForm, min_hours: e.target.value })}
+                          placeholder="E.g., 10"
+                          className="w-full min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#BDD0E2] mb-1">Minimum Sessions</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={boardForm.min_sessions}
+                          onChange={e => setBoardForm({ ...boardForm, min_sessions: e.target.value })}
+                          placeholder="E.g., 3"
+                          className="w-full min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1.5">Eligible Games (Leave Unselected For All Games)</label>
+                      <div className="flex flex-wrap gap-2">
+                        {ELIGIBLE_GAME_OPTIONS.map(game => {
+                          const selected = boardForm.eligible_games.includes(game);
+                          return (
+                            <button
+                              key={game}
+                              type="button"
+                              onClick={() => toggleEligibleGame(game)}
+                              className={`min-h-[36px] px-3 rounded-lg text-xs font-bold border ${
+                                selected
+                                  ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                                  : 'bg-[#0A1829] text-[#BDD0E2] border-[#2A4560]'
+                              }`}
+                            >
+                              {game}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#BDD0E2] mb-1">Rules Summary</label>
+                      <input
+                        type="text"
+                        value={boardForm.rules_description}
+                        onChange={e => setBoardForm({ ...boardForm, rules_description: e.target.value })}
+                        placeholder="E.g., Min 10 Hours In NLH Or PLO Cash Games To Qualify"
+                        className="w-full min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* LB-P1-1: Structured Prize Payout Table */}
+                  <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-[#10B981] uppercase tracking-wider">Prize Payout Structure</h3>
+                      <button
+                        type="button"
+                        onClick={() => setBoardForm(prev => ({
+                          ...prev,
+                          prizes: [...prev.prizes, { place: `Place ${prev.prizes.length + 1}`, amount: '' }],
+                        }))}
+                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#86DAFF] text-xs font-bold flex items-center gap-1"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Place
+                      </button>
+                    </div>
+                    <div className="space-y-2">
+                      {boardForm.prizes.map((row, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={row.place}
+                            onChange={e => {
+                              const next = [...boardForm.prizes];
+                              next[idx] = { ...next[idx], place: e.target.value };
+                              setBoardForm({ ...boardForm, prizes: next });
+                            }}
+                            placeholder="1st Place"
+                            className="w-32 min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            value={row.amount}
+                            onChange={e => {
+                              const next = [...boardForm.prizes];
+                              next[idx] = { ...next[idx], amount: e.target.value };
+                              setBoardForm({ ...boardForm, prizes: next });
+                            }}
+                            placeholder="$500 Or Seat Entry"
+                            className="flex-1 min-h-[40px] px-3 rounded-lg bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                          />
+                          {boardForm.prizes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setBoardForm(prev => ({
+                                ...prev,
+                                prizes: prev.prizes.filter((_, i) => i !== idx),
+                              }))}
+                              className="min-w-[40px] min-h-[40px] rounded-lg bg-[#EF4444]/15 text-[#EF4444] flex items-center justify-center"
+                              aria-label="Remove Prize Tier"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowBoardForm(false)}
+                      className="min-h-[44px] px-5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-sm font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingBoard}
+                      onClick={handleSaveBoard}
+                      className="min-h-[44px] px-6 rounded-xl bg-[#1981EC] text-white text-sm font-bold flex items-center gap-2 disabled:opacity-50"
+                    >
+                      {savingBoard && <Loader2 className="w-4 h-4 animate-spin" />}
+                      {editingBoardId ? 'Save Changes' : 'Create Board'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* BOARD LIST */}
+          {loading ? (
+            <div className="flex items-center justify-center py-20">
+              <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+            </div>
+          ) : filteredBoards.length === 0 ? (
+            <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl text-center p-12 space-y-3">
+              <Trophy className="w-12 h-12 text-[#38BDF8] mx-auto opacity-60" />
+              <p className="text-lg font-bold text-[#F2F7FF]">
+                {boards.length === 0 ? 'No Custom Boards Yet' : 'No Matching Leaderboards Found'}
+              </p>
+              <p className="text-sm text-[#9FB3C8] max-w-md mx-auto">
+                Click &quot;Create Board&quot; To Build Your First Custom Leaderboard. Active Boards Automatically Appear On The TV Display.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredBoards.map(board => {
+                const isExpanded = expandedId === board.id;
+                const boardEntries = entries[board.id] || [];
+                const typeInfo = BOARD_TYPES.find(t => t.value === board.leaderboard_type) || BOARD_TYPES[0];
+                const TypeIcon = typeInfo.Icon;
+                const isActive = board.status === 'active';
+                const isCompleted = board.status === 'completed';
+                const canAutoCalc = AUTO_CALC_TYPES.includes(board.leaderboard_type);
+                const prizesList = asArray(board.prizes);
+                const isBusy = busyBoardId === board.id;
+                const lastCalc = board.settings?.last_calculated_at;
+                const prizesPaidAt = board.settings?.prizes_paid_at;
+
+                return (
+                  <div
+                    key={board.id}
+                    className={`bg-[#0A1829] border border-[#2A4560] rounded-2xl overflow-hidden border-l-4 ${
+                      isActive ? 'border-l-[#10B981]' : isCompleted ? 'border-l-[#38BDF8]' : 'border-l-[#9FB3C8]'
+                    }`}
+                  >
+                    {/* Board Header */}
+                    <div
+                      className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                      onClick={() => expandBoard(board.id)}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#2A4560] flex items-center justify-center shrink-0">
+                          <TypeIcon className="w-5 h-5 text-[#22D3EE]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-base font-bold text-white truncate">{board.name}</h3>
+                            <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                              isActive
+                                ? 'bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30'
+                                : 'bg-[#132A42] text-[#9FB3C8] border border-[#2A4560]'
+                            }`}>
+                              {isActive ? 'On Display' : (board.status ? board.status.charAt(0).toUpperCase() + board.status.slice(1) : 'Draft')}
+                            </span>
+                            {prizesPaidAt && (
+                              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#38BDF8]/15 text-[#86DAFF] border border-[#38BDF8]/30">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Prizes Paid
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#9FB3C8] mt-1">
+                            {typeInfo.label} · {board.period_type}
+                            {board.start_date && board.end_date ? ` · ${String(board.start_date).slice(0, 10)} To ${String(board.end_date).slice(0, 10)}` : ''}
+                            {board.min_hours ? ` · Min ${board.min_hours}h` : ''}
+                            {board.min_sessions ? ` · Min ${board.min_sessions} Sessions` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openEditForm(board)}
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#132A42] border border-[#2A4560] text-[#86DAFF] flex items-center justify-center hover:border-[#38BDF8] disabled:opacity-50"
+                          aria-label={`Edit ${board.name}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => toggleStatus(board)}
+                          className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border disabled:opacity-50 ${
+                            isActive
+                              ? 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/35'
+                              : 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/35'
+                          }`}
+                        >
+                          {isActive ? 'Complete' : 'Activate'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleDeleteBoard(board)}
+                          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] flex items-center justify-center disabled:opacity-50"
+                          aria-label={`Delete ${board.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => expandBoard(board.id)}
+                          aria-label={isExpanded ? 'Collapse Board' : 'Expand Board'}
+                          className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#9FB3C8]"
+                        >
+                          <ChevronDown className={`w-5 h-5 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded Entries & Controls */}
+                    {isExpanded && (
+                      <div className="px-4 sm:px-5 pb-5 pt-4 border-t border-[#2A4560] space-y-4">
+                        {/* Rules & Prizes Summary */}
+                        {(prizesList.length > 0 || board.rules_description || asArray(board.eligible_games).length > 0) && (
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            {asArray(board.eligible_games).map(g => (
+                              <span key={g} className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#2A4560] text-[#86DAFF] font-semibold">
+                                {g}
+                              </span>
+                            ))}
+                            {prizesList.map((p, i) => (
+                              <span key={i} className="px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] font-semibold">
+                                {p.description || `${p.place || `Place ${i + 1}`}: $${p.amount}`}
+                              </span>
+                            ))}
+                            {board.rules_description && (
+                              <span className="text-[#9FB3C8]">{board.rules_description}</span>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Action Bar: Auto-Calculate, Export CSV, Finalize */}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {canAutoCalc && !isCompleted && (
+                            <button
+                              type="button"
+                              disabled={calculatingId === board.id}
+                              onClick={() => autoCalculate(board.id)}
+                              className="min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/25 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-2 disabled:opacity-50"
+                            >
+                              {calculatingId === board.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Calculator className="w-4 h-4" />}
+                              Auto-Calculate Standings
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => exportBoardCsv(board)}
+                            className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] hover:text-white text-xs font-bold flex items-center gap-1.5"
+                          >
+                            <Download className="w-4 h-4 text-[#22D3EE]" />
+                            Export CSV
+                          </button>
+                          {!prizesPaidAt && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleFinalizeBoard(board)}
+                              className="min-h-[44px] px-3.5 rounded-xl bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold flex items-center gap-1.5 ml-auto disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-4 h-4" />
+                              Finalize And Mark Prizes Paid
+                            </button>
+                          )}
+                          {lastCalc && (
+                            <span className="text-xs text-[#9FB3C8]">
+                              Last Calculated: {new Date(lastCalc).toLocaleString()}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Entries Table */}
+                        {boardEntries.length > 0 ? (
+                          <div className="overflow-x-auto rounded-xl border border-[#2A4560]">
+                            <table className="w-full border-collapse text-sm">
+                              <thead>
+                                <tr className="bg-[#040D18] border-b border-[#2A4560] text-xs text-[#9FB3C8] uppercase">
+                                  <th className="text-left py-2.5 px-3 font-semibold">Rank</th>
+                                  <th className="text-left py-2.5 px-3 font-semibold">Player</th>
+                                  <th className="text-right py-2.5 px-3 font-semibold">Score</th>
+                                  <th className="text-right py-2.5 px-3 font-semibold">Hours</th>
+                                  <th className="text-right py-2.5 px-3 font-semibold">Sessions</th>
+                                  {!isCompleted && <th className="text-right py-2.5 px-3 font-semibold">Actions</th>}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-[#132A42]">
+                                {boardEntries.map((entry, idx) => {
+                                  const rowBusy = busyEntryId === (entry.id || entry.player_id);
+                                  return (
+                                    <tr key={entry.id || entry.player_id || idx} className="hover:bg-[#132A42]/40">
+                                      <td className={`py-2.5 px-3 font-bold ${idx < 3 ? 'text-[#22D3EE]' : 'text-[#9FB3C8]'}`}>
+                                        #{entry.rank || idx + 1}
+                                      </td>
+                                      <td className="py-2.5 px-3 font-semibold text-white">
+                                        {entry.player_name || entry.profiles?.display_name || 'Player'}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono font-bold text-[#38BDF8]">
+                                        {Number(entry.score || 0).toLocaleString()}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono text-[#BDD0E2]">
+                                        {entry.hours_played ? `${Number(entry.hours_played).toFixed(1)}h` : '-'}
+                                      </td>
+                                      <td className="py-2.5 px-3 text-right font-mono text-[#BDD0E2]">
+                                        {entry.sessions_count || '-'}
+                                      </td>
+                                      {!isCompleted && (
+                                        <td className="py-2.5 px-3 text-right">
+                                          <div className="inline-flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              disabled={rowBusy}
+                                              onClick={() => handleAdjustEntry(board.id, entry, 10)}
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 text-[#10B981] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              aria-label="Add 10 Points"
+                                            >
+                                              <Plus className="w-3.5 h-3.5" />10
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={rowBusy}
+                                              onClick={() => handleAdjustEntry(board.id, entry, -10)}
+                                              className="min-w-[36px] min-h-[36px] px-2 rounded-lg bg-[#132A42] border border-[#2A4560] text-[#BDD0E2] text-xs font-bold inline-flex items-center justify-center disabled:opacity-50"
+                                              aria-label="Subtract 10 Points"
+                                            >
+                                              <Minus className="w-3.5 h-3.5" />10
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={rowBusy}
+                                              onClick={() => handleDeleteEntry(board.id, entry)}
+                                              className="min-w-[36px] min-h-[36px] rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#EF4444] inline-flex items-center justify-center disabled:opacity-50"
+                                              aria-label="Remove Entry"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        </td>
+                                      )}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        ) : (
+                          <p className="text-sm text-[#9FB3C8]">
+                            No Entries Yet. Add Players Below Or Run Auto-Calculate.
+                          </p>
+                        )}
+
+                        {/* Searchable Add / Update Player Entry Panel (LB-P0-7 + LB-P1-3) */}
+                        {!isCompleted && (
+                          <div className="p-4 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
+                            <p className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                              Add Or Update Player Entry
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                              <div className="sm:col-span-2 relative">
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Search Club Member *</label>
+                                <div className="relative">
+                                  <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                                  <input
+                                    type="text"
+                                    value={selectedMember ? `${selectedMember.first_name || ''} ${selectedMember.last_name || ''}`.trim() : memberQuery}
+                                    onChange={e => {
+                                      setSelectedMember(null);
+                                      setAddEntry(prev => ({ ...prev, player_id: '' }));
+                                      setMemberQuery(e.target.value);
+                                    }}
+                                    placeholder="Type Player Name Or Member #..."
+                                    className="w-full min-h-[44px] pl-9 pr-8 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                                  />
+                                  {(selectedMember || memberQuery) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedMember(null);
+                                        setMemberQuery('');
+                                        setAddEntry(prev => ({ ...prev, player_id: '' }));
+                                      }}
+                                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9FB3C8] hover:text-white"
+                                      aria-label="Clear Player Search"
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
+                                  )}
+                                </div>
+                                {!selectedMember && (memberQuery.trim().length > 0 || memberResults.length > 0) && (
+                                  <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl bg-[#0A1829] border border-[#2A4560] divide-y divide-[#132A42]">
+                                    {membersSearching ? (
+                                      <div className="p-2.5 text-xs text-[#9FB3C8]">Searching Members...</div>
+                                    ) : memberResults.length === 0 ? (
+                                      <div className="p-2.5 text-xs text-[#9FB3C8]">No Matching Active Members</div>
+                                    ) : (
+                                      memberResults.slice(0, 15).map(m => (
+                                        <button
+                                          key={m.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedMember(m);
+                                            setAddEntry(prev => ({ ...prev, player_id: m.id }));
+                                          }}
+                                          className="w-full text-left px-3 py-2 text-xs text-white hover:bg-[#132A42] flex items-center justify-between"
+                                        >
+                                          <span className="font-semibold">{m.first_name} {m.last_name}</span>
+                                          {m.member_number && <span className="text-[#9FB3C8] font-mono">#{m.member_number}</span>}
+                                        </button>
+                                      ))
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div>
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Score / Points</label>
+                                <input
+                                  type="number"
+                                  value={addEntry.score}
+                                  onChange={e => setAddEntry({ ...addEntry, score: e.target.value })}
+                                  placeholder="0"
+                                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Hours</label>
+                                <input
+                                  type="number"
+                                  step="0.1"
+                                  value={addEntry.hours_played}
+                                  onChange={e => setAddEntry({ ...addEntry, hours_played: e.target.value })}
+                                  placeholder="0"
+                                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs text-[#BDD0E2] mb-1">Sessions</label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="number"
+                                    value={addEntry.sessions_count}
+                                    onChange={e => setAddEntry({ ...addEntry, sessions_count: e.target.value })}
+                                    placeholder="0"
+                                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#2A4560] text-sm text-white"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={addingEntry || !addEntry.player_id}
+                                    onClick={() => handleAddEntry(board.id)}
+                                    className="min-h-[44px] px-4 rounded-xl bg-[#1981EC] text-white text-sm font-bold whitespace-nowrap disabled:opacity-50"
+                                  >
+                                    {addingEntry ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* INFO SECTION */}
+          <div data-tour="lb-info" className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-5">
+            <h3 className="text-sm font-bold text-white mb-3">How Leaderboards Work</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs text-[#9FB3C8]">
+              <div>
+                <p className="font-semibold text-[#F2F7FF] mb-1">Custom Boards</p>
+                <p>Boards Set To Active Automatically Appear On The TV Display. Search Any Club Member And Adjust Points Inline.</p>
+              </div>
+              <div>
+                <p className="font-semibold text-[#F2F7FF] mb-1">Auto-Calculate</p>
+                <p>Hours, Sessions, High Hand, And Tournament Points Boards Pull Directly From Live Venue Records With Qualification Filters.</p>
+              </div>
+              <div>
+                <p className="font-semibold text-[#F2F7FF] mb-1">League Boards</p>
+                <p>League Standings From Commander Leagues Also Appear Automatically In The TV Rotation.</p>
+              </div>
+              <div>
+                <p className="font-semibold text-[#F2F7FF] mb-1">Payout Export</p>
+                <p>Export Any Board To CSV For Cage Accounting And Finalize Completed Boards Once Prizes Are Paid.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <ConfirmDialog />
+    </CommanderLayout>
+  );
 }

@@ -22,6 +22,8 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -33,7 +35,7 @@ export default async function handler(req, res) {
     const { deviceId } = req.query;
 
     if (req.method === 'GET') {
-      return handleGet(req, res, deviceId);
+      return handleGet(req, res, deviceId, _staff);
     } else if (req.method === 'PATCH') {
       // 2026-07-25 audit fix: pass the verified staff for venue scoping
       return handlePatch(req, res, deviceId, _staff);
@@ -53,7 +55,7 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res, deviceId) {
+async function handleGet(req, res, deviceId, staff) {
   try {
     const { data: display, error } = await getSupabase()
       .from('commander_table_displays')
@@ -72,6 +74,13 @@ async function handleGet(req, res, deviceId) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
+      });
+    }
+
+    if (staff && staff !== true && staff.venue_id != null && String(display.venue_id) !== String(staff.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
       });
     }
 

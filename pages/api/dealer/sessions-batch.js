@@ -24,6 +24,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (!applyRateLimit(req, res, LIMITS.read)) return;
 
       if (req.method !== 'GET') {
@@ -97,7 +98,7 @@ export default async function handler(req, res) {
               // Billing freezes while paused/on meal break: subtract accumulated paused
               // minutes plus any still-open paused span from wall-clock elapsed time.
               const pausedSeconds = (s.total_paused_minutes || 0) * 60
-                  + (s.paused_at ? Math.floor((now - new Date(s.paused_at)) / 1000) : 0);
+                  + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
               const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
               const timeRemaining = isTournament ? null : Math.max(0, totalAllocatedSeconds - elapsedSeconds);
               const member = memberMap[s.member_id] || null;
@@ -108,7 +109,10 @@ export default async function handler(req, res) {
                   player_name: s.player_name,
                   table_number: s.table_number,
                   seat_number: s.seat_number,
-                  session_status: s.status,
+                  status: s.status || 'active',
+                  session_status: s.status || 'active',
+                  paused_at: s.paused_at || null,
+                  total_paused_minutes: s.total_paused_minutes || 0,
                   membership_tier: member?.membership_tier || s.membership_tier,
                   membership_status: member?.membership_status || null,
                   membership_expires: member?.membership_expires || null,

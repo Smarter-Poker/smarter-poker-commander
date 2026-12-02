@@ -2,51 +2,60 @@
  * Notification Detail API
  * PATCH - Mark notification as read
  * DELETE - Delete a notification
+ *
+ * NT-P0-1: Resolve verifyStaffSession() FIRST before getUser() so signed-in
+ * venue owners and managers can mark read / delete venue notifications without 403.
  */
-// 2026-07-25 audit fix: dual auth - the old code required BOTH a Bearer JWT
-// and a staff session, blocking players from marking their own notifications
-// and PIN staff from mutating venue ones. Now: a Bearer user may mutate rows
-// whose player_id is their own; a verified staff session may mutate rows
-// belonging to their venue.
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { isSameVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
+
     const { id } = req.query;
 
     if (!['PATCH', 'DELETE'].includes(req.method)) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    // 2026-07-25 audit fix: accept a Bearer user OR a verified staff session
-    const user = await getUser(req, res);
+    // NT-P0-1: Verify staff session FIRST whenever x-staff-session is present
     let staff = null;
-    if (!user) {
+    if (req.headers?.['x-staff-session']) {
       const sessionResult = await verifyStaffSession(req);
-      if (sessionResult.staff) staff = sessionResult.staff;
+      if (sessionResult?.staff) {
+        staff = sessionResult.staff;
+      }
     }
 
-    if (!user && !staff) {
+    // Fall back to Bearer/cookie user if no valid staff session
+    let user = null;
+    if (!staff) {
+      user = await getUser(req, res);
+    }
+
+    if (!staff && !user) {
       return res.status(401).json({ success: false, error: 'Unauthorized' });
     }
 
-    // Load the notification and check ownership
+    // Load the notification and verify ownership
     const { data: notification, error: loadError } = await getSupabase()
       .from('commander_notifications')
       .select('id, player_id, venue_id')
@@ -61,14 +70,22 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: 'Notification Not Found' });
     }
 
-    const ownedByUser = user && notification.player_id && String(notification.player_id) === String(user.id);
-    const ownedByVenue = staff && String(notification.venue_id) === String(staff.venue_id);
-    if (!ownedByUser && !ownedByVenue) {
+    const ownedByVenue = staff ? isSameVenue(staff, notification) : false;
+    let ownedByUser = user && notification.player_id && String(notification.player_id) === String(user.id);
+
+    // If staff session is present for a different venue, still allow mutating own personal row if Bearer matches
+    if (!ownedByVenue && !ownedByUser && staff && req.headers?.authorization) {
+      const bearerUser = await getUser(req, res);
+      if (bearerUser && notification.player_id && String(notification.player_id) === String(bearerUser.id)) {
+        ownedByUser = true;
+      }
+    }
+
+    if (!ownedByVenue && !ownedByUser) {
       return res.status(403).json({ success: false, error: 'Forbidden' });
     }
 
     if (req.method === 'PATCH') {
-      // Mark notification as read
       const { read_at } = req.body || {};
 
       const { data, error } = await getSupabase()
@@ -89,7 +106,6 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      // Delete notification
       const { error } = await getSupabase()
         .from('commander_notifications')
         .delete()
@@ -105,7 +121,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/notifications/[id].js]', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

@@ -1,263 +1,554 @@
 /**
- * Combined TV Display
+ * Combined Split-Screen TV Display
  * /commander/displays/combined
- * Multi-panel split-screen display for TV via wireless HDMI transmitter
- * Shows 2-4 panels simultaneously based on ?layout= parameter
- * Layouts:
- *   2-panel: clock+waitlist (default), clock+promotions, waitlist+tables
- *   3-panel: clock+waitlist+promotions
- *   4-panel: clock+waitlist+promotions+tables
- * Auto-refreshes all panels, no interaction needed
+ * Multi-panel split-screen display for TV via wireless HDMI transmitter.
+ * Supports: clock, waitlist, high_hand, promotions, tables
+ * Flagship Table Captain layout: ?layout=waitlist+high_hand+clock
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-
+import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
+import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { getStaffSession, getStaffData } from '../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 function formatClockTime(seconds) {
-  if (!seconds || seconds <= 0) return '0:00';
+  if (seconds == null || seconds <= 0) return '0:00';
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+export function normalizeClockPayload(rawJson) {
+  if (!rawJson?.success) return null;
+  const d = apiData(rawJson);
+  const tournament = d.tournament || null;
+  const clock = d.clock || null;
+  if (!tournament && !clock) return null;
+  const currentBlind = d.currentBlind || null;
+  const nextBlind = d.nextBlind || null;
+  const timeRemaining = typeof clock?.timeRemaining === 'number'
+    ? Math.max(0, Math.floor(clock.timeRemaining))
+    : 0;
+  return {
+    tournament,
+    clock: {
+      isRunning: Boolean(clock?.isRunning),
+      isPaused: Boolean(clock?.isPaused || tournament?.status === 'paused'),
+      timeRemaining,
+      levelDuration: Number(clock?.levelDuration || currentBlind?.duration || 0),
+    },
+    currentBlind,
+    nextBlind,
+    currentMessage: d.currentMessage || null,
+    isBreak: Boolean(currentBlind?.isBreak || tournament?.status === 'break'),
+  };
+}
+
+export function normalizeActivePromotions(rawJson) {
+  if (!rawJson?.success) return [];
+  const d = apiData(rawJson);
+  const list = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(rawJson.data);
+  return list.filter(p => p && p.status === 'active');
+}
+
+export function groupWaitlistByGameAndStakes(entries) {
+  const byGame = {};
+  asArray(entries).forEach(e => {
+    const game = String(e.game_type || 'NLH').toUpperCase();
+    const stakes = String(e.stakes || '').trim();
+    const key = stakes ? `${stakes} ${game}` : game;
+    if (!byGame[key]) byGame[key] = [];
+    byGame[key].push(e);
+  });
+  return byGame;
+}
+
+export function computeTableOccupied(t) {
+  const seatsCount = asArray(t?.seats).filter(s => s.status === 'occupied').length;
+  const games = asArray(t?.commander_games);
+  const activeGame = games.find(g => g.status !== 'closed') || games[0];
+  return Math.max(seatsCount, Number(t?.seated_count || 0), Number(activeGame?.current_players || 0));
+}
+
 export default function CombinedDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-combined'); }, []);
   const router = useRouter();
-  const { layout = 'clock+waitlist', tournament } = router.query;
+  const isPreview = router.query.preview === '1';
+  const rawLayout = typeof router.query.layout === 'string' ? router.query.layout : 'clock+waitlist';
+  const queryTournament = typeof router.query.tournament === 'string' ? router.query.tournament : '';
 
+  const [venueId, setVenueId] = useState(null);
+  const [resolvedTournamentId, setResolvedTournamentId] = useState('');
   const [clockData, setClockData] = useState(null);
+  const [clockSeconds, setClockSeconds] = useState(null);
   const [waitlists, setWaitlists] = useState([]);
   const [tables, setTables] = useState([]);
   const [promotions, setPromotions] = useState([]);
+  const [highHand, setHighHand] = useState(null);
+  const [recentHighHands, setRecentHighHands] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [now, setNow] = useClientNow();
-  const [clockSeconds, setClockSeconds] = useState(null);
   const wakeLockRef = useRef(null);
 
-  // 2026-07-25 audit fix: memoize so fetchData's identity is stable - a fresh
-  // array every render made fetchData change every render, re-arming the
-  // 30s poll effect in a render/fetch loop.
-  const panels = useMemo(() => layout.split('+').filter(Boolean), [layout]);
+  const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
-  const venueIdRef = useRef(null);
-  try { venueIdRef.current = typeof window !== 'undefined' ? getStaffData().venue_id : null; } catch { venueIdRef.current = null; }
-
-  const getHeaders = () => {
-    try {
-      const staff = getStaffSession() || '';
-return { 'x-staff-session': staff };
-    } catch { return {}; }
-  };
-
-  const fetchData = useCallback(async () => {
-    try {
-      const fetches = [];
-      const vid = venueIdRef.current;
-      const headers = getHeaders();
-
-      if (panels.includes('clock') && tournament) {
-        fetches.push(
-          fetch(`/api/commander/tournaments/${tournament}/clock`, { headers }).then(r => r.json()).catch(() => ({}))
-            .then(json => { if (json.success) { setClockData(json.data); setClockSeconds(json.data?.remaining_seconds); } })
-        );
-      }
-      if (panels.includes('waitlist') && vid) {
-        fetches.push(
-          fetch(`/api/commander/waitlist?venue_id=${vid}`, { headers }).then(r => r.json()).catch(() => ({}))
-            .then(json => { if (json.success) setWaitlists((json.data || []).filter(w => ['waiting', 'called'].includes(w.status))); })
-        );
-      }
-      if (panels.includes('tables') && vid) {
-        fetches.push(
-          fetch(`/api/commander/tables?venue_id=${vid}`, { headers }).then(r => r.json()).catch(() => ({}))
-            .then(json => { if (json.success) setTables(json.data?.tables || json.data || []); })
-        );
-      }
-      if (panels.includes('promotions') && vid) {
-        fetches.push(
-          fetch(`/api/commander/promotions?venue_id=${vid}`, { headers }).then(r => r.json()).catch(() => ({}))
-            // 2026-07-25 audit fix: promotions API returns an object, not an array
-            .then(json => { if (json.success) setPromotions((json.data?.promotions || []).filter(p => p.is_active !== false)); })
-        );
-      }
-      await Promise.allSettled(fetches);
-    } catch (err) { console.warn(err); }
-    // 2026-07-25 audit fix: removed setNow here - the 1s clock interval
-    // already updates it, and calling it from fetchData fed the render loop.
-  }, [panels, tournament]);
+  // Strip any stray query corruption and normalize panel names
+  const panels = useMemo(() => {
+    return rawLayout
+      .split('+')
+      .map(p => p.split('?')[0].trim().toLowerCase())
+      .filter(Boolean);
+  }, [rawLayout]);
 
   useEffect(() => {
-    fetchData();
-    const poll = setInterval(fetchData, 30000); // fallback - real-time sync handles instant updates
-    const clock = setInterval(() => {
-      setNow(new Date());
-      setClockSeconds(s => s !== null && s > 0 ? s - 1 : s);
-    }, 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
+    try {
+      const s = getStaffData();
+      const vid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
+      if (vid) setVenueId(vid);
+    } catch { /* ignore */ }
+  }, [router.query.venue_id, router.query.venue]);
+
+  useEffect(() => {
+    if (queryTournament) {
+      setResolvedTournamentId(queryTournament.split('?')[0]);
+    }
+  }, [queryTournament]);
+
+  const fetchData = useCallback(async (signal) => {
+    const vid = venueId;
+    const opts = signal ? { signal } : {};
+    try {
+      let tid = resolvedTournamentId || (queryTournament ? queryTournament.split('?')[0] : '');
+
+      // Auto-resolve venue's active tournament when clock panel is requested without ?tournament=
+      if (panels.includes('clock') && !tid && vid) {
+        try {
+          const tRes = await commanderFetch(`/api/commander/tournaments?venue_id=${vid}`, opts);
+          if (tRes.ok) {
+            const tJson = await tRes.json().catch(() => null);
+            if (tJson?.success) {
+              const d = apiData(tJson);
+              const list = asArray(d.tournaments).length > 0 ? asArray(d.tournaments) : asArray(tJson.data);
+              const active = list.find(t => ['running', 'paused', 'final_table', 'break'].includes(t.status))
+                || list.find(t => ['registration', 'registering'].includes(t.status));
+              if (active?.id) {
+                tid = String(active.id);
+                setResolvedTournamentId(tid);
+              }
+            }
+          }
+        } catch { /* non-fatal */ }
+      }
+
+      const tasks = [];
+      let anyError = false;
+
+      if (panels.includes('clock') && tid) {
+        tasks.push(
+          commanderFetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, opts)
+            .catch(() => fetch(`/api/commander/tournaments/${encodeURIComponent(tid)}/clock`, opts))
+            .then(async (res) => {
+              if (!res?.ok) { anyError = true; return; }
+              const json = await res.json().catch(() => null);
+              const parsed = normalizeClockPayload(json);
+              if (parsed) {
+                setClockData(parsed);
+                setClockSeconds(parsed.clock.timeRemaining);
+              }
+            })
+            .catch(() => { anyError = true; })
+        );
+      }
+
+      if (panels.includes('waitlist') && vid) {
+        tasks.push(
+          commanderFetch(`/api/commander/waitlist?venue_id=${vid}`, opts)
+            .then(async (res) => {
+              if (!res.ok) { anyError = true; return; }
+              const json = await res.json().catch(() => null);
+              if (json?.success) {
+                const d = apiData(json);
+                const list = asArray(d.waitlist).length > 0
+                  ? asArray(d.waitlist)
+                  : asArray(d.entries).length > 0
+                    ? asArray(d.entries)
+                    : asArray(json.data);
+                setWaitlists(list.filter(w => ['waiting', 'called'].includes(w.status)));
+              }
+            })
+            .catch(() => { anyError = true; })
+        );
+      }
+
+      if (panels.includes('tables') && vid) {
+        tasks.push(
+          commanderFetch(`/api/commander/tables?venue_id=${vid}`, opts)
+            .then(async (res) => {
+              if (!res.ok) { anyError = true; return; }
+              const json = await res.json().catch(() => null);
+              if (json?.success) {
+                const d = apiData(json);
+                setTables(asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data));
+              }
+            })
+            .catch(() => { anyError = true; })
+        );
+      }
+
+      if (panels.includes('promotions') && vid) {
+        tasks.push(
+          commanderFetch(`/api/commander/promotions?venue_id=${vid}&status=active`, opts)
+            .then(async (res) => {
+              if (!res.ok) { anyError = true; return; }
+              const json = await res.json().catch(() => null);
+              setPromotions(normalizeActivePromotions(json));
+            })
+            .catch(() => { anyError = true; })
+        );
+      }
+
+      if (panels.includes('high_hand') && vid) {
+        tasks.push(
+          commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts)
+            .then(async (res) => {
+              if (!res.ok) { anyError = true; return; }
+              const json = await res.json().catch(() => null);
+              const current = json?.current_high || apiData(json).current_high || null;
+              const list = asArray(json?.high_hands).length > 0
+                ? asArray(json.high_hands)
+                : asArray(apiData(json).high_hands);
+              setHighHand(current || list[0] || null);
+              setRecentHighHands(list.slice(0, 4));
+            })
+            .catch(() => { anyError = true; })
+        );
+      }
+
+      await Promise.allSettled(tasks);
+      setFetchError(anyError && tasks.length > 0 ? 'Some Display Panels Are Reconnecting...' : '');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[displays/combined]', err);
+        setFetchError('Display Feed Interrupted - Retrying');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [panels, resolvedTournamentId, queryTournament, venueId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const poll = setInterval(() => fetchData(controller.signal), 30000);
+    return () => { controller.abort(); clearInterval(poll); };
   }, [fetchData]);
 
-  // Commander Data Bus - instant sync for TV display
-  useCommanderSync(venueIdRef.current, fetchData, { entities: ['tables', 'waitlist', 'tournaments', 'settings'] });
+  // 1s wall clock + tournament countdown (ONLY ticks when clock is running and NOT paused!)
+  useEffect(() => {
+    const isTicking = Boolean(clockData?.clock?.isRunning && !clockData?.clock?.isPaused);
+    const timer = setInterval(() => {
+      setNow(new Date());
+      if (isTicking) {
+        setClockSeconds(s => (s !== null && s > 0 ? s - 1 : s));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [clockData?.clock?.isRunning, clockData?.clock?.isPaused, setNow]);
 
-  // Wake lock
+  useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'waitlist', 'tournaments', 'promotions', 'high_hands', 'settings'] });
+
+  // Wake lock with proper listener removal
   useEffect(() => {
     const requestWakeLock = async () => {
       try {
         if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      } catch { /* ignore */ }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
     };
     requestWakeLock();
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') requestWakeLock();
-    });
-    return () => { wakeLockRef.current?.release(); };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      wakeLockRef.current?.release?.().catch?.(() => {});
+    };
   }, []);
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
+  const goFullscreen = () => {
+    try {
+      const p = document.documentElement?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  };
 
-  // Grid layout based on panel count
-  const gridClass = panels.length <= 2
-    ? 'grid-cols-2 grid-rows-1'
-    : panels.length === 3
-      ? 'grid-cols-3 grid-rows-1'
-      : 'grid-cols-2 grid-rows-2';
+  const gridClass = panels.length <= 1
+    ? 'grid-cols-1 grid-rows-1'
+    : panels.length === 2
+      ? 'grid-cols-2 grid-rows-1'
+      : panels.length === 3
+        ? 'grid-cols-3 grid-rows-1'
+        : 'grid-cols-2 grid-rows-2';
 
-  return (
-    <CommanderLayout title="Combined Display" backHref="/commander/dashboard?card=displays">
+  const content = (
+    <>
       <SEOHead
-              title="Commander - Combined Display"
-              description="Club Commander Poker Room Management Tool."
-              noindex={true}
-            />
+        title="Commander - Combined Display"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
       <InlineStyle css={`
-        @keyframes pulse-called { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+        @keyframes pulse-called { 0%, 100% { opacity: 1; } 50% { opacity: 0.65; } }
         .called { animation: pulse-called 1.5s ease-in-out infinite; }
       `} />
 
-      <div onClick={goFullscreen}
-        className="h-screen bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col">
-
-        {/* Thin header */}
-        <div className="bg-[#0C55C0] px-4 py-2 flex items-center justify-between flex-shrink-0">
-          <span className="text-sm font-bold tracking-wider">SMARTER.POKER</span>
-          <span className="text-lg font-mono font-bold tabular-nums">
+      <div
+        onClick={goFullscreen}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+      >
+        {/* Branded Header */}
+        <div className="bg-[#0C55C0] px-5 py-2.5 flex items-center justify-between flex-shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            {clubLogoUrl && (
+              <img src={clubLogoUrl} alt={clubName || 'Club Logo'} className="w-7 h-7 rounded-md object-cover bg-white/10" />
+            )}
+            <span className="text-base font-extrabold tracking-wider uppercase truncate">
+              {clubName || 'Club Commander'}
+            </span>
+            {fetchError && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-black/30 px-2.5 py-0.5 rounded-full text-[#86DAFF]">
+                <AlertTriangle className="w-3.5 h-3.5 text-[#22D3EE]" /> {fetchError}
+              </span>
+            )}
+          </div>
+          <span className="text-xl font-mono font-bold tabular-nums">
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
           </span>
         </div>
 
         {/* Panel Grid */}
-        <div className={`flex-1 grid ${gridClass} gap-px bg-white/10 overflow-hidden`}>
-
-          {panels.map(panel => {
-            switch (panel) {
-              case 'clock':
-                return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} />;
-              case 'waitlist':
-                return <WaitlistPanel key="waitlist" entries={waitlists} />;
-              case 'tables':
-                return <TablesPanel key="tables" tables={tables} />;
-              case 'promotions':
-                return <PromotionsPanel key="promotions" promotions={promotions} />;
-              default:
-                return <div key={panel} className="bg-black flex items-center justify-center"><p className="text-white/20">{panel}</p></div>;
-            }
-          })}
+        <div className={`flex-1 grid ${gridClass} gap-px bg-white/10 overflow-hidden min-h-0`}>
+          {loading ? (
+            <div className="col-span-full bg-black flex items-center justify-center">
+              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+            </div>
+          ) : (
+            panels.map(panel => {
+              switch (panel) {
+                case 'clock':
+                  return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} />;
+                case 'waitlist':
+                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} />;
+                case 'tables':
+                  return <TablesPanel key="tables" tables={tables} />;
+                case 'promotions':
+                  return <PromotionsPanel key="promotions" promotions={promotions} />;
+                case 'high_hand':
+                  return <HighHandPanel key="high_hand" highHand={highHand} recent={recentHighHands} />;
+                default:
+                  return (
+                    <div key={panel} className="bg-black flex items-center justify-center">
+                      <p className="text-white/30 uppercase tracking-widest text-sm">{panel}</p>
+                    </div>
+                  );
+              }
+            })
+          )}
         </div>
 
         {/* Dealer Push/Break + Promo Ticker */}
-        <DealerTicker
-          accentColor="#1981EC"
-          bgColor="#000"
-          fontSize={16}
-          borderColor="rgba(255,255,255,0.1)"
-          speed={50}
-          showBorder={true}
-        />
+        <div className="flex-shrink-0">
+          <DealerTicker
+            accentColor="#1981EC"
+            bgColor="#000"
+            fontSize={16}
+            borderColor="rgba(255,255,255,0.1)"
+            speed={50}
+            showBorder={true}
+          />
+        </div>
       </div>
+    </>
+  );
+
+  if (!isPreview) return content;
+  return (
+    <CommanderLayout title="Combined Display" backHref="/commander/dashboard?card=displays">
+      {content}
     </CommanderLayout>
   );
 }
 
 function ClockPanel({ data, seconds }) {
-  if (!data) return (
-    <div className="bg-black flex items-center justify-center">
-      <p className="text-3xl text-white/20 font-bold">No Tournament</p>
-    </div>
-  );
+  if (!data) {
+    return (
+      <div className="bg-[#040D18] flex flex-col items-center justify-center p-6 text-center">
+        <Clock className="w-12 h-12 text-white/20 mb-3" />
+        <p className="text-2xl text-white/30 font-bold">No Active Tournament</p>
+      </div>
+    );
+  }
 
-  const timeColor = seconds < 60 ? '#EF4444' : seconds < 120 ? '#22D3EE' : '#FFFFFF';
-  const level = data.levels?.[data.current_level] || {};
+  const { tournament, clock, currentBlind, nextBlind, currentMessage, isBreak } = data;
+  const displaySeconds = seconds ?? clock.timeRemaining ?? 0;
+  const timeColor = clock.isPaused ? '#22D3EE' : displaySeconds < 60 ? '#EF4444' : displaySeconds < 120 ? '#22D3EE' : '#FFFFFF';
+  const levelNum = currentBlind?.level ?? ((tournament?.current_level ?? 0) + 1);
 
   return (
-    <div className="bg-black flex flex-col items-center justify-center p-4">
-      <p className="text-sm text-white/40 uppercase tracking-wider mb-1">Level {(data.current_level || 0) + 1}</p>
-      <p className="text-xl text-white/70 mb-2">
-        {level.small_blind?.toLocaleString()}/{level.big_blind?.toLocaleString()}
-        {level.ante > 0 && <span className="text-white/40"> ({level.ante})</span>}
+    <div className="bg-[#040D18] flex flex-col items-center justify-center p-6 text-center overflow-hidden">
+      <p className="text-sm font-bold text-[#86DAFF] uppercase tracking-[0.2em] mb-1 truncate max-w-full">
+        {tournament?.name || 'Tournament Clock'}
       </p>
-      <p className="font-mono font-bold tabular-nums leading-none" style={{ fontSize: '80px', color: timeColor }}>
-        {formatClockTime(seconds)}
+      <p className="text-base text-white/60 uppercase tracking-wider mb-1 font-bold">
+        {isBreak ? (currentBlind?.label || 'Break') : `Level ${levelNum}`}
       </p>
-      {data.hand_for_hand && (
-        <div className="mt-2 px-4 py-1 bg-[#EF4444] rounded-full text-sm font-bold animate-pulse">HAND FOR HAND</div>
+
+      {!isBreak && currentBlind && (
+        <p className="text-2xl font-extrabold text-white mb-2">
+          {Number(currentBlind.smallBlind || 0).toLocaleString()} / {Number(currentBlind.bigBlind || 0).toLocaleString()}
+          {Number(currentBlind.ante || 0) > 0 && (
+            <span className="text-[#86DAFF] text-lg"> (Ante {Number(currentBlind.ante).toLocaleString()})</span>
+          )}
+        </p>
       )}
-      {data.is_break && (
-        <div className="mt-2 px-4 py-1 bg-[#22D3EE] rounded-full text-sm font-bold text-black animate-pulse">BREAK</div>
+
+      <p className="font-mono font-black tabular-nums leading-none my-2" style={{ fontSize: 'clamp(56px, 7vw, 96px)', color: timeColor }}>
+        {formatClockTime(displaySeconds)}
+      </p>
+
+      <div className="flex flex-wrap items-center justify-center gap-2 mt-1">
+        {clock.isPaused && (
+          <span className="inline-flex items-center gap-1.5 px-4 py-1 bg-[#22D3EE]/20 border border-[#22D3EE] text-[#22D3EE] rounded-full text-sm font-extrabold">
+            <Pause className="w-4 h-4" /> PAUSED
+          </span>
+        )}
+        {isBreak && (
+          <span className="px-4 py-1 bg-[#22D3EE] rounded-full text-sm font-extrabold text-[#040D18] animate-pulse">
+            BREAK
+          </span>
+        )}
+      </div>
+
+      {currentMessage?.text && (
+        <div className="mt-3 px-4 py-1.5 rounded-lg bg-[#EF4444]/20 border border-[#EF4444]/50 text-sm font-bold text-white max-w-full truncate">
+          {currentMessage.text}
+        </div>
       )}
-      <div className="mt-3 flex gap-4 text-xs text-white/40">
-        <span>Players: <strong className="text-white/70">{data.stats?.players_remaining || 0}</strong></span>
-        <span>Tables: <strong className="text-white/70">{data.stats?.tables_remaining || 0}</strong></span>
+
+      {nextBlind && (
+        <p className="mt-3 text-sm text-[#BDD0E2]">
+          Next: {nextBlind.isBreak
+            ? (nextBlind.label || 'Break')
+            : `${Number(nextBlind.smallBlind || 0).toLocaleString()}/${Number(nextBlind.bigBlind || 0).toLocaleString()}${Number(nextBlind.ante || 0) > 0 ? ` (${Number(nextBlind.ante).toLocaleString()})` : ''}`}
+        </p>
+      )}
+
+      <div className="mt-4 flex flex-wrap justify-center gap-5 text-sm text-[#BDD0E2]">
+        <span>Players: <strong className="text-white">{Number(tournament?.players_remaining || 0).toLocaleString()}</strong>{tournament?.current_entries ? ` / ${Number(tournament.current_entries).toLocaleString()}` : ''}</span>
+        {Number(tournament?.average_stack || 0) > 0 && (
+          <span>Avg Stack: <strong className="text-white">{Number(tournament.average_stack).toLocaleString()}</strong></span>
+        )}
       </div>
     </div>
   );
 }
 
-function WaitlistPanel({ entries }) {
-  const byGame = {};
-  entries.forEach(e => {
-    const key = e.game_type || 'Open';
-    if (!byGame[key]) byGame[key] = [];
-    byGame[key].push(e);
-  });
+function WaitlistPanel({ entries, venueId }) {
+  const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries), [entries]);
+  const gameList = useMemo(() => Object.entries(byGame), [byGame]);
+  const [page, setPage] = useState(0);
+
+  const GAMES_PER_SLICE = 3;
+  const totalPages = Math.max(1, Math.ceil(gameList.length / GAMES_PER_SLICE));
+
+  useEffect(() => {
+    if (totalPages <= 1) {
+      setPage(0);
+      return;
+    }
+    const t = setInterval(() => setPage(p => (p + 1) % totalPages), 12000);
+    return () => clearInterval(t);
+  }, [totalPages]);
+
+  const visibleGames = gameList.slice(page * GAMES_PER_SLICE, (page + 1) * GAMES_PER_SLICE);
+  const qrSrc = venueId
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(`https://smarter.poker/hub/commander/check-in/${venueId}`)}&bgcolor=ffffff&color=040D18`
+    : '';
 
   return (
-    <div className="bg-black p-4 overflow-hidden">
-      <h2 className="text-sm text-white/40 uppercase tracking-[0.2em] mb-3">Waitlist</h2>
-      {Object.keys(byGame || {}).length === 0 ? (
-        <div className="flex items-center justify-center h-full">
-          <p className="text-xl text-white/15">No Wait</p>
+    <div className="bg-[#040D18] p-5 overflow-hidden flex flex-col relative">
+      <div className="flex items-center justify-between mb-3 flex-shrink-0">
+        <div className="flex items-center gap-2">
+          <Users className="w-5 h-5 text-[#86DAFF]" />
+          <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Waitlist</h2>
+        </div>
+        {totalPages > 1 && (
+          <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+        )}
+      </div>
+
+      {gameList.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center">
+          <p className="text-2xl text-white/25 font-bold">No Waitlist Players</p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {Object.entries(byGame || {}).map(([game, players]) => (
-            <div key={game}>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="text-xs font-bold text-white/60">{game}</span>
-                <span className="text-xs text-[#86DAFF]">{players.length}</span>
+        <div className="space-y-4 flex-1 overflow-hidden">
+          {visibleGames.map(([game, players]) => {
+            const overflow = Math.max(0, players.length - 8);
+            return (
+              <div key={game}>
+                <div className="flex items-center justify-between mb-1.5 border-b border-[#445E77]/40 pb-1">
+                  <span className="text-base font-extrabold text-white">{game}</span>
+                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                    {players.length} Waiting
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {players.slice(0, 8).map((p, i) => (
+                    <div
+                      key={p.id || i}
+                      className={`flex items-center gap-2 px-2.5 py-1 rounded-lg ${p.status === 'called' ? 'bg-[#31A24C]/25 called' : 'bg-white/[0.03]'}`}
+                    >
+                      <span className="text-sm font-mono text-white/50 w-5">{i + 1}</span>
+                      <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#31A24C]' : 'text-white/90'}`}>
+                        {p.player_name}
+                      </span>
+                      {p.status === 'called' && (
+                        <span className="ml-auto text-xs text-[#31A24C] font-extrabold">SEAT OPEN</span>
+                      )}
+                    </div>
+                  ))}
+                  {overflow > 0 && (
+                    <p className="text-xs font-bold text-[#86DAFF] pl-2 pt-0.5">+{overflow} More Waiting</p>
+                  )}
+                </div>
               </div>
-              <div className="space-y-0.5">
-                {players.slice(0, 8).map((p, i) => (
-                  <div key={p.id} className={`flex items-center gap-2 px-2 py-1 rounded ${p.status === 'called' ? 'bg-[#31A24C]/20 called' : ''
-                    }`}>
-                    <span className="text-xs text-white/40 w-4">{i + 1}</span>
-                    <span className={`text-sm ${p.status === 'called' ? 'text-[#31A24C] font-medium' : 'text-white/80'}`}>
-                      {p.player_name}
-                    </span>
-                    {p.status === 'called' && (
-                      <span className="ml-auto text-[10px] text-[#31A24C] font-bold">SEAT OPEN</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
+        </div>
+      )}
+
+      {qrSrc && (
+        <div className="mt-3 pt-2 border-t border-[#445E77]/40 flex items-center gap-2.5 flex-shrink-0">
+          <div className="bg-white p-1 rounded-md shrink-0">
+            <img src={qrSrc} alt="Scan To Join Waitlist" className="w-11 h-11 block" loading="lazy" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-[#22D3EE] uppercase flex items-center gap-1">
+              <QrCode className="w-3.5 h-3.5" /> Scan To Join
+            </p>
+            <p className="text-xs text-[#BDD0E2] truncate">Check In &amp; Join Mobile Waitlist</p>
+          </div>
         </div>
       )}
     </div>
@@ -265,29 +556,60 @@ function WaitlistPanel({ entries }) {
 }
 
 function TablesPanel({ tables }) {
-  const active = tables.filter(t => t.is_active !== false);
+  const active = useMemo(() => asArray(tables).filter(t => t.is_active !== false && t.status !== 'maintenance'), [tables]);
+  const [page, setPage] = useState(0);
+  const PER_SLICE = 12;
+  const totalPages = Math.max(1, Math.ceil(active.length / PER_SLICE));
+
+  useEffect(() => {
+    if (totalPages <= 1) {
+      setPage(0);
+      return;
+    }
+    const t = setInterval(() => setPage(p => (p + 1) % totalPages), 12000);
+    return () => clearInterval(t);
+  }, [totalPages]);
+
+  const visible = active.slice(page * PER_SLICE, (page + 1) * PER_SLICE);
 
   return (
-    <div className="bg-black p-4 overflow-hidden">
-      <h2 className="text-sm text-white/40 uppercase tracking-[0.2em] mb-3">Tables</h2>
+    <div className="bg-[#040D18] p-5 overflow-hidden flex flex-col">
+      <div className="flex items-center justify-between mb-3 flex-shrink-0">
+        <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em]">Tables</h2>
+        {totalPages > 1 && (
+          <span className="text-xs font-bold text-[#BDD0E2]">Page {page + 1}/{totalPages}</span>
+        )}
+      </div>
+
       {active.length === 0 ? (
-        <p className="text-xl text-white/15 text-center">No Active Tables</p>
+        <div className="flex-1 flex items-center justify-center">
+          <p className="text-2xl text-white/25 font-bold">No Active Tables</p>
+        </div>
       ) : (
-        <div className="grid grid-cols-3 gap-2">
-          {active.slice(0, 12).map(t => {
+        <div className="grid grid-cols-3 gap-2.5 flex-1 content-start">
+          {visible.map(t => {
             const max = t.max_seats || 9;
-            const seated = (t.seats || []).filter(s => s.status === 'occupied').length || (t.seated_count || 0);
-            const open = max - seated;
+            const seated = computeTableOccupied(t);
+            const open = Math.max(0, max - seated);
+            const games = asArray(t.commander_games);
+            const activeGame = games.find(g => g.status !== 'closed') || games[0];
+            const gType = (activeGame?.game_type || t.game_type || 'NLH').toUpperCase();
+            const gStakes = activeGame?.stakes || t.stakes || '';
             return (
-              <div key={t.id || t.table_number}
-                className={`rounded-lg p-2 text-center border ${open > 0 ? 'bg-[#31A24C]/10 border-[#31A24C]/30' :
-                  seated > 0 ? 'bg-[#0C55C0]/10 border-[#1981EC]/30' :
-                    'bg-white/5 border-white/10'
-                  }`}>
-                <p className="text-base font-bold text-white">T{t.table_number}</p>
-                <p className="text-[10px] text-white/40">{t.game_type || 'NLH'}</p>
-                <p className="text-xs text-white/60">{seated}/{max}</p>
-                {open > 0 && <p className="text-[10px] text-[#31A24C] font-bold">{open} OPEN</p>}
+              <div
+                key={t.id || t.table_number}
+                className={`rounded-xl p-2.5 text-center border ${
+                  open > 0 && t.status === 'in_use'
+                    ? 'bg-[#31A24C]/15 border-[#31A24C]/40'
+                    : seated > 0
+                      ? 'bg-[#0C55C0]/15 border-[#1981EC]/40'
+                      : 'bg-white/5 border-white/10'
+                }`}
+              >
+                <p className="text-lg font-extrabold text-white">T{t.table_number}</p>
+                <p className="text-xs text-[#BDD0E2] truncate">{gType}{gStakes ? ` ${gStakes}` : ''}</p>
+                <p className="text-sm font-bold text-white/80 mt-0.5">{seated}/{max}</p>
+                {t.status === 'in_use' && open > 0 && <p className="text-xs text-[#31A24C] font-extrabold">{open} OPEN</p>}
               </div>
             );
           })}
@@ -299,6 +621,11 @@ function TablesPanel({ tables }) {
 
 function PromotionsPanel({ promotions }) {
   const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(prev => (promotions.length === 0 ? 0 : prev >= promotions.length ? 0 : prev));
+  }, [promotions.length]);
+
   useEffect(() => {
     if (promotions.length <= 1) return;
     const i = setInterval(() => setIdx(prev => (prev + 1) % promotions.length), 6000);
@@ -306,25 +633,88 @@ function PromotionsPanel({ promotions }) {
   }, [promotions.length]);
 
   const promo = promotions[idx];
+  const typeLabel = promo?.promotion_type
+    ? String(promo.promotion_type).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+    : 'Promotion';
+  const prizeValue = Number(promo?.prize_value || 0);
+  const prizeDisplay = prizeValue > 0
+    ? `$${prizeValue.toLocaleString()}`
+    : (promo?.prize_description || '');
 
   return (
-    <div className="bg-black p-4 flex flex-col items-center justify-center overflow-hidden">
-      <h2 className="text-sm text-white/40 uppercase tracking-[0.2em] mb-3">Promotions</h2>
+    <div className="bg-[#040D18] p-6 flex flex-col items-center justify-center overflow-hidden text-center">
+      <h2 className="text-base font-extrabold text-[#86DAFF] uppercase tracking-[0.2em] mb-4">Promotions</h2>
       {!promo ? (
-        <p className="text-xl text-white/15">No Active Promotions</p>
+        <p className="text-2xl text-white/25 font-bold">No Active Promotions</p>
       ) : (
-        <div className="text-center">
-          <p className="text-xs text-[#22D3EE] font-bold uppercase tracking-wider mb-1">
-            {promo.type?.replace('_', ' ') || 'PROMOTION'}
+        <div className="max-w-md">
+          <p className="text-sm text-[#22D3EE] font-extrabold uppercase tracking-widest mb-2">
+            {typeLabel}
           </p>
-          <p className="text-2xl font-bold text-white mb-2">{promo.name || promo.title}</p>
-          {(promo.prize_amount || promo.jackpot_amount) && (
-            <p className="text-4xl font-bold text-[#22D3EE]">
-              ${(promo.prize_amount || promo.jackpot_amount || 0).toLocaleString()}
+          <p className="text-3xl font-black text-white mb-3 leading-tight">{promo.name}</p>
+          {prizeDisplay && (
+            <p className="text-5xl font-black text-[#22D3EE] my-2">
+              {prizeDisplay}
             </p>
           )}
           {promo.description && (
-            <p className="text-sm text-white/50 mt-2 max-w-xs">{promo.description}</p>
+            <p className="text-base text-[#BDD0E2] mt-3 leading-relaxed">{promo.description}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HighHandPanel({ highHand, recent }) {
+  const handTitle = highHand?.notes || highHand?.hand_description || highHand?.hand_rank || '';
+  const cards = Array.isArray(highHand?.cards || highHand?.hand_cards)
+    ? (highHand.cards || highHand.hand_cards).join(' ')
+    : (highHand?.cards || highHand?.hand_cards || '');
+
+  return (
+    <div className="bg-[#040D18] p-6 flex flex-col items-center justify-center overflow-hidden text-center">
+      <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#22D3EE]/15 border border-[#22D3EE]/50 mb-4">
+        <Trophy className="w-5 h-5 text-[#22D3EE]" />
+        <h2 className="text-sm font-extrabold text-[#22D3EE] uppercase tracking-[0.2em]">Live High Hand</h2>
+      </div>
+
+      {!highHand ? (
+        <p className="text-2xl text-white/25 font-bold">No High Hand Posted Yet</p>
+      ) : (
+        <div className="w-full max-w-md">
+          <p className="text-4xl font-black text-white leading-tight mb-2">{handTitle || 'Qualifying Hand'}</p>
+          {Number(highHand.prize_amount) > 0 && (
+            <p className="text-5xl font-black text-[#22D3EE] mb-3">
+              ${Number(highHand.prize_amount).toLocaleString()}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-lg font-bold text-[#F2F7FF]">
+            <span>{highHand.player_name || 'Player'}</span>
+            {highHand.table_number && (
+              <span className="px-3 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] text-sm">
+                Table {highHand.table_number}
+              </span>
+            )}
+          </div>
+          {cards && (
+            <div className="mt-3 inline-block px-4 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] font-mono text-lg font-bold text-[#22D3EE]">
+              {cards}
+            </div>
+          )}
+
+          {asArray(recent).length > 1 && (
+            <div className="mt-5 pt-3 border-t border-[#445E77]/40 text-left space-y-1.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#9FB3C8]">Recent Today</p>
+              {recent.slice(1, 4).map((h, i) => (
+                <div key={h.id || i} className="flex items-center justify-between text-xs text-[#BDD0E2]">
+                  <span className="truncate pr-2">{h.notes || h.hand_rank} · {h.player_name || 'Player'}</span>
+                  <span className="font-bold text-[#86DAFF] shrink-0">
+                    {Number(h.prize_amount) > 0 ? `$${Number(h.prize_amount).toLocaleString()}` : (h.table_number ? `T${h.table_number}` : '')}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

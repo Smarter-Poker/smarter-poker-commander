@@ -1,24 +1,26 @@
 /**
- * Promotions TV Display - Player-Facing
+ * Promotions & High Hand TV Display - Player-Facing
  * /commander/displays/promotions
- * Full-screen display for TV via wireless HDMI transmitter
- * Shows: active promotions with prize values, countdown timers, highhand leaders
- * Auto-rotates between promotions every 8 seconds
- * Real-time sync via Supabase + Commander Data Bus
+ * Full-screen 100vh TV display with active promotions, Live High Hand Hero Slide,
+ * Bad Beat Jackpot Ticker, interactive slide dots, and next-payout countdown.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
+import { Loader2, Trophy, Sparkles, Clock, AlertTriangle } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import useWakeLock from '../../../src/hooks/useWakeLock';
-import { getToken, getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { getVenueId } from '../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import { parseDateKey } from '../../../src/lib/commander/businessDate';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 const PROMO_TYPE_STYLES = {
   high_hand: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'HIGH HAND' },
@@ -28,70 +30,131 @@ const PROMO_TYPE_STYLES = {
   new_player: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#5AA9FF', label: 'NEW PLAYER BONUS' },
   referral: { bg: 'from-sky-900/40 to-sky-700/20', accent: '#38BDF8', label: 'REFERRAL BONUS' },
   loyalty: { bg: 'from-cyan-900/40 to-cyan-700/20', accent: '#22D3EE', label: 'LOYALTY REWARD' },
-  drawing: { bg: 'from-orange-900/40 to-orange-700/20', accent: '#F97316', label: 'DRAWING' },
-  tournament_bonus: { bg: 'from-green-900/40 to-green-700/20', accent: '#10B981', label: 'TOURNAMENT BONUS' },
-  cash_back: { bg: 'from-indigo-900/40 to-indigo-700/20', accent: '#3B82F6', label: 'CASH BACK' },
-  custom: { bg: 'from-gray-900/40 to-gray-700/20', accent: '#9CA3AF', label: 'PROMOTION' },
-  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' }
+  drawing: { bg: 'from-sky-900/40 to-blue-800/20', accent: '#38BDF8', label: 'DRAWING' },
+  tournament_bonus: { bg: 'from-emerald-900/40 to-emerald-700/20', accent: '#10B981', label: 'TOURNAMENT BONUS' },
+  cash_back: { bg: 'from-blue-900/40 to-sky-800/20', accent: '#3B82F6', label: 'CASH BACK' },
+  custom: { bg: 'from-slate-900/60 to-slate-800/30', accent: '#86DAFF', label: 'PROMOTION' },
+  default: { bg: 'from-blue-900/40 to-blue-700/20', accent: '#1981EC', label: 'PROMOTION' },
 };
+
+function formatHourlyPayoutCountdown(now) {
+  if (!now) return '';
+  const minsLeft = 59 - now.getMinutes();
+  const secsLeft = 59 - now.getSeconds();
+  return `${String(minsLeft).padStart(2, '0')}:${String(secsLeft).padStart(2, '0')}`;
+}
 
 export default function PromotionsDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-promotions'); }, []);
+  const router = useRouter();
+  const isPreview = router.query.preview === '1';
+
   const [promotions, setPromotions] = useState([]);
+  const [highHand, setHighHand] = useState(null);
+  const [recentHighHands, setRecentHighHands] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [currentIndex, setCurrentIndex] = useState(0);
   const [now, setNow] = useClientNow();
+  const [venueId, setVenueId] = useState(null);
   useWakeLock();
 
-  // Extract venue info for API calls and cross-device sync
-  const [venueId] = useState(() => {
-    return getVenueId();
-  });
+  useEffect(() => {
+    try {
+      const vid = router.query.venue_id || router.query.venue || getVenueId();
+      if (vid) setVenueId(vid);
+    } catch { /* ignore */ }
+  }, [router.query.venue_id, router.query.venue]);
 
-  // Central club branding - logo + name from Settings
   const { clubName, logoUrl: clubLogoUrl } = useClubBranding();
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (signal) => {
+    const vid = venueId;
+    const opts = signal ? { signal } : {};
     try {
-      const token = getToken() || '';
-      const staffSession = getStaffSession() || '';
-      const url = venueId
-        ? `/api/commander/promotions?venue_id=${venueId}&status=active`
+      const promoUrl = vid
+        ? `/api/commander/promotions?venue_id=${vid}&status=active`
         : '/api/commander/promotions?status=active';
-      const res = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'x-staff-session': staffSession
+      const requests = [
+        commanderFetch(promoUrl, opts).catch(() => null),
+        vid ? commanderFetch(`/api/commander/high-hands?venue_id=${vid}&limit=5`, opts).catch(() => null) : Promise.resolve(null),
+      ];
+      const [promoRes, hhRes] = await Promise.all(requests);
+
+      let anyOk = false;
+
+      if (promoRes?.ok) {
+        const json = await promoRes.json().catch(() => null);
+        if (json?.success) {
+          const d = apiData(json);
+          const promos = asArray(d.promotions).length > 0 ? asArray(d.promotions) : asArray(json.data);
+          const active = promos
+            .filter(p => p.status === 'active')
+            .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
+          setPromotions(active);
+          anyOk = true;
         }
-      });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        const promos = json.data?.promotions || json.data || [];
-        const arr = Array.isArray(promos) ? promos : [];
-        const active = arr.filter(p => p.status === 'active' || p.is_active)
-          .sort((a, b) => ((a.settings?.display_order ?? 999) - (b.settings?.display_order ?? 999)));
-        setPromotions(active);
       }
-    } catch (err) { console.warn('Display fetch error:', err); }
+
+      if (hhRes?.ok) {
+        const hhJson = await hhRes.json().catch(() => null);
+        const current = hhJson?.current_high || apiData(hhJson).current_high || null;
+        const list = asArray(hhJson?.high_hands).length > 0
+          ? asArray(hhJson.high_hands)
+          : asArray(apiData(hhJson).high_hands);
+        setHighHand(current || list[0] || null);
+        setRecentHighHands(list.slice(0, 4));
+        anyOk = true;
+      }
+
+      if (!anyOk && vid) {
+        setFetchError('Live Promotions Feed Unavailable - Retrying Automatically');
+      } else {
+        setFetchError('');
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[displays/promotions]', err);
+        setFetchError('Connection Interrupted - Retrying Automatically');
+      }
+    } finally {
+      setLoading(false);
+    }
     setNow(new Date());
-  }, [venueId]);
+  }, [venueId, setNow]);
 
-  // Reset currentIndex when promotions list changes size
-  useEffect(() => {
-    setCurrentIndex(prev => (promotions.length === 0 ? 0 : prev >= promotions.length ? 0 : prev));
-  }, [promotions.length]);
+  // Build combined slide deck: Live High Hand Hero Slide (when present) + active promotions
+  const slides = useMemo(() => {
+    const deck = [];
+    if (highHand) {
+      deck.push({ kind: 'high_hand', id: `hh-${highHand.id || 'live'}`, highHand, recent: recentHighHands });
+    }
+    promotions.forEach(p => {
+      deck.push({ kind: 'promo', id: p.id || p.name, promo: p });
+    });
+    return deck;
+  }, [highHand, recentHighHands, promotions]);
+
+  const badBeatPromo = useMemo(() => {
+    return promotions.find(p => p.promotion_type === 'bad_beat') || null;
+  }, [promotions]);
 
   useEffect(() => {
-    const _c = new AbortController(); fetchData(_c.signal);
+    setCurrentIndex(prev => (slides.length === 0 ? 0 : prev >= slides.length ? 0 : prev));
+  }, [slides.length]);
+
+  useEffect(() => {
+    const _c = new AbortController();
+    fetchData(_c.signal);
     const poll = setInterval(() => fetchData(_c.signal), 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
-  }, [fetchData]);
+    return () => { _c.abort(); clearInterval(poll); clearInterval(clock); };
+  }, [fetchData, setNow]);
 
-  // Commander Data Bus
-  useCommanderSync(venueId, fetchData, { entities: ['settings'] });
+  // Commander Data Bus — sync promotions, high_hands, settings
+  useCommanderSync(venueId, () => fetchData(), { entities: ['promotions', 'high_hands', 'settings'] });
 
-  // Supabase realtime
+  // Supabase realtime for promotions + high hands
   useEffect(() => {
     if (!venueId || !supabase) return;
     let reconnects = 0;
@@ -102,15 +165,13 @@ export default function PromotionsDisplay() {
       if (currentChannel) {
         try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
       }
-      const channel = supabase.channel(`display-promotions-realtime-${Date.now()}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` },
-          () => { fetchData(); }
-        )
+      const channel = supabase.channel(`display-promotions-realtime-${venueId}-${Date.now()}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => { fetchData(); })
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn(`[PromoDisplay] Realtime channel error: ${status}`);
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
               setTimeout(connectChannel, 3000 * reconnects);
@@ -126,19 +187,22 @@ export default function PromotionsDisplay() {
 
   // Auto-rotate every 8 seconds
   useEffect(() => {
-    if (promotions.length <= 1) return;
+    if (slides.length <= 1) return;
     const rotate = setInterval(() => {
-      setCurrentIndex(i => (i + 1) % promotions.length);
+      setCurrentIndex(i => (i + 1) % slides.length);
     }, 8000);
     return () => clearInterval(rotate);
-  }, [promotions.length]);
+  }, [slides.length]);
 
+  const goFullscreen = () => {
+    try {
+      const p = document.documentElement?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  };
 
+  const currentSlide = slides[currentIndex];
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
-  const current = promotions[currentIndex];
-
-  // Format prize value - returns empty string if nothing to show
   const formatPrize = (promo) => {
     if (!promo) return '';
     if (promo.prize_value && Number(promo.prize_value) > 0) {
@@ -150,222 +214,275 @@ export default function PromotionsDisplay() {
     return promo.prize_description || '';
   };
 
-  // Countdown remaining
   const getDaysRemaining = (promo) => {
-    if (!promo?.end_date) return null;
-    // end_date is a calendar date: the promotion runs to the end of that day
-    // on this screen's clock. new Date('YYYY-MM-DD') was UTC midnight, the
-    // evening BEFORE in US zones, so the countdown ended a day early.
+    if (!promo?.end_date || !now) return null;
     const end = parseDateKey(promo.end_date);
     if (!end) return null;
     end.setHours(23, 59, 59, 999);
     const diff = end - now;
     if (diff <= 0) return null;
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-    if (days > 0) return `${days} day${days !== 1 ? 's' : ''} remaining`;
+    if (days > 0) return `${days} ${days === 1 ? 'Day' : 'Days'} Remaining`;
     const hours = Math.floor(diff / (1000 * 60 * 60));
-    return `${hours} hour${hours !== 1 ? 's' : ''} remaining`;
+    return `${hours} ${hours === 1 ? 'Hour' : 'Hours'} Remaining`;
   };
 
-  return (
-    <CommanderLayout title="Promotions Display" backHref="/commander/dashboard?card=displays">
+  const content = (
+    <>
       <SEOHead
-              title="Commander - Promotions Display"
-              description="Club Commander Poker Room Management Tool."
-              noindex={true}
-            />
+        title="Commander - Promotions & High Hand Display"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
       <InlineStyle css={`
-        @keyframes shimmer { 0% { opacity: 0.7; } 50% { opacity: 1; } 100% { opacity: 0.7; } }
+        @keyframes shimmer { 0% { opacity: 0.8; } 50% { opacity: 1; } 100% { opacity: 0.8; } }
         .shimmer { animation: shimmer 3s ease-in-out infinite; }
-        @keyframes slideIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        .slide-in { animation: slideIn 0.6s ease-out; }
-        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 30px rgba(25, 129, 236,0.3); } 50% { box-shadow: 0 0 60px rgba(25, 129, 236,0.5); } }
+        @keyframes slideIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+        .slide-in { animation: slideIn 0.45s ease-out; }
+        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 30px rgba(25, 129, 236,0.28); } 50% { box-shadow: 0 0 56px rgba(34, 211, 238,0.42); } }
         .pulse-glow { animation: pulse-glow 3s ease-in-out infinite; }
       `} />
 
-      <div onClick={goFullscreen}
-        className="min-h-screen bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col">
-
-        {/* ── CLUB BRANDING HEADER ── */}
+      <div
+        onClick={goFullscreen}
+        className={`${isPreview ? 'h-[calc(100vh-56px)]' : 'h-screen'} relative bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+      >
+        {/* CLUB BRANDING HEADER */}
         <div style={{
-          background: 'linear-gradient(135deg, #1981EC 0%, #0D47A1 100%)',
-          padding: '16px 32px',
+          background: 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)',
+          padding: '14px 32px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           borderBottom: '3px solid rgba(255,255,255,0.15)',
+          flexShrink: 0,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {/* Club Logo - uploaded from Settings, or initial letter fallback */}
             <div style={{
-              width: 56, height: 56, borderRadius: 14,
+              width: 54, height: 54, borderRadius: 14,
               background: 'rgba(255,255,255,0.15)',
               border: '2px solid rgba(255,255,255,0.25)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               overflow: 'hidden', flexShrink: 0,
             }}>
               {clubLogoUrl ? (
-                <img src={clubLogoUrl} alt={clubName} style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  onError={e => { e.target.style.display = 'none'; }} />
+                <img src={clubLogoUrl} alt={clubName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={e => { e.target.style.display = 'none'; }} />
               ) : (
-                <span style={{
-                  fontSize: 28, fontWeight: 900, color: '#fff',
-                  fontFamily: "var(--font-orbitron), sans-serif", textTransform: 'uppercase',
-                }}>
-                  {clubName.charAt(0)}
+                <span style={{ fontSize: 28, fontWeight: 900, color: '#fff', fontFamily: "var(--font-orbitron), sans-serif", textTransform: 'uppercase' }}>
+                  {(clubName || 'C').charAt(0)}
                 </span>
               )}
             </div>
             <div>
-              <h1 style={{
-                fontSize: 28, fontWeight: 900, color: '#fff', margin: 0,
-                fontFamily: "var(--font-orbitron), sans-serif",
-                letterSpacing: '2px', textTransform: 'uppercase',
-                textShadow: '0 2px 8px rgba(0,0,0,0.3)',
-              }}>
-                {clubName}
+              <h1 style={{ fontSize: 28, fontWeight: 900, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), sans-serif", letterSpacing: '2px', textTransform: 'uppercase' }}>
+                {clubName || 'Poker Room'}
               </h1>
-              <p style={{
-                fontSize: 14, color: 'rgba(255,255,255,0.7)', margin: '2px 0 0',
-                fontWeight: 600, letterSpacing: '3px', textTransform: 'uppercase',
-              }}>
-                PROMOTIONS
+              <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', margin: '2px 0 0', fontWeight: 700, letterSpacing: '3px', textTransform: 'uppercase' }}>
+                PROMOTIONS &amp; HIGH HANDS
               </p>
             </div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <p style={{
-              fontSize: 42, fontWeight: 700, color: '#fff', margin: 0,
-              fontFamily: "var(--font-orbitron), monospace",
-              letterSpacing: '2px',
-              textShadow: '0 2px 8px rgba(0,0,0,0.3)',
+
+          {/* Progressive Bad Beat Jackpot Pill */}
+          {badBeatPromo && (
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.2)',
+              border: '2px solid rgba(239, 68, 68, 0.7)',
+              borderRadius: 14,
+              padding: '8px 20px',
+              textAlign: 'center',
             }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#F2F7FF', letterSpacing: 2, textTransform: 'uppercase' }}>
+                BAD BEAT JACKPOT
+              </div>
+              <div style={{ fontSize: 28, fontWeight: 900, color: '#FFFFFF', lineHeight: 1.1 }}>
+                {formatPrize(badBeatPromo) || 'LIVE'}
+              </div>
+            </div>
+          )}
+
+          <div style={{ textAlign: 'right' }}>
+            <p style={{ fontSize: 38, fontWeight: 700, color: '#fff', margin: 0, fontFamily: "var(--font-orbitron), monospace", letterSpacing: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
             </p>
-            <p style={{
-              fontSize: 14, color: 'rgba(255,255,255,0.6)', margin: 0,
-              fontWeight: 500, letterSpacing: '1px',
-            }}>
+            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.75)', margin: 0, fontWeight: 500, letterSpacing: '1px' }}>
               {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
             </p>
           </div>
         </div>
 
-        {/* ── FULL-SCREEN PROMOTION DISPLAY ── */}
-        <div className="flex-1 flex items-center justify-center" style={{ padding: '24px 32px' }}>
-          {promotions.length === 0 ? (
+        {fetchError && (
+          <div className="bg-[#EF4444]/15 border-b border-[#EF4444]/40 px-6 py-2 flex items-center justify-center gap-2 text-sm font-semibold text-white">
+            <AlertTriangle className="w-4 h-4 text-[#EF4444]" /> {fetchError}
+          </div>
+        )}
+
+        {/* FULL-SCREEN PROMOTION / HIGH HAND DISPLAY */}
+        <div className="flex-1 flex items-center justify-center min-h-0" style={{ padding: '24px 32px' }}>
+          {loading ? (
             <div className="text-center">
-              <p className="text-5xl font-bold text-white/20 mb-4">No Active Promotions</p>
-              <p className="text-xl text-white/10">Check Back Soon!</p>
+              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin mx-auto" />
             </div>
-          ) : current ? (
-            <div key={currentIndex}
-              className={`slide-in w-full bg-gradient-to-br ${(PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).bg} rounded-3xl text-center border border-white/10 pulse-glow`}
-              style={{ padding: '48px 64px', maxWidth: '100%' }}
+          ) : slides.length === 0 ? (
+            <div className="text-center">
+              <Sparkles className="w-16 h-16 text-white/20 mx-auto mb-4" />
+              <p className="text-5xl font-bold text-white/25 mb-3">No Active Promotions</p>
+              <p className="text-xl text-white/15">Check Back Soon!</p>
+            </div>
+          ) : currentSlide?.kind === 'high_hand' ? (
+            <div
+              key={currentSlide.id}
+              className="slide-in w-full bg-gradient-to-br from-cyan-950/70 to-slate-950/90 rounded-3xl text-center border-2 border-[#22D3EE]/50 pulse-glow"
+              style={{ padding: '40px 56px', maxWidth: '100%' }}
             >
-
-              {/* Image Banner */}
-              {current.image_url && (
-                <div className="mb-8 rounded-2xl overflow-hidden mx-auto" style={{ maxHeight: 240, maxWidth: 800 }}>
-                  <img src={current.image_url} alt={current.name} className="w-full h-full object-cover" onError={e => { e.target.style.display = 'none'; }} />
-                </div>
-              )}
-
-              {/* Type Badge */}
-              <div className="inline-block px-8 py-3 rounded-full mb-6"
-                style={{
-                  backgroundColor: `${(PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).accent}30`,
-                  border: `2px solid ${(PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).accent}50`
-                }}>
-                <p className="text-lg font-bold tracking-[0.3em] uppercase"
-                  style={{ color: (PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).accent, margin: 0 }}>
-                  {(PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).label}
+              <div className="inline-flex items-center gap-3 px-8 py-3 rounded-full mb-5" style={{ backgroundColor: 'rgba(34, 211, 238, 0.18)', border: '2px solid rgba(34, 211, 238, 0.55)' }}>
+                <Trophy size={24} color="#22D3EE" />
+                <p className="text-lg font-extrabold tracking-[0.25em] uppercase text-[#22D3EE] m-0">
+                  CURRENT HIGH HAND LEADER
                 </p>
               </div>
 
-              {/* Promo Name - LARGE */}
-              <h2 style={{
-                fontSize: 'clamp(36px, 5vw, 72px)',
-                fontWeight: 900,
-                color: '#fff',
-                margin: '0 0 12px',
-                lineHeight: 1.1,
-                textShadow: '0 4px 16px rgba(0,0,0,0.4)',
-              }}>
-                {current.name}
+              <h2 style={{ fontSize: 'clamp(40px, 5.5vw, 76px)', fontWeight: 900, color: '#FFFFFF', margin: '0 0 10px', lineHeight: 1.1 }}>
+                {currentSlide.highHand.notes || currentSlide.highHand.hand_description || currentSlide.highHand.hand_rank || 'Qualifying High Hand'}
               </h2>
 
-              {/* Prize Amount - HERO SIZE */}
-              {formatPrize(current) && (
-                <p className="shimmer" style={{
-                  fontSize: 'clamp(64px, 10vw, 120px)',
-                  fontWeight: 900,
-                  margin: '0 0 12px',
-                  lineHeight: 1,
-                  color: (PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).accent,
-                  textShadow: `0 0 40px ${(PROMO_TYPE_STYLES[current.promotion_type] || PROMO_TYPE_STYLES.default).accent}40`,
-                }}>
-                  {formatPrize(current)}
+              {Number(currentSlide.highHand.prize_amount) > 0 && (
+                <p className="shimmer" style={{ fontSize: 'clamp(60px, 9vw, 112px)', fontWeight: 900, margin: '0 0 12px', lineHeight: 1, color: '#22D3EE', textShadow: '0 0 40px rgba(34,211,238,0.4)' }}>
+                  ${Number(currentSlide.highHand.prize_amount).toLocaleString()}
                 </p>
               )}
 
-              {/* Description */}
-              {current.description && (
-                <p style={{
-                  fontSize: 'clamp(18px, 2.5vw, 28px)',
-                  color: 'rgba(255,255,255,0.7)',
-                  maxWidth: 900,
-                  margin: '0 auto 20px',
-                  lineHeight: 1.4,
-                }}>
-                  {current.description}
+              <div className="flex flex-wrap items-center justify-center gap-4 text-2xl font-bold text-[#F2F7FF] mt-2 mb-5">
+                <span>{currentSlide.highHand.player_name || 'Player'}</span>
+                {currentSlide.highHand.table_number && (
+                  <span className="px-4 py-1 rounded-full bg-[#132A42] text-[#86DAFF] text-lg">
+                    Table {currentSlide.highHand.table_number}
+                  </span>
+                )}
+                {(currentSlide.highHand.cards || currentSlide.highHand.hand_cards) && (
+                  <span className="px-4 py-1 rounded-full bg-[#0A1829] border border-[#445E77] text-[#22D3EE] font-mono text-lg">
+                    {Array.isArray(currentSlide.highHand.cards || currentSlide.highHand.hand_cards)
+                      ? (currentSlide.highHand.cards || currentSlide.highHand.hand_cards).join(' ')
+                      : String(currentSlide.highHand.cards || currentSlide.highHand.hand_cards)}
+                  </span>
+                )}
+              </div>
+
+              <div className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white/5 border border-white/15">
+                <Clock size={18} color="#86DAFF" />
+                <span className="text-lg font-bold text-[#BDD0E2] font-mono">
+                  Next Hourly Payout Window: {formatHourlyPayoutCountdown(now)}
+                </span>
+              </div>
+            </div>
+          ) : currentSlide?.promo ? (
+            <div
+              key={currentSlide.id}
+              className={`slide-in w-full bg-gradient-to-br ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).bg} rounded-3xl text-center border border-white/10 pulse-glow`}
+              style={{ padding: '44px 60px', maxWidth: '100%' }}
+            >
+              {currentSlide.promo.image_url && (
+                <div className="mb-6 rounded-2xl overflow-hidden mx-auto" style={{ maxHeight: 220, maxWidth: 800 }}>
+                  <img src={currentSlide.promo.image_url} alt={currentSlide.promo.name} className="w-full h-full object-cover" onError={e => { e.target.style.display = 'none'; }} />
+                </div>
+              )}
+
+              <div
+                className="inline-block px-8 py-3 rounded-full mb-5"
+                style={{
+                  backgroundColor: `${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}28`,
+                  border: `2px solid ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}55`,
+                }}
+              >
+                <p
+                  className="text-lg font-bold tracking-[0.3em] uppercase m-0"
+                  style={{ color: (PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent }}
+                >
+                  {(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).label}
+                </p>
+              </div>
+
+              <h2 style={{ fontSize: 'clamp(36px, 5vw, 72px)', fontWeight: 900, color: '#fff', margin: '0 0 12px', lineHeight: 1.1, textShadow: '0 4px 16px rgba(0,0,0,0.4)' }}>
+                {currentSlide.promo.name}
+              </h2>
+
+              {formatPrize(currentSlide.promo) && (
+                <p
+                  className="shimmer"
+                  style={{
+                    fontSize: 'clamp(64px, 10vw, 120px)',
+                    fontWeight: 900,
+                    margin: '0 0 12px',
+                    lineHeight: 1,
+                    color: (PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent,
+                    textShadow: `0 0 40px ${(PROMO_TYPE_STYLES[currentSlide.promo.promotion_type] || PROMO_TYPE_STYLES.default).accent}40`,
+                  }}
+                >
+                  {formatPrize(currentSlide.promo)}
                 </p>
               )}
 
-              {/* Countdown Timer */}
-              {getDaysRemaining(current) && (
-                <div className="inline-block px-8 py-4 rounded-full bg-white/5 border border-white/10">
-                  <p style={{ fontSize: 20, color: 'rgba(255,255,255,0.6)', fontWeight: 600, margin: 0 }}>
-                    {getDaysRemaining(current)}
+              {currentSlide.promo.description && (
+                <p style={{ fontSize: 'clamp(18px, 2.5vw, 28px)', color: 'rgba(255,255,255,0.78)', maxWidth: 900, margin: '0 auto 20px', lineHeight: 1.4 }}>
+                  {currentSlide.promo.description}
+                </p>
+              )}
+
+              {getDaysRemaining(currentSlide.promo) && (
+                <div className="inline-block px-8 py-3 rounded-full bg-white/5 border border-white/15">
+                  <p style={{ fontSize: 20, color: 'rgba(255,255,255,0.75)', fontWeight: 600, margin: 0 }}>
+                    {getDaysRemaining(currentSlide.promo)}
                   </p>
                 </div>
               )}
 
-              {/* Qualifying Hands */}
-              {current.qualifying_hands && (
-                <p style={{ fontSize: 18, color: 'rgba(255,255,255,0.4)', marginTop: 16 }}>
-                  Qualifying: {current.qualifying_hands}
+              {currentSlide.promo.qualifying_hands && (
+                <p style={{ fontSize: 18, color: 'rgba(255,255,255,0.5)', marginTop: 16 }}>
+                  Qualifying: {currentSlide.promo.qualifying_hands}
                 </p>
               )}
             </div>
           ) : null}
         </div>
 
-        {/* Pagination dots */}
-        {promotions.length > 1 && (
-          <div className="flex justify-center gap-3 pb-4">
-            {promotions.map((_, i) => (
-              <div key={i} className={`h-3 rounded-full transition-all ${i === currentIndex ? 'bg-[#0C55C0] w-10' : 'bg-white/20 w-3'
-                }`} />
+        {/* Interactive Pagination Dots */}
+        {slides.length > 1 && (
+          <div className="flex justify-center gap-3 pb-3 flex-shrink-0">
+            {slides.map((s, i) => (
+              <button
+                key={s.id || i}
+                onClick={(e) => { e.stopPropagation(); setCurrentIndex(i); }}
+                aria-label={`Slide ${i + 1}`}
+                className={`h-3 rounded-full transition-all cursor-pointer border-0 ${i === currentIndex ? 'bg-[#22D3EE] w-10' : 'bg-white/25 w-3 hover:bg-white/50'}`}
+              />
             ))}
           </div>
         )}
 
-        {/* ── DEALER TICKER - 2x size, raised up, 100% slower ── */}
-        <DealerTicker
-          accentColor="#22D3EE"
-          bgColor="rgba(0,0,0,0.95)"
-          fontSize={36}
-          borderColor="rgba(255,255,255,0.15)"
-          speed={44}
-          showBorder={true}
-        />
+        {/* DEALER TICKER */}
+        <div className="flex-shrink-0">
+          <DealerTicker
+            accentColor="#22D3EE"
+            bgColor="rgba(0,0,0,0.95)"
+            fontSize={32}
+            borderColor="rgba(255,255,255,0.15)"
+            speed={44}
+            showBorder={true}
+          />
+        </div>
 
         {/* Branding */}
-        <div className="absolute bottom-20 right-6">
-          <p className="text-white/15 text-xs tracking-wider">Powered By Smarter.Poker</p>
+        <div className="absolute bottom-20 right-6 pointer-events-none">
+          <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+    </>
+  );
+
+  if (!isPreview) return content;
+  return (
+    <CommanderLayout title="Promotions Display" backHref="/commander/dashboard?card=displays">
+      {content}
     </CommanderLayout>
   );
 }

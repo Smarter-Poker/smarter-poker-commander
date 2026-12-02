@@ -1,33 +1,48 @@
 /**
- * Table Status TV Display - with click-to-lock kiosk mode
+ * Table Status TV Display - With Click-To-Lock Kiosk Mode
  * /commander/displays/tables
- * 
- * Full-screen display for TV / tablet via wireless HDMI transmitter
- * Shows: all tables, game type, stakes, players seated, open seats
- * Color-coded: green = open seats, blue = full, grey = inactive
- * 
- * LOCK MODE: Tap any table → locks display to that single table
- * Only owner/manager PIN can unlock back to all-tables view.
- * Lock state persists in localStorage across refreshes.
+ *
+ * Full-screen display for TV / tablet via wireless HDMI transmitter.
+ * Shows: all tables, game type color badges, stakes, waitlist counts,
+ * players seated, open seats (with open-seat pulse), auto-pagination (>20 tables),
+ * optional Table Vibe badges, and PIN-protected locked table kiosk mode.
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Lock, Unlock, Users, Armchair, ScanLine, Camera } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useRouter } from 'next/router';
+import { Lock, Unlock, Users, Armchair, ScanLine, Camera, Loader2, Delete, AlertTriangle, Sparkles } from 'lucide-react';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
-
-// Seat badges scale with the seat box; 1100px is its width on a 1280px screen.
-const sp = seatScale(1100);
-
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useCommanderSync, { broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
-import { apiData } from '../../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-/* ─── Helpers ────────────────────────────────────────────── */
+const sp = seatScale(1100);
+const TABLES_PER_PAGE = 20;
+
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error;
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
+  return fallback;
+}
+
+function getGameBadgeStyle(gameType) {
+  const g = String(gameType || 'NLH').toUpperCase();
+  if (g.includes('PLO') || g.includes('OMAHA')) {
+    return { bg: 'rgba(34, 211, 238, 0.18)', border: 'rgba(34, 211, 238, 0.5)', text: '#22D3EE' };
+  }
+  if (g.includes('MIX') || g.includes('HORSE') || g.includes('8-GAME') || g.includes('STUD')) {
+    return { bg: 'rgba(16, 185, 129, 0.18)', border: 'rgba(16, 185, 129, 0.5)', text: '#10B981' };
+  }
+  if (g.includes('LIMIT') && !g.includes('NO') && !g.includes('NL')) {
+    return { bg: 'rgba(90, 169, 255, 0.18)', border: 'rgba(90, 169, 255, 0.5)', text: '#86DAFF' };
+  }
+  return { bg: 'rgba(25, 129, 236, 0.18)', border: 'rgba(25, 129, 236, 0.5)', text: '#5AA9FF' };
+}
 
 function computeSeatPositions(maxSeats) {
   const rx = 47, ry = 22, cxE = 50, cyE = 50;
@@ -73,15 +88,23 @@ function getTimerColor(seconds) {
   return '#31A24C';
 }
 
-/* ─── Main Component ─────────────────────────────────────── */
-
 export default function TablesDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-tables'); }, []);
+  const router = useRouter();
+  const isPreview = router.query.preview === '1';
+
   const [tables, setTables] = useState([]);
+  const [waitlists, setWaitlists] = useState([]);
+  const [vibesMap, setVibesMap] = useState({});
+  const [showVibes, setShowVibes] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [now, setNow] = useClientNow();
   const [dealerMap, setDealerMap] = useState({});
+  const [tablePage, setTablePage] = useState(0);
+  const [newlyOpenedTables, setNewlyOpenedTables] = useState({});
+  const prevOpenCountRef = useRef({});
   const wakeLockRef = useRef(null);
-  const lastFetchAt = useRef(Date.now());
+  const lastFetchAt = useRef(0);
 
   // Lock mode state
   const [lockedTableNum, setLockedTableNum] = useState(null);
@@ -91,31 +114,32 @@ export default function TablesDisplay() {
   const [pinLoading, setPinLoading] = useState(false);
 
   // Interactive kiosk state
-  const [showScanner, setShowScanner] = useState(null); // { type: 'dealer'|'seat', seatNumber? }
+  const [showScanner, setShowScanner] = useState(null);
+  const [scannerUnsupported, setScannerUnsupported] = useState(false);
   const scannerVideoRef = useRef(null);
   const scannerStreamRef = useRef(null);
-  const [showPlayerMenu, setShowPlayerMenu] = useState(null); // seat object
+  const [showPlayerMenu, setShowPlayerMenu] = useState(null);
   const [playerActionLoading, setPlayerActionLoading] = useState(false);
-  const [toast, setToast] = useState(null); // { type: 'success'|'error', text }
+  const [toast, setToast] = useState(null);
+  const [movingPlayer, setMovingPlayer] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+
+  // Single Toast Auto-Dismiss
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
-  const [movingPlayer, setMovingPlayer] = useState(null); // { seat, player_name } - active move mode
 
-  // Extract venueId/venueName from staff session (client-only)
-  const [venueId, setVenueId] = useState(null);
-  const [venueName, setVenueName] = useState('');
-
-  // Mount: read localStorage for staff session + restore lock state
+  // Mount: read localStorage for staff session, lock state, and vibe badge preference
   useEffect(() => {
     try {
       const staff = getStaffData();
-      if (staff.venue_id) setVenueId(staff.venue_id);
-      if (staff.venue_name) setVenueName(staff.venue_name);
+      const resolvedVid = router.query.venue_id || router.query.venue || staff?.venue_id || getVenueId() || null;
+      if (resolvedVid) setVenueId(resolvedVid);
+      if (staff?.venue_name) setVenueName(staff.venue_name);
     } catch { /* ignore */ }
     try {
       const saved = localStorage.getItem('display_locked_table');
@@ -123,8 +147,10 @@ export default function TablesDisplay() {
         const { table_number } = JSON.parse(saved);
         if (table_number) setLockedTableNum(table_number);
       }
+      const vibeFlag = localStorage.getItem('commander_show_vibe_badges') === '1' || router.query.vibes === '1';
+      setShowVibes(vibeFlag);
     } catch { /* ignore */ }
-  }, []);
+  }, [router.query.venue_id, router.query.venue, router.query.vibes]);
 
   // Prevent back navigation while locked
   useEffect(() => {
@@ -142,33 +168,95 @@ export default function TablesDisplay() {
 
   /* ─── Data Fetching ──────────────────────────────── */
 
-  const fetchData = useCallback(async () => {
-    if (!venueId) return;
+  const fetchData = useCallback(async (signal) => {
+    if (!venueId) {
+      setLoading(false);
+      return;
+    }
+    const opts = signal ? { signal } : {};
     try {
-const headers = { };
+      const [json, wlJson] = await Promise.all([
+        commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, opts).catch(() => null),
+      ]);
 
-      const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, { headers });
-      if (json.success) {
-        let tablesArr = Array.isArray(json.data) ? json.data
-          : Array.isArray(json.data?.tables) ? apiData(json).tables : [];
+      if (wlJson?.success) {
+        const d = apiData(wlJson);
+        const list = asArray(d.waitlist).length > 0
+          ? asArray(d.waitlist)
+          : asArray(d.entries).length > 0
+            ? asArray(d.entries)
+            : asArray(wlJson.data);
+        setWaitlists(list.filter(w => w.status === 'waiting' || w.status === 'called'));
+      }
 
-        // Fetch sessions for tables with active games to get seat + timer data
+      if (showVibes) {
+        commanderFetchJSON(`/api/commander/table-ratings?venue_id=${venueId}&days=30`, opts)
+          .then(vJson => {
+            if (vJson?.success) {
+              const map = {};
+              asArray(apiData(vJson).vibes).forEach(v => {
+                if (v.table_number != null && v.vibe) map[v.table_number] = v.vibe;
+              });
+              setVibesMap(map);
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (json?.success) {
+        const d = apiData(json);
+        let tablesArr = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(json.data);
+
+        // Fetch sessions for active tables with REQUIRED &venue_id= (batch first, fallback per-table)
         const activeTbls = tablesArr.filter(t => t.status === 'in_use');
         if (activeTbls.length > 0) {
-          const sessionsByTable = {};
-          await Promise.all(activeTbls.map(async (t) => {
-            const tNum = t.table_number || t.number;
-            try {
-              const sRes = await commanderFetch(`/api/commander/dealer/sessions?table=${tNum}`, { headers });
-              if (!sRes.ok) throw new Error(`Request Failed (${sRes.status})`);
-              const sJson = await sRes.json();
-              if (sJson.success) sessionsByTable[tNum] = sJson.data || [];
-            } catch { /* non-fatal */ }
-          }));
+          const tableNums = activeTbls.map(t => t.table_number || t.number).filter(Boolean);
+          let sessionsByTable = {};
+          let batchOk = false;
+
+          try {
+            const batchRes = await commanderFetch(
+              `/api/commander/dealer/sessions-batch?tables=${encodeURIComponent(tableNums.join(','))}&venue_id=${encodeURIComponent(venueId)}`,
+              opts
+            );
+            if (batchRes.ok) {
+              const batchJson = await batchRes.json().catch(() => null);
+              if (batchJson?.success) {
+                const bd = apiData(batchJson);
+                const byTbl = bd.sessions_by_table || bd.by_table || bd;
+                if (byTbl && typeof byTbl === 'object') {
+                  tableNums.forEach(tn => {
+                    const arr = asArray(byTbl[tn] || byTbl[String(tn)]);
+                    if (arr.length > 0) sessionsByTable[tn] = arr;
+                  });
+                  batchOk = true;
+                }
+              }
+            }
+          } catch { /* fallback below */ }
+
+          if (!batchOk) {
+            await Promise.all(tableNums.map(async (tNum) => {
+              try {
+                const sRes = await commanderFetch(
+                  `/api/commander/dealer/sessions?table=${encodeURIComponent(tNum)}&venue_id=${encodeURIComponent(venueId)}`,
+                  opts
+                );
+                if (!sRes.ok) return;
+                const sJson = await sRes.json().catch(() => null);
+                if (sJson?.success) {
+                  const sd = apiData(sJson);
+                  sessionsByTable[tNum] = asArray(sd.sessions).length > 0 ? asArray(sd.sessions) : asArray(sJson.data);
+                }
+              } catch { /* non-fatal */ }
+            }));
+          }
+
           tablesArr = tablesArr.map(t => {
             const tNum = t.table_number || t.number;
             const tableSessions = sessionsByTable[tNum];
-            if (!tableSessions || tableSessions.length === 0) return t;
+            if (!Array.isArray(tableSessions) || tableSessions.length === 0) return t;
             return {
               ...t,
               seats: tableSessions.map(s => ({
@@ -180,29 +268,66 @@ const headers = { };
                 is_expired: s.is_expired,
                 is_critical: s.is_critical,
                 missed_blinds: s.missed_blinds || 0,
-                session_status: s.session_status || 'active',
-                session_id: s.session_id,
-                status: 'occupied' }))
+                session_status: s.session_status || s.status || 'active',
+                session_id: s.session_id || s.id,
+                status: 'occupied',
+              })),
             };
           });
+        }
+
+        // Detect newly opened seats to trigger emerald pulse
+        const nextOpenCounts = {};
+        const pulseUpdates = {};
+        tablesArr.forEach(t => {
+          const tNum = t.table_number || t.number;
+          if (t.status !== 'in_use') return;
+          const max = t.max_seats || 9;
+          const games = asArray(t.commander_games);
+          const game = games.find(g => g.status !== 'closed') || games[0];
+          const seated = Math.max(
+            asArray(t.seats).filter(s => s.status === 'occupied').length,
+            Number(t.seated_count || 0),
+            Number(game?.current_players || 0)
+          );
+          const open = Math.max(0, max - seated);
+          nextOpenCounts[tNum] = open;
+          if (prevOpenCountRef.current[tNum] !== undefined && open > prevOpenCountRef.current[tNum]) {
+            pulseUpdates[tNum] = true;
+          }
+        });
+        prevOpenCountRef.current = nextOpenCounts;
+        if (Object.keys(pulseUpdates).length > 0) {
+          setNewlyOpenedTables(prev => ({ ...prev, ...pulseUpdates }));
+          setTimeout(() => {
+            setNewlyOpenedTables(prev => {
+              const copy = { ...prev };
+              Object.keys(pulseUpdates).forEach(k => delete copy[k]);
+              return copy;
+            });
+          }, 12000);
         }
 
         setTables(tablesArr);
         lastFetchAt.current = Date.now();
       }
-    } catch (err) { console.warn('Display fetch error:', err); }
-    setNow(new Date());
-  }, [venueId]);
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('[displays/tables]', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId, showVibes]);
 
-  // Fetch dealer rotations
-  const fetchDealers = useCallback(async () => {
+  const fetchDealers = useCallback(async (signal) => {
     if (!venueId) return;
+    const opts = signal ? { signal } : {};
     try {
-const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id=${venueId}`, { });
-      if (json.success) {
-        const rots = json.data?.rotations || json.data || [];
+      const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id=${venueId}`, opts);
+      if (json?.success) {
+        const d = apiData(json);
+        const rots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(json.data);
         const map = {};
-        (Array.isArray(rots) ? rots : []).forEach(r => {
+        rots.forEach(r => {
           if (r.table_number && !r.ended_at) {
             map[r.table_number] = r.dealer_name || r.commander_dealers?.name || 'Dealer';
           }
@@ -213,35 +338,63 @@ const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id
   }, [venueId]);
 
   useEffect(() => {
+    if (!venueId) return;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    fetchDealers(controller.signal);
+    const poll = setInterval(() => {
+      fetchData(controller.signal);
+      fetchDealers(controller.signal);
+    }, 30000);
+    const clock = setInterval(() => setNow(new Date()), 1000);
+    return () => { controller.abort(); clearInterval(poll); clearInterval(clock); };
+  }, [venueId, fetchData, fetchDealers, setNow]);
+
+  const handleSync = useCallback(() => {
     fetchData();
     fetchDealers();
-    const poll = setInterval(() => { fetchData(); fetchDealers(); }, 30000);
-    const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
   }, [fetchData, fetchDealers]);
 
-  // Commander Data Bus - instant sync
-  useCommanderSync(venueId, () => { fetchData(); fetchDealers(); }, { entities: ['tables', 'games', 'dealers'] });
+  useCommanderSync(venueId, handleSync, { entities: ['tables', 'games', 'dealers', 'waitlist'] });
 
-  // Wake lock
+  // Wake lock with proper listener cleanup
   useEffect(() => {
     const requestWakeLock = async () => {
       try {
         if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      } catch { /* ignore */ }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') requestWakeLock();
     };
     requestWakeLock();
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') requestWakeLock();
-    });
-    return () => { wakeLockRef.current?.release(); };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      wakeLockRef.current?.release?.().catch?.(() => {});
+    };
   }, []);
+
+  // Auto-pagination for >20 tables
+  const totalTablePages = Math.max(1, Math.ceil(tables.length / TABLES_PER_PAGE));
+  useEffect(() => {
+    if (totalTablePages <= 1) {
+      setTablePage(0);
+      return;
+    }
+    const t = setInterval(() => {
+      setTablePage(p => (p + 1) % totalTablePages);
+    }, 15000);
+    return () => clearInterval(t);
+  }, [totalTablePages]);
 
   /* ─── Lock / Unlock ──────────────────────────────── */
 
   const lockToTable = (tableNumber) => {
     setLockedTableNum(tableNumber);
-    localStorage.setItem('display_locked_table', JSON.stringify({ table_number: tableNumber, venue_id: venueId }));
+    try {
+      localStorage.setItem('display_locked_table', JSON.stringify({ table_number: tableNumber, venue_id: venueId }));
+    } catch { /* ignore */ }
   };
 
   const handleUnlockAttempt = async () => {
@@ -251,22 +404,23 @@ const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id
     try {
       const res = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' || '' },
-        body: JSON.stringify({ pin_code: pinValue, venue_id: venueId }) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success && json.data?.staff) {
-        const role = apiData(json).staff.role;
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin_code: pinValue, venue_id: venueId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setPinError(extractError(json, `Invalid PIN (${res.status})`));
+      } else {
+        const staffObj = apiData(json).staff;
+        const role = staffObj?.role;
         if (role === 'owner' || role === 'manager') {
           setLockedTableNum(null);
           setShowPinModal(false);
           setPinValue('');
-          localStorage.removeItem('display_locked_table');
+          try { localStorage.removeItem('display_locked_table'); } catch { /* ignore */ }
         } else {
           setPinError('Owner Or Manager PIN Required');
         }
-      } else {
-        setPinError(json.error || 'Invalid PIN');
       }
     } catch {
       setPinError('Network Error - Try Again');
@@ -274,48 +428,7 @@ const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id
     setPinLoading(false);
   };
 
-  /* ─── Toast Auto-Clear ─────────────────────────────── */
-  useEffect(() => {
-    if (toast) { const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }
-  }, [toast]);
-
   /* ─── Camera Scanner ───────────────────────────────── */
-
-  const openScanner = (type, seatNumber) => {
-    setShowScanner({ type, seatNumber });
-    setShowPlayerMenu(null);
-    setTimeout(async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-        scannerStreamRef.current = stream;
-        if (scannerVideoRef.current) {
-          scannerVideoRef.current.srcObject = stream;
-          scannerVideoRef.current.play();
-        }
-        // Start scanning loop
-        if ('BarcodeDetector' in window) {
-          const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-          const scanLoop = async () => {
-            if (!scannerStreamRef.current || !scannerVideoRef.current) return;
-            try {
-              const barcodes = await detector.detect(scannerVideoRef.current);
-              if (barcodes.length > 0) {
-                handleScan(barcodes[0].rawValue, type, seatNumber);
-                return;
-              }
-            } catch { /* ignore frame errors */ }
-            if (scannerStreamRef.current) requestAnimationFrame(scanLoop);
-          };
-          setTimeout(scanLoop, 500);
-        }
-      } catch {
-        setToast({ type: 'error', text: 'Camera Access Denied Or Unavailable' });
-        closeScanner();
-      }
-    }, 200);
-  };
 
   const closeScanner = () => {
     if (scannerStreamRef.current) {
@@ -323,62 +436,109 @@ const json = await commanderFetchJSON(`/api/commander/dealers/rotations?venue_id
       scannerStreamRef.current = null;
     }
     setShowScanner(null);
+    setScannerUnsupported(false);
+  };
+
+  const openScanner = (type, seatNumber) => {
+    setShowScanner({ type, seatNumber });
+    setShowPlayerMenu(null);
+    const supportsBarcode = typeof window !== 'undefined' && 'BarcodeDetector' in window;
+    setScannerUnsupported(!supportsBarcode);
+    setTimeout(async () => {
+      if (!supportsBarcode) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        });
+        scannerStreamRef.current = stream;
+        if (scannerVideoRef.current) {
+          scannerVideoRef.current.srcObject = stream;
+          scannerVideoRef.current.play();
+        }
+        const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+        const scanLoop = async () => {
+          if (!scannerStreamRef.current || !scannerVideoRef.current) return;
+          try {
+            const barcodes = await detector.detect(scannerVideoRef.current);
+            if (barcodes.length > 0) {
+              handleScan(barcodes[0].rawValue, type, seatNumber);
+              return;
+            }
+          } catch { /* ignore frame errors */ }
+          if (scannerStreamRef.current) requestAnimationFrame(scanLoop);
+        };
+        setTimeout(scanLoop, 500);
+      } catch {
+        setScannerUnsupported(true);
+        setToast({ type: 'error', text: 'Camera Unavailable - Use Manual QR Entry Below' });
+      }
+    }, 200);
   };
 
   const handleScan = async (qrData, type, seatNumber) => {
     closeScanner();
-const headers = { 'Content-Type': 'application/json' };
+    const headers = { 'Content-Type': 'application/json' };
 
     if (type === 'dealer') {
-      // Scan in a dealer
       try {
         const res = await commanderFetch('/api/commander/dealer/scan-in', {
-          method: 'POST', headers,
-          body: JSON.stringify({ venue_id: venueId, qr_code: qrData, table_number: lockedTableNum }) });
-        if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-        const json = await res.json();
-        if (json.success) {
-          const dealerName = json.data?.dealer?.name || json.data?.dealer_name || 'Dealer';
-          setToast({ type: 'success', text: `✓ ${dealerName} scanned in as dealer` });
-          fetchData(); fetchDealers();
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ venue_id: venueId, qr_code: qrData, table_number: lockedTableNum }),
+        });
+        const json = await res.json().catch(() => null);
+        if (res.ok && json?.success) {
+          const d = apiData(json);
+          const dealerName = d.dealer?.name || d.dealer_name || 'Dealer';
+          setToast({ type: 'success', text: `${dealerName} Scanned In As Dealer` });
+          fetchData();
+          fetchDealers();
           broadcastChange('dealers');
         } else {
-          setToast({ type: 'error', text: json.error || 'Dealer Not Found' });
+          setToast({ type: 'error', text: extractError(json, 'Dealer Not Found') });
         }
-      } catch { setToast({ type: 'error', text: 'Network Error' }); }
+      } catch {
+        setToast({ type: 'error', text: 'Network Error' });
+      }
     } else if (type === 'seat') {
-      // Seat a player - single call to unauthenticated player-scan-in
       try {
         const seatRes = await commanderFetch('/api/commander/dealer/player-scan-in', {
-          method: 'POST', headers,
-          body: JSON.stringify({ qr_code: qrData, table_number: lockedTableNum, seat_number: seatNumber, venue_id: venueId }) });
-        if (!seatRes.ok) throw new Error('Request Failed');
-        const seatJson = await seatRes.json();
-        if (seatJson.success) {
-          setToast({ type: 'success', text: `✓ ${apiData(seatJson).player_name} seated at S${seatNumber}` });
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ qr_code: qrData, table_number: lockedTableNum, seat_number: seatNumber, venue_id: venueId }),
+        });
+        const seatJson = await seatRes.json().catch(() => null);
+        if (seatRes.ok && seatJson?.success) {
+          const d = apiData(seatJson);
+          setToast({ type: 'success', text: `${d.player_name || 'Player'} Seated At Seat ${seatNumber}` });
           fetchData();
           broadcastChange('tables');
         } else {
-          setToast({ type: 'error', text: seatJson.error || 'Could Not Seat Player' });
+          setToast({ type: 'error', text: extractError(seatJson, 'Could Not Seat Player') });
         }
-      } catch { setToast({ type: 'error', text: 'Network Error' }); }
+      } catch {
+        setToast({ type: 'error', text: 'Network Error' });
+      }
     }
   };
 
-  /* ─── Player Actions (all wired to /api/commander/dealer/session-action) ── */
+  /* ─── Player Actions ── */
 
-   const callSessionAction = async (seat, action, extra = {}) => {
+  const callSessionAction = async (seat, action, extra = {}) => {
     setPlayerActionLoading(true);
     try {
-const res = await commanderFetch('/api/commander/dealer/session-action', {
+      const res = await commanderFetch('/api/commander/dealer/session-action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId, action, ...extra }) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
+        body: JSON.stringify({ table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId, action, ...extra }),
+      });
+      const json = await res.json().catch(() => null);
       setPlayerActionLoading(false);
-      if (json.success) broadcastChange('tables');
-      return json;
+      if (res.ok && json?.success) {
+        broadcastChange('tables');
+        return json;
+      }
+      return { success: false, error: extractError(json, `Request Failed (${res.status})`) };
     } catch {
       setPlayerActionLoading(false);
       return { success: false, error: 'Network Error' };
@@ -388,38 +548,42 @@ const res = await commanderFetch('/api/commander/dealer/session-action', {
   const removePlayer = async (seat) => {
     setPlayerActionLoading(true);
     try {
-const res = await commanderFetch('/api/commander/dealer/player-unseat', {
+      const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId }) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setToast({ type: 'success', text: `${apiData(json).player_name} Removed · ${apiData(json).unused_minutes_returned}m Returned` });
+        body: JSON.stringify({ table_number: lockedTableNum, seat_number: seat.number, venue_id: venueId }),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        setToast({ type: 'success', text: `${d.player_name || 'Player'} Removed · ${d.unused_minutes_returned || 0}m Returned` });
         setShowPlayerMenu(null);
         fetchData();
         broadcastChange('tables');
       } else {
-        setToast({ type: 'error', text: json.error || 'Failed To Remove Player' });
+        setToast({ type: 'error', text: extractError(json, 'Failed To Remove Player') });
       }
-    } catch { setToast({ type: 'error', text: 'Network Error' }); }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error' });
+    }
     setPlayerActionLoading(false);
   };
 
   const startMovePlayer = (seat) => {
     setMovingPlayer({ seat, player_name: seat.player?.player_name || 'Player' });
     setShowPlayerMenu(null);
-    setToast({ type: 'success', text: `Tap An Empty Seat To Move ${seat.player?.player_name || 'player'}` });
+    setToast({ type: 'success', text: `Tap An Empty Seat To Move ${seat.player?.player_name || 'Player'}` });
   };
 
   const completeMove = async (targetSeatNumber) => {
     if (!movingPlayer) return;
     const json = await callSessionAction(movingPlayer.seat, 'move', { target_seat: targetSeatNumber });
     if (json.success) {
-      setToast({ type: 'success', text: `✓ ${apiData(json).player_name} moved S${apiData(json).from_seat} → S${apiData(json).to_seat}` });
+      const d = apiData(json);
+      setToast({ type: 'success', text: `${d.player_name || 'Player'} Moved From S${d.from_seat} To S${d.to_seat}` });
       fetchData();
     } else {
-      setToast({ type: 'error', text: json.error || 'Move Failed' });
+      setToast({ type: 'error', text: extractError(json, 'Move Failed') });
     }
     setMovingPlayer(null);
   };
@@ -427,9 +591,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
   const addMealBreak = async (seat) => {
     const json = await callSessionAction(seat, 'meal_break');
     if (json.success) {
-      setToast({ type: 'success', text: `30-Min Meal Break Started For ${apiData(json).player_name}` });
+      setToast({ type: 'success', text: `30-Min Meal Break Started For ${apiData(json).player_name || 'Player'}` });
     } else {
-      setToast({ type: 'error', text: json.error || 'Failed To Set Meal Break' });
+      setToast({ type: 'error', text: extractError(json, 'Failed To Set Meal Break') });
     }
     setShowPlayerMenu(null);
     fetchData();
@@ -438,17 +602,17 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
   const markMissedBlinds = async (seat) => {
     const json = await callSessionAction(seat, 'missed_blinds');
     if (json.success) {
-      const count = apiData(json).missed_blinds_count;
+      const d = apiData(json);
+      const count = d.missed_blinds_count;
       if (count >= 3) {
-        // Auto-remove player after 3rd missed blind
-        setToast({ type: 'error', text: `${apiData(json).player_name} Removed - 3 Missed Blinds` });
+        setToast({ type: 'error', text: `${d.player_name || 'Player'} Removed - 3 Missed Blinds` });
         await removePlayer(seat);
       } else {
-        setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` });
+        setToast({ type: 'success', text: `Missed Blind #${count} For ${d.player_name || 'Player'}` });
       }
       fetchData();
     } else {
-      setToast({ type: 'error', text: json.error || 'Failed To Log Missed Blind' });
+      setToast({ type: 'error', text: extractError(json, 'Failed To Log Missed Blind') });
     }
     setShowPlayerMenu(null);
   };
@@ -456,9 +620,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
   const pausePlayer = async (seat) => {
     const json = await callSessionAction(seat, 'pause');
     if (json.success) {
-      setToast({ type: 'success', text: `Timer Paused For ${apiData(json).player_name}` });
+      setToast({ type: 'success', text: `Timer Paused For ${apiData(json).player_name || 'Player'}` });
     } else {
-      setToast({ type: 'error', text: json.error || 'Failed To Pause' });
+      setToast({ type: 'error', text: extractError(json, 'Failed To Pause') });
     }
     setShowPlayerMenu(null);
     fetchData();
@@ -468,32 +632,68 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
 
   const adjustTime = useCallback((apiTimeRemaining) => {
     if (apiTimeRemaining == null) return null;
+    if (!lastFetchAt.current) return Math.max(0, apiTimeRemaining);
     const elapsed = Math.floor((Date.now() - lastFetchAt.current) / 1000);
     return Math.max(0, apiTimeRemaining - elapsed);
   }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
+  const goFullscreen = () => {
+    try {
+      const p = document.documentElement?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  };
 
-  // All tables - show everything (active, available, reserved, maintenance)
+  // Waitlist count per game+stakes key
+  const waitlistCountByKey = useMemo(() => {
+    const counts = {};
+    waitlists.forEach(w => {
+      const g = String(w.game_type || 'NLH').toUpperCase();
+      const s = String(w.stakes || '').trim().replace(/\$/g, '');
+      const key = s ? `${g}|${s}` : g;
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [waitlists]);
+
   const allTables = tables;
+  const visibleTables = useMemo(() => {
+    return allTables.slice(tablePage * TABLES_PER_PAGE, (tablePage + 1) * TABLES_PER_PAGE);
+  }, [allTables, tablePage]);
+
   const activeTables = tables.filter(t => t.status === 'in_use');
   const totalSeated = activeTables.reduce((sum, t) => {
-    const games = Array.isArray(t.commander_games) ? t.commander_games : [];
+    const games = asArray(t.commander_games);
     const game = games.find(g => g.status !== 'closed') || games[0];
-    const seated = (t.seats || []).filter(s => s.status === 'occupied').length;
-    return sum + (game?.current_players || seated || 0);
+    const seated = Math.max(
+      asArray(t.seats).filter(s => s.status === 'occupied').length,
+      Number(t.seated_count || 0),
+      Number(game?.current_players || 0)
+    );
+    return sum + seated;
   }, 0);
   const totalOpen = activeTables.reduce((sum, t) => {
     const max = t.max_seats || 9;
-    const games = Array.isArray(t.commander_games) ? t.commander_games : [];
+    const games = asArray(t.commander_games);
     const game = games.find(g => g.status !== 'closed') || games[0];
-    const seated = (t.seats || []).filter(s => s.status === 'occupied').length;
-    const count = game?.current_players || seated || 0;
-    return sum + Math.max(0, max - count);
+    const seated = Math.max(
+      asArray(t.seats).filter(s => s.status === 'occupied').length,
+      Number(t.seated_count || 0),
+      Number(game?.current_players || 0)
+    );
+    return sum + Math.max(0, max - seated);
   }, 0);
 
-  // Locked table data - find the specific table for kiosk view
   const lockedTable = lockedTableNum ? tables.find(t => (t.table_number || t.number) === lockedTableNum) : null;
+
+  const wrapIfPreview = (content) => {
+    if (!isPreview) return content;
+    return (
+      <CommanderLayout title="Table Status Display" backHref="/commander/dashboard?card=displays">
+        {content}
+      </CommanderLayout>
+    );
+  };
 
   /* ─── LOCKED KIOSK VIEW ──────────────────────────── */
 
@@ -501,23 +701,21 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
     const table = lockedTable;
     const maxSeats = table?.max_seats || 9;
     const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
-    const games = table ? (Array.isArray(table.commander_games) ? table.commander_games : []) : [];
+    const games = table ? asArray(table.commander_games) : [];
     const game = games.find(g => g.status !== 'closed') || games[0] || null;
     const gameType = (game?.game_type || table?.game_type || 'NLH').toUpperCase();
     const stakes = game?.stakes || table?.stakes || '';
     const dealerName = dealerMap[lockedTableNum] || game?.dealer_name || 'No Dealer';
-    const seatData = table?.seats || [];
+    const seatData = asArray(table?.seats);
     const isActive = table?.status === 'in_use';
     const isTournament = gameType.includes('TOURN') || game?.tournament_id;
 
-    // Build seat array
     const seatArr = Array.from({ length: maxSeats }, (_, i) => {
       const seatNum = i + 1;
       const seat = seatData.find(s => s.seat_number === seatNum);
       return { number: seatNum, player: seat || null };
     });
 
-    // Fill anonymous players if game has current_players but few seat records
     const gamePlayers = game?.current_players || 0;
     const actuallySeated = seatArr.filter(s => s.player).length;
     if (gamePlayers > actuallySeated) {
@@ -526,101 +724,113 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
       for (let i = 0; i < seatArr.length && toFill > 0; i++) {
         if (!seatArr[i].player) {
           seatArr[i].player = { player_name: `Player ${pNum}`, seat_number: seatArr[i].number };
-          pNum++; toFill--;
+          pNum++;
+          toFill--;
         }
       }
     }
     const occupiedCount = seatArr.filter(s => s.player).length;
 
-    return (
-      <CommanderLayout title="Table Status Display" backHref="/commander/dashboard?card=displays">
+    return wrapIfPreview(
+      <>
         <SEOHead
-          title="Commander - Tables Display"
+          title={`Commander - Table ${lockedTableNum} Display`}
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
         <div style={{
           position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column',
           background: 'radial-gradient(ellipse at 50% 45%, #0f1a12 0%, #0c1210 25%, #080d0b 50%, #050808 75%, #020303 100%)',
-          color: '#F2F7FF', fontFamily: 'Inter, sans-serif', overflow: 'hidden', zIndex: 50 }}>
+          color: '#F2F7FF', fontFamily: 'Inter, sans-serif', overflow: 'hidden', zIndex: 50,
+        }}>
 
-          {/* ── Minimal Top Bar (no green header) ── */}
+          {/* Minimal Top Bar */}
           <div style={{
             position: 'absolute', top: 12, right: 16, zIndex: 60,
-            display: 'flex', alignItems: 'center', gap: 12 }}>
+            display: 'flex', alignItems: 'center', gap: 12,
+          }}>
             <div style={{
               padding: '6px 14px', borderRadius: 20, background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(255,255,255,0.12)', fontSize: 14, fontWeight: 700, color: 'rgba(255,255,255,0.5)',
-              display: 'flex', alignItems: 'center', gap: 6 }}>
+              border: '1px solid rgba(255,255,255,0.12)', fontSize: 14, fontWeight: 700, color: 'rgba(255,255,255,0.6)',
+              display: 'flex', alignItems: 'center', gap: 6,
+            }}>
               <Users size={16} aria-hidden="true" /> {occupiedCount}/{maxSeats}
             </div>
-            <div style={{
-              fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.4)', fontFamily: 'monospace' }}>
+            <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.5)', fontFamily: 'monospace' }}>
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </div>
             <button
               onClick={() => { setShowPinModal(true); setPinValue(''); setPinError(''); }}
               style={{
                 width: 40, height: 40, borderRadius: 10,
-                background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
-                color: '#EF4444', fontSize: 18, cursor: 'pointer',
-                display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            aria-label="Unlock Display"><Unlock size={18} aria-hidden="true" /></button>
+                background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)',
+                color: '#EF4444', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+              aria-label="Unlock Display"
+            >
+              <Unlock size={18} aria-hidden="true" />
+            </button>
           </div>
 
-          {/* ── Toast Notification ── */}
+          {/* Toast Notification */}
           {toast && (
             <div style={{
               position: 'absolute', top: 16, left: '50%', transform: 'translateX(-50%)', zIndex: 80,
               padding: '12px 24px', borderRadius: 14,
               background: toast.type === 'success' ? 'rgba(49,162,76,0.95)' : 'rgba(239,68,68,0.95)',
               color: '#fff', fontSize: 15, fontWeight: 700, boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
-              animation: 'fadeIn 0.2s ease' }}>
+            }}>
               {toast.text}
             </div>
           )}
 
-          {/* ── Move Mode Banner ── */}
+          {/* Move Mode Banner */}
           {movingPlayer && (
             <div style={{
               position: 'absolute', top: 60, left: '50%', transform: 'translateX(-50%)', zIndex: 80,
               padding: '10px 20px', borderRadius: 14, display: 'flex', alignItems: 'center', gap: 12,
               background: 'rgba(25, 129, 236,0.95)', color: '#fff', fontSize: 14, fontWeight: 700,
-              boxShadow: '0 8px 32px rgba(0,0,0,0.5)' }}>
+              boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+            }}>
               <Armchair size={16} aria-hidden="true" /> Moving {movingPlayer.player_name} - Tap An Empty Seat
-              <button onClick={() => { setMovingPlayer(null); setToast({ type: 'success', text: 'Move Cancelled' }); }}
+              <button
+                onClick={() => { setMovingPlayer(null); setToast({ type: 'success', text: 'Move Cancelled' }); }}
                 style={{
                   padding: '4px 12px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.3)',
-                  background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-              >Cancel</button>
+                  background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
             </div>
           )}
 
-          {/* ── Table Visual ── */}
+          {/* Table Visual */}
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 24px', overflow: 'hidden' }}>
             {!table ? (
               <div style={{ textAlign: 'center' }}>
-                <div style={{ marginBottom: 16, opacity: 0.3, display: 'flex', justifyContent: 'center' }}><Lock size={48} color="#F2F7FF" aria-hidden="true" /></div>
+                <div style={{ marginBottom: 16, opacity: 0.4, display: 'flex', justifyContent: 'center' }}><Lock size={48} color="#F2F7FF" aria-hidden="true" /></div>
                 <p style={{ fontSize: 20, color: '#9FB3C8', fontWeight: 600 }}>Table {lockedTableNum} - Loading...</p>
               </div>
             ) : (
               <div style={{ width: '100%', maxWidth: 1100, position: 'relative' }}>
                 <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '56%', overflow: 'hidden', borderRadius: 16 })}>
                   <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-22%' }}>
-                    {/* Club Arena table skin (felt + rail) */}
                     <ClubArenaTableFelt />
 
-                    {/* ── Center Info: Club Name + Game + Table ── */}
                     <div className="ca-seat-center" style={{ position: 'absolute', top: '48%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
                       <div style={{
                         fontSize: sp(28, 13), fontWeight: 900, color: 'rgba(34, 211, 238,0.85)',
                         textTransform: 'uppercase', letterSpacing: 3, marginBottom: 8,
-                        textShadow: '0 2px 12px rgba(34, 211, 238,0.3)' }}>
+                        textShadow: '0 2px 12px rgba(34, 211, 238,0.3)',
+                      }}>
                         {venueName || 'Poker Room'}
                       </div>
                       <div style={{
                         fontSize: sp(18, 10), fontWeight: 700, color: 'rgba(255,255,255,0.5)',
-                        letterSpacing: 2, textTransform: 'uppercase', marginBottom: 4 }}>
+                        letterSpacing: 2, textTransform: 'uppercase', marginBottom: 4,
+                      }}>
                         Table {lockedTableNum}
                       </div>
                       <div style={{ fontSize: sp(36, 15), fontWeight: 900, color: 'rgba(255,255,255,0.85)', textTransform: 'uppercase', letterSpacing: 1 }}>
@@ -636,7 +846,7 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                       )}
                     </div>
 
-                    {/* ── Dealer Badge (same card style as players, clickable → scanner) ── */}
+                    {/* Dealer Badge */}
                     <div
                       className={seatClass(50, 'ca-seat--dealer')}
                       onClick={() => openScanner('dealer')}
@@ -646,19 +856,19 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                         display: 'flex', flexDirection: 'row', alignItems: 'center', gap: sp(10, 3),
                         background: 'rgba(25, 129, 236,0.15)', borderRadius: sp(14, 6), padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
                         border: '2px solid rgba(25, 129, 236,0.6)', backdropFilter: 'blur(8px)', minWidth: sp(90, 30),
-                        transition: 'border-color 0.2s, box-shadow 0.2s',
-                        boxShadow: '0 2px 16px rgba(0,0,0,0.4), 0 0 12px rgba(25, 129, 236,0.15)' }}
+                        boxShadow: '0 2px 16px rgba(0,0,0,0.4), 0 0 12px rgba(25, 129, 236,0.15)',
+                      }}
                     >
                       <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(56, 22))}>D</div>
                       <div className="ca-seat__text" style={{ overflow: 'hidden' }}>
                         <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                           {dealerName}
                         </div>
-                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: 'rgba(25, 129, 236,0.6)' }}>Tap To Scan</div>
+                        <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: 'rgba(134, 218, 255,0.8)' }}>Tap To Scan</div>
                       </div>
                     </div>
 
-                    {/* ── Seat Badges (interactive) ── */}
+                    {/* Seat Badges */}
                     {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
                       const pos = seatPositions[idx];
                       const isOccupied = !!seat.player;
@@ -670,7 +880,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                       const badgeTransform = isLeftSide ? `translate(calc(-1 * ${sp(17)}), -50%)` : isRightSide ? `translate(calc(-100% + ${sp(17)}), -50%)` : 'translate(-50%, -50%)';
                       const badgeDirection = isRightSide ? 'row-reverse' : 'row';
 
-                      let timerText = null, timerColor = null;
+                      let timerText = null;
+                      let timerColor = null;
                       const isPausedOrBreak = seat.player?.session_status === 'paused' || seat.player?.session_status === 'meal_break';
                       if (isOccupied && seat.player?.time_remaining != null) {
                         const rem = isPausedOrBreak ? Math.max(0, seat.player.time_remaining) : adjustTime(seat.player.time_remaining);
@@ -680,10 +891,11 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                       const isExpired = seat.player?.is_expired;
                       const borderColor = isOccupied
                         ? (isExpired ? '#EF4444' : 'rgba(25, 129, 236,0.5)')
-                        : 'rgba(62,64,66,0.5)';
+                        : 'rgba(68,94,119,0.5)';
 
                       return (
-                        <div key={seat.number}
+                        <div
+                          key={seat.number}
                           className={seatClass(leftPct)}
                           onClick={() => {
                             if (movingPlayer && !isOccupied) { completeMove(seat.number); return; }
@@ -695,49 +907,50 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                             position: 'absolute', top: pos.top, left: pos.left,
                             transform: badgeTransform, zIndex: 2, cursor: 'pointer',
                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(10, 3),
-                            background: isExpired ? 'rgba(239,68,68,0.15)' : 'rgba(36,37,38,0.92)',
+                            background: isExpired ? 'rgba(239,68,68,0.15)' : 'rgba(10,24,41,0.92)',
                             borderRadius: sp(14, 6), padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
                             border: `2px solid ${borderColor}`, backdropFilter: 'blur(8px)', minWidth: sp(90, 30),
-                            transition: 'border-color 0.2s, box-shadow 0.2s' }}
+                          }}
                         >
                           <div className="ca-seat__avatar" style={{
                             width: sp(60, 20), height: sp(60, 20), borderRadius: '50%', flexShrink: 0,
                             display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            background: isOccupied ? 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)' : 'rgba(255,255,255,0.06)',
+                            background: isOccupied ? 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)' : 'rgba(255,255,255,0.06)',
                             border: `2px solid ${borderColor}`,
-                            position: 'relative' }}>
+                            position: 'relative',
+                          }}>
                             {isOccupied ? (
                               <span style={{ fontSize: sp(26, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                             ) : (
-                              <span style={{ fontSize: sp(20, 8), fontWeight: 600, color: '#6B7280' }}>{seat.number}</span>
+                              <span style={{ fontSize: sp(20, 8), fontWeight: 600, color: '#7F97B0' }}>{seat.number}</span>
                             )}
-                            {/* Missed Blinds Sticker - overlays top-right of avatar */}
                             {isOccupied && (seat.player?.missed_blinds || 0) > 0 && (
                               <div style={{
                                 position: 'absolute', top: -4, right: -4,
                                 width: sp(22, 10), height: sp(22, 10), borderRadius: '50%',
-                                background: (seat.player.missed_blinds >= 2) ? '#EF4444' : '#F97316',
+                                background: (seat.player.missed_blinds >= 2) ? '#EF4444' : '#22D3EE',
                                 border: '2px solid #040D18',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                fontSize: sp(10, 6), fontWeight: 900, color: '#fff',
-                                boxShadow: '0 2px 6px rgba(0,0,0,0.6)',
-                                zIndex: 3, overflow: 'visible' }}>
+                                fontSize: sp(10, 6), fontWeight: 900, color: seat.player.missed_blinds >= 2 ? '#fff' : '#040D18',
+                                zIndex: 3,
+                              }}>
                                 {seat.player.missed_blinds}
                               </div>
                             )}
                           </div>
                           <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
-                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#22c55e' : '#6B7280'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
+                            <div className="ca-seat__name" style={{ fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2, color: isOccupied ? '#F2F7FF' : (movingPlayer ? '#10B981' : '#7F97B0'), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: sp(140, 40) }}>
                               {isOccupied ? fullName : (movingPlayer ? 'Move Here' : 'Open')}
                             </div>
-                            {/* Session Status Overlay (Paused / Meal Break) */}
                             {isOccupied && seat.player?.session_status && seat.player.session_status !== 'active' && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#22c55e' : '#22D3EE', lineHeight: 1.2 }}>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), fontWeight: 700, color: seat.player.session_status === 'meal_break' ? '#10B981' : '#22D3EE', lineHeight: 1.2 }}>
                                 {seat.player.session_status === 'paused' ? 'Paused' : 'Meal Break'}
                               </div>
                             )}
                             {!isOccupied && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(34,197,94,0.6)' : 'rgba(255,255,255,0.25)' }}>{movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}</div>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(10, 8), color: movingPlayer ? 'rgba(16,185,129,0.8)' : 'rgba(255,255,255,0.35)' }}>
+                                {movingPlayer ? 'Tap To Confirm' : 'Tap To Seat'}
+                              </div>
                             )}
                             {timerText && (
                               <div className="ca-seat__meta" style={{ fontSize: sp(14, 8), fontWeight: 700, color: timerColor, fontFamily: 'monospace', lineHeight: 1.3 }}>
@@ -745,7 +958,9 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                               </div>
                             )}
                             {isOccupied && seat.player?.membership_tier && (
-                              <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#5AA9FF', fontWeight: 600 }}>{seat.player.membership_tier}</div>
+                              <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: '#5AA9FF', fontWeight: 600 }}>
+                                {seat.player.membership_tier}
+                              </div>
                             )}
                           </div>
                         </div>
@@ -757,30 +972,19 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             )}
           </div>
 
-          {/* Ticker */}
           <DealerTicker accentColor="#1981EC" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
 
-          {/* Footer */}
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', padding: '6px 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
-            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.2)', margin: 0 }}>Locked To Table {lockedTableNum} - Manager PIN Required To Unlock</p>
-            <p style={{ color: 'rgba(255,255,255,0.15)', fontSize: 11, letterSpacing: 1, margin: 0 }}>Powered By Smarter.Poker</p>
+            <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.35)', margin: 0 }}>Locked To Table {lockedTableNum} - Manager PIN Required To Unlock</p>
+            <p style={{ color: 'rgba(255,255,255,0.25)', fontSize: 12, letterSpacing: 1, margin: 0 }}>Powered By Smarter.Poker</p>
           </div>
 
-          {/* ── Player Action Menu ── */}
+          {/* Player Action Menu */}
           {showPlayerMenu && (
-            <div style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 90,
-              display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPlayerMenu(null)}>
-              <div onClick={e => e.stopPropagation()} style={{
-                background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340,
-                border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
-                {/* Player Header */}
+            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 90, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPlayerMenu(null)}>
+              <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                  <div style={{
-                    width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px',
-                    background: 'linear-gradient(135deg, #1981EC, #1565c0)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 28, fontWeight: 900, color: '#fff' }}>
+                  <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #0C55C0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#fff' }}>
                     {(showPlayerMenu.player?.player_name || 'P').charAt(0).toUpperCase()}
                   </div>
                   <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#fff' }}>
@@ -791,45 +995,45 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                   </p>
                 </div>
 
-                {/* Action Buttons */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {[
                     { label: 'Move Player', color: '#1981EC', action: () => startMovePlayer(showPlayerMenu) },
                     { label: 'Remove Player', color: '#EF4444', action: () => removePlayer(showPlayerMenu) },
                     ...(showPlayerMenu.player?.session_status === 'paused' || showPlayerMenu.player?.session_status === 'meal_break'
-                      ? [{ label: 'Resume Timer', color: '#22c55e', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchData(); } }]
-                      : [{ label: 'Pause Timer', color: '#22D3EE', action: () => pausePlayer(showPlayerMenu) }]
-                    ),
-                    { label: 'Missed Blinds', color: '#F97316', action: () => markMissedBlinds(showPlayerMenu) },
+                      ? [{ label: 'Resume Timer', color: '#10B981', action: async () => { const json = await callSessionAction(showPlayerMenu, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name || 'Player'} Resumed` }); } else { setToast({ type: 'error', text: extractError(json, 'Resume Failed') }); } setShowPlayerMenu(null); fetchData(); } }]
+                      : [{ label: 'Pause Timer', color: '#22D3EE', action: () => pausePlayer(showPlayerMenu) }]),
+                    { label: 'Missed Blinds', color: '#EF4444', action: () => markMissedBlinds(showPlayerMenu) },
                     { label: '30-Min Meal Break', color: '#5AA9FF', action: () => addMealBreak(showPlayerMenu) },
                   ].map((btn, i) => (
-                    <button key={i} onClick={btn.action} disabled={playerActionLoading}
+                    <button
+                      key={i}
+                      onClick={btn.action}
+                      disabled={playerActionLoading}
                       style={{
                         padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
-                        background: `${btn.color}15`, color: btn.color, fontSize: 15, fontWeight: 700,
+                        background: `${btn.color}18`, color: btn.color, fontSize: 15, fontWeight: 700,
                         textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10,
-                        transition: 'background 0.15s' }}
+                      }}
                     >
                       {btn.label}
                     </button>
                   ))}
                 </div>
 
-                <button onClick={() => setShowPlayerMenu(null)}
-                  style={{
-                    width: '100%', marginTop: 12, padding: '12px', borderRadius: 12,
-                    background: '#2A4560', border: 'none', color: '#9FB3C8', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
-                >Cancel</button>
+                <button
+                  onClick={() => setShowPlayerMenu(null)}
+                  style={{ width: '100%', marginTop: 12, padding: '12px', borderRadius: 12, background: '#2A4560', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
               </div>
             </div>
           )}
 
-          {/* ── Camera Scanner Modal ── */}
+          {/* Camera Scanner Modal */}
           {showScanner && (
-            <div style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 95,
-              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ textAlign: 'center', marginBottom: 20 }}>
+            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 95, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+              <div style={{ textAlign: 'center', marginBottom: 16 }}>
                 <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center', color: '#F2F7FF' }}>
                   {showScanner.type === 'dealer' ? <ScanLine size={36} aria-hidden="true" /> : <Camera size={36} aria-hidden="true" />}
                 </div>
@@ -837,79 +1041,87 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                   {showScanner.type === 'dealer' ? 'Scan Dealer QR Code' : `Scan Player For Seat ${showScanner.seatNumber}`}
                 </h3>
                 <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>
-                  Hold QR Code In Front Of Camera
+                  {scannerUnsupported ? 'Enter QR Code Or Member ID Manually Below' : 'Hold QR Code In Front Of Camera'}
                 </p>
               </div>
-              <div style={{
-                width: '90%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden',
-                border: '3px solid #1981EC', position: 'relative' }}>
-                <video ref={scannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
-                <div style={{
-                  position: 'absolute', inset: 0, border: '3px solid rgba(25, 129, 236,0.5)',
-                  borderRadius: 14, pointerEvents: 'none' }} />
-              </div>
-              {/* Manual QR Entry */}
-              <form onSubmit={(e) => { e.preventDefault(); const val = e.target.elements.qr.value.trim(); if (val) handleScan(val, showScanner.type, showScanner.seatNumber); }}
-                style={{ display: 'flex', gap: 8, marginTop: 16, width: '90%', maxWidth: 400 }}>
-                <input name="qr" type="text" placeholder="Or Enter QR Code Manually..."
-                  style={{
-                    flex: 1, padding: '12px 16px', borderRadius: 12, border: '2px solid #2A4560',
-                    background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none' }} autoComplete="off" />
-                <button type="submit" style={{
-                  padding: '12px 20px', borderRadius: 12, background: '#1981EC', border: 'none',
-                  color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>Scan</button>
+
+              {scannerUnsupported ? (
+                <div style={{ width: '90%', maxWidth: 400, padding: 16, borderRadius: 14, background: 'rgba(34, 211, 238, 0.12)', border: '1px solid rgba(34, 211, 238, 0.45)', color: '#F2F7FF', display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, fontWeight: 600 }}>
+                  <AlertTriangle size={20} color="#22D3EE" style={{ flexShrink: 0 }} />
+                  <span>Auto Camera QR Scan Is Unavailable On This Browser. Enter The Code Manually Below.</span>
+                </div>
+              ) : (
+                <div style={{ width: '90%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1981EC', position: 'relative' }}>
+                  <video ref={scannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
+                  <div style={{ position: 'absolute', inset: 0, border: '3px solid rgba(25, 129, 236,0.5)', borderRadius: 14, pointerEvents: 'none' }} />
+                </div>
+              )}
+
+              <form
+                onSubmit={(e) => { e.preventDefault(); const val = e.target.elements.qr.value.trim(); if (val) handleScan(val, showScanner.type, showScanner.seatNumber); }}
+                style={{ display: 'flex', gap: 8, marginTop: 16, width: '90%', maxWidth: 400 }}
+              >
+                <input
+                  name="qr"
+                  type="text"
+                  placeholder="Enter QR Code Manually..."
+                  style={{ flex: 1, padding: '12px 16px', borderRadius: 12, border: '2px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none' }}
+                  autoComplete="off"
+                />
+                <button
+                  type="submit"
+                  style={{ padding: '12px 20px', borderRadius: 12, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}
+                >
+                  Submit
+                </button>
               </form>
-              <button onClick={closeScanner}
-                style={{
-                  marginTop: 12, padding: '14px 48px', borderRadius: 12,
-                  background: '#EF4444', border: 'none', color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
-              >Cancel</button>
+              <button
+                onClick={closeScanner}
+                style={{ marginTop: 12, padding: '14px 48px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#fff', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
             </div>
           )}
 
-          {/* ── PIN Modal ── */}
+          {/* PIN Modal */}
           {showPinModal && (
-            <div style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100,
-              display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPinModal(false)}>
-              <div onClick={(e) => e.stopPropagation()} style={{
-                background: '#0A1829', borderRadius: 20, padding: '32px 28px', width: '90%', maxWidth: 360,
-                border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
+            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => setShowPinModal(false)}>
+              <div onClick={(e) => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '32px 28px', width: '90%', maxWidth: 360, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
                 <div style={{ textAlign: 'center', marginBottom: 20 }}>
                   <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><Lock size={40} color="#F2F7FF" aria-hidden="true" /></div>
                   <h3 style={{ fontSize: 18, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>Manager Unlock</h3>
                   <p style={{ fontSize: 13, color: '#9FB3C8', marginTop: 6 }}>Enter Owner Or Manager PIN</p>
                 </div>
-                <div style={{
-                  background: '#040D18', border: '2px solid #2A4560', borderRadius: 14,
-                  padding: '16px', textAlign: 'center', marginBottom: 16,
-                  fontSize: 32, fontWeight: 700, color: '#F2F7FF', letterSpacing: 12, fontFamily: 'monospace',
-                  minHeight: 50 }}>
-                  {'•'.repeat(pinValue.length) || <span style={{ color: '#3A5873', fontSize: 16, letterSpacing: 1 }}>Enter PIN</span>}
+                <div style={{ background: '#040D18', border: '2px solid #2A4560', borderRadius: 14, padding: '16px', textAlign: 'center', marginBottom: 16, fontSize: 32, fontWeight: 700, color: '#F2F7FF', letterSpacing: 12, fontFamily: 'monospace', minHeight: 50 }}>
+                  {'*'.repeat(pinValue.length) || <span style={{ color: '#445E77', fontSize: 16, letterSpacing: 1 }}>Enter PIN</span>}
                 </div>
                 {pinError && (
-                  <div style={{
-                    padding: '8px 12px', borderRadius: 8, marginBottom: 12,
-                    background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
-                    color: '#EF4444', fontSize: 13, fontWeight: 600, textAlign: 'center' }}>{pinError}</div>
+                  <div style={{ padding: '8px 12px', borderRadius: 8, marginBottom: 12, background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)', color: '#EF4444', fontSize: 13, fontWeight: 600, textAlign: 'center' }}>
+                    {pinError}
+                  </div>
                 )}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 12 }}>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, i) => {
                     if (key === null) return <div key={i} />;
                     const isDelete = key === 'del';
                     return (
-                      <button key={i}
+                      <button
+                        key={i}
                         onClick={() => {
                           if (isDelete) setPinValue(v => v.slice(0, -1));
                           else if (pinValue.length < 4) setPinValue(v => v + key);
                         }}
+                        aria-label={isDelete ? 'Backspace' : `Digit ${key}`}
                         style={{
                           padding: '14px', borderRadius: 12, fontSize: isDelete ? 14 : 22,
                           fontWeight: 700, cursor: 'pointer',
-                          background: isDelete ? '#2A4560' : '#2A2B2D',
-                          border: '1px solid #4A4B4D', color: '#F2F7FF' }}
+                          background: isDelete ? '#2A4560' : '#132A42',
+                          border: '1px solid #445E77', color: '#F2F7FF',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}
                       >
-                        {isDelete ? '⌫' : key}
+                        {isDelete ? <Delete size={20} aria-hidden="true" /> : key}
                       </button>
                     );
                   })}
@@ -922,7 +1134,8 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     background: pinValue.length === 4 ? '#1981EC' : '#2A4560',
                     color: '#fff', border: 'none', fontSize: 16, fontWeight: 700,
                     cursor: pinValue.length === 4 ? 'pointer' : 'default',
-                    opacity: pinLoading ? 0.6 : 1 }}
+                    opacity: pinLoading ? 0.6 : 1,
+                  }}
                 >
                   {pinLoading ? 'Verifying...' : 'Unlock Display'}
                 </button>
@@ -930,19 +1143,25 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
             </div>
           )}
         </div>
-      </CommanderLayout>
+      </>
     );
   }
 
   /* ─── NORMAL ALL-TABLES VIEW ─────────────────────── */
 
-  return (
-    <CommanderLayout title="Table Status Display" backHref="/commander/dashboard?card=displays">
-      <div onClick={goFullscreen}
-        className="min-h-screen bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col">
-
+  return wrapIfPreview(
+    <>
+      <SEOHead
+        title="Commander - Table Status Display"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
+      <div
+        onClick={goFullscreen}
+        className={`${isPreview ? 'min-h-[calc(100vh-56px)]' : 'h-screen'} bg-black text-white font-['Inter'] select-none overflow-hidden flex flex-col`}
+      >
         {/* Header */}
-        <div className="bg-[#0C55C0] px-8 py-4 flex items-center justify-between">
+        <div className="bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-6">
             <h1 className="text-3xl font-bold tracking-wide">TABLE STATUS</h1>
             <div className="flex gap-4">
@@ -955,10 +1174,20 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
               <span className="text-lg opacity-90">
                 <strong className={totalOpen > 0 ? 'text-[#31A24C]' : ''}>{totalOpen}</strong> Open
               </span>
+              {waitlists.length > 0 && (
+                <span className="text-lg opacity-90">
+                  <strong className="text-[#86DAFF]">{waitlists.length}</strong> Waiting
+                </span>
+              )}
+              {totalTablePages > 1 && (
+                <span className="text-sm font-bold bg-white/15 px-3 py-1 rounded-full">
+                  Page {tablePage + 1}/{totalTablePages}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-4">
-            <p className="text-sm text-white/60">Tap A Table To Lock Display</p>
+            <p className="text-sm text-white/70">Tap A Table To Lock Display</p>
             <p className="text-3xl font-mono font-bold tabular-nums">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
@@ -967,49 +1196,69 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
 
         {/* Table Grid */}
         <div className="flex-1 p-6 overflow-hidden">
-          {allTables.length === 0 ? (
+          {loading ? (
             <div className="flex items-center justify-center h-full">
-              <p className="text-4xl font-bold text-white/15">No Active Tables</p>
+              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+            </div>
+          ) : visibleTables.length === 0 ? (
+            <div className="flex items-center justify-center h-full">
+              <p className="text-4xl font-bold text-white/20">No Active Tables</p>
             </div>
           ) : (
-            <div className={`grid gap-4 h-full ${allTables.length <= 6 ? 'grid-cols-3 grid-rows-2' :
-              allTables.length <= 9 ? 'grid-cols-3 grid-rows-3' :
-                allTables.length <= 12 ? 'grid-cols-4 grid-rows-3' :
-                  allTables.length <= 16 ? 'grid-cols-4 grid-rows-4' :
-                    'grid-cols-5 grid-rows-4'
-              }`}>
-              {allTables.map(table => {
+            <div className={`grid gap-4 h-full ${
+              visibleTables.length <= 6 ? 'grid-cols-3 grid-rows-2'
+                : visibleTables.length <= 9 ? 'grid-cols-3 grid-rows-3'
+                  : visibleTables.length <= 12 ? 'grid-cols-4 grid-rows-3'
+                    : visibleTables.length <= 16 ? 'grid-cols-4 grid-rows-4'
+                      : 'grid-cols-5 grid-rows-4'
+            }`}>
+              {visibleTables.map(table => {
                 const tNum = table.table_number || table.number;
                 const maxSeats = table.max_seats || 9;
-                const seats = table.seats || [];
-                const games = Array.isArray(table.commander_games) ? table.commander_games : [];
+                const seats = asArray(table.seats);
+                const games = asArray(table.commander_games);
                 const game = games.find(g => g.status !== 'closed') || games[0];
-                const seated = game?.current_players || seats.filter(s => s.status === 'occupied').length || 0;
+                const seated = Math.max(
+                  seats.filter(s => s.status === 'occupied').length,
+                  Number(table.seated_count || 0),
+                  Number(game?.current_players || 0)
+                );
                 const open = Math.max(0, maxSeats - seated);
                 const isFull = open === 0 && seated > 0;
-                const isEmpty = seated === 0;
                 const isActive = table.status === 'in_use';
                 const seatPositions = computeSeatPositions(maxSeats).seatPositions;
                 const dealer = dealerMap[tNum];
+                const gType = (game?.game_type || table.game_type || 'NLH').toUpperCase();
+                const gStakes = String(game?.stakes || table.stakes || '').trim();
+                const badgeStyle = getGameBadgeStyle(gType);
+                const waitKey = gStakes ? `${gType}|${gStakes.replace(/\$/g, '')}` : gType;
+                const waitingForGame = waitlistCountByKey[waitKey] || 0;
+                const isPulsingOpen = Boolean(newlyOpenedTables[tNum] && isActive && open > 0);
+                const vibeLabel = showVibes ? vibesMap[tNum] : null;
 
                 return (
-                  <div key={table.id || tNum}
+                  <div
+                    key={table.id || tNum}
                     onClick={(e) => { e.stopPropagation(); lockToTable(tNum); }}
-                    className={`relative rounded-2xl p-3 flex flex-col items-center justify-center border-2 cursor-pointer transition-all duration-200 hover:scale-[1.02] hover:brightness-110 ${!isActive ? 'bg-white/[0.03] border-white/10' :
-                      isFull ? 'bg-[#0C55C0]/10 border-[#1981EC]/30' :
-                        'bg-[#31A24C]/10 border-[#31A24C]/30'
-                      }`}>
-
+                    className={`relative rounded-2xl p-3 flex flex-col items-center justify-center border-2 cursor-pointer transition-all duration-200 hover:scale-[1.02] hover:brightness-110 ${
+                      isPulsingOpen ? 'animate-pulse bg-[#10B981]/20 border-[#10B981]'
+                        : !isActive ? 'bg-white/[0.03] border-white/10'
+                          : isFull ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
+                            : 'bg-[#31A24C]/10 border-[#31A24C]/30'
+                    }`}
+                  >
                     {/* Mini seat ring */}
                     <div className="relative w-20 h-16 mb-1">
-                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#1981EC]/20' : 'border-[#31A24C]/20'}`} />
+                      <div className={`absolute inset-[15%] rounded-[50%] border ${!isActive ? 'border-white/10' : isFull ? 'border-[#1981EC]/25' : 'border-[#31A24C]/25'}`} />
                       {seatPositions.map((pos, i) => {
                         const seatData = seats.find(s => s.seat_number === i + 1);
                         const isOccupied = seatData?.status === 'occupied' || (isActive && i < seated);
                         return (
-                          <div key={i}
+                          <div
+                            key={i}
                             className={`absolute w-2.5 h-2.5 rounded-full ${isOccupied ? 'bg-[#0C55C0]' : 'bg-white/15'}`}
-                            style={{ left: `${parseFloat(pos.left)}%`, top: `${parseFloat(pos.top)}%`, transform: 'translate(-50%, -50%)' }} />
+                            style={{ left: `${parseFloat(pos.left)}%`, top: `${parseFloat(pos.top)}%`, transform: 'translate(-50%, -50%)' }}
+                          />
                         );
                       })}
                     </div>
@@ -1017,33 +1266,48 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
                     {/* Table number */}
                     <p className="text-2xl font-bold text-white">T{tNum}</p>
 
-                    {/* Game info */}
-                    <p className="text-xs text-white/50 truncate max-w-full">
-                      {(game?.game_type || table.game_type || 'NLH').toUpperCase()} {game?.stakes || table.stakes || ''}
-                    </p>
+                    {/* Color-coded Game + Stakes badge */}
+                    <div
+                      className="mt-0.5 px-2.5 py-0.5 rounded-full text-xs font-bold truncate max-w-full"
+                      style={{ background: badgeStyle.bg, border: `1px solid ${badgeStyle.border}`, color: badgeStyle.text }}
+                    >
+                      {gType}{gStakes ? ` ${gStakes}` : ''}
+                    </div>
 
                     {/* Dealer */}
                     {dealer && (
-                      <p className="text-[10px] text-[#86DAFF] font-semibold truncate max-w-full mt-0.5">
+                      <p className="text-xs text-[#86DAFF] font-semibold truncate max-w-full mt-0.5">
                         Dealer: {dealer}
                       </p>
                     )}
 
-                    {/* Seat count */}
-                    <div className="mt-1 flex items-center gap-2">
-                      <span className="text-sm font-medium text-white/70">{seated}/{maxSeats}</span>
+                    {/* Optional Table Vibe Badge */}
+                    {vibeLabel && (
+                      <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                        <Sparkles className="w-3 h-3" /> {vibeLabel}
+                      </span>
+                    )}
+
+                    {/* Seat count + Waitlist */}
+                    <div className="mt-1 flex items-center gap-1.5 flex-wrap justify-center">
+                      <span className="text-sm font-medium text-white/80">{seated}/{maxSeats}</span>
                       {isActive && open > 0 && (
                         <span className="text-xs font-bold text-[#31A24C] bg-[#31A24C]/20 px-2 py-0.5 rounded-full">
                           {open} OPEN
                         </span>
                       )}
                       {isActive && isFull && (
-                        <span className="text-xs font-bold text-[#86DAFF] bg-[#0C55C0]/20 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-[#86DAFF] bg-[#0C55C0]/25 px-2 py-0.5 rounded-full">
                           FULL
                         </span>
                       )}
+                      {isActive && waitingForGame > 0 && (
+                        <span className="text-xs font-bold text-[#22D3EE] bg-[#22D3EE]/15 px-2 py-0.5 rounded-full">
+                          {waitingForGame} WAIT
+                        </span>
+                      )}
                       {!isActive && (
-                        <span className="text-xs font-bold text-white/30 bg-white/5 px-2 py-0.5 rounded-full">
+                        <span className="text-xs font-bold text-white/40 bg-white/5 px-2 py-0.5 rounded-full">
                           {table.status === 'reserved' ? 'RSVD' : table.status === 'maintenance' ? 'MAINT' : 'IDLE'}
                         </span>
                       )}
@@ -1071,11 +1335,11 @@ const res = await commanderFetch('/api/commander/dealer/player-unseat', {
         />
 
         {/* Footer */}
-        <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between">
-          <p className="text-sm text-white/20">See The Front Desk Or Join The Waitlist For An Open Seat</p>
-          <p className="text-white/15 text-xs tracking-wider">Powered By Smarter.Poker</p>
+        <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
+          <p className="text-sm text-white/30">See The Front Desk Or Join The Waitlist For An Open Seat</p>
+          <p className="text-white/25 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-    </CommanderLayout>
+    </>
   );
 }

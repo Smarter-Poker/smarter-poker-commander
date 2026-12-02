@@ -2,56 +2,54 @@
  * Single Leaderboard API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
  * GET /api/commander/leaderboards/[id] - Get leaderboard with entries
- * PUT /api/commander/leaderboards/[id] - Update leaderboard
+ * PUT / PATCH /api/commander/leaderboards/[id] - Update leaderboard
+ * DELETE /api/commander/leaderboards/[id] - Delete leaderboard (manager/owner)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    // 2026-08-20 audit fix: staff-only response - not shareable at the edge.
-    if (req.method === 'GET') {
-      res.setHeader('Cache-Control', 'private, max-age=30');
-    }
+    res.setHeader('Cache-Control', 'private, no-store');
 
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - any leaderboard id was readable.
     const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id } = req.query;
-
     if (!id) {
-      return res.status(400).json({ error: 'Leaderboard ID Required' });
+      return res.status(400).json({ success: false, error: 'Leaderboard ID Required' });
     }
 
     if (req.method === 'GET') {
       return getLeaderboard(req, res, id, _g);
     }
 
-    if (req.method === 'PUT') {
-      return updateLeaderboard(req, res, id);
+    if (req.method === 'PUT' || req.method === 'PATCH') {
+      return updateLeaderboard(req, res, id, _g);
     }
 
-    res.setHeader('Allow', ['GET', 'PUT']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    if (req.method === 'DELETE') {
+      return deleteLeaderboard(req, res, id, _g);
+    }
 
+    res.setHeader('Allow', ['GET', 'PUT', 'PATCH', 'DELETE']);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -61,20 +59,6 @@ export default async function handler(req, res) {
 
 async function getLeaderboard(req, res, id, staff) {
   try {
-    // 2026-08-20 audit fix: venue ownership on the read path (the PUT path
-    // below already had one).
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
-      const { data: board } = await getSupabase()
-        .from('commander_leaderboards')
-        .select('id, venue_id')
-        .eq('id', id)
-        .maybeSingle();
-      if (!board) return res.status(404).json({ error: 'Leaderboard Not Found' });
-      if (String(board.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ error: 'You Are Not Staff At This Venue' });
-      }
-    }
-
     const { data: leaderboard, error } = await getSupabase()
       .from('commander_leaderboards')
       .select(`
@@ -85,10 +69,14 @@ async function getLeaderboard(req, res, id, staff) {
       .maybeSingle();
 
     if (error || !leaderboard) {
-      return res.status(404).json({ error: 'Leaderboard Not Found' });
+      return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
     }
 
-    // Get entries with rankings
+    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
+        && String(leaderboard.venue_id) !== String(staff.venue_id)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
+
     const { data: entries } = await getSupabase()
       .from('commander_leaderboard_entries')
       .select(`
@@ -98,59 +86,59 @@ async function getLeaderboard(req, res, id, staff) {
       .eq('leaderboard_id', id)
       .order('rank', { ascending: true, nullsFirst: false })
       .order('score', { ascending: false })
-          .limit(100);
+      .limit(500);
 
+    const list = entries || [];
     return res.status(200).json({
+      success: true,
       leaderboard,
-      entries: entries || [],
-      total_entries: entries?.length || 0
+      entries: list,
+      total_entries: list.length,
+      data: {
+        leaderboard,
+        entries: list,
+        total_entries: list.length,
+      },
     });
   } catch (error) {
     console.warn('Get leaderboard error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-async function updateLeaderboard(req, res, id) {
+async function updateLeaderboard(req, res, id, staff) {
   try {
-    // Staff already validated by guardWriteStaff - get venue from staff session
-    const staffResult = await verifyStaffSession(req);
-    if (staffResult.error) {
-      return res.status(staffResult.error.status || 401).json({ error: staffResult.error.message });
-    }
-    const staff = staffResult.staff;
-
-    // Get leaderboard to check venue
     const { data: existing } = await getSupabase()
       .from('commander_leaderboards')
-      .select('venue_id')
+      .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
 
     if (!existing) {
-      return res.status(404).json({ error: 'Leaderboard Not Found' });
+      return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
     }
 
-    // Verify staff is authorized for this venue
-    if (staff.venue_id && staff.venue_id !== existing.venue_id) {
-      return res.status(403).json({ error: 'Not Authorized For This Venue' });
+    // LB-P0-7: String-normalized venue ownership check
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
     }
 
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const updates = {};
     const allowedFields = [
-      'name', 'description', 'period_type', 'start_date', 'end_date',
+      'name', 'description', 'leaderboard_type', 'period_type', 'start_date', 'end_date',
       'prizes', 'min_hours', 'min_sessions', 'eligible_games',
-      'rules_description', 'status', 'settings'
+      'rules_description', 'status', 'settings',
     ];
 
     allowedFields.forEach(field => {
-      if (req.body[field] !== undefined) {
-        updates[field] = req.body[field];
+      if (body[field] !== undefined) {
+        updates[field] = body[field];
       }
     });
 
-    if (Object.keys(updates || {}).length === 0) {
-      return res.status(400).json({ error: 'No Updates Provided' });
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No Updates Provided' });
     }
 
     const { data: leaderboard, error } = await getSupabase()
@@ -162,10 +150,55 @@ async function updateLeaderboard(req, res, id) {
 
     if (error) throw error;
 
-    return res.status(200).json({ leaderboard });
+    return res.status(200).json({
+      success: true,
+      leaderboard,
+      data: { leaderboard },
+    });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update leaderboard error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}
+
+async function deleteLeaderboard(req, res, id, staff) {
+  try {
+    const { data: existing } = await getSupabase()
+      .from('commander_leaderboards')
+      .select('id, venue_id')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
+    }
+
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    }
+
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Only Owners And Managers Can Delete Leaderboards' });
+    }
+
+    // Delete child entries first to avoid FK constraint violations
+    await getSupabase()
+      .from('commander_leaderboard_entries')
+      .delete()
+      .eq('leaderboard_id', id);
+
+    const { error } = await getSupabase()
+      .from('commander_leaderboards')
+      .delete()
+      .eq('id', id);
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, message: 'Leaderboard Deleted' });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Delete leaderboard error:', error);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

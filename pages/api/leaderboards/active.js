@@ -2,16 +2,8 @@
  * Public venue leaderboards - GET /api/commander/leaderboards/active?venue_id=
  *
  * The player-facing view used by smarter.poker/hub/commander/leaderboard/[venueId].
- * /api/commander/leaderboards and /api/commander/leaderboards/:id are staff-only
- * since the 2026-08-20 audit (they return every column, settings included), so
- * that page answered 401 "Staff Authentication Required" to every player.
- *
- * Like /api/commander/promotions/active this is no-auth and read-only, scoped to
- * one venue, active boards only, and returns display columns: the board's name,
- * type, period, dates, prizes and rules, plus each board's top entries as rank,
- * score, hours, sessions, points, prize won, display name and avatar. It does
- * NOT return the board's internal `settings`, the entry's player_id, or whether
- * a prize was paid.
+ * Read-only, scoped to one venue, active boards only, returning display columns
+ * without exposing internal settings, player_id, or payout audit metadata.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -39,12 +31,18 @@ export default async function handler(req, res) {
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', 'GET');
-      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET Allowed' } });
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET Allowed' },
+      });
     }
 
     const venueId = typeof req.query.venue_id === 'string' ? req.query.venue_id : '';
     if (!/^\d{1,12}$/.test(venueId)) {
-      return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'venue_id required' } });
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' },
+      });
     }
 
     const { data: boards, error } = await getSupabase()
@@ -57,7 +55,10 @@ export default async function handler(req, res) {
 
     if (error) {
       console.warn('[leaderboards/active] fetch failed:', error.message);
-      return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Leaderboards' } });
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Leaderboards' },
+      });
     }
 
     const withEntries = await Promise.all((boards || []).map(async (board) => {

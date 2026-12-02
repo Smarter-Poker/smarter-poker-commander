@@ -6,7 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
 
 let _supabase = null;
 function getSupabase() {
@@ -20,38 +20,23 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) return res.status(401).json({ success: false, error: 'Authorization Required' });
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      if (!user) return res.status(401).json({ success: false, error: 'Invalid Token' });
+      // Support both PIN-only x-staff-session dealer tablets AND Bearer owner/staff sessions.
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
 
-      // MULTI-CLUB FIX (2026-08-20): active venue from the HMAC-verified
-      // staff session first; the old unscoped .maybeSingle() errored for
-      // anyone with staff rows at 2+ venues (every multi-club owner).
-      let staff = null;
-      try {
-        const sessionResult = await verifyStaffSession(req);
-        if (sessionResult.staff?.venue_id) staff = { venue_id: sessionResult.staff.venue_id };
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-      if (!staff) {
-        const { data: staffRow } = await getSupabase()
-          .from('commander_staff')
-          .select('venue_id')
-          .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle();
-        staff = staffRow || null;
+      if (!staff.venue_id) {
+        return res.status(403).json({ success: false, error: 'Staff Access Required' });
       }
-      if (!staff) return res.status(403).json({ success: false, error: 'Staff Access Required' });
 
       const { tableNumber } = req.query;
-
+      const parsedTableNum = parseInt(tableNumber, 10);
+      if (!Number.isInteger(parsedTableNum) || parsedTableNum < 1) {
+        return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
+      }
 
       if (req.method === 'GET') {
         // Get table
@@ -59,7 +44,7 @@ export default async function handler(req, res) {
           .from('commander_tables')
           .select('*')
           .eq('venue_id', staff.venue_id)
-          .eq('table_number', parseInt(tableNumber))
+          .eq('table_number', parsedTableNum)
           .maybeSingle();
 
         if (!table) return res.status(404).json({ success: false, error: 'Table Not Found' });
@@ -69,7 +54,7 @@ export default async function handler(req, res) {
           .from('commander_table_seats')
           .select('*')
           .eq('venue_id', staff.venue_id)
-          .eq('table_number', parseInt(tableNumber))
+          .eq('table_number', parsedTableNum)
           .order('seat_number');
 
         // If tournament mode, fetch tournament info

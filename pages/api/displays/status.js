@@ -21,6 +21,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
       if (req.method !== 'GET') {
@@ -30,13 +31,13 @@ export default async function handler(req, res) {
       const { venue_id } = req.query;
 
       if (!venue_id) {
-          return res.status(400).json({ success: false, error: 'venue_id required' });
+          return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
 
       try {
           const { data, error } = await getSupabase()
               .from('commander_table_displays')
-              .select('device_id, device_name, device_type, is_online, last_heartbeat')
+              .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat')
               .eq('venue_id', venue_id)
               .order('device_name', { ascending: true })
                   .limit(100);

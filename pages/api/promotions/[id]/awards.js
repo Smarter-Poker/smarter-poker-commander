@@ -11,30 +11,28 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - the award list carries player names and
-    // prize values.
     const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id: promotionId } = req.query;
-
     if (!promotionId) {
-      return res.status(400).json({ error: 'Promotion ID Required' });
+      return res.status(400).json({ success: false, error: 'Promotion ID Required' });
     }
 
     if (req.method === 'GET') {
@@ -42,12 +40,11 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      return createAward(req, res, promotionId);
+      return createAward(req, res, promotionId, _g);
     }
 
     res.setHeader('Allow', ['GET', 'POST']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
-
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -57,18 +54,19 @@ export default async function handler(req, res) {
 
 async function listAwards(req, res, promotionId, staff) {
   try {
-    const { status, limit = 50, offset = 0 } = req.query;
+    const { status, limit: rawLimit = '50', offset: rawOffset = '0' } = req.query;
+    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 50, 1), 200);
+    const offset = Math.max(parseInt(rawOffset, 10) || 0, 0);
 
-    // 2026-08-20 audit fix: venue ownership on the promotion being read.
     if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
       const { data: promo } = await getSupabase()
         .from('commander_promotions')
         .select('id, venue_id')
         .eq('id', promotionId)
         .maybeSingle();
-      if (!promo) return res.status(404).json({ error: 'Promotion Not Found' });
+      if (!promo) return res.status(404).json({ success: false, error: 'Promotion Not Found' });
       if (String(promo.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ error: 'You Are Not Staff At This Venue' });
+        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
     }
 
@@ -82,69 +80,51 @@ async function listAwards(req, res, promotionId, staff) {
       `, { count: 'exact' })
       .eq('promotion_id', promotionId)
       .order('created_at', { ascending: false })
-      .range(parseInt(offset), parseInt(offset) + parseInt(limit) - 1);
+      .range(offset, offset + limit - 1);
 
-    if (status) {
-      query = query.eq('status', status)
-          .limit(100);
+    if (status && status !== 'all') {
+      query = query.eq('status', status);
     }
 
     const { data, error, count } = await query;
-
     if (error) throw error;
 
-    res.setHeader('Cache-Control', 'private, max-age=30');
+    const awards = data || [];
     return res.status(200).json({
-      awards: data,
-      total: count,
-      limit: parseInt(limit),
-      offset: parseInt(offset)
+      success: true,
+      awards,
+      total: count ?? awards.length,
+      limit,
+      offset,
+      data: {
+        awards,
+        total: count ?? awards.length,
+      },
     });
   } catch (error) {
     console.warn('List awards error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-async function createAward(req, res, promotionId) {
+async function createAward(req, res, promotionId, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
-    }
-
-    // Get promotion
     const { data: promotion } = await getSupabase()
       .from('commander_promotions')
-      .select('id, venue_id, name, promotion_type, prize_type, prize_value')
+      .select('id, venue_id, name, promotion_type, prize_type, prize_value, total_awarded, total_value_awarded')
       .eq('id', promotionId)
       .maybeSingle();
 
     if (!promotion) {
-      return res.status(404).json({ error: 'Promotion Not Found' });
+      return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // Check if user is staff at this venue
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', promotion.venue_id)
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (!staff) {
-      return res.status(403).json({ error: 'You Are Not Authorized To Create Awards' });
+    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
+    if (!staff || staff === true || String(staff.venue_id) !== String(promotion.venue_id)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Create Awards' });
     }
 
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
       player_id,
       player_name,
@@ -154,37 +134,44 @@ async function createAward(req, res, promotionId) {
       table_id,
       game_details,
       notes,
-      auto_approve = false
-    } = req.body;
+      auto_approve = false,
+      mark_paid = false,
+    } = body;
 
-    if (!player_name && !player_id) {
-      return res.status(400).json({ error: 'Player Name Or ID Required' });
+    const trimmedName = player_name ? String(player_name).trim() : '';
+    if (!trimmedName && !player_id) {
+      return res.status(400).json({ success: false, error: 'Player Name Or ID Required' });
     }
 
-    if (!prize_value) {
-      return res.status(400).json({ error: 'Prize Value Required' });
+    const numericPrize = Number(prize_value);
+    if (!Number.isFinite(numericPrize) || numericPrize <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid Prize Value Required' });
     }
 
-    const status = auto_approve ? 'approved' : 'pending';
+    const nowIso = new Date().toISOString();
+    const status = mark_paid ? 'paid' : (auto_approve ? 'approved' : 'pending');
+
+    const insertRow = {
+      promotion_id: promotionId,
+      venue_id: promotion.venue_id,
+      player_id: player_id || null,
+      player_name: trimmedName || null,
+      award_type: promotion.promotion_type,
+      prize_value: numericPrize,
+      prize_description: prize_description || `${promotion.name} Winner`,
+      session_id: session_id || null,
+      table_id: table_id || null,
+      game_details: game_details || null,
+      status,
+      approved_by: (auto_approve || mark_paid) ? (staff.id || null) : null,
+      approved_at: (auto_approve || mark_paid) ? nowIso : null,
+      paid_at: mark_paid ? nowIso : null,
+      notes: notes || null,
+    };
 
     const { data: award, error } = await getSupabase()
       .from('commander_promotion_awards')
-      .insert({
-        promotion_id: promotionId,
-        venue_id: promotion.venue_id,
-        player_id,
-        player_name: player_name || null,
-        award_type: promotion.promotion_type,
-        prize_value,
-        prize_description: prize_description || `${promotion.name} winner`,
-        session_id,
-        table_id,
-        game_details,
-        status,
-        approved_by: auto_approve ? staff.id : null,
-        approved_at: auto_approve ? new Date().toISOString() : null,
-        notes
-      })
+      .insert(insertRow)
       .select(`
         *,
         profiles:player_id (id, display_name, avatar_url)
@@ -193,15 +180,27 @@ async function createAward(req, res, promotionId) {
 
     if (error) throw error;
 
-    // Award XP to player if they have a profile
-    if (player_id) {
-      // XP system removed
-    }
+    // Update parent promotion running totals (non-fatal if columns absent)
+    const nextAwarded = Number(promotion.total_awarded || 0) + 1;
+    const nextValue = Number(promotion.total_value_awarded || 0) + numericPrize;
+    await getSupabase()
+      .from('commander_promotions')
+      .update({
+        total_awarded: nextAwarded,
+        total_value_awarded: nextValue,
+        updated_at: nowIso,
+      })
+      .eq('id', promotionId);
 
-    return res.status(201).json({ award });
+    return res.status(201).json({
+      success: true,
+      award,
+      data: { award },
+      message: 'Promotion Award Recorded',
+    });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create award error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

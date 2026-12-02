@@ -25,6 +25,8 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -43,7 +45,7 @@ export default async function handler(req, res) {
     if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 128) {
       return res.status(400).json({
         success: false,
-        error: { code: 'BAD_REQUEST', message: 'deviceId required' }
+        error: { code: 'BAD_REQUEST', message: 'Device ID Is Required' }
       });
     }
 
@@ -51,7 +53,7 @@ export default async function handler(req, res) {
     if (!Number.isInteger(venueId) || venueId < 1) {
       return res.status(400).json({
         success: false,
-        error: { code: 'BAD_REQUEST', message: 'venue_id required' }
+        error: { code: 'BAD_REQUEST', message: 'Venue ID Is Required' }
       });
     }
 

@@ -1,11 +1,12 @@
 /**
  * Leaderboard Entries API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
- * POST /api/commander/leaderboards/[id]/entries - Add/update entry
- * POST /api/commander/leaderboards/[id]/entries/calculate - Recalculate all entries
+ * GET    /api/commander/leaderboards/[id]/entries - List entries
+ * POST   /api/commander/leaderboards/[id]/entries - Add/update/adjust/calculate/finalize entries
+ * DELETE /api/commander/leaderboards/[id]/entries - Remove an entry
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardStaff, verifyStaffSession } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../../src/lib/commander/businessDate';
@@ -13,36 +14,58 @@ import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone'
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const TOURNAMENT_FINISH_POINTS = {
+  1: 100,
+  2: 75,
+  3: 55,
+  4: 40,
+  5: 30,
+  6: 25,
+  7: 20,
+  8: 15,
+  9: 10,
+};
+
+function normalizeGameName(raw) {
+  return String(raw || '').trim().toLowerCase();
+}
+
+function sessionDurationMinutes(row) {
+  const direct = Number(row.duration_minutes ?? row.total_time_minutes);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  if (row.started_at && row.ended_at) {
+    const diffMs = new Date(row.ended_at).getTime() - new Date(row.started_at).getTime();
+    if (Number.isFinite(diffMs) && diffMs > 0) return diffMs / 60000;
+  }
+  if (row.check_in_at && row.check_out_at) {
+    const diffMs = new Date(row.check_out_at).getTime() - new Date(row.check_in_at).getTime();
+    if (Number.isFinite(diffMs) && diffMs > 0) return diffMs / 60000;
+  }
+  return 0;
+}
+
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    // 2026-08-20 audit fix: staff-only response carrying member names - not
-    // shareable at the CDN edge.
-    if (req.method === 'GET') {
-      res.setHeader('Cache-Control', 'private, max-age=30');
-    }
+    res.setHeader('Cache-Control', 'private, no-store');
 
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - leaderboard entries enrich each row with the
-    // member's first and last name, photo and tier, so they were public.
     const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id: leaderboardId } = req.query;
-
     if (!leaderboardId) {
-      return res.status(400).json({ error: 'Leaderboard ID Required' });
+      return res.status(400).json({ success: false, error: 'Leaderboard ID Required' });
     }
 
     if (req.method === 'GET') {
@@ -50,12 +73,15 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      return addOrUpdateEntry(req, res, leaderboardId);
+      return addOrUpdateEntry(req, res, leaderboardId, _g);
     }
 
-    res.setHeader('Allow', ['GET', 'POST']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
+    if (req.method === 'DELETE') {
+      return deleteEntry(req, res, leaderboardId, _g);
+    }
 
+    res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -65,17 +91,15 @@ export default async function handler(req, res) {
 
 async function listEntries(req, res, leaderboardId, staff) {
   try {
-    // 2026-08-20 audit fix: venue ownership - a leaderboard id from another
-    // venue must not resolve.
     if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
       const { data: board } = await getSupabase()
         .from('commander_leaderboards')
         .select('id, venue_id')
         .eq('id', leaderboardId)
         .maybeSingle();
-      if (!board) return res.status(404).json({ error: 'Leaderboard Not Found' });
+      if (!board) return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
       if (String(board.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ error: 'You Are Not Staff At This Venue' });
+        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
     }
 
@@ -87,21 +111,18 @@ async function listEntries(req, res, leaderboardId, staff) {
       `)
       .eq('leaderboard_id', leaderboardId)
       .order('rank', { ascending: true, nullsFirst: false })
-          .limit(100);
+      .order('score', { ascending: false })
+      .limit(500);
 
     if (error) throw error;
 
-    // Enrich with member data for player_name
-    const playerIds = (entries || []).map(e => e.player_id).filter(Boolean);
-    let memberMap = {};
+    const playerIds = [...new Set((entries || []).map(e => e.player_id).filter(Boolean))];
+    const memberMap = {};
     if (playerIds.length > 0) {
-      // 2026-07-25 audit fix: missing semicolon made the next line parse as a
-      // call on the query builder (`.limit(100)(members || [])...`), crashing.
       const { data: members } = await getSupabase()
         .from('commander_members')
         .select('id, first_name, last_name, photo_url, membership_tier')
-        .in('id', playerIds)
-        .limit(100);
+        .in('id', playerIds);
       (members || []).forEach(m => { memberMap[m.id] = m; });
     }
 
@@ -112,76 +133,135 @@ async function listEntries(req, res, leaderboardId, staff) {
       return {
         ...e,
         player_name: memberName || profileName || 'Player',
-        photo_url: member?.photo_url || e.profiles?.avatar_url,
-        membership_tier: member?.membership_tier,
+        photo_url: member?.photo_url || e.profiles?.avatar_url || null,
+        membership_tier: member?.membership_tier || null,
       };
     });
 
-    return res.status(200).json({ entries: enriched });
+    return res.status(200).json({
+      success: true,
+      entries: enriched,
+      data: { entries: enriched },
+    });
   } catch (error) {
     console.warn('List entries error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-async function addOrUpdateEntry(req, res, leaderboardId) {
+async function addOrUpdateEntry(req, res, leaderboardId, staff) {
   try {
-    // Staff already validated by guardWriteStaff - get venue from staff session
-    const staffResult = await verifyStaffSession(req);
-    if (staffResult.error) {
-      return res.status(staffResult.error.status || 401).json({ error: staffResult.error.message });
-    }
-    const staff = staffResult.staff;
-
-    // Get leaderboard
     const { data: leaderboard } = await getSupabase()
       .from('commander_leaderboards')
-      .select('id, venue_id, leaderboard_type, status, start_date, end_date')
+      .select('id, venue_id, leaderboard_type, status, start_date, end_date, min_hours, min_sessions, eligible_games, settings')
       .eq('id', leaderboardId)
       .maybeSingle();
 
     if (!leaderboard) {
-      return res.status(404).json({ error: 'Leaderboard Not Found' });
+      return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
+    }
+
+    // LB-P0-7: String-normalized venue ownership check (works for PIN staff + owners)
+    if (!staff || staff === true || String(staff.venue_id) !== String(leaderboard.venue_id)) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { action = 'update' } = body;
+
+    if (action === 'finalize') {
+      if (!['owner', 'manager'].includes(staff.role)) {
+        return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Finalize' });
+      }
+      const nowIso = new Date().toISOString();
+      const nextSettings = {
+        ...(leaderboard.settings && typeof leaderboard.settings === 'object' ? leaderboard.settings : {}),
+        prizes_paid_at: nowIso,
+        prizes_paid_by: staff.id || staff.user_id || null,
+      };
+      const { data: updatedBoard, error: finErr } = await getSupabase()
+        .from('commander_leaderboards')
+        .update({ status: 'completed', settings: nextSettings })
+        .eq('id', leaderboardId)
+        .select('*')
+        .maybeSingle();
+      if (finErr) throw finErr;
+      return res.status(200).json({
+        success: true,
+        leaderboard: updatedBoard,
+        data: { leaderboard: updatedBoard },
+        message: 'Leaderboard Finalized And Prizes Marked Paid',
+      });
     }
 
     if (leaderboard.status === 'completed') {
-      return res.status(400).json({ error: 'Cannot Modify Completed Leaderboard' });
+      return res.status(400).json({ success: false, error: 'Cannot Modify Completed Leaderboard' });
     }
-
-    // Verify staff is authorized for this venue
-    if (staff.venue_id && staff.venue_id !== leaderboard.venue_id) {
-      return res.status(403).json({ error: 'Not Authorized For This Venue' });
-    }
-
-    const { action = 'update' } = req.body;
 
     if (action === 'calculate') {
       return calculateAllEntries(req, res, leaderboard);
     }
 
-    // Manual entry update
+    if (action === 'adjust') {
+      const { player_id, score_delta = 0, hours_delta = 0, sessions_delta = 0 } = body;
+      if (!player_id) {
+        return res.status(400).json({ success: false, error: 'Player ID Required' });
+      }
+      const { data: current } = await getSupabase()
+        .from('commander_leaderboard_entries')
+        .select('*')
+        .eq('leaderboard_id', leaderboardId)
+        .eq('player_id', player_id)
+        .maybeSingle();
+
+      const nextScore = Math.max(0, Number(current?.score || 0) + Number(score_delta || 0));
+      const nextHours = Math.max(0, Number(current?.hours_played || 0) + Number(hours_delta || 0));
+      const nextSessions = Math.max(0, Number(current?.sessions_count || 0) + Number(sessions_delta || 0));
+
+      const { data: entry, error } = await getSupabase()
+        .from('commander_leaderboard_entries')
+        .upsert({
+          leaderboard_id: leaderboardId,
+          player_id,
+          score: Math.round(nextScore * 100) / 100,
+          hours_played: Math.round(nextHours * 100) / 100,
+          sessions_count: Math.round(nextSessions),
+          points_earned: Math.round(nextScore * 100) / 100,
+          qualifying_events: current?.qualifying_events || 0,
+          last_updated: new Date().toISOString(),
+        }, { onConflict: 'leaderboard_id,player_id' })
+        .select('*')
+        .maybeSingle();
+
+      if (error) throw error;
+      await updateRankings(leaderboardId);
+      return res.status(200).json({ success: true, entry, data: { entry } });
+    }
+
+    // Manual entry add / update
     const {
       player_id,
       score,
       hours_played,
       sessions_count,
       points_earned,
-      qualifying_events
-    } = req.body;
+      qualifying_events,
+    } = body;
 
     if (!player_id) {
-      return res.status(400).json({ error: 'Player ID Required' });
+      return res.status(400).json({ success: false, error: 'Player ID Required' });
     }
 
+    const numericScore = Number(score) || 0;
     const entryData = {
       leaderboard_id: leaderboardId,
       player_id,
-      score: score || 0,
-      hours_played: hours_played || 0,
-      sessions_count: sessions_count || 0,
-      points_earned: points_earned || 0,
-      qualifying_events: qualifying_events || 0,
-      last_updated: new Date().toISOString()
+      score: numericScore,
+      hours_played: Number(hours_played) || 0,
+      sessions_count: parseInt(sessions_count, 10) || 0,
+      points_earned: points_earned !== undefined ? (Number(points_earned) || 0) : numericScore,
+      qualifying_events: parseInt(qualifying_events, 10) || 0,
+      last_updated: new Date().toISOString(),
     };
 
     const { data: entry, error } = await getSupabase()
@@ -195,118 +275,289 @@ async function addOrUpdateEntry(req, res, leaderboardId) {
 
     if (error) throw error;
 
-    // Recalculate rankings
     await updateRankings(leaderboardId);
 
-    return res.status(200).json({ entry });
+    return res.status(200).json({
+      success: true,
+      entry,
+      data: { entry },
+    });
   } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Add/update entry error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
+async function deleteEntry(req, res, leaderboardId, staff) {
+  try {
+    const { data: leaderboard } = await getSupabase()
+      .from('commander_leaderboards')
+      .select('id, venue_id, status')
+      .eq('id', leaderboardId)
+      .maybeSingle();
+
+    if (!leaderboard) {
+      return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
+    }
+
+    if (!staff || staff === true || String(staff.venue_id) !== String(leaderboard.venue_id)) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    }
+
+    if (leaderboard.status === 'completed') {
+      return res.status(400).json({ success: false, error: 'Cannot Modify Completed Leaderboard' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const entryId = req.query.entry_id || body.entry_id;
+    const playerId = req.query.player_id || body.player_id;
+
+    if (!entryId && !playerId) {
+      return res.status(400).json({ success: false, error: 'Entry ID Or Player ID Required' });
+    }
+
+    let delQuery = getSupabase()
+      .from('commander_leaderboard_entries')
+      .delete()
+      .eq('leaderboard_id', leaderboardId);
+
+    if (entryId) {
+      delQuery = delQuery.eq('id', entryId);
+    } else {
+      delQuery = delQuery.eq('player_id', playerId);
+    }
+
+    const { error } = await delQuery;
+    if (error) throw error;
+
+    await updateRankings(leaderboardId);
+
+    return res.status(200).json({ success: true, message: 'Leaderboard Entry Removed' });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Delete entry error:', error);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}
+
+/**
+ * LB-P0-1 + LB-P1-2:
+ * Compute entries directly from live venue tables without requiring
+ * commander_player_stats and without any .limit(100) truncation!
+ * Supports: hours_played, sessions, high_hand, tournament_points.
+ */
 async function calculateAllEntries(req, res, leaderboard) {
   try {
-    // Get all player stats for this venue within the leaderboard period
-    const { data: playerStats } = await getSupabase()
-      .from('commander_player_stats')
-      .select('*')
-      .eq('venue_id', leaderboard.venue_id)
-          .limit(100)
+    const boardTimeZone = await fetchVenueTimeZone(getSupabase(), leaderboard.venue_id);
+    const periodStart = leaderboard.start_date
+      ? businessDayRange(String(leaderboard.start_date).slice(0, 10), boardTimeZone)?.start
+      : null;
+    const periodEnd = leaderboard.end_date
+      ? businessDayRange(String(leaderboard.end_date).slice(0, 10), boardTimeZone)?.end
+      : null;
 
-    if (!playerStats || playerStats.length === 0) {
-      return res.status(200).json({
-        message: 'No Player Stats Found For This Venue',
-        entries_updated: 0
+    const minHours = Number(leaderboard.min_hours || 0);
+    const minSessions = Number(leaderboard.min_sessions || 0);
+    const eligibleGames = Array.isArray(leaderboard.eligible_games)
+      ? leaderboard.eligible_games.map(normalizeGameName).filter(Boolean)
+      : [];
+
+    const playerData = {};
+    const ensurePlayer = (playerId) => {
+      if (!playerData[playerId]) {
+        playerData[playerId] = {
+          hours_played: 0,
+          sessions_count: 0,
+          points_earned: 0,
+          qualifying_events: 0,
+          best_rank: 0,
+        };
+      }
+      return playerData[playerId];
+    };
+
+    const type = leaderboard.leaderboard_type;
+
+    if (type === 'high_hand') {
+      // Aggregate verified high hands in the venue business period
+      let hhQuery = getSupabase()
+        .from('commander_high_hands')
+        .select('player_id, hand_rank, prize_amount, verified_at, created_at')
+        .eq('venue_id', leaderboard.venue_id)
+        .not('verified_at', 'is', null);
+      if (periodStart) hhQuery = hhQuery.gte('created_at', periodStart);
+      if (periodEnd) hhQuery = hhQuery.lt('created_at', periodEnd);
+
+      const { data: hands, error: hhErr } = await hhQuery;
+      if (hhErr) throw hhErr;
+
+      (hands || []).forEach(h => {
+        if (!h.player_id) return;
+        const p = ensurePlayer(h.player_id);
+        p.qualifying_events += 1;
+        p.points_earned += Number(h.prize_amount || 0) > 0 ? Number(h.prize_amount) : 100;
+        const rankNum = Number(h.hand_rank) || 0;
+        if (rankNum > p.best_rank) p.best_rank = rankNum;
+      });
+    } else if (type === 'tournament_points') {
+      // Aggregate tournament finishes for this venue in the leaderboard period
+      let tQuery = getSupabase()
+        .from('commander_tournaments')
+        .select('id, scheduled_start, created_at')
+        .eq('venue_id', leaderboard.venue_id);
+      if (periodStart) tQuery = tQuery.gte('scheduled_start', periodStart);
+      if (periodEnd) tQuery = tQuery.lt('scheduled_start', periodEnd);
+
+      const { data: tournaments, error: tErr } = await tQuery;
+      if (tErr) throw tErr;
+
+      const tournamentIds = (tournaments || []).map(t => t.id).filter(Boolean);
+      if (tournamentIds.length > 0) {
+        const { data: tEntries, error: teErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .select('player_id, tournament_id, finish_position, payout_amount')
+          .in('tournament_id', tournamentIds);
+        if (teErr) throw teErr;
+
+        (tEntries || []).forEach(entry => {
+          if (!entry.player_id) return;
+          const p = ensurePlayer(entry.player_id);
+          p.qualifying_events += 1;
+          p.sessions_count += 1;
+          const pos = parseInt(entry.finish_position, 10);
+          const finishBonus = Number.isFinite(pos) && TOURNAMENT_FINISH_POINTS[pos] ? TOURNAMENT_FINISH_POINTS[pos] : 0;
+          p.points_earned += 10 + finishBonus;
+        });
+      }
+    } else {
+      // hours_played / sessions (or default session-backed boards):
+      // Query real commander_table_sessions AND commander_player_sessions (no .limit(100)!)
+      let tableSessQuery = getSupabase()
+        .from('commander_table_sessions')
+        .select('member_id, duration_minutes, started_at, ended_at, status, game_type')
+        .eq('venue_id', leaderboard.venue_id)
+        .in('status', ['completed', 'ended', 'closed']);
+      if (periodStart) tableSessQuery = tableSessQuery.gte('started_at', periodStart);
+      if (periodEnd) tableSessQuery = tableSessQuery.lt('started_at', periodEnd);
+
+      const { data: tableSessions } = await tableSessQuery;
+
+      let playerSessQuery = getSupabase()
+        .from('commander_player_sessions')
+        .select('player_id, total_time_minutes, check_in_at, check_out_at, status, game_type')
+        .eq('venue_id', leaderboard.venue_id)
+        .eq('status', 'completed');
+      if (periodStart) playerSessQuery = playerSessQuery.gte('check_in_at', periodStart);
+      if (periodEnd) playerSessQuery = playerSessQuery.lt('check_in_at', periodEnd);
+
+      const { data: playerSessions } = await playerSessQuery;
+
+      const matchesGame = (row) => {
+        if (eligibleGames.length === 0) return true;
+        const g = normalizeGameName(row.game_type);
+        if (!g) return true;
+        return eligibleGames.some(eg => g.includes(eg) || eg.includes(g));
+      };
+
+      // Prefer commander_table_sessions rows; merge commander_player_sessions for any
+      // player not already represented by table sessions to avoid double counting.
+      const tablePlayersSeen = new Set();
+      (tableSessions || []).forEach(s => {
+        if (!s.member_id || !matchesGame(s)) return;
+        tablePlayersSeen.add(String(s.member_id));
+        const p = ensurePlayer(s.member_id);
+        p.hours_played += sessionDurationMinutes(s) / 60;
+        p.sessions_count += 1;
+      });
+
+      (playerSessions || []).forEach(s => {
+        if (!s.player_id || !matchesGame(s)) return;
+        if (tablePlayersSeen.has(String(s.player_id))) return;
+        const p = ensurePlayer(s.player_id);
+        p.hours_played += sessionDurationMinutes(s) / 60;
+        p.sessions_count += 1;
       });
     }
 
-    // Get sessions within the leaderboard period: from the venue's midnight
-    // on start_date to its midnight after end_date. The bounds were UTC, and
-    // start_date / end_date were not even selected above, so both read
-    // "undefinedT00:00:00" and the query failed (sessions came back empty).
-    const boardTimeZone = await fetchVenueTimeZone(getSupabase(), leaderboard.venue_id);
-    const periodStart = businessDayRange(String(leaderboard.start_date || '').slice(0, 10), boardTimeZone)?.start;
-    const periodEnd = businessDayRange(String(leaderboard.end_date || '').slice(0, 10), boardTimeZone)?.end;
-    let sessionsQuery = getSupabase()
-      .from('commander_player_sessions')
-      .select('player_id, total_time_minutes, status')
-      .eq('venue_id', leaderboard.venue_id)
-      .eq('status', 'completed');
-    if (periodStart) sessionsQuery = sessionsQuery.gte('check_in_at', periodStart);
-    if (periodEnd) sessionsQuery = sessionsQuery.lt('check_in_at', periodEnd);
-    const { data: sessions } = await sessionsQuery
-          .limit(100)
+    const nowIso = new Date().toISOString();
+    const entries = Object.entries(playerData)
+      .filter(([, data]) => {
+        if (minHours > 0 && data.hours_played < minHours) return false;
+        if (minSessions > 0 && data.sessions_count < minSessions) return false;
+        return true;
+      })
+      .map(([playerId, data]) => {
+        let score = 0;
+        switch (type) {
+          case 'hours_played':
+            score = Math.round(data.hours_played * 100) / 100;
+            break;
+          case 'sessions':
+            score = data.sessions_count;
+            break;
+          case 'high_hand':
+            score = data.qualifying_events;
+            break;
+          case 'tournament_points':
+            score = data.points_earned;
+            break;
+          default:
+            score = Math.round(data.hours_played * 100) / 100;
+        }
 
-    // Aggregate by player
-    const playerData = {};
-    sessions?.forEach(session => {
-      if (!session.player_id) return;
-      if (!playerData[session.player_id]) {
-        playerData[session.player_id] = {
-          hours_played: 0,
-          sessions_count: 0
+        return {
+          leaderboard_id: leaderboard.id,
+          player_id: playerId,
+          score,
+          hours_played: Math.round(data.hours_played * 100) / 100,
+          sessions_count: data.sessions_count,
+          points_earned: Math.round(data.points_earned * 100) / 100,
+          qualifying_events: data.qualifying_events,
+          last_updated: nowIso,
         };
-      }
-      playerData[session.player_id].hours_played += (session.total_time_minutes || 0) / 60;
-      playerData[session.player_id].sessions_count++;
-    });
-
-    // Create entries
-    const entries = Object.entries(playerData || {}).map(([playerId, data]) => {
-      let score = 0;
-      switch (leaderboard.leaderboard_type) {
-        case 'hours_played':
-          score = data.hours_played;
-          break;
-        case 'sessions':
-          score = data.sessions_count;
-          break;
-        default:
-          score = data.hours_played;
-      }
-
-      return {
-        leaderboard_id: leaderboard.id,
-        player_id: playerId,
-        score,
-        hours_played: data.hours_played,
-        sessions_count: data.sessions_count,
-        last_updated: new Date().toISOString()
-      };
-    });
+      });
 
     if (entries.length > 0) {
       const { error } = await getSupabase()
         .from('commander_leaderboard_entries')
         .upsert(entries, { onConflict: 'leaderboard_id,player_id' });
-
       if (error) throw error;
 
-      // Update rankings
       await updateRankings(leaderboard.id);
     }
 
+    // Record last_calculated_at in board settings
+    const nextSettings = {
+      ...(leaderboard.settings && typeof leaderboard.settings === 'object' ? leaderboard.settings : {}),
+      last_calculated_at: nowIso,
+    };
+    await getSupabase()
+      .from('commander_leaderboards')
+      .update({ settings: nextSettings })
+      .eq('id', leaderboard.id);
+
     return res.status(200).json({
+      success: true,
       message: 'Leaderboard Entries Calculated',
-      entries_updated: entries.length
+      entries_updated: entries.length,
+      last_calculated_at: nowIso,
+      data: {
+        entries_updated: entries.length,
+        last_calculated_at: nowIso,
+      },
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Calculate entries error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
 async function updateRankings(leaderboardId) {
-  // Try the DB function first (single-query ranking update)
   const { error: rpcErr } = await getSupabase().rpc('update_leaderboard_rankings', { lb_id: leaderboardId });
+  if (!rpcErr) return;
 
-  if (!rpcErr) return; // RPC succeeded
-
-  // Fallback: manual ranking via JS (RPC may have failed)
-  // 2026-07-25 audit fix: removed the 100-row cap - it silently left entries
-  // beyond the first 100 unranked.
   const { data: entries } = await getSupabase()
     .from('commander_leaderboard_entries')
     .select('id, score')

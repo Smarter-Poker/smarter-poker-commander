@@ -27,6 +27,8 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (req.method !== 'POST' && req.method !== 'GET') {
       res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({

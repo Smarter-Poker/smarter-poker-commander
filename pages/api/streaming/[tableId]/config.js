@@ -4,23 +4,26 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF - requires valid staff session scoped to table's venue
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -36,64 +39,103 @@ export default async function handler(req, res) {
     }
 
     const { tableId } = req.query;
-    const { venue_id, platforms, delay_minutes, overlay_config } = req.body;
+    const { venue_id, platforms, delay_minutes, overlay_config } = req.body || {};
 
-    if (!venue_id) {
+    if (!tableId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'venue_id required' }
+        error: { code: 'MISSING_FIELDS', message: 'Table ID Required' }
+      });
+    }
+
+    // Reject explicit cross-venue body parameter immediately (ST-P0-1)
+    if (venue_id !== undefined && venue_id !== null && venue_id !== '') {
+      if (denyCrossVenue(res, _staff, { venue_id }, 'Stream Configuration')) return;
+    }
+
+    // Preserve explicit 0-minute delay using nullish coalescing (ST-P0-5)
+    const parsedDelay = delay_minutes !== undefined && delay_minutes !== null && delay_minutes !== ''
+      ? Number(delay_minutes)
+      : 15;
+
+    if (!Number.isFinite(parsedDelay) || parsedDelay < 0 || parsedDelay > 120) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Stream Delay Must Be Between 0 And 120 Minutes' }
+      });
+    }
+
+    const safeOverlay = overlay_config && typeof overlay_config === 'object' && !Array.isArray(overlay_config)
+      ? overlay_config
+      : {};
+
+    // Hole-card security lock enforcement (ST-P1-2)
+    if ((safeOverlay.showHoleCards || safeOverlay.rfidEnabled) && safeOverlay.holeCardSecurityLock !== false && parsedDelay < 15) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'SECURITY_DELAY_REQUIRED',
+          message: 'Hole-Card Security Lock Requires At Least 15 Minutes Delay'
+        }
       });
     }
 
     try {
-      // Check if table exists
+      // Load table by id first and enforce fail-closed venue ownership (ST-P0-1)
       const { data: table, error: tableError } = await getSupabase()
         .from('commander_tables')
         .select('id, venue_id')
         .eq('id', tableId)
-        .eq('venue_id', venue_id)
         .maybeSingle();
 
-      if (tableError || !table) {
+      if (tableError) throw tableError;
+      if (!table) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Table Not Found' }
         });
       }
 
-      // Update or insert stream config
-      const { data: existingStream } = await getSupabase()
+      if (denyCrossVenue(res, _staff, table, 'Table')) return;
+      const targetVenueId = table.venue_id;
+
+      // Update or insert stream config scoped to verified table + venue
+      const { data: existingStream, error: existingErr } = await getSupabase()
         .from('commander_streams')
         .select('id')
         .eq('table_id', tableId)
+        .eq('venue_id', targetVenueId)
         .maybeSingle();
+
+      if (existingErr) throw existingErr;
+
+      const safePlatforms = Array.isArray(platforms) ? platforms : [];
 
       let result;
       if (existingStream) {
-        // Update existing
         const { data, error } = await getSupabase()
           .from('commander_streams')
           .update({
-            platforms: platforms || [],
-            delay_minutes: delay_minutes || 15,
-            overlay_config: overlay_config || {}
+            platforms: safePlatforms,
+            delay_minutes: parsedDelay,
+            overlay_config: safeOverlay
           })
-          .eq('table_id', tableId)
+          .eq('id', existingStream.id)
+          .eq('venue_id', targetVenueId)
           .select()
           .maybeSingle();
 
         if (error) throw error;
         result = data;
       } else {
-        // Insert new
         const { data, error } = await getSupabase()
           .from('commander_streams')
           .insert({
             table_id: tableId,
-            venue_id: venue_id,
-            platforms: platforms || [],
-            delay_minutes: delay_minutes || 15,
-            overlay_config: overlay_config || {},
+            venue_id: targetVenueId,
+            platforms: safePlatforms,
+            delay_minutes: parsedDelay,
+            overlay_config: safeOverlay,
             status: 'offline'
           })
           .select()
@@ -114,9 +156,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Update Stream Config' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

@@ -4,23 +4,26 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF - requires valid staff session scoped to table's venue
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -36,8 +39,39 @@ export default async function handler(req, res) {
     }
 
     const { tableId } = req.query;
+    const { venue_id } = req.body || {};
+
+    if (!tableId) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Table ID Required' }
+      });
+    }
+
+    // Reject explicit cross-venue body parameter immediately (ST-P0-1)
+    if (venue_id !== undefined && venue_id !== null && venue_id !== '') {
+      if (denyCrossVenue(res, _staff, { venue_id }, 'Stream')) return;
+    }
 
     try {
+      // Verify table exists and belongs to the verified staff member's venue (ST-P0-1)
+      const { data: table, error: tableError } = await getSupabase()
+        .from('commander_tables')
+        .select('id, venue_id')
+        .eq('id', tableId)
+        .maybeSingle();
+
+      if (tableError) throw tableError;
+      if (!table) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Table Not Found' }
+        });
+      }
+
+      if (denyCrossVenue(res, _staff, table, 'Table')) return;
+      const targetVenueId = table.venue_id;
+
       const { data: stream, error } = await getSupabase()
         .from('commander_streams')
         .update({
@@ -45,18 +79,19 @@ export default async function handler(req, res) {
           ended_at: new Date().toISOString()
         })
         .eq('table_id', tableId)
+        .eq('venue_id', targetVenueId)
         .eq('status', 'live')
         .select()
         .maybeSingle();
 
-      if (error) {
-        if (error.code === 'PGRST116') {
-          return res.status(404).json({
-            success: false,
-            error: { code: 'NOT_FOUND', message: 'No Active Stream Found' }
-          });
-        }
-        throw error;
+      if (error) throw error;
+
+      // .maybeSingle() returns { data: null, error: null } when no live row matched (ST-P0-4)
+      if (!stream) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'No Active Stream Found' }
+        });
       }
 
       return res.status(200).json({
@@ -70,9 +105,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Stop Stream' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
