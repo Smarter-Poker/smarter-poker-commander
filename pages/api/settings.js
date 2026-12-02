@@ -11,6 +11,15 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
+import {
+  VENUE_PROFILE_SELECT,
+  ALLOWED_VENUE_PROFILE_FIELDS,
+  validateVenueProfileHours,
+  normalizeVenueProfilePatch,
+  formatVenueProfile,
+} from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
+
+export { VENUE_PROFILE_SELECT, ALLOWED_VENUE_PROFILE_FIELDS };
 
 let _supabase = null;
 function getSupabase() {
@@ -79,40 +88,6 @@ const EXTENDED_CONFIG_KEYS = [
   'tv_takeover',
   'sponsor_slides',
 ];
-
-export const VENUE_PROFILE_SELECT =
-  'id, name, address, city, state, zip, phone, website, timezone, hours, hours_weekday, hours_weekend';
-
-export const ALLOWED_VENUE_PROFILE_FIELDS = [
-  'name',
-  'address',
-  'city',
-  'state',
-  'zip',
-  'phone',
-  'website',
-  'timezone',
-  'hours',
-  'hours_weekday',
-  'hours_weekend',
-];
-
-function formatVenueProfile(row, venueId) {
-  if (!row || typeof row !== 'object') {
-    return { id: venueId, hours: '', hours_of_operation: '' };
-  }
-  const effectiveHours =
-    typeof row.hours === 'string' && row.hours.trim()
-      ? row.hours
-      : typeof row.hours_weekday === 'string'
-        ? row.hours_weekday
-        : '';
-  return {
-    ...row,
-    hours: row.hours ?? effectiveHours,
-    hours_of_operation: effectiveHours,
-  };
-}
 
 function isTwilioConfigured() {
   return Boolean(
@@ -183,6 +158,9 @@ function validateSettingsPayload(updates) {
       return 'Invalid IANA Timezone Identifier';
     }
   }
+
+  const hoursErr = validateVenueProfileHours(updates.venue_profile);
+  if (hoursErr) return hoursErr;
 
   return null;
 }
@@ -437,19 +415,7 @@ export default async function handler(req, res) {
         // Optional venue profile update (scoped strictly to staff.venue_id)
         let updatedVenue = null;
         if (updates.venue_profile && typeof updates.venue_profile === 'object') {
-          const venuePatch = {};
-          for (const field of ALLOWED_VENUE_PROFILE_FIELDS) {
-            if (updates.venue_profile[field] !== undefined) {
-              venuePatch[field] = updates.venue_profile[field];
-            }
-          }
-          // Backwards compatibility: map legacy hours_of_operation payload onto real poker_venues.hours column
-          if (
-            venuePatch.hours === undefined &&
-            updates.venue_profile.hours_of_operation !== undefined
-          ) {
-            venuePatch.hours = updates.venue_profile.hours_of_operation;
-          }
+          const venuePatch = normalizeVenueProfilePatch(updates.venue_profile);
           if (Object.keys(venuePatch).length > 0) {
             const { data: vData, error: vErr } = await supabase
               .from('poker_venues')

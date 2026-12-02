@@ -247,7 +247,7 @@ async function calculateDailyAnalytics(req, res, staff) {
       incidentsRes,
     ] = await Promise.all([
       sb.from('commander_player_sessions')
-        .select('player_id, check_in_at, total_time_minutes, total_buyin, game_type')
+        .select('player_id, check_in_at, total_time_minutes, total_buyin, games_played')
         .eq('venue_id', venue_id)
         .gte('check_in_at', day.start)
         .lt('check_in_at', day.end)
@@ -333,7 +333,8 @@ async function calculateDailyAnalytics(req, res, staff) {
         const parts = zonedParts(new Date(s.check_in_at), timeZone);
         if (parts && parts.hour >= 0 && parts.hour < 24) hourCounts[parts.hour] += 1;
       }
-      const bucket = classifyGameBucket(s.game_type);
+      const primaryGame = Array.isArray(s.games_played) && s.games_played.length > 0 ? s.games_played[0] : null;
+      const bucket = classifyGameBucket(primaryGame);
       if (bucket === 'nlhe') nlheMinutes += mins;
       else if (bucket === 'plo') ploMinutes += mins;
       else otherMinutes += mins;

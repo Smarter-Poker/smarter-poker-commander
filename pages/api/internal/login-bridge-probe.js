@@ -126,13 +126,25 @@ export default async function handler(req, res) {
   };
 
   if (!report.ok) {
+    const failedChecks = report.failures.slice(0, 3).map((r) => `${r.name}${r.detail ? ` (${r.detail})` : ''}`);
     console.error('[login-bridge-probe] FAILED\n' + report.markdown);
     await recordRun({
-      startedAt, ok: false, summary,
+      startedAt, ok: false, summary: { ...summary, failed_checks: failedChecks },
       error: report.failures.map((r) => `${r.leg} :: ${r.name} - ${r.detail}`).join('; ').slice(0, 500),
     });
+    // Put failed_checks right after ok/failed so OpenClaw's ~120-char alert snippet
+    // immediately names the failing check(s) on the first line.
     return res.status(500).json({
-      ...summary,
+      ok: false,
+      failed: summary.failed,
+      failed_checks: failedChecks,
+      passed: summary.passed,
+      warnings: summary.warnings,
+      signed_in_leg: summary.signed_in_leg,
+      elapsed_ms: summary.elapsed_ms,
+      at: summary.at,
+      version: summary.version,
+      auth: summary.auth,
       failures: report.failures.map((r) => ({ leg: r.leg, name: r.name, detail: r.detail })),
       markdown: report.markdown,
     });

@@ -87,22 +87,24 @@ export default async function handler(req, res) {
       });
 
       // 3. Available dealers
-      const { data: dealers } = await getSupabase()
+      const { data: dealers, error: dealersErr } = await getSupabase()
         .from('commander_dealers')
-        .select('id, status')
+        .select('id, current_status')
         .eq('venue_id', venue_id)
-            .limit(100)
+        .limit(100);
+      if (dealersErr) console.warn('[ai/game-start] dealers query warning:', dealersErr.message);
 
-      const availableDealers = (dealers || []).filter(d => d.status === 'available' || d.status === 'on_break').length;
-      const busyDealers = (dealers || []).filter(d => d.status === 'dealing' || d.status === 'assigned').length;
+      const availableDealers = (dealers || []).filter(d => d.current_status === 'available' || d.current_status === 'on_break').length;
+      const busyDealers = (dealers || []).filter(d => d.current_status === 'dealing' || d.current_status === 'assigned').length;
 
       // 4. Historical demand (same day-of-week, next 2 hours)
       const twoWeeksAgo = new Date(now - 14 * 86400000).toISOString();
-      const { data: historicalSessions } = await getSupabase()
+      const { data: historicalSessions, error: histErr } = await getSupabase()
         .from('commander_player_sessions')
-        .select('check_in_at, game_type')
+        .select('check_in_at, games_played')
         .eq('venue_id', venue_id)
-        .gte('check_in_at', twoWeeksAgo)
+        .gte('check_in_at', twoWeeksAgo);
+      if (histErr) console.warn('[ai/game-start] historical sessions warning:', histErr.message);
 
       // Count sessions that started on same day-of-week within +/- 2 hours
       const demandByGame = {};
@@ -110,9 +112,12 @@ export default async function handler(req, res) {
       (historicalSessions || []).forEach(s => {
         const d = new Date(s.check_in_at);
         if (d.getDay() === dayOfWeek && Math.abs(d.getHours() - hour) <= 2) {
-          const gt = s.game_type || 'Unknown';
-          if (!demandByGame[gt]) demandByGame[gt] = 0;
-          demandByGame[gt]++;
+          const games = Array.isArray(s.games_played) && s.games_played.length > 0 ? s.games_played : ['Unknown'];
+          games.forEach(gt => {
+            const key = String(gt || 'Unknown');
+            if (!demandByGame[key]) demandByGame[key] = 0;
+            demandByGame[key]++;
+          });
           sameWindowCount++;
         }
       });

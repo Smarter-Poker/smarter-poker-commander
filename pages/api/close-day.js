@@ -320,7 +320,7 @@ async function forceCloseRoom(req, res, staff) {
     // 4. Clear all active waitlist entries (waiting + called)
     const { data: clearedWaitlist, error: wlErr } = await supabase
       .from('commander_waitlist')
-      .update({ status: 'cancelled', updated_at: nowIso })
+      .update({ status: 'cancelled' })
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'called'])
       .select('id');
@@ -384,16 +384,12 @@ async function performClockOutAll(supabase, venueId, now) {
       }
     }
     const hoursWorked = computeNetHoursWorked(entry.clock_in || nowIso, nowIso, totalBreakMins);
-    const nextNotes = encodeNotesWithBreak(meta.clean_notes, null, totalBreakMins);
 
-    const { data: updated, error: primaryErr } = await supabase
+    const { data: updated, error: clockOutErr } = await supabase
       .from('commander_time_clock')
       .update({
         clock_out: nowIso,
         hours_worked: hoursWorked,
-        break_start: null,
-        break_minutes: totalBreakMins,
-        notes: nextNotes,
       })
       .eq('id', entry.id)
       .eq('venue_id', venueId)
@@ -401,28 +397,8 @@ async function performClockOutAll(supabase, venueId, now) {
       .select('id')
       .maybeSingle();
 
-    if (!primaryErr) {
-      if (updated?.id) clockedOut++;
-      continue;
-    }
-
-    const isMissingCol = primaryErr.code === '42703' || primaryErr.code === 'PGRST204';
-    if (!isMissingCol) throw primaryErr;
-
-    const { data: fallbackUpdated, error: fallbackErr } = await supabase
-      .from('commander_time_clock')
-      .update({
-        clock_out: nowIso,
-        hours_worked: hoursWorked,
-        notes: nextNotes,
-      })
-      .eq('id', entry.id)
-      .eq('venue_id', venueId)
-      .is('clock_out', null)
-      .select('id')
-      .maybeSingle();
-    if (fallbackErr) throw fallbackErr;
-    if (fallbackUpdated?.id) clockedOut++;
+    if (clockOutErr) throw clockOutErr;
+    if (updated?.id) clockedOut++;
   }
   return clockedOut;
 }

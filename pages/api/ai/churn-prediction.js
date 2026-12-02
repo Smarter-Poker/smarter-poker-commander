@@ -179,7 +179,7 @@ export default async function handler(req, res) {
           .order('started_at', { ascending: false })
           .limit(5000),
         sb.from('commander_members')
-          .select('id, user_id, first_name, last_name, phone, email, membership_tier')
+          .select('id, first_name, last_name, phone, email, membership_tier')
           .eq('venue_id', venue_id)
           .limit(5000),
         sb.from('commander_activity_log')

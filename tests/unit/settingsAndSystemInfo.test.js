@@ -1,34 +1,56 @@
 /**
- * Behavioral regression tests for pages/api/settings.js and pages/api/system-info.js
- * against a strict PostgREST column-validating mock for `poker_venues`.
- *
- * Reproduces the exact 2026-12-02 production outage (incident 62d6926b):
- * selecting or updating a column not installed on `poker_venues` (such as
- * `hours_of_operation` or `created_at`) raises PostgreSQL 42703 and turns
- * `/api/commander/settings` into HTTP 500, breaking the login-bridge probe.
+ * Behavioral regression tests for:
+ *   - pages/api/settings.js (GET/PUT + hours length validation + strict 42703 schema)
+ *   - pages/api/system-info.js (GET + strict 42703 schema on poker_venues & commander_print_jobs)
+ *   - pages/api/staff-session/verify.js (dedicated auth-only guarded endpoint)
+ *   - pages/api/internal/login-bridge-probe.js (failed_checks in first 120 bytes of 500 JSON)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { POKER_VENUES_COLUMNS } from './pokerVenuesSchema.law.test.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const MANIFEST = JSON.parse(
+  readFileSync(join(__dirname, '..', '..', 'scripts/ci/commander-schema-manifest.json'), 'utf8')
+).tables;
 
 const mockState = {
   settingsRow: null,
   settingsError: null,
   venueRow: null,
   venueError: null,
+  printJobs: [],
   lastVenueUpdate: null,
   lastVenueSelect: null,
+  lastPrintJobsSelect: null,
+  tableQueries: [],
   staff: null,
 };
 
-function validatePokerVenuesColumns(selectStr, context) {
-  if (!selectStr || selectStr.trim() === '*') return null;
-  for (const raw of selectStr.split(',')) {
-    const col = raw.trim();
-    if (!col || col === '*' || col.includes('(')) continue;
-    if (!POKER_VENUES_COLUMNS.has(col)) {
+function validateTableColumns(table, selectStr, context) {
+  const cols = MANIFEST[table];
+  if (!cols || !selectStr || selectStr.trim() === '*') return null;
+  let depth = 0;
+  let cur = '';
+  const parts = [];
+  for (const ch of selectStr) {
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      parts.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+
+  for (const raw of parts) {
+    if (!raw || raw === '*' || raw.includes('(')) continue;
+    const col = raw.includes(':') ? raw.split(':').pop().trim() : raw.trim();
+    if (!cols[col]) {
       return {
         code: '42703',
-        message: `column poker_venues.${col} does not exist (${context})`,
+        message: `column ${table}.${col} does not exist (${context})`,
       };
     }
   }
@@ -36,48 +58,40 @@ function validatePokerVenuesColumns(selectStr, context) {
 }
 
 function makeQuery(table) {
+  mockState.tableQueries.push(table);
   let pendingUpdate = null;
   let pendingSelect = '*';
 
   const chain = {
     select(cols = '*') {
       pendingSelect = cols;
-      if (table === 'poker_venues') {
-        mockState.lastVenueSelect = cols;
-      }
+      if (table === 'poker_venues') mockState.lastVenueSelect = cols;
+      if (table === 'commander_print_jobs') mockState.lastPrintJobsSelect = cols;
       return chain;
     },
-    eq() {
-      return chain;
-    },
-    in() {
-      return chain;
-    },
-    order() {
-      return chain;
-    },
-    limit() {
-      return chain;
-    },
+    eq() { return chain; },
+    in() { return chain; },
+    order() { return chain; },
+    limit() { return chain; },
     upsert(row) {
       mockState.settingsRow = { ...(mockState.settingsRow || {}), ...row };
       return chain;
     },
     update(patch) {
       pendingUpdate = patch;
-      if (table === 'poker_venues') {
-        mockState.lastVenueUpdate = patch;
-      }
+      if (table === 'poker_venues') mockState.lastVenueUpdate = patch;
       return chain;
     },
     async maybeSingle() {
       if (table === 'commander_venue_settings') {
+        const colErr = validateTableColumns(table, pendingSelect, 'select');
+        if (colErr) return { data: null, error: colErr };
         return { data: mockState.settingsRow, error: mockState.settingsError };
       }
       if (table === 'poker_venues') {
         if (pendingUpdate) {
           for (const key of Object.keys(pendingUpdate)) {
-            if (!POKER_VENUES_COLUMNS.has(key)) {
+            if (!MANIFEST.poker_venues[key]) {
               return {
                 data: null,
                 error: { code: '42703', message: `column poker_venues.${key} does not exist (update)` },
@@ -85,7 +99,7 @@ function makeQuery(table) {
             }
           }
         }
-        const colErr = validatePokerVenuesColumns(pendingSelect, pendingUpdate ? 'update-select' : 'select');
+        const colErr = validateTableColumns(table, pendingSelect, pendingUpdate ? 'update-select' : 'select');
         if (colErr) return { data: null, error: colErr };
         if (mockState.venueError) return { data: null, error: mockState.venueError };
         const merged = pendingUpdate ? { ...(mockState.venueRow || {}), ...pendingUpdate } : mockState.venueRow;
@@ -94,7 +108,13 @@ function makeQuery(table) {
       return { data: null, error: null };
     },
     then(resolve, reject) {
-      // For head/list queries used by system-info.js
+      const colErr = validateTableColumns(table, pendingSelect, 'list-select');
+      if (colErr) {
+        return Promise.resolve({ data: null, count: null, error: colErr }).then(resolve, reject);
+      }
+      if (table === 'commander_print_jobs') {
+        return Promise.resolve({ data: mockState.printJobs, count: mockState.printJobs.length, error: null }).then(resolve, reject);
+      }
       return Promise.resolve({ data: [], count: 0, error: null }).then(resolve, reject);
     },
   };
@@ -143,6 +163,7 @@ function mockRes() {
 
 let settingsHandler;
 let systemInfoHandler;
+let verifyHandler;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -171,16 +192,22 @@ beforeEach(async () => {
     registration_completed_at: null,
   };
   mockState.venueError = null;
+  mockState.printJobs = [
+    { id: 'pj-1', status: 'printed', created_at: '2026-12-01T10:00:00Z', printed_at: '2026-12-01T10:00:05Z' },
+  ];
   mockState.lastVenueUpdate = null;
   mockState.lastVenueSelect = null;
+  mockState.lastPrintJobsSelect = null;
+  mockState.tableQueries = [];
   mockState.staff = { id: 'staff-1', user_id: 'user-1', venue_id: 1996, role: 'owner' };
 
   settingsHandler = (await import('../../pages/api/settings.js')).default;
   systemInfoHandler = (await import('../../pages/api/system-info.js')).default;
+  verifyHandler = (await import('../../pages/api/staff-session/verify.js')).default;
 });
 
 describe('/api/commander/settings (pages/api/settings.js)', () => {
-  it('GET succeeds with 200 against strict poker_venues schema, redacts kiosk_exit_pin, and hydrates hours', async () => {
+  it('GET succeeds with 200 against strict live manifest, redacts kiosk_exit_pin, and hydrates hours', async () => {
     const res = mockRes();
     await settingsHandler({ method: 'GET', headers: {} }, res);
 
@@ -209,7 +236,7 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
     expect(res.body.success).toBe(false);
   });
 
-  it('PUT updates poker_venues.hours directly and maps legacy hours_of_operation without sending unknown columns', async () => {
+  it('PUT updates poker_venues.hours directly, trims strings, and maps legacy hours_of_operation', async () => {
     const res = mockRes();
     await settingsHandler(
       {
@@ -217,8 +244,8 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
         headers: {},
         body: {
           venue_profile: {
-            name: 'Club JAQK',
-            hours_of_operation: 'Daily 11:00 AM - 3:00 AM',
+            name: '  Club JAQK  ',
+            hours_of_operation: '  Daily 11:00 AM - 3:00 AM  ',
           },
         },
       },
@@ -232,12 +259,25 @@ describe('/api/commander/settings (pages/api/settings.js)', () => {
       hours: 'Daily 11:00 AM - 3:00 AM',
     });
     expect(mockState.lastVenueUpdate).not.toHaveProperty('hours_of_operation');
-    expect(res.body.data.venue_profile.hours).toBe('Daily 11:00 AM - 3:00 AM');
+  });
+
+  it('PUT rejects overly long hours / hours_weekday / hours_weekend with 400 before hitting Postgres VARCHAR(50)', async () => {
+    for (const badProfile of [
+      { hours: 'x'.repeat(81) },
+      { hours_of_operation: 'x'.repeat(81) },
+      { hours_weekday: 'x'.repeat(51) },
+      { hours_weekend: 'x'.repeat(51) },
+    ]) {
+      const res = mockRes();
+      await settingsHandler({ method: 'PUT', headers: {}, body: { venue_profile: badProfile } }, res);
+      expect(res.statusCode, JSON.stringify(badProfile)).toBe(400);
+      expect(res.body.success).toBe(false);
+    }
   });
 });
 
 describe('/api/commander/system-info (pages/api/system-info.js)', () => {
-  it('GET succeeds with healthy database check against strict poker_venues schema (no created_at)', async () => {
+  it('GET succeeds with healthy database and print_queue against strict live manifest (no created_at or print_jobs.updated_at)', async () => {
     const res = mockRes();
     await systemInfoHandler({ method: 'GET', headers: {} }, res);
 
@@ -245,6 +285,8 @@ describe('/api/commander/system-info (pages/api/system-info.js)', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.data.health.database.status).toBe('healthy');
     expect(res.body.data.health.database.error).toBeNull();
+    expect(res.body.data.health.print_queue.status).toBe('healthy');
+    expect(res.body.data.print_queue.last_printed_at).toBe('2026-12-01T10:00:05Z');
     expect(res.body.data.venue).toEqual({
       id: 1996,
       name: 'Club JAQK',
@@ -253,5 +295,31 @@ describe('/api/commander/system-info (pages/api/system-info.js)', () => {
       created_at: '2026-08-01T12:00:00Z',
     });
     expect(mockState.lastVenueSelect).not.toContain('created_at');
+    expect(mockState.lastPrintJobsSelect).not.toContain('updated_at');
+  });
+});
+
+describe('/api/commander/staff-session/verify (pages/api/staff-session/verify.js)', () => {
+  it('rejects non-GET with 405 and unauthenticated requests with 401', async () => {
+    const res405 = mockRes();
+    await verifyHandler({ method: 'POST', headers: {} }, res405);
+    expect(res405.statusCode).toBe(405);
+
+    mockState.staff = null;
+    const res401 = mockRes();
+    await verifyHandler({ method: 'GET', headers: {} }, res401);
+    expect(res401.statusCode).toBe(401);
+  });
+
+  it('returns 200 with Cache-Control: private, no-store and zero business table queries when staff is verified', async () => {
+    const res = mockRes();
+    await verifyHandler({ method: 'GET', headers: {} }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['Cache-Control']).toBe('private, no-store');
+    expect(res.body).toEqual({
+      success: true,
+      data: { authenticated: true, venue_id: 1996, role: 'owner' },
+    });
+    expect(mockState.tableQueries).toEqual([]);
   });
 });

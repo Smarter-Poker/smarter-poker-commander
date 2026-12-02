@@ -122,7 +122,7 @@ async function handleList(req, res) {
         .eq('venue_id', venueId),
       supabase
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, member_number, phone, membership_status, updated_at, created_at')
+        .select('id, first_name, last_name, member_number, phone, membership_status, updated_at, created_at')
         .eq('venue_id', venueId)
         .eq('membership_status', 'banned')
         .limit(200)
@@ -138,24 +138,18 @@ async function handleList(req, res) {
       return String(ex.venue_id) === String(venueId);
     });
 
-    // 2. Resolve player names across BOTH commander_members (id + user_id) and profiles.
+    // 2. Resolve player names across commander_members (by id) and profiles.
     const playerIds = Array.from(new Set(rawExclusions.map((e) => e.player_id).filter(Boolean).map(String)));
     const memberByAnyId = {};
     const profileNameById = {};
 
     if (playerIds.length > 0) {
-      const [venueMembersById, venueMembersByUser, profilesRes] = await Promise.all([
+      const [venueMembersById, profilesRes] = await Promise.all([
         supabase
           .from('commander_members')
-          .select('id, user_id, first_name, last_name, member_number, phone, membership_status')
+          .select('id, first_name, last_name, member_number, phone, membership_status')
           .eq('venue_id', venueId)
           .in('id', playerIds)
-          .limit(500),
-        supabase
-          .from('commander_members')
-          .select('id, user_id, first_name, last_name, member_number, phone, membership_status')
-          .eq('venue_id', venueId)
-          .in('user_id', playerIds)
           .limit(500),
         supabase
           .from('profiles')
@@ -164,9 +158,8 @@ async function handleList(req, res) {
           .limit(500)
       ]);
 
-      for (const m of [...(venueMembersById.data || []), ...(venueMembersByUser.data || [])]) {
+      for (const m of venueMembersById.data || []) {
         if (m.id) memberByAnyId[String(m.id)] = m;
-        if (m.user_id) memberByAnyId[String(m.user_id)] = m;
       }
 
       for (const p of profilesRes.data || []) {
@@ -333,12 +326,12 @@ async function handleCreate(req, res) {
       : null;
 
     try {
-      // Resolve member record to link both user_id and commander_members.id consistently
+      // Resolve member record at this venue by commander_members.id
       let memberRecord = null;
       let memberQuery = supabase
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, venue_id, membership_status')
-        .or(`id.eq.${rawTargetId},user_id.eq.${rawTargetId}`)
+        .select('id, first_name, last_name, venue_id, membership_status')
+        .eq('id', rawTargetId)
         .limit(5);
 
       if (venueId !== null && venueId !== undefined) {
@@ -582,7 +575,7 @@ async function handlePatch(req, res) {
             .from('commander_members')
             .update({ membership_status: 'active' })
             .eq('venue_id', manager.venue_id)
-            .or(`id.eq.${targetId},user_id.eq.${targetId}`);
+            .eq('id', targetId);
           if (reinstateErr) throw reinstateErr;
         }
       }

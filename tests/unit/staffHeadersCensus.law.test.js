@@ -98,6 +98,39 @@ describe('staff header census', () => {
       expect(heading, `pin-entry.tsx <h1> "${heading}" must match staff-headers.spec.ts ${headingRegexMatch[1]}`).toMatch(headingPattern);
     }
   });
+
+  it('login-bridge.spec.ts and login-bridge-probe.yml push triggers stay pinned to the real login/SSO/probe files', () => {
+    const loginSrc = read('pages/commander/login.js');
+    const ssoSrc = read('pages/auth/sso.js');
+    const bridgeSpec = read('tests/e2e/login-bridge.spec.ts');
+
+    // Pin key user-facing copy contracts asserted by tests/e2e/login-bridge.spec.ts
+    expect(bridgeSpec).toMatch(/continue as/i);
+    expect(loginSrc).toMatch(/Continue As/i);
+    expect(bridgeSpec).toMatch(/not signed in to smarter\\\.poker/i);
+    expect(loginSrc).toMatch(/Not Signed In To Smarter\.Poker/i);
+    expect(bridgeSpec).toMatch(/session has expired/i);
+    expect(loginSrc).toMatch(/Session Has Expired/i);
+    expect(bridgeSpec).toMatch(/sign-in failed/i);
+    expect(ssoSrc).toMatch(/Sign-In Failed/i);
+    expect(bridgeSpec).toMatch(/sign in manually/i);
+    expect(ssoSrc).toMatch(/Sign In Manually/i);
+
+    // Pin push path triggers in login-bridge-probe.yml so merges touching guarded probe endpoints
+    // or admin PIN entry auto-verify production within minutes rather than waiting for cron.
+    for (const requiredPath of [
+      'pages/api/settings.js',
+      'pages/api/system-info.js',
+      'pages/api/staff-session/**',
+      'pages/api/internal/login-bridge-probe.js',
+      'pages/commander/admin/pin-entry.tsx',
+      'src/lib/commander/auth.js',
+      'src/lib/probe/**',
+      'tests/e2e/login-bridge.spec.ts',
+    ]) {
+      expect(wf, `login-bridge-probe.yml on.push.paths must include ${requiredPath}`).toContain(requiredPath);
+    }
+  });
 });
 
 describe('the probe job outlives its own bounded deploy wait', () => {

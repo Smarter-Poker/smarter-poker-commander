@@ -26,16 +26,24 @@ on:
     branches: [main]
     paths:
       - 'pages/commander/login.js'
+      - 'pages/commander/admin/pin-entry.tsx'
       - 'pages/auth/**'
       - 'pages/api/auth/**'
       - 'pages/api/check-subscription.js'
       - 'pages/api/health.js'
+      - 'pages/api/settings.js'
+      - 'pages/api/system-info.js'
+      - 'pages/api/staff-session/**'
+      - 'pages/api/internal/login-bridge-probe.js'
+      - 'src/lib/commander/auth.js'
+      - 'src/lib/probe/**'
       - 'vendor/commander-shared/src/lib/commander/**'
       - 'next.config.js'
       - 'middleware.ts'
       - 'scripts/probe-login-bridge.mjs'
       # The signed-in staff header census (e2e job) re-runs when its spec,
       # the header registry or this workflow changes.
+      - 'tests/e2e/login-bridge.spec.ts'
       - 'tests/e2e/staff-headers.spec.ts'
       - 'src/components/commander/shared/pageHeaders.js'
       # The player page census and the business-date check (same job).

@@ -44,7 +44,7 @@ export default async function handler(req, res) {
       const nowIso = new Date().toISOString();
       const { data: currentMember, error: readError } = await getSupabase()
         .from('commander_members')
-        .select('id, user_id, venue_id, total_visits, membership_status, first_name, last_name')
+        .select('id, venue_id, total_visits, membership_status, first_name, last_name')
         .eq('id', member_id)
         .maybeSingle();
 

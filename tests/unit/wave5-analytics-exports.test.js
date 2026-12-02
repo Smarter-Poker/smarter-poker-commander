@@ -461,7 +461,7 @@ describe('Daily Analytics Rollup & Merged Table Hours P0 Fixes', () => {
 
   it('POST /api/analytics/daily computes and upserts full operational metrics', async () => {
     state.tables.commander_player_sessions = [
-      { player_id: 'p1', check_in_at: '2026-12-01T20:00:00Z', total_time_minutes: 120, total_buyin: 500, game_type: 'NLHE' },
+      { player_id: 'p1', check_in_at: '2026-12-01T20:00:00Z', total_time_minutes: 120, total_buyin: 500, games_played: ['NLHE'] },
     ];
     state.tables.commander_table_sessions = [
       { id: 'ts1', member_id: 'm1', table_number: 3, started_at: '2026-12-01T20:00:00Z', ended_at: '2026-12-01T22:00:00Z' },

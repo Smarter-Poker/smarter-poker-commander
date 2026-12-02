@@ -64,7 +64,7 @@ async function resolveAdminEligibility(supabase, user) {
     return { eligible: true, isPlatformAdmin: true };
   }
 
-  const { data: adminStaff } = await supabase
+  const { data: adminStaff, error: adminStaffErr } = await supabase
     .from('commander_staff')
     .select('id, role')
     .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
@@ -73,11 +73,12 @@ async function resolveAdminEligibility(supabase, user) {
     .limit(1)
     .maybeSingle();
 
+  if (adminStaffErr) throw adminStaffErr;
   if (adminStaff) {
     return { eligible: true, isPlatformAdmin: true };
   }
 
-  const { data: ownerStaff } = await supabase
+  const { data: ownerStaff, error: ownerStaffErr } = await supabase
     .from('commander_staff')
     .select('id, role')
     .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
@@ -86,11 +87,12 @@ async function resolveAdminEligibility(supabase, user) {
     .limit(1)
     .maybeSingle();
 
+  if (ownerStaffErr) throw ownerStaffErr;
   if (ownerStaff) {
     return { eligible: true, isPlatformAdmin: false };
   }
 
-  const { data: sub } = await supabase
+  const { data: sub, error: subErr } = await supabase
     .from('commander_subscriptions')
     .select('id')
     .eq('owner_id', user.id)
@@ -98,6 +100,7 @@ async function resolveAdminEligibility(supabase, user) {
     .limit(1)
     .maybeSingle();
 
+  if (subErr) throw subErr;
   if (sub) {
     return { eligible: true, isPlatformAdmin: false };
   }

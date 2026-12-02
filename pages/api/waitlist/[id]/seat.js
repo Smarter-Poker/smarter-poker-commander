@@ -158,7 +158,7 @@ export default async function handler(req, res) {
       if (resolvedTableNumber !== null) {
         const { data: existingTableSeat, error: tsLookupErr } = await getSupabase()
           .from('commander_table_seats')
-          .select('id, status')
+          .select('seat_number, status')
           .eq('venue_id', entry.venue_id)
           .eq('table_number', resolvedTableNumber)
           .eq('seat_number', seatNum)

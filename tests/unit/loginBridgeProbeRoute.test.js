@@ -134,6 +134,11 @@ describe('/api/internal/login-bridge-probe', () => {
     const res = mockRes();
     await handler(req('Bearer top-secret'), res);
     expect(res.statusCode).toBe(500);
+    expect(res.body.failed_checks).toEqual(['grant (status=400)']);
+    const rawJson = JSON.stringify(res.body);
+    expect(rawJson.indexOf('failed_checks')).toBeGreaterThan(-1);
+    expect(rawJson.indexOf('failed_checks')).toBeLessThan(40);
+    expect(rawJson.slice(0, 120)).toContain('grant (status=400)');
     expect(res.body.failures).toEqual([{ leg: 'signed-in', name: 'grant', detail: 'status=400' }]);
     expect(res.body.signed_in_leg).toBe(true);
     expect(db.inserts[0].row).toMatchObject({ job_name: '/commander/internal/login-bridge-probe', status: 'error' });

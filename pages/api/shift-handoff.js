@@ -97,7 +97,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, timeZone) {
     supabase.from('commander_waitlist').select('id, status').eq('venue_id', venueId).in('status', ['waiting', 'called']).limit(300),
     supabase.from('commander_incidents').select('id, incident_type, severity, description, created_at').eq('venue_id', venueId).eq('incident_status', 'open').order('created_at', { ascending: false }).limit(25),
     supabase.from('commander_games').select('id, table_id, game_type, stakes, current_players, max_players, status').eq('venue_id', venueId).in('status', ['waiting', 'running']).limit(100),
-    supabase.from('commander_promotions').select('id, name, promotion_type, prize_amount').eq('venue_id', venueId).eq('is_active', true).limit(30),
+    supabase.from('commander_promotions').select('id, name, promotion_type, prize_value').eq('venue_id', venueId).eq('is_active', true).limit(30),
     supabase.from('commander_floor_calls').select('id, table_number, reason, priority, status, created_at').eq('venue_id', venueId).in('status', ['pending', 'acknowledged', 'en_route']).order('created_at', { ascending: false }).limit(25),
     supabase.from('commander_cash_transactions').select('type, amount, payment_method, voided_at').eq('venue_id', venueId).gte('created_at', range.start).lt('created_at', range.end).limit(2000),
   ]);
@@ -133,7 +133,7 @@ async function fetchLiveFloorSnapshot(supabase, venueId, timeZone) {
       id: p.id,
       name: p.name,
       promotion_type: p.promotion_type || null,
-      prize_amount: p.prize_amount ?? null,
+      prize_amount: p.prize_value ?? null,
     })),
     open_incidents: incidents.map((i) => ({
       id: i.id,

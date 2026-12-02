@@ -190,12 +190,12 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
     expect(src).toContain('seat_occupancy_percent');
   });
 
-  it('waitlist-metrics.js selects real columns (player_phone, last_called_at, updated_at) and throws on DB error', () => {
+  it('waitlist-metrics.js selects real columns (player_phone, last_called_at, seated_at) and throws on DB error', () => {
     const src = read('pages/api/reports/waitlist-metrics.js');
     expect(src).toContain('player_phone');
     expect(src).toContain('last_called_at');
-    expect(src).toContain('updated_at');
-    expect(src).not.toMatch(/select\([^)]*\b(called_at|removed_at)\b/);
+    expect(src).toContain('seated_at');
+    expect(src).not.toMatch(/select\([^)]*\b(called_at|removed_at|updated_at)\b/);
     expect(src).not.toMatch(/select\([^)]*,\s*phone\b/);
     expect(src).toMatch(/if\s*\(\s*entriesRes\.error\s*\)/);
     expect(src).toMatch(/\bzonedParts\s*\(/);

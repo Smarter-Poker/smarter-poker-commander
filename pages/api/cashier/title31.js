@@ -100,7 +100,7 @@ export default async function handler(req, res) {
 
     const { data: txRows, error } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, player_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
+      .select('id, session_id, player_name, type, amount, payment_method, notes, voided_at, created_at')
       .eq('venue_id', venue_id)
       .is('voided_at', null)
       .gte('created_at', bounds.start)
