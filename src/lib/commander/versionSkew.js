@@ -7,6 +7,8 @@
  */
 import {
   VERSION_HEADER,
+  COMMANDER_HEALTH_PATH,
+  COMMANDER_SERVICE_NAME,
   RELOAD_COOLDOWN_MS,
   RELOAD_STORAGE_KEY,
   isChunkLoadError,
@@ -14,10 +16,13 @@ import {
   canAttemptSkewReload,
   triggerSafeReload,
   extractResponseVersion,
+  extractVerifiedHealthVersion,
 } from '@smarter-poker/commander-shared/lib/commander/versionSkew';
 
 export {
   VERSION_HEADER,
+  COMMANDER_HEALTH_PATH,
+  COMMANDER_SERVICE_NAME,
   RELOAD_COOLDOWN_MS,
   RELOAD_STORAGE_KEY,
   isChunkLoadError,
@@ -25,6 +30,7 @@ export {
   canAttemptSkewReload,
   triggerSafeReload,
   extractResponseVersion,
+  extractVerifiedHealthVersion,
 };
 
 /**
@@ -53,13 +59,14 @@ export function installVersionSkewRecovery({ currentVersion, pollIntervalMs = 5 
     if (!currentVersion || currentVersion === 'local' || currentVersion === 'dev') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      const headerVersion = extractResponseVersion(res);
-      let serverVersion = headerVersion;
-      if (!serverVersion && res.ok) {
-        const body = await res.json().catch(() => null);
-        serverVersion = body?.version || null;
-      }
+      // ALWAYS use `/api/commander/health` (NOT bare `/api/health`) so proxied
+      // sessions on `smarter.poker/commander/*` hit Commander rather than
+      // World Hub's `/api/health`, AND verify `body.service === 'smarter-poker-commander'`
+      // before comparing SHAs so a foreign-service payload can never reload-loop.
+      const res = await fetch(COMMANDER_HEALTH_PATH, { cache: 'no-store' });
+      if (!res || !res.ok) return;
+      const body = await res.json().catch(() => null);
+      const serverVersion = extractVerifiedHealthVersion(res, body, COMMANDER_SERVICE_NAME);
       if (isVersionSkewed(currentVersion, serverVersion)) {
         attemptReload();
       }

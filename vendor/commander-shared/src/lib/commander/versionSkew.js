@@ -7,8 +7,12 @@
  */
 
 export const VERSION_HEADER = 'x-commander-version';
+export const COMMANDER_HEALTH_PATH = '/api/commander/health';
+export const COMMANDER_SERVICE_NAME = 'smarter-poker-commander';
 export const RELOAD_COOLDOWN_MS = 60_000;
 export const RELOAD_STORAGE_KEY = 'commander_skew_reload_at';
+
+const NON_SKEWING_VERSIONS = new Set(['dev', 'local']);
 
 const CHUNK_ERROR_PATTERNS = [
   /ChunkLoadError/i,
@@ -53,7 +57,7 @@ export function isChunkLoadError(err) {
 /**
  * Determine whether the running client bundle version differs from a server-
  * reported deployment version. Returns false if either version is missing,
- * blank, or `'dev'` (case-insensitive).
+ * blank, `'dev'`, or `'local'` (case-insensitive).
  *
  * @param {unknown} currentVersion
  * @param {unknown} observedVersion
@@ -66,7 +70,10 @@ export function isVersionSkewed(currentVersion, observedVersion) {
   const current = currentVersion.trim();
   const observed = observedVersion.trim();
   if (!current || !observed) return false;
-  if (current.toLowerCase() === 'dev' || observed.toLowerCase() === 'dev') {
+  if (
+    NON_SKEWING_VERSIONS.has(current.toLowerCase()) ||
+    NON_SKEWING_VERSIONS.has(observed.toLowerCase())
+  ) {
     return false;
   }
   return current !== observed;
@@ -181,8 +188,49 @@ export function extractResponseVersion(response) {
   }
 }
 
+/**
+ * Extract the server version from a health response ONLY when the JSON body
+ * explicitly proves it came from `expectedService` (default:
+ * `'smarter-poker-commander'`).
+ *
+ * Why: when Commander is served through the World Hub origin
+ * (`smarter.poker/commander/*`), any accidental fetch to a non-Commander health
+ * endpoint returns World Hub's own commit SHA without
+ * `service: 'smarter-poker-commander'`. Requiring the service identifier
+ * guarantees a foreign-service health payload can never trigger a reload loop.
+ *
+ * @param {{ headers?: { get?: (name: string) => string | null } } | null | undefined} response
+ * @param {unknown} body
+ * @param {string} [expectedService=COMMANDER_SERVICE_NAME]
+ * @returns {string | null}
+ */
+export function extractVerifiedHealthVersion(
+  response,
+  body,
+  expectedService = COMMANDER_SERVICE_NAME,
+) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return null;
+  }
+  if (typeof expectedService !== 'string' || !expectedService.trim()) {
+    return null;
+  }
+  if (body.service !== expectedService) {
+    return null;
+  }
+  const headerVersion = extractResponseVersion(response);
+  if (headerVersion) return headerVersion;
+  if (typeof body.version === 'string') {
+    const trimmed = body.version.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return null;
+}
+
 export default {
   VERSION_HEADER,
+  COMMANDER_HEALTH_PATH,
+  COMMANDER_SERVICE_NAME,
   RELOAD_COOLDOWN_MS,
   RELOAD_STORAGE_KEY,
   isChunkLoadError,
@@ -190,4 +238,5 @@ export default {
   canAttemptSkewReload,
   triggerSafeReload,
   extractResponseVersion,
+  extractVerifiedHealthVersion,
 };

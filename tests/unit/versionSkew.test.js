@@ -1,15 +1,19 @@
 /**
  * Client-side version-skew & stale-chunk recovery tests (2026-12-02)
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   VERSION_HEADER,
+  COMMANDER_HEALTH_PATH,
+  COMMANDER_SERVICE_NAME,
   RELOAD_STORAGE_KEY,
   isChunkLoadError,
   isVersionSkewed,
   canAttemptSkewReload,
   triggerSafeReload,
   extractResponseVersion,
+  extractVerifiedHealthVersion,
+  installVersionSkewRecovery,
 } from '../../src/lib/commander/versionSkew.js';
 
 function createMemoryStorage() {
@@ -21,6 +25,10 @@ function createMemoryStorage() {
 }
 
 describe('Commander client version-skew & stale-chunk recovery', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('detects Next.js/webpack chunk and dynamic-import load failures', () => {
     expect(isChunkLoadError({ name: 'ChunkLoadError', message: 'Chunk failed' })).toBe(true);
     expect(isChunkLoadError(new Error('Loading chunk 412 failed.'))).toBe(true);
@@ -30,11 +38,13 @@ describe('Commander client version-skew & stale-chunk recovery', () => {
     expect(isChunkLoadError(null)).toBe(false);
   });
 
-  it('detects real SHA skew while ignoring dev or empty versions', () => {
+  it('detects real SHA skew while ignoring dev, local, or empty versions', () => {
     expect(isVersionSkewed('10d5a480', '78db5d63')).toBe(true);
     expect(isVersionSkewed('78db5d63', '78db5d63')).toBe(false);
     expect(isVersionSkewed('dev', '78db5d63')).toBe(false);
     expect(isVersionSkewed('78db5d63', 'dev')).toBe(false);
+    expect(isVersionSkewed('local', '78db5d63')).toBe(false);
+    expect(isVersionSkewed('78db5d63', 'local')).toBe(false);
     expect(isVersionSkewed('', '78db5d63')).toBe(false);
   });
 
@@ -55,9 +65,75 @@ describe('Commander client version-skew & stale-chunk recovery', () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
-  it('extracts x-commander-version response headers cleanly', () => {
+  it('extracts x-commander-version response headers cleanly and verifies service identity', () => {
     const fakeRes = { headers: { get: (k) => (k === VERSION_HEADER ? '  ce15c1bf  ' : null) } };
     expect(extractResponseVersion(fakeRes)).toBe('ce15c1bf');
     expect(extractResponseVersion({ headers: { get: () => null } })).toBeNull();
+    expect(COMMANDER_HEALTH_PATH).toBe('/api/commander/health');
+    expect(COMMANDER_SERVICE_NAME).toBe('smarter-poker-commander');
+
+    // Verified Commander health body returns version
+    expect(
+      extractVerifiedHealthVersion(fakeRes, { service: 'smarter-poker-commander', version: 'ce15c1bf' }),
+    ).toBe('ce15c1bf');
+
+    // Foreign-service (e.g. World Hub /api/health) payload MUST return null
+    expect(
+      extractVerifiedHealthVersion(fakeRes, { status: 'ok', version: '1475d113d44a035a497a500fba9890ed51b7fe9a' }),
+    ).toBeNull();
+  });
+
+  it('installVersionSkewRecovery fetches /api/commander/health and refuses to reload on foreign-service health payloads', async () => {
+    const winListeners = new Map();
+    const docListeners = new Map();
+    const reload = vi.fn();
+    const storage = createMemoryStorage();
+
+    vi.stubGlobal('window', {
+      sessionStorage: storage,
+      location: { reload },
+      addEventListener: (ev, fn) => winListeners.set(ev, fn),
+      removeEventListener: (ev) => winListeners.delete(ev),
+      setInterval: () => 42,
+      clearInterval: vi.fn(),
+    });
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (ev, fn) => docListeners.set(ev, fn),
+      removeEventListener: (ev) => docListeners.delete(ev),
+    });
+
+    // 1. Simulate World Hub /api/health payload (no `service: 'smarter-poker-commander'`, different 40-char SHA):
+    //    MUST NOT reload!
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      headers: { get: () => null },
+      json: async () => ({ status: 'ok', version: '1475d113d44a035a497a500fba9890ed51b7fe9a' }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cleanup1 = installVersionSkewRecovery({ currentVersion: '7ec06416', pollIntervalMs: 0 });
+    await docListeners.get('visibilitychange')();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/commander/health', { cache: 'no-store' });
+    expect(reload).not.toHaveBeenCalled();
+    cleanup1();
+
+    // 2. Simulate authentic Commander /api/commander/health with newer SHA -> MUST reload once!
+    const fetchCmdNew = vi.fn(async () => ({
+      ok: true,
+      headers: { get: (k) => (k === VERSION_HEADER ? '9999aaaa' : null) },
+      json: async () => ({ status: 'ok', service: 'smarter-poker-commander', version: '9999aaaa' }),
+    }));
+    vi.stubGlobal('fetch', fetchCmdNew);
+
+    const cleanup2 = installVersionSkewRecovery({ currentVersion: '7ec06416', pollIntervalMs: 0 });
+    await docListeners.get('visibilitychange')();
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(fetchCmdNew).toHaveBeenCalledWith('/api/commander/health', { cache: 'no-store' });
+    expect(reload).toHaveBeenCalledTimes(1);
+    cleanup2();
   });
 });
