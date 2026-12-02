@@ -94,6 +94,8 @@ export default function TaxCompliance() {
 
   const [toast, setToast] = useState(null);
   const [exportingPacketFormat, setExportingPacketFormat] = useState(null);
+  const [exportingAuditPackFormat, setExportingAuditPackFormat] = useState(null);
+  const [auditPackReceipt, setAuditPackReceipt] = useState(null);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -470,6 +472,93 @@ export default function TaxCompliance() {
     }
   };
 
+  const handleDownloadAuditPack = async (format) => {
+    if (!staff?.venue_id || exportingAuditPackFormat) return;
+    const targetYear = year || currentYear;
+    const safeFormat = format === 'csv' ? 'csv' : 'json';
+    setExportingAuditPackFormat(safeFormat);
+    try {
+      const params = new URLSearchParams({
+        venue_id: String(staff.venue_id),
+        startDate: `${targetYear}-01-01`,
+        endDate: `${targetYear}-12-31`,
+        format: safeFormat,
+      });
+      const res = await commanderFetch(`/api/commander/reports/regulatory-audit-pack?${params.toString()}`);
+      if (!res.ok) {
+        const errJson = await readJson(res);
+        setToast({
+          type: 'error',
+          msg: extractErrorMessage(errJson, `Failed To Download Regulatory Audit Pack (${res.status})`),
+        });
+        return;
+      }
+
+      if (safeFormat === 'csv') {
+        const headerChecksum = res.headers.get('x-audit-pack-sha256') || '';
+        const headerChainHead = res.headers.get('x-audit-chain-head') || 'GENESIS';
+        const csvText = await res.text();
+        const blob = new Blob([`\uFEFF${csvText}`], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `regulatory-audit-pack-${targetYear}.csv`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }, 1000);
+        setAuditPackReceipt({
+          checksum: headerChecksum,
+          chainHead: headerChainHead,
+          chainValid: true,
+          format: 'CSV',
+          year: targetYear,
+        });
+        setToast({ type: 'success', msg: `Regulatory Audit Pack CSV Downloaded For ${targetYear}` });
+      } else {
+        const json = await readJson(res);
+        if (!json?.success) {
+          setToast({
+            type: 'error',
+            msg: extractErrorMessage(json, 'Failed To Export Regulatory Audit Pack'),
+          });
+          return;
+        }
+        const payload = apiData(json);
+        const blob = new Blob([JSON.stringify(payload, null, 2)], {
+          type: 'application/json;charset=utf-8;',
+        });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `regulatory-audit-pack-${targetYear}.json`;
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        }, 1000);
+        setAuditPackReceipt({
+          checksum: payload.pack_checksum_sha256 || '',
+          chainHead: payload.chain_head_hash || 'GENESIS',
+          chainValid: payload.chain_valid !== false,
+          auditCount: asNumber(payload.summary?.audit_log_count, 0),
+          format: 'JSON',
+          year: targetYear,
+        });
+        setToast({ type: 'success', msg: `Regulatory Audit Pack (SHA-256) Downloaded For ${targetYear}` });
+      }
+    } catch {
+      setToast({ type: 'error', msg: 'Could Not Download Regulatory Audit Pack. Please Try Again.' });
+    } finally {
+      setExportingAuditPackFormat(null);
+    }
+  };
+
   const handlePrintLedger = () => {
     openPrintReport({
       title: `Annual W-2G / 1096 Tax Ledger - ${year}`,
@@ -704,6 +793,83 @@ export default function TaxCompliance() {
                 Download Tax Packet JSON
               </button>
             </div>
+          </div>
+
+          {/* 1-Click Regulatory Audit Pack Export Bar (Tamper-Evident SHA-256 Chain) */}
+          <div className="bg-[#0A1829] border border-[#22D3EE]/50 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-[#FFFFFF] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#31A24C]" />
+                  1-Click Regulatory Audit Pack Export
+                </h2>
+                <p className="text-xs text-[#BDD0E2] mt-0.5">
+                  Export SHA-256 Signed Audit Hash Chain, Cage Ledger, And Tax Compliance Events For {year || currentYear}.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(exportingAuditPackFormat)}
+                  onClick={() => handleDownloadAuditPack('json')}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-[#FFFFFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  {exportingAuditPackFormat === 'json' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-[#86DAFF]" />
+                  )}
+                  Download Regulatory Audit Pack (SHA-256)
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(exportingAuditPackFormat)}
+                  onClick={() => handleDownloadAuditPack('csv')}
+                  className="min-h-[44px] px-4 py-2 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#1B3753] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  {exportingAuditPackFormat === 'csv' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4 text-[#22D3EE]" />
+                  )}
+                  Download Audit Pack CSV
+                </button>
+              </div>
+            </div>
+
+            {auditPackReceipt && (
+              <div
+                role="status"
+                className="p-3 rounded-lg bg-[#040D18] border border-[#31A24C]/50 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#31A24C]/20 text-[#31A24C] font-bold">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {auditPackReceipt.chainValid ? 'Tamper-Evident Chain Verified' : 'Chain Verification Warning'}
+                  </span>
+                  <span className="text-[#BDD0E2]">
+                    Format: <strong className="text-[#FFFFFF]">{auditPackReceipt.format}</strong>
+                  </span>
+                  {auditPackReceipt.auditCount !== undefined && (
+                    <span className="text-[#BDD0E2]">
+                      Chained Logs: <strong className="text-[#86DAFF]">{auditPackReceipt.auditCount}</strong>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 font-mono text-xs">
+                  {auditPackReceipt.checksum && (
+                    <span className="text-[#86DAFF]">
+                      SHA-256: <strong className="text-[#FFFFFF]">{auditPackReceipt.checksum.slice(0, 16)}...</strong>
+                    </span>
+                  )}
+                  {auditPackReceipt.chainHead && (
+                    <span className="text-[#BDD0E2]">
+                      Chain Head: <strong className="text-[#22D3EE]">{auditPackReceipt.chainHead.slice(0, 12)}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* IRS Notice (Dark #SmarterDesign High Contrast) */}

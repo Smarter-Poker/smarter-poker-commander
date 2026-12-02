@@ -50,6 +50,7 @@ function buildPinOverrideHeaders(verifiedStaff) {
 
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
 const PlayerAiInsightsCard = dynamic(() => import('../../../src/components/commander/members/PlayerAiInsightsCard'), { ssr: false });
+const LoyaltyWalletPassCard = dynamic(() => import('../../../src/components/commander/members/LoyaltyWalletPassCard'), { ssr: false });
 
 const TIER_COLORS = {
   daily: '#3B82F6',
@@ -869,6 +870,16 @@ export default function MemberProfile() {
                       onOfferSent={({ message }) => {
                         setToast({ type: 'success', text: message });
                         fetchMember();
+                        broadcastChange('members');
+                      }}
+                    />
+
+                    <LoyaltyWalletPassCard
+                      memberId={m.id}
+                      venueId={venueId}
+                      memberName={memberName || 'Member'}
+                      onSynced={({ message }) => {
+                        setToast({ type: 'success', text: message });
                         broadcastChange('members');
                       }}
                     />

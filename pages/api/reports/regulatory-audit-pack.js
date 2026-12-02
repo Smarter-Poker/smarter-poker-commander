@@ -1,0 +1,370 @@
+/**
+ * 1-Click Regulatory Audit Pack Export API
+ * GET /api/commander/reports/regulatory-audit-pack?venue_id=X&startDate=YYYY-MM-DD&endDate=YYYY-MM-DD&format=json|csv
+ *
+ * Aggregates audit logs, tax compliance events, and cash cage transactions
+ * over the venue-timezone date range, chains all audit records with a
+ * tamper-evident SHA-256 hash chain, and signs the entire serialized package
+ * with a top-level SHA-256 checksum.
+ */
+import { createHash } from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  addDaysToKey,
+  businessDateKey,
+  businessDayRange,
+  isDateKey,
+} from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import {
+  buildAuditHashChain,
+  computeAuditEntryHash,
+  verifyAuditHashChain,
+} from '../../../src/lib/commander/auditChain';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function roundMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+function firstParam(val) {
+  if (Array.isArray(val)) return val[0] ? String(val[0]).trim() : '';
+  return val ? String(val).trim() : '';
+}
+
+/**
+ * Formula-safe CSV cell escaping (RFC 4180 + spreadsheet injection guard).
+ */
+export function escapeCsvCell(val) {
+  if (val === null || val === undefined) return '';
+  const raw = String(val);
+  let safe = raw;
+  if (/^[=+\-@\t\r]/.test(safe)) {
+    safe = `'${safe}`;
+  }
+  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r') || safe !== raw) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+function buildRegulatoryCsv({ packChecksum, chainHeadHash, chainValid, venue, period, summary, auditChain, taxEvents }) {
+  const lines = [];
+  lines.push(`# Regulatory Audit Pack Checksum (SHA-256): ${packChecksum}`);
+  lines.push(`# Tamper-Evident Audit Chain Head Hash: ${chainHeadHash}`);
+  lines.push(`# Audit Chain Integrity Verified: ${chainValid ? 'TRUE' : 'FALSE'}`);
+  lines.push(`# Venue: ${String(venue?.name || 'Venue').replace(/[\r\n]+/g, ' ')}`);
+  lines.push(`# Reporting Window: ${period.start_date} To ${period.end_date} (${period.timezone})`);
+  lines.push('');
+
+  lines.push('Regulatory Summary');
+  lines.push([
+    'Audit Entries',
+    'Tax Events',
+    'W-2G Filed',
+    'W-2G Pending',
+    'Tax Gross USD',
+    'Tax Net USD',
+    'Withholding USD',
+    'Cash Transactions',
+    'Cash Volume USD',
+    'Voided Transactions',
+  ].map(escapeCsvCell).join(','));
+  lines.push([
+    summary.audit_log_count,
+    summary.tax_event_count,
+    summary.w2g_filed_count,
+    summary.w2g_pending_count,
+    summary.total_tax_gross_usd.toFixed(2),
+    summary.total_tax_net_usd.toFixed(2),
+    summary.total_withholding_usd.toFixed(2),
+    summary.cash_transaction_count,
+    summary.cash_total_volume_usd.toFixed(2),
+    summary.voided_transaction_count,
+  ].map(escapeCsvCell).join(','));
+  lines.push('');
+
+  lines.push('Tamper-Evident Audit Chain');
+  lines.push([
+    'Sequence',
+    'Created At',
+    'Action Category',
+    'Action',
+    'Actor',
+    'Target Type',
+    'Target ID',
+    'Status',
+    'Previous Hash',
+    'Entry Hash',
+  ].map(escapeCsvCell).join(','));
+  auditChain.forEach((entry, idx) => {
+    lines.push([
+      idx + 1,
+      entry.created_at || '',
+      entry.action_category || '',
+      entry.action || '',
+      entry.actor_name || entry.actor_type || 'System',
+      entry.target_type || '',
+      entry.target_id || '',
+      entry.status || '',
+      entry.previous_hash || '',
+      entry.entry_hash || '',
+    ].map(escapeCsvCell).join(','));
+  });
+  lines.push('');
+
+  lines.push('IRS W-2G & Tax Compliance Events');
+  lines.push([
+    'Event Date',
+    'Event Type',
+    'Gross Amount USD',
+    'Buy-In USD',
+    'Net Amount USD',
+    'Withholding Required',
+    'Withholding Amount USD',
+    'W-2G Filed',
+    'Player Acknowledged',
+    'Notes',
+  ].map(escapeCsvCell).join(','));
+  taxEvents.forEach((evt) => {
+    lines.push([
+      evt.event_date || '',
+      evt.event_type || '',
+      roundMoney(evt.gross_amount).toFixed(2),
+      roundMoney(evt.buy_in).toFixed(2),
+      roundMoney(evt.net_amount ?? (Number(evt.gross_amount || 0) - Number(evt.buy_in || 0))).toFixed(2),
+      evt.withholding_required ? 'Yes' : 'No',
+      roundMoney(evt.withholding_amount).toFixed(2),
+      evt.w2g_generated ? 'Yes' : 'No',
+      evt.player_acknowledged ? 'Yes' : 'No',
+      evt.notes || '',
+    ].map(escapeCsvCell).join(','));
+  });
+
+  return lines.join('\r\n');
+}
+
+export default async function handler(req, res) {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    if (req.method !== 'GET') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res, req.query.venue_id || null);
+    if (!staff) return;
+
+    const venueId = firstParam(req.query.venue_id) || staff.venue_id;
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Required' });
+    }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Regulatory Audit Pack')) return;
+
+    const supabase = getSupabase();
+    const timeZone = await fetchVenueTimeZone(supabase, venueId);
+    const todayKey = businessDateKey(new Date(), timeZone);
+
+    const rawStart = firstParam(req.query.startDate);
+    const rawEnd = firstParam(req.query.endDate);
+    const format = firstParam(req.query.format).toLowerCase() === 'csv' ? 'csv' : 'json';
+
+    const startKey = isDateKey(rawStart) ? rawStart : addDaysToKey(todayKey, -29);
+    const endKey = isDateKey(rawEnd) ? rawEnd : todayKey;
+
+    if (startKey > endKey) {
+      return res.status(400).json({ success: false, error: 'Start Date Must Be On Or Before End Date' });
+    }
+
+    const startBounds = businessDayRange(startKey, timeZone);
+    const endBounds = businessDayRange(endKey, timeZone);
+    if (!startBounds || !endBounds) {
+      return res.status(400).json({ success: false, error: 'Invalid Date Range' });
+    }
+
+    const startIso = startBounds.start;
+    const endIso = endBounds.end;
+
+    const [
+      { data: venueRow, error: venueErr },
+      { data: auditRows, error: auditErr },
+      { data: taxRows, error: taxErr },
+      { data: cashRows, error: cashErr },
+    ] = await Promise.all([
+      supabase
+        .from('poker_venues')
+        .select('id, name, address, city, state, zip, timezone')
+        .eq('id', venueId)
+        .maybeSingle(),
+      supabase
+        .from('commander_audit_logs')
+        .select('id, action, action_category, actor_name, actor_type, staff_id, user_id, target_type, target_id, target_name, status, changes, metadata, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', startIso)
+        .lt('created_at', endIso)
+        .order('created_at', { ascending: true })
+        .limit(5000),
+      supabase
+        .from('commander_tax_events')
+        .select('id, entry_id, tournament_id, player_id, event_type, event_date, gross_amount, buy_in, net_amount, w2g_generated, withholding_required, withholding_amount, withholding_rate, player_acknowledged, notes, created_at')
+        .eq('venue_id', venueId)
+        .gte('event_date', startKey)
+        .lte('event_date', endKey)
+        .order('event_date', { ascending: true })
+        .limit(5000),
+      supabase
+        .from('commander_cash_transactions')
+        .select('id, type, amount, chip_count, payment_method, player_name, table_number, seat_number, processed_by, voided_by, voided_at, void_reason, notes, created_at')
+        .eq('venue_id', venueId)
+        .gte('created_at', startIso)
+        .lt('created_at', endIso)
+        .order('created_at', { ascending: true })
+        .limit(5000),
+    ]);
+
+    if (venueErr) {
+      console.error('[reports/regulatory-audit-pack] venue lookup error:', venueErr.message || venueErr);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+    if (auditErr) {
+      console.error('[reports/regulatory-audit-pack] audit logs query error:', auditErr.message || auditErr);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+    if (taxErr) {
+      console.error('[reports/regulatory-audit-pack] tax events query error:', taxErr.message || taxErr);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+    if (cashErr) {
+      console.error('[reports/regulatory-audit-pack] cash transactions query error:', cashErr.message || cashErr);
+      return res.status(500).json({ success: false, error: 'Database Error' });
+    }
+
+    const safeAuditLogs = Array.isArray(auditRows) ? auditRows : [];
+    const safeTaxEvents = Array.isArray(taxRows) ? taxRows : [];
+    const safeCashTxns = Array.isArray(cashRows) ? cashRows : [];
+
+    const chainResult = buildAuditHashChain(safeAuditLogs);
+    const verification = verifyAuditHashChain(chainResult.entries);
+
+    const w2gFiledCount = safeTaxEvents.filter((e) => Boolean(e.w2g_generated)).length;
+    const totalTaxGross = roundMoney(safeTaxEvents.reduce((s, e) => s + Math.max(0, Number(e.gross_amount) || 0), 0));
+    const totalTaxNet = roundMoney(
+      safeTaxEvents.reduce((s, e) => {
+        const net = e.net_amount !== null && e.net_amount !== undefined
+          ? Number(e.net_amount) || 0
+          : (Number(e.gross_amount) || 0) - (Number(e.buy_in) || 0);
+        return s + net;
+      }, 0)
+    );
+    const totalWithholding = roundMoney(
+      safeTaxEvents.reduce((s, e) => s + (e.withholding_required ? Math.max(0, Number(e.withholding_amount) || 0) : 0), 0)
+    );
+    const voidedCashCount = safeCashTxns.filter((t) => Boolean(t.voided_at) || String(t.type || '').toLowerCase() === 'void').length;
+    const cashVolume = roundMoney(
+      safeCashTxns
+        .filter((t) => !t.voided_at && String(t.type || '').toLowerCase() !== 'void')
+        .reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0)
+    );
+
+    const summary = {
+      audit_log_count: chainResult.count,
+      tax_event_count: safeTaxEvents.length,
+      w2g_filed_count: w2gFiledCount,
+      w2g_pending_count: Math.max(0, safeTaxEvents.length - w2gFiledCount),
+      total_tax_gross_usd: totalTaxGross,
+      total_tax_net_usd: totalTaxNet,
+      total_withholding_usd: totalWithholding,
+      cash_transaction_count: safeCashTxns.length,
+      cash_total_volume_usd: cashVolume,
+      voided_transaction_count: voidedCashCount,
+    };
+
+    const venueInfo = {
+      id: venueId,
+      name: venueRow?.name || staff.venue_name || 'Venue',
+      address: [venueRow?.address, venueRow?.city, venueRow?.state, venueRow?.zip].filter(Boolean).join(', '),
+      timezone: timeZone,
+    };
+
+    const period = {
+      start_date: startKey,
+      end_date: endKey,
+      window_start: startIso,
+      window_end: endIso,
+      timezone: timeZone,
+    };
+
+    const packageCore = {
+      schema_version: '1.0',
+      generated_at: new Date().toISOString(),
+      venue: venueInfo,
+      period,
+      summary,
+      chain_head_hash: chainResult.head_hash,
+      chain_valid: verification.valid,
+      chain_checked_count: verification.checkedCount,
+      audit_chain: chainResult.entries,
+      tax_events: safeTaxEvents,
+      cash_transactions: safeCashTxns,
+    };
+
+    // Deterministic SHA-256 checksum over the entire serialized regulatory package
+    const packChecksum = createHash('sha256')
+      .update(computeAuditEntryHash(packageCore, chainResult.head_hash), 'utf8')
+      .digest('hex');
+
+    res.setHeader('X-Audit-Pack-SHA256', packChecksum);
+    res.setHeader('X-Audit-Chain-Head', chainResult.head_hash);
+
+    if (format === 'csv') {
+      const csv = buildRegulatoryCsv({
+        packChecksum,
+        chainHeadHash: chainResult.head_hash,
+        chainValid: verification.valid,
+        venue: venueInfo,
+        period,
+        summary,
+        auditChain: chainResult.entries,
+        taxEvents: safeTaxEvents,
+      });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="regulatory-audit-pack-${startKey}-to-${endKey}.csv"`);
+      return res.status(200).send(csv);
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...packageCore,
+        pack_checksum_sha256: packChecksum,
+      },
+    });
+  } catch (err) {
+    try {
+      reportApiError(err, req);
+    } catch (_loggingErr) {
+      console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr);
+    }
+    console.warn('[API Error] reports/regulatory-audit-pack:', err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+  }
+}

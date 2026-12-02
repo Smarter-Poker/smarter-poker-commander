@@ -490,6 +490,209 @@ export const ROOM_STARTER_BLUEPRINTS = {
   },
 };
 
+/**
+ * 4 Guided Sandbox Staff Certification Drills for zero-risk floor, cage,
+ * tournament director, and promotional operations training.
+ */
+export const CERTIFICATION_DRILLS = Object.freeze([
+  Object.freeze({
+    id: 'drill_waitlist_rush',
+    title: 'Friday Rush Waitlist & Table-Change Drill',
+    role: 'Brush / Floor',
+    estimatedMinutes: 5,
+    routeHint: '/commander/waitlist/desk',
+    description: 'Master Peak-Hour Waitlist Flow, SMS Call-Ins, Table-Change Priority, And Must-Move Conversions.',
+    steps: Object.freeze([
+      Object.freeze({
+        id: 'add_walk_in',
+        label: 'Add Walk-In',
+        instruction: 'Register A New Walk-In Player Onto The 1/3 NLH Waitlist With Phone Verification.',
+      }),
+      Object.freeze({
+        id: 'text_call_in',
+        label: 'Text Call-In',
+        instruction: 'Send An SMS Seat-Ready Call-In Alert And Start The 10-Minute Hold Countdown.',
+      }),
+      Object.freeze({
+        id: 'seat_table_change_priority',
+        label: 'Seat Table-Change Priority',
+        instruction: 'Assign An Open Main-Game Seat To The Top Table-Change Request Before Standard Waitlist.',
+      }),
+      Object.freeze({
+        id: 'convert_must_move',
+        label: 'Convert Must-Move',
+        instruction: 'Promote A Feeder Table Player To The Main Game Using The Must-Move Queue.',
+      }),
+      Object.freeze({
+        id: 'clear_no_show',
+        label: 'Clear No-Show',
+        instruction: 'Expire An Unanswered Call-In Past Timeout And Advance The Next Waiting Player.',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    id: 'drill_cage_close',
+    title: 'Cage Buy-In, Fill & Blind Close-Day Drill',
+    role: 'Cashier / Manager',
+    estimatedMinutes: 6,
+    routeHint: '/commander/cashier',
+    description: 'Execute Compliant Chip Buy-Ins, Dual-Signoff Table Fills, Blind Drawer Counts, And Close-Day Sealing.',
+    steps: Object.freeze([
+      Object.freeze({
+        id: 'process_chip_buyin',
+        label: 'Process Chip Buy-In',
+        instruction: 'Record A Player Chip Buy-In At The Cage And Verify Title 31 Aggregation.',
+      }),
+      Object.freeze({
+        id: 'dispatch_dual_signoff_fill',
+        label: 'Dispatch $1,500 Dual-Signoff Fill',
+        instruction: 'Issue A $1,500 Chip Fill With Dual Cashier And Floor Manager Approval.',
+      }),
+      Object.freeze({
+        id: 'run_blind_drawer_count',
+        label: 'Run Blind Drawer Count',
+        instruction: 'Enter Ending Denomination Counts Without Revealing Expected Totals First.',
+      }),
+      Object.freeze({
+        id: 'resolve_variance_cosign',
+        label: 'Resolve Variance Co-Sign',
+        instruction: 'Document Any Drawer Variance Reason And Capture Supervisor Co-Sign PIN.',
+      }),
+      Object.freeze({
+        id: 'seal_close_day',
+        label: 'Seal Close-Day',
+        instruction: 'Finalize The Daily Cage Ledger And Generate The Balanced Close-Day Summary.',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    id: 'drill_tournament_bubble',
+    title: 'Tournament Bubble, H4H & ICM Deal Drill',
+    role: 'Tournament Director',
+    estimatedMinutes: 6,
+    routeHint: '/commander/tournaments',
+    description: 'Run Late-Stage Multi-Table Tournament Operations From Overlay Checks Through W-2G Tax Packets.',
+    steps: Object.freeze([
+      Object.freeze({
+        id: 'check_guarantee_overlay_radar',
+        label: 'Check Guarantee Overlay Radar',
+        instruction: 'Inspect Live Entries Against The Guaranteed Prize Pool To Confirm Overlay Exposure.',
+      }),
+      Object.freeze({
+        id: 'trigger_hand_for_hand',
+        label: 'Trigger Hand-For-Hand',
+        instruction: 'Activate Synchronized Hand-For-Hand Mode One Elimination Before The Money Bubble.',
+      }),
+      Object.freeze({
+        id: 'mark_all_tables_complete',
+        label: 'Mark All Tables Complete',
+        instruction: 'Confirm Every Active Table Has Finished The Current Hand Before Dealing The Next.',
+      }),
+      Object.freeze({
+        id: 'run_icm_chop_calculator',
+        label: 'Run ICM Chop Calculator',
+        instruction: 'Calculate Fair Independent Chip Model Payout Splits For Remaining Final-Table Players.',
+      }),
+      Object.freeze({
+        id: 'export_w2g_tax_packet',
+        label: 'Export W-2G Tax Packet',
+        instruction: 'Generate The Compliant IRS W-2G Payout Packet For Net Winnings Above Threshold.',
+      }),
+    ]),
+  }),
+  Object.freeze({
+    id: 'drill_high_hand_tv',
+    title: 'High-Hand Verification & TV Takeover Drill',
+    role: 'Floor / Promotions',
+    estimatedMinutes: 4,
+    routeHint: '/commander/high-hands',
+    description: 'Verify Qualifying High Hands, Broadcast Instant Room-Wide TV Takeovers, And Print Payout Vouchers.',
+    steps: Object.freeze([
+      Object.freeze({
+        id: 'pick_five_card_hand',
+        label: 'Pick 5-Card Hand',
+        instruction: 'Select The Player Hole Cards And Board Cards In The 5-Card High-Hand Picker.',
+      }),
+      Object.freeze({
+        id: 'verify_qualification',
+        label: 'Verify Qualification',
+        instruction: 'Confirm Both Hole Cards Play, Minimum Pot Size, And Active Promotion Window.',
+      }),
+      Object.freeze({
+        id: 'trigger_tv_takeover',
+        label: 'Trigger 1-Tap TV Takeover',
+        instruction: 'Broadcast The Verified High-Hand Winner Alert Across All Wall Displays.',
+      }),
+      Object.freeze({
+        id: 'print_thermal_voucher',
+        label: 'Print Thermal Voucher',
+        instruction: 'Print The High-Hand Payout Receipt Via Direct ESC/POS Thermal Printer.',
+      }),
+    ]),
+  }),
+]);
+
+/**
+ * Pure deterministic evaluator for Guided Sandbox Staff Certification Drills.
+ *
+ * @param {string} drillId
+ * @param {Array<string>} [completedStepIds]
+ * @returns {{
+ *   drillId: string,
+ *   title: string,
+ *   completedCount: number,
+ *   totalSteps: number,
+ *   percentComplete: number,
+ *   passed: boolean,
+ *   missingSteps: Array<{ id: string, label: string }>
+ * }}
+ */
+export function evaluateCertificationDrill(drillId, completedStepIds = []) {
+  const drill = CERTIFICATION_DRILLS.find((d) => d.id === drillId) || null;
+  if (!drill) {
+    return {
+      drillId: String(drillId || ''),
+      title: 'Unknown Certification Drill',
+      completedCount: 0,
+      totalSteps: 0,
+      percentComplete: 0,
+      passed: false,
+      missingSteps: [],
+    };
+  }
+
+  const completedSet = new Set(
+    Array.isArray(completedStepIds)
+      ? completedStepIds.map((id) => String(id || '').trim()).filter(Boolean)
+      : []
+  );
+
+  const totalSteps = drill.steps.length;
+  const missingSteps = [];
+  let completedCount = 0;
+
+  for (const step of drill.steps) {
+    if (completedSet.has(step.id)) {
+      completedCount += 1;
+    } else {
+      missingSteps.push({ id: step.id, label: step.label });
+    }
+  }
+
+  const percentComplete = totalSteps > 0 ? Math.round((completedCount / totalSteps) * 100) : 0;
+  const passed = totalSteps > 0 && completedCount === totalSteps;
+
+  return {
+    drillId: drill.id,
+    title: drill.title,
+    completedCount,
+    totalSteps,
+    percentComplete,
+    passed,
+    missingSteps,
+  };
+}
+
 export default {
   SANDBOX_STORAGE_KEY,
   SANDBOX_MODE_EVENT,
@@ -500,4 +703,6 @@ export default {
   MIGRATION_VENDOR_PRESETS,
   applyVendorPresetMapping,
   ROOM_STARTER_BLUEPRINTS,
+  CERTIFICATION_DRILLS,
+  evaluateCertificationDrill,
 };

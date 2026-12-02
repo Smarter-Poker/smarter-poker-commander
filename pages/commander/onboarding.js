@@ -18,11 +18,18 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Building2, MapPin, Phone, Mail, User, Check, Loader2, ArrowRight,
   ChevronLeft, Clock, Users, BarChart3, Shield, Smartphone, Zap, Tag, Rocket, Layers,
+  Award, CheckSquare, Square, PlayCircle, RotateCcw,
 } from 'lucide-react';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { ROOM_STARTER_BLUEPRINTS } from '../../src/lib/commander/sandboxMode';
+import {
+  ROOM_STARTER_BLUEPRINTS,
+  CERTIFICATION_DRILLS,
+  evaluateCertificationDrill,
+  setSandboxMode,
+} from '../../src/lib/commander/sandboxMode';
 
 const BLUEPRINT_LIST = Object.values(ROOM_STARTER_BLUEPRINTS);
+const DRILL_PROGRESS_STORAGE_KEY = 'commander_cert_drills_v1';
 
 const FEATURES = [
   { icon: Users, title: 'Digital Waitlist', description: 'Let Players Join From Anywhere With Real-Time Position Updates' },
@@ -67,6 +74,8 @@ export default function VenueOnboardingPage() {
   const [promoMessage, setPromoMessage] = useState('');
   const [selectedPlan, setSelectedPlan] = useState('');
   const [selectedBlueprintId, setSelectedBlueprintId] = useState('');
+  const [drillProgress, setDrillProgress] = useState({});
+  const [sandboxActivated, setSandboxActivated] = useState(false);
   const [formData, setFormData] = useState({
     venueName: '',
     contactName: '',
@@ -79,6 +88,52 @@ export default function VenueOnboardingPage() {
     notes: '',
     promoCode: '',
   });
+
+  // Hydrate saved staff certification drill progress from sessionStorage
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    try {
+      const raw = window.sessionStorage.getItem(DRILL_PROGRESS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        setDrillProgress(parsed);
+      }
+    } catch {
+      // ignore storage parse errors
+    }
+  }, []);
+
+  function saveDrillProgress(next) {
+    setDrillProgress(next);
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem(DRILL_PROGRESS_STORAGE_KEY, JSON.stringify(next));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function handleToggleDrillStep(drillId, stepId) {
+    const current = Array.isArray(drillProgress[drillId]) ? drillProgress[drillId] : [];
+    const exists = current.includes(stepId);
+    const updatedSteps = exists
+      ? current.filter((id) => id !== stepId)
+      : [...current, stepId];
+    saveDrillProgress({ ...drillProgress, [drillId]: updatedSteps });
+  }
+
+  function handleResetDrill(drillId) {
+    const next = { ...drillProgress };
+    delete next[drillId];
+    saveDrillProgress(next);
+  }
+
+  function handleEnableTrainingSandbox() {
+    setSandboxMode(true);
+    setSandboxActivated(true);
+  }
 
   // P0 #1: Read ?email= and ?plan= once router.isReady and jump directly to form
   useEffect(() => {
@@ -296,7 +351,7 @@ export default function VenueOnboardingPage() {
                     </p>
                   </div>
                   {selectedBlueprintId && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold self-start sm:self-center">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C] text-xs font-bold self-start sm:self-center">
                       <Check className="w-3.5 h-3.5" /> Blueprint Ready
                     </span>
                   )}
@@ -317,17 +372,17 @@ export default function VenueOnboardingPage() {
                         <div className="space-y-3">
                           <div>
                             <h3 className="text-base font-bold text-[#F2F7FF]">{bp.title}</h3>
-                            <p className="text-xs text-[#9FB3C8] mt-1">{bp.subtitle}</p>
+                            <p className="text-xs text-[#BDD0E2] mt-1">{bp.subtitle}</p>
                           </div>
 
                           <div className="flex flex-wrap gap-1.5">
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#86DAFF]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
                               {bp.tableCount} Tables
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#22D3EE]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#22D3EE]">
                               {bp.billingLabel}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#2A4560] text-xs font-semibold text-[#BDD0E2]">
+                            <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]">
                               {bp.callTimeoutMinutes} Min Call Timer
                             </span>
                           </div>
@@ -335,7 +390,7 @@ export default function VenueOnboardingPage() {
                           <ul className="space-y-1.5">
                             {bp.highlights.map((item) => (
                               <li key={item} className="text-xs text-[#BDD0E2] flex items-start gap-1.5">
-                                <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
+                                <Check className="w-3.5 h-3.5 text-[#31A24C] shrink-0 mt-0.5" />
                                 <span>{item}</span>
                               </li>
                             ))}
@@ -348,7 +403,7 @@ export default function VenueOnboardingPage() {
                           aria-pressed={isSelected}
                           className={`w-full py-2.5 px-3 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
                             isSelected
-                              ? 'bg-[#10B981] text-[#040D18]'
+                              ? 'bg-[#31A24C] text-white'
                               : 'bg-[#0C55C0] hover:bg-[#1981EC] text-[#F2F7FF]'
                           }`}
                         >
@@ -368,6 +423,165 @@ export default function VenueOnboardingPage() {
                   })}
                 </div>
               </div>
+
+              {/* Guided Staff Certification Drills Launchpad */}
+              {(() => {
+                const drillEvaluations = CERTIFICATION_DRILLS.map((drill) => ({
+                  drill,
+                  result: evaluateCertificationDrill(drill.id, drillProgress[drill.id] || []),
+                }));
+                const certifiedCount = drillEvaluations.filter((d) => d.result.passed).length;
+                const overallPercent = CERTIFICATION_DRILLS.length > 0
+                  ? Math.round((certifiedCount / CERTIFICATION_DRILLS.length) * 100)
+                  : 0;
+
+                return (
+                  <section className="cmd-panel p-6 space-y-5">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div>
+                        <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#22D3EE] mb-1">
+                          <Award className="w-4 h-4" />
+                          <span>Zero-Risk Sandbox Certification</span>
+                        </div>
+                        <h2 className="text-xl font-bold text-[#F2F7FF]">Guided Staff Certification Drills</h2>
+                        <p className="text-sm text-[#BDD0E2]">
+                          Train New Brush, Cashier, Floor, And Tournament Staff Across All 4 Operational Drills Before Opening Night.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+                        <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                          certifiedCount === CERTIFICATION_DRILLS.length
+                            ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                            : 'bg-[#132A42] border-[#445E77] text-[#86DAFF]'
+                        }`}>
+                          <Award className="w-3.5 h-3.5" />
+                          {certifiedCount} / {CERTIFICATION_DRILLS.length} Certified
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleEnableTrainingSandbox}
+                          className="px-3 py-1.5 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <PlayCircle className="w-3.5 h-3.5" />
+                          {sandboxActivated ? 'Training Sandbox Active' : 'Enable Training Sandbox'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="w-full h-2 rounded-full bg-[#040D18] border border-[#132A42] overflow-hidden">
+                      <div
+                        className="h-full bg-[#31A24C] transition-all duration-300"
+                        style={{ width: `${overallPercent}%` }}
+                      />
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {drillEvaluations.map(({ drill, result }) => {
+                        const completedList = Array.isArray(drillProgress[drill.id]) ? drillProgress[drill.id] : [];
+                        return (
+                          <div
+                            key={drill.id}
+                            className={`rounded-xl p-4 border flex flex-col justify-between gap-4 transition-colors ${
+                              result.passed
+                                ? 'bg-[#0D192E] border-[#31A24C]/60'
+                                : 'bg-[#040D18] border-[#445E77]'
+                            }`}
+                          >
+                            <div className="space-y-3">
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <h3 className="text-base font-bold text-[#F2F7FF]">{drill.title}</h3>
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                                      {drill.role}
+                                    </span>
+                                    <span className="px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]">
+                                      ~{drill.estimatedMinutes} Min
+                                    </span>
+                                  </div>
+                                </div>
+                                {result.passed ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/50 text-[#31A24C] text-xs font-bold shrink-0">
+                                    <Award className="w-3.5 h-3.5" /> Certified
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#86DAFF] text-xs font-bold tabular-nums shrink-0">
+                                    {result.completedCount}/{result.totalSteps} ({result.percentComplete}%)
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="text-xs text-[#BDD0E2]">{drill.description}</p>
+
+                              <div className="w-full h-1.5 rounded-full bg-[#0A1829] overflow-hidden">
+                                <div
+                                  className={`h-full transition-all duration-300 ${result.passed ? 'bg-[#31A24C]' : 'bg-[#22D3EE]'}`}
+                                  style={{ width: `${result.percentComplete}%` }}
+                                />
+                              </div>
+
+                              <div className="space-y-1.5">
+                                {drill.steps.map((drillStep) => {
+                                  const isDone = completedList.includes(drillStep.id);
+                                  return (
+                                    <button
+                                      key={drillStep.id}
+                                      type="button"
+                                      role="checkbox"
+                                      aria-checked={isDone}
+                                      onClick={() => handleToggleDrillStep(drill.id, drillStep.id)}
+                                      className={`w-full text-left px-2.5 py-2 rounded-lg border flex items-start gap-2 transition-colors ${
+                                        isDone
+                                          ? 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#F2F7FF]'
+                                          : 'bg-[#0A1829] border-[#132A42] hover:border-[#445E77] text-[#BDD0E2]'
+                                      }`}
+                                    >
+                                      {isDone ? (
+                                        <CheckSquare className="w-4 h-4 text-[#31A24C] shrink-0 mt-0.5" />
+                                      ) : (
+                                        <Square className="w-4 h-4 text-[#7F97B0] shrink-0 mt-0.5" />
+                                      )}
+                                      <span className="min-w-0">
+                                        <span className={`block text-xs font-semibold ${isDone ? 'text-[#31A24C]' : 'text-[#F2F7FF]'}`}>
+                                          {drillStep.label}
+                                        </span>
+                                        <span className="block text-xs text-[#7F97B0] mt-0.5">
+                                          {drillStep.instruction}
+                                        </span>
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#132A42]">
+                              <Link
+                                href={drill.routeHint}
+                                onClick={handleEnableTrainingSandbox}
+                                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#0C55C0] border border-[#445E77] text-xs font-semibold text-[#86DAFF] hover:text-white inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <PlayCircle className="w-3.5 h-3.5" />
+                                Practice In Sandbox
+                              </Link>
+                              {result.completedCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleResetDrill(drill.id)}
+                                  className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[#7F97B0] hover:text-[#F2F7FF] inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  Reset Drill
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
 
               {/* Dual-Track Self-Serve + Demo CTAs */}
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
