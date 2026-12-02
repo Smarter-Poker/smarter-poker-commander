@@ -13,7 +13,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   UtensilsCrossed, Coins, Lock, Loader2, Trophy, Users,
-  Pause, AlertTriangle, X, CheckCircle2, Delete, ArrowLeftRight, Gavel, Sparkles
+  Pause, AlertTriangle, X, CheckCircle2, Delete, ArrowLeftRight, Gavel, Sparkles, QrCode, Clock
 } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -22,6 +22,10 @@ import { createClient } from '@supabase/supabase-js';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import {
+  CONCIERGE_REQUEST_TYPES,
+  estimateConciergeEtaMinutes,
+} from '../../../src/lib/commander/tableConcierge';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -114,6 +118,15 @@ export default function PlayerTableDisplay() {
   const [serviceNotes, setServiceNotes] = useState('');
   const [serviceSending, setServiceSending] = useState(false);
   const [statusToast, setStatusToast] = useState(null);
+
+  // Table-Side QR Concierge Interactive Card
+  const [conciergeType, setConciergeType] = useState('chip_runner');
+  const [conciergeSeat, setConciergeSeat] = useState('');
+  const [conciergeNote, setConciergeNote] = useState('');
+  const [conciergeAmount, setConciergeAmount] = useState('');
+  const [conciergeSending, setConciergeSending] = useState(false);
+  const [conciergeRequests, setConciergeRequests] = useState([]);
+  const [conciergePendingCount, setConciergePendingCount] = useState(0);
 
   // PIN-Gated Switch To Dealer Mode
   const [pinModalOpen, setPinModalOpen] = useState(false);
@@ -287,6 +300,92 @@ export default function PlayerTableDisplay() {
     if (!lastFetchAtRef.current || !nowMs) return Math.max(0, player.time_remaining);
     const elapsed = Math.max(0, Math.floor((nowMs - lastFetchAtRef.current) / 1000));
     return Math.max(0, player.time_remaining - elapsed);
+  };
+
+  // Fetch Table-Side QR Concierge queue status for this table
+  const fetchConciergeQueue = useCallback(async (signal) => {
+    const vid = queryVenue || venueIdRef.current || '';
+    if (!router.isReady || !tableNumber || !vid) return;
+    try {
+      const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+      const res = await fetch(
+        `/api/commander/player/table-concierge?venue_id=${encodeURIComponent(vid)}&table_number=${encodeURIComponent(tableNumber)}`,
+        fetchOpts
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) return;
+      const d = apiData(json);
+      setConciergeRequests(asArray(d.requests));
+      setConciergePendingCount(Number(d.venue_pending_count) || 0);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[player/[tableNumber]] concierge queue fetch error:', err);
+      }
+    }
+  }, [router.isReady, tableNumber, queryVenue]);
+
+  useEffect(() => {
+    if (!router.isReady || !tableNumber || !effectiveVenueId) return;
+    const ctrl = new AbortController();
+    fetchConciergeQueue(ctrl.signal);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchConciergeQueue(ctrl.signal);
+    }, 15000);
+    return () => {
+      ctrl.abort();
+      clearInterval(poll);
+    };
+  }, [router.isReady, tableNumber, effectiveVenueId, fetchConciergeQueue]);
+
+  // Submit Table-Side QR Concierge Request
+  const submitConciergeRequest = async () => {
+    if (!effectiveVenueId || !tableNumber) {
+      setStatusToast({ type: 'error', text: 'Table Venue Not Loaded Yet.' });
+      return;
+    }
+    if (conciergeSending) return;
+    setConciergeSending(true);
+    try {
+      const parsedAmount = conciergeType === 'chip_runner' && conciergeAmount !== ''
+        ? Number(conciergeAmount)
+        : 0;
+      const res = await fetch('/api/commander/player/table-concierge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: Number(effectiveVenueId),
+          table_number: parseInt(tableNumber, 10),
+          seat_number: conciergeSeat ? parseInt(conciergeSeat, 10) : null,
+          request_type: conciergeType,
+          note: conciergeNote.trim(),
+          amount_usd: Number.isFinite(parsedAmount) && parsedAmount >= 0 ? parsedAmount : 0,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setStatusToast({ type: 'error', text: extractErr(json, 'Concierge Request Failed') });
+        return;
+      }
+      const d = apiData(json);
+      const created = d.request || null;
+      const etaMin = d.eta_minutes ?? created?.eta_minutes ?? estimateConciergeEtaMinutes(conciergeType, conciergePendingCount);
+      setConciergeRequests(asArray(d.requests));
+      setConciergePendingCount(Number(d.venue_pending_count) || 0);
+      setConciergeNote('');
+      setConciergeAmount('');
+      const typeLabel = created?.label || CONCIERGE_REQUEST_TYPES.find((t) => t.key === conciergeType)?.label || 'Concierge Service';
+      setStatusToast({
+        type: 'success',
+        text: json.duplicate
+          ? `${typeLabel} Already Active · Est. Arrival: ${etaMin} Min`
+          : `${typeLabel} Sent · Est. Arrival: ${etaMin} Min`,
+      });
+    } catch {
+      setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
+    } finally {
+      setConciergeSending(false);
+    }
   };
 
   // Submit Table-Side Service & Runner Order Request
@@ -523,8 +622,9 @@ export default function PlayerTableDisplay() {
           </div>
         )}
 
-        {/* Main: Read-Only Seat Map */}
-        <div className="flex-1 flex items-center justify-center p-6 overflow-hidden">
+        {/* Main: Read-Only Seat Map + Table-Side QR Concierge Card */}
+        <div className="flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 px-5 py-3 overflow-y-auto lg:overflow-hidden">
+          <div className="flex-1 w-full flex items-center justify-center min-w-0">
           <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
             <div className="absolute inset-[10%] rounded-[50%] bg-[#1a3a1a]/30 border-2 border-[#31A24C]/40" />
@@ -600,6 +700,153 @@ export default function PlayerTableDisplay() {
               );
             })}
           </div>
+          </div>
+
+          {/* Sleek Table-Side QR Concierge Interactive Card */}
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            aria-label="Table-Side QR Concierge"
+            className="w-full lg:w-[340px] xl:w-[360px] flex-shrink-0 bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 flex flex-col gap-3 max-h-full overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#0C55C0]/25 border border-[#22D3EE]/50 flex items-center justify-center flex-shrink-0">
+                  <QrCode className="w-4 h-4 text-[#22D3EE]" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-white leading-tight truncate">Table-Side QR Concierge</h2>
+                  <p className="text-[11px] text-[#BDD0E2] leading-tight">
+                    Est. Arrival: {estimateConciergeEtaMinutes(conciergeType, conciergePendingCount)} Min
+                  </p>
+                </div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#132A42] border border-[#22D3EE]/40 text-[#22D3EE] flex-shrink-0">
+                {conciergeRequests.length > 0 ? `${conciergeRequests.length} Active` : 'Ready'}
+              </span>
+            </div>
+
+            {/* 5 Concierge Request Buttons */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {CONCIERGE_REQUEST_TYPES.map((item) => {
+                const selected = conciergeType === item.key;
+                const IconMap = {
+                  chip_runner: Coins,
+                  floor_ruling: Gavel,
+                  drink_food: UtensilsCrossed,
+                  table_change: ArrowLeftRight,
+                  seat_lock_15m: Clock,
+                };
+                const TypeIcon = IconMap[item.key] || QrCode;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setConciergeType(item.key)}
+                    className={`px-2.5 py-2 rounded-xl border text-left flex items-center gap-2 transition-colors ${
+                      selected
+                        ? 'bg-[#0C55C0]/35 border-[#86DAFF] text-white'
+                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    <TypeIcon className={`w-4 h-4 flex-shrink-0 ${selected ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`} />
+                    <span className="text-[11px] font-bold leading-tight">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Optional Seat Selector */}
+            <div>
+              <label className="text-[11px] font-semibold text-[#BDD0E2] block mb-1">Seat Number (Optional)</label>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setConciergeSeat('')}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
+                    conciergeSeat === ''
+                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                  }`}
+                >
+                  Any
+                </button>
+                {Array.from({ length: Math.min(10, maxSeats) }, (_, i) => String(i + 1)).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setConciergeSeat(conciergeSeat === s ? '' : s)}
+                    className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
+                      conciergeSeat === s
+                        ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                        : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    S{s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Optional Amount For Chip Runner + Quick Note */}
+            {conciergeType === 'chip_runner' && (
+              <input
+                type="number"
+                min="0"
+                step="25"
+                value={conciergeAmount}
+                onChange={(e) => setConciergeAmount(e.target.value)}
+                placeholder="Chip Amount USD (Optional)"
+                aria-label="Chip Amount USD"
+                className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#86DAFF]"
+              />
+            )}
+
+            <input
+              type="text"
+              maxLength={140}
+              value={conciergeNote}
+              onChange={(e) => setConciergeNote(e.target.value)}
+              placeholder="Quick Note (Drink, Chips, Or Seat Request)..."
+              aria-label="Concierge Quick Note"
+              className="w-full px-3 py-2 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-xs placeholder-[#BDD0E2]/55 focus:outline-none focus:border-[#86DAFF]"
+            />
+
+            <button
+              type="button"
+              onClick={submitConciergeRequest}
+              disabled={conciergeSending}
+              className="w-full py-2.5 rounded-xl bg-[#0C55C0] border border-[#86DAFF]/60 text-white text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              {conciergeSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4 text-[#22D3EE]" />}
+              {conciergeSending ? 'Sending Request...' : 'Send Concierge Request'}
+            </button>
+
+            {/* Live Request Status + Est. Arrival Badge */}
+            {conciergeRequests.length > 0 && (
+              <div className="border-t border-[#445E77]/60 pt-2.5 space-y-1.5">
+                <p className="text-[11px] font-bold text-[#86DAFF] uppercase tracking-wider">Live Table Requests</p>
+                {conciergeRequests.slice(0, 4).map((req) => (
+                  <div
+                    key={req.id}
+                    className="px-2.5 py-2 rounded-xl bg-[#040D18] border border-[#445E77]/80 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">
+                        {req.label}{req.seat_number ? ` · Seat ${req.seat_number}` : ''}
+                      </p>
+                      <p className="text-[10px] text-[#BDD0E2] truncate">
+                        {req.status === 'acknowledged' ? 'Staff On The Way' : 'Pending Dispatch'}
+                        {req.note ? ` · ${req.note}` : ''}
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-[#132A42] border border-[#22D3EE]/50 text-[#22D3EE] text-[10px] font-bold whitespace-nowrap flex-shrink-0">
+                      Est. Arrival: {req.eta_minutes} Min
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
         </div>
 
         {/* Bottom Player Roster Strip */}
@@ -761,19 +1008,19 @@ export default function PlayerTableDisplay() {
               onClick={() => setPayWithComps(prev => !prev)}
               className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between text-left ${
                 payWithComps
-                  ? 'bg-[#10B981]/15 border-[#10B981] text-white'
+                  ? 'bg-[#31A24C]/15 border-[#31A24C] text-white'
                   : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
               }`}
             >
               <div className="flex items-center gap-2.5">
-                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#10B981]' : 'text-[#86DAFF]'}`} />
+                <Sparkles className={`w-4 h-4 ${payWithComps ? 'text-[#31A24C]' : 'text-[#86DAFF]'}`} />
                 <div>
                   <p className="text-sm font-bold text-white">Pay With Comps</p>
                   <p className="text-xs text-[#9FB3C8]">Deduct Eligible Order From Comp Balance</p>
                 </div>
               </div>
               <div className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
-                payWithComps ? 'bg-[#10B981] justify-end' : 'bg-[#2A4560] justify-start'
+                payWithComps ? 'bg-[#31A24C] justify-end' : 'bg-[#2A4560] justify-start'
               }`}>
                 <div className="w-5 h-5 rounded-full bg-white" />
               </div>

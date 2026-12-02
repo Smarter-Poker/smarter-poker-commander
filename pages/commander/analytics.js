@@ -4,6 +4,7 @@
  * View venue performance metrics, period-over-period comparisons, daily rollup, and top players.
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -24,6 +25,11 @@ import {
 import {
   addDaysToKey, businessDateKey, diffDaysKeys, formatDateKey, isDateKey,
 } from '../../src/lib/commander/businessDate';
+
+const RoomEconomicsWinBackPanel = dynamic(
+  () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
+  { ssr: false }
+);
 
 function csvCell(val) {
   if (val === null || val === undefined) return '';
@@ -383,6 +389,7 @@ export default function AnalyticsPage() {
   const [rollingUp, setRollingUp] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState(null);
+  const [showRoomEconomics, setShowRoomEconomics] = useState(false);
   const [venueToday, setVenueToday] = useState('');
   const [currentPeriodDays, setCurrentPeriodDays] = useState([]);
   const [stats, setStats] = useState({
@@ -720,6 +727,18 @@ export default function AnalyticsPage() {
         >
           <button
             type="button"
+            onClick={() => setShowRoomEconomics((prev) => !prev)}
+            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+              showRoomEconomics
+                ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#1981EC]'
+            }`}
+          >
+            <DollarSign className="w-4 h-4 text-[#86DAFF]" />
+            Room Economics &amp; VIP Win-Back
+          </button>
+          <button
+            type="button"
             onClick={handleRunDailyRollup}
             disabled={rollingUp}
             className="px-3 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
@@ -824,6 +843,20 @@ export default function AnalyticsPage() {
         )}
 
         <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          {showRoomEconomics && venueId && (
+            <RoomEconomicsWinBackPanel
+              venueId={venueId}
+              defaultTab="economics"
+              onClose={() => setShowRoomEconomics(false)}
+              onCampaignQueued={(campaign) => {
+                const count = Number(campaign?.total_targeted) || 0;
+                setToast({
+                  type: 'success',
+                  text: `Queued VIP Win-Back Campaign For ${count} Players`,
+                });
+              }}
+            />
+          )}
           {loading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />

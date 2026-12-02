@@ -5,6 +5,7 @@
  * inspect per-player event history drilldowns, print standings, and export CSV.
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
@@ -22,6 +23,11 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import { endOfYearKey, formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
+
+const SeriesPoyPanel = dynamic(
+    () => import('../../src/components/commander/tournaments/SeriesPoyPanel'),
+    { ssr: false }
+);
 
 const DEFAULT_STRUCTURE = [
     { position: 1, points: 100 },
@@ -69,8 +75,15 @@ export default function TournamentLeaderboards() {
     const [expandedPlayerKey, setExpandedPlayerKey] = useState(null);
 
     const [showCreate, setShowCreate] = useState(false);
+    const [activeTab, setActiveTab] = useState('seasons');
     const [editingBoardId, setEditingBoardId] = useState(null);
     const [toast, setToast] = useState(null);
+
+    useEffect(() => {
+        if (router.query.tab === 'poy') {
+            setActiveTab('poy');
+        }
+    }, [router.query.tab]);
 
     const [form, setForm] = useState({
         name: '',
@@ -394,15 +407,65 @@ export default function TournamentLeaderboards() {
                     className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
                     innerClassName="max-w-3xl mx-auto"
                 >
-                    <button
-                        onClick={() => (showCreate ? (setShowCreate(false), setEditingBoardId(null)) : openCreateForm())}
-                        className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0"
-                    >
-                        {showCreate ? <><X className="w-4 h-4" /> Close</> : <><Plus className="w-4 h-4" /> New Season</>}
-                    </button>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab(activeTab === 'poy' ? 'seasons' : 'poy')}
+                            className={`h-11 px-3.5 rounded-xl text-sm font-semibold flex items-center gap-2 border flex-shrink-0 ${
+                                activeTab === 'poy'
+                                    ? 'bg-[#1981EC] border-[#38BDF8] text-[#FFFFFF]'
+                                    : 'bg-[#132A42] border-[#2A4560] text-[#86DAFF] hover:text-[#FFFFFF]'
+                            }`}
+                        >
+                            <Trophy className="w-4 h-4" />
+                            Series POY Engine
+                        </button>
+                        {activeTab === 'seasons' && (
+                            <button
+                                onClick={() => (showCreate ? (setShowCreate(false), setEditingBoardId(null)) : openCreateForm())}
+                                className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0"
+                            >
+                                {showCreate ? <><X className="w-4 h-4" /> Close</> : <><Plus className="w-4 h-4" /> New Season</>}
+                            </button>
+                        )}
+                    </div>
                 </PageBar>
 
                 <div className="max-w-3xl mx-auto px-4 py-4 space-y-4">
+
+                    {/* Mode Switcher Tabs */}
+                    <div className="flex items-center gap-2 bg-[#0A1829] border border-[#2A4560] rounded-xl p-1.5 print:hidden">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('seasons')}
+                            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
+                                activeTab === 'seasons'
+                                    ? 'bg-[#0C55C0] text-[#FFFFFF]'
+                                    : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
+                            }`}
+                        >
+                            Season Leaderboards
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab('poy')}
+                            className={`flex-1 min-h-[40px] px-3 rounded-lg text-xs font-bold transition-colors ${
+                                activeTab === 'poy'
+                                    ? 'bg-[#0C55C0] text-[#FFFFFF]'
+                                    : 'text-[#BDD0E2] hover:text-[#FFFFFF]'
+                            }`}
+                        >
+                            Series POY Engine
+                        </button>
+                    </div>
+
+                    {activeTab === 'poy' ? (
+                        <SeriesPoyPanel
+                            venueId={staff.venue_id}
+                            venueName={staff.venue_name || ''}
+                        />
+                    ) : (
+                    <>
 
                     {loadError && <LoadError message={loadError} onRetry={() => fetchBoards()} />}
 
@@ -709,6 +772,8 @@ export default function TournamentLeaderboards() {
                             </div>
                         );
                     })}
+                    </>
+                    )}
                 </div>
 
                 {toast && (

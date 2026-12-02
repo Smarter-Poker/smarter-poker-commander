@@ -20,7 +20,7 @@ import {
   QrCode, Loader2, CheckCircle2, AlertTriangle,
   Receipt, Users, Printer, Clock, Crown,
   Trophy, ListOrdered, ArrowUpRight, ArrowDownLeft, Layers, History, X,
-  ShieldAlert, Coins, Nfc,
+  ShieldAlert, Coins, Nfc, Vault,
 } from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -103,6 +103,10 @@ const CageComplianceDrawer = dynamic(
 );
 const ChipFillRunnerDrawer = dynamic(
   () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
+  { ssr: false }
+);
+const CageVaultMarkersDrawer = dynamic(
+  () => import('../../src/components/commander/cashier/CageVaultMarkersDrawer'),
   { ssr: false }
 );
 
@@ -198,6 +202,7 @@ export default function Cashier() {
   const [showPrintCard, setShowPrintCard] = useState(false);
   const [showComplianceDrawer, setShowComplianceDrawer] = useState(false);
   const [showChipFillsDrawer, setShowChipFillsDrawer] = useState(false);
+  const [showVaultMarkersDrawer, setShowVaultMarkersDrawer] = useState(false);
   const [nfcListening, setNfcListening] = useState(false);
   const [thermalConnected, setThermalConnected] = useState(false);
   const stopNfcRef = useRef(null);
@@ -1871,6 +1876,12 @@ export default function Cashier() {
                   pressed: showChipFillsDrawer,
                 },
                 {
+                  label: 'Vault & Markers',
+                  Icon: Vault,
+                  onClick: () => setShowVaultMarkersDrawer(true),
+                  pressed: showVaultMarkersDrawer,
+                },
+                {
                   label: 'Cage Tools & Title 31',
                   Icon: ShieldAlert,
                   onClick: () => setShowComplianceDrawer(true),
@@ -2007,6 +2018,17 @@ export default function Cashier() {
             venueName={venueName}
             selectedPlayer={selectedPlayer}
             onClose={() => setShowChipFillsDrawer(false)}
+            onNotify={setMessage}
+          />
+        )}
+
+        {/* === CAGE VAULT, DROP RECONCILIATION & VIP PLAYER MARKERS DRAWER (Lazy-Loaded) === */}
+        {showVaultMarkersDrawer && (
+          <CageVaultMarkersDrawer
+            venueId={venueId}
+            venueName={venueName}
+            selectedPlayer={selectedPlayer}
+            onClose={() => setShowVaultMarkersDrawer(false)}
             onNotify={setMessage}
           />
         )}
