@@ -20,6 +20,7 @@ function getSupabase() {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
@@ -115,12 +116,14 @@ export default async function handler(req, res) {
 
         if (error) throw error;
 
-        return res.status(200).json({
+        const responseBody = {
           success: true,
           data: { deleted: true }
-        });
+        };
+        return res.status(200).json(responseBody);
       }
 
+      res.setHeader('Allow', ['GET', 'PUT', 'DELETE']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }

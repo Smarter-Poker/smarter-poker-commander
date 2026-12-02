@@ -82,6 +82,11 @@ export default async function handler(req, res) {
 
       const venueId = staff.venue_id;
 
+      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) {
+        res.setHeader('Allow', 'GET, POST, PUT, DELETE');
+        return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      }
+
       // GET - List all game types for this venue
       if (req.method === 'GET') {
         const showInactive = req.query.include_inactive === 'true';
@@ -204,7 +209,8 @@ export default async function handler(req, res) {
               return res.status(500).json({ success: false, error: 'Failed To Reorder Game Types' });
             }
           }
-          return res.status(200).json({ success: true, data: { reordered: items.length } });
+          const reorderResponse = { success: true, data: { reordered: items.length } };
+          return res.status(200).json(reorderResponse);
         }
 
         const id = req.query.id;
@@ -312,10 +318,9 @@ export default async function handler(req, res) {
         if (!data) return res.status(404).json({ success: false, error: 'Game Type Not Found' });
         return res.status(200).json({ success: true, data, archived: true });
       }
-
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
-      console.warn('Game types API error:', err);
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[game-types] API error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   } catch (err) {

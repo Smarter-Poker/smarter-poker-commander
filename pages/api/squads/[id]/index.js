@@ -94,12 +94,14 @@ async function handleGet(req, res, id) {
       squad.poker_venues = null;
     }
 
-    return res.status(200).json({
+    const responseBody = {
       success: true,
       data: { squad }
-    });
+    };
+    return res.status(200).json(responseBody);
   } catch (error) {
-    console.warn('Get squad error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('Get squad error:', error);
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Squad' }

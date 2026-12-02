@@ -153,7 +153,8 @@ async function handleJoin(req, res, code) {
           .update({ member_status: 'active' })
           .eq('id', existing.id);
         if (acceptError) throw acceptError;
-        return res.status(200).json({ success: true, data: { squad_id: squad.id } });
+        const acceptedBody = { success: true, data: { squad_id: squad.id } };
+        return res.status(200).json(acceptedBody);
       }
       return res.status(400).json({
         success: false,

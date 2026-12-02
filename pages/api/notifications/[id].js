@@ -118,8 +118,6 @@ export default async function handler(req, res) {
 
       return res.status(200).json({ success: true });
     }
-
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/notifications/[id].js]', err);

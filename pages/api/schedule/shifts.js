@@ -508,7 +508,8 @@ async function handlePatch(req, res) {
 
     return res.status(200).json({ success: true, data: updated });
   } catch (err) {
-    console.warn('[Schedule Shifts] PATCH error:', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[Schedule Shifts] PATCH error:', err);
     return res.status(500).json({
       success: false,
       error: { message: 'Failed To Update Shift' },

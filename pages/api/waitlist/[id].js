@@ -354,9 +354,11 @@ export default async function handler(req, res) {
           } catch { /* audit non-blocking */ }
         }
 
-        return res.status(200).json({ success: true, data });
+        const responseBody = { success: true, data };
+        return res.status(200).json(responseBody);
       } catch (err) {
-        console.warn('Waitlist patch error:', err);
+        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('Waitlist patch error:', err);
         return res.status(500).json({
           success: false,
           error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }

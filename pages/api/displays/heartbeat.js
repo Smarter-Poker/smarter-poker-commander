@@ -81,8 +81,9 @@ export default async function handler(req, res) {
           return res.status(200).json({ success: true, timestamp: now });
 
       } catch (err) {
-          console.warn('Heartbeat error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+          console.error('[displays/heartbeat] Heartbeat error:', err);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
 
   } catch (err) {

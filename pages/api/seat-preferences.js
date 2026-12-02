@@ -28,6 +28,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -119,8 +120,9 @@ async function getPreferences(req, res) {
       data: { preferences: prefs || { preferred_seats: [], left_handed: false, near_tv: null, away_from_tv: null, notes: null } }
     });
   } catch (error) {
-    console.warn('Get preferences error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[seat-preferences] Get preferences error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }
 
@@ -157,8 +159,8 @@ async function savePreferences(req, res) {
 
     return res.status(200).json({ success: true, data: { preferences: pref } });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('Save preferences error:', error);
-    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[seat-preferences] Save preferences error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }

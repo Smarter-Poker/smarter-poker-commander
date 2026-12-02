@@ -87,8 +87,9 @@ export default async function handler(req, res) {
         const sorted = sortAnnouncementsByPriority(filtered);
         return res.status(200).json({ success: true, data: sorted });
       } catch (err) {
-        console.warn('Get announcements error:', err);
-        return res.status(500).json({ success: false, error: err.message || 'Failed To Fetch Announcements' });
+        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('[announcements] Get announcements error:', err);
+        return res.status(500).json({ success: false, error: 'Failed To Fetch Announcements' });
       }
     }
 
@@ -133,8 +134,9 @@ export default async function handler(req, res) {
         if (error) throw error;
         return res.status(200).json({ success: true, data: { announcement: data } });
       } catch (err) {
-        console.warn('Create announcement error:', err);
-        return res.status(500).json({ success: false, error: err.message || 'Failed To Create Announcement' });
+        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('[announcements] Create announcement error:', err);
+        return res.status(500).json({ success: false, error: 'Failed To Create Announcement' });
       }
     }
 
@@ -188,8 +190,9 @@ export default async function handler(req, res) {
         if (error) throw error;
         return res.status(200).json({ success: true, data: { announcement: data } });
       } catch (err) {
-        console.warn('Update announcement error:', err);
-        return res.status(500).json({ success: false, error: err.message || 'Failed To Update Announcement' });
+        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('[announcements] Update announcement error:', err);
+        return res.status(500).json({ success: false, error: 'Failed To Update Announcement' });
       }
     }
 
@@ -218,8 +221,9 @@ export default async function handler(req, res) {
         if (error) throw error;
         return res.status(200).json({ success: true });
       } catch (err) {
-        console.warn('Delete announcement error:', err);
-        return res.status(500).json({ success: false, error: err.message || 'Failed To Delete Announcement' });
+        try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('[announcements] Delete announcement error:', err);
+        return res.status(500).json({ success: false, error: 'Failed To Delete Announcement' });
       }
     }
 

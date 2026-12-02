@@ -119,12 +119,14 @@ export default async function handler(req, res) {
 
         if (error) throw error;
 
-        return res.status(200).json({
+        const responseBody = {
           success: true,
           data: { unfollowed: true }
-        });
+        };
+        return res.status(200).json(responseBody);
       }
 
+      res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }

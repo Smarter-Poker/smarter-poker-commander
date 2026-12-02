@@ -20,9 +20,15 @@ function getSupabase() {
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
-  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-    if (!applyRateLimit(req, res, LIMITS.write)) return;
-  }
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    }
+
+    if (!['GET', 'POST'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, POST');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
 
 
     // 2026-08-20 audit fix: the guard only ran for writes, so the GET below
@@ -88,9 +94,6 @@ export default async function handler(req, res) {
 
         return res.status(200).json({ success: true, scans: data, total: count });
     }
-
-    res.setHeader('Allow', 'GET, POST');
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/qr-scan.js]', err);

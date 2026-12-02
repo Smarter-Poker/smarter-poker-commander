@@ -18,11 +18,12 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   RefreshCw, Clock, Users, ArrowRightLeft, Coffee,
   CheckCircle2, AlertTriangle, RotateCcw, ChevronDown, ChevronUp,
-  History, Play, ArrowLeft, ArrowRight, Power, ShieldAlert, Settings2, X
+  History, Play, ArrowLeft, ArrowRight, Power, ShieldAlert, Settings2, X, Scale
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 const PushStringPanel = dynamic(() => import('../../src/components/commander/dealers/PushStringPanel'), { ssr: false });
+const DealerFairnessOptimizerPanel = dynamic(() => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -114,6 +115,7 @@ export default function DealerRotation() {
   const [showOffDuty, setShowOffDuty] = useState(false);
   const [editingString, setEditingString] = useState(false);
   const [stringOrderIds, setStringOrderIds] = useState([]);
+  const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
   const [panelRefreshKey, setPanelRefreshKey] = useState(0);
   const [toast, setToast] = useState(null);
 
@@ -580,7 +582,19 @@ export default function DealerRotation() {
           status={`${dealingDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available${unassignedTables.length > 0 ? ` · ${unassignedTables.length} Open Table${unassignedTables.length > 1 ? 's' : ''}` : ''}`}
           className="px-4 py-2 border-b border-[#2A4560]"
         >
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowFairnessOptimizer((prev) => !prev)}
+              aria-pressed={showFairnessOptimizer}
+              className={`px-3 py-2 rounded-lg text-xs font-semibold border min-h-[44px] inline-flex items-center gap-1.5 transition-colors ${
+                showFairnessOptimizer
+                  ? 'bg-[#132A42] border-[#1981EC] text-[#86DAFF]'
+                  : 'bg-[#0A1829] border-[#2A4560] text-[#22D3EE] hover:border-[#22D3EE]'
+              }`}
+            >
+              <Scale className="w-4 h-4" /> Fairness Optimizer
+            </button>
             <Link
               href="/commander/dealers"
               className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0A1829] border border-[#2A4560] text-[#BDD0E2] hover:text-white hover:border-[#1981EC] min-h-[44px] inline-flex items-center gap-1.5"
@@ -618,6 +632,21 @@ export default function DealerRotation() {
                 }}
               />
             </div>
+            {showFairnessOptimizer && (
+              <div style={{ padding: '16px 16px 0 16px' }}>
+                <DealerFairnessOptimizerPanel
+                  venueId={venueId}
+                  requestConfirm={requestConfirm}
+                  refreshKey={panelRefreshKey}
+                  onClose={() => setShowFairnessOptimizer(false)}
+                  onApplied={(msg) => {
+                    fetchData();
+                    setPanelRefreshKey((k) => k + 1);
+                    setToast({ type: 'success', text: msg || 'Fair Rotation Applied' });
+                  }}
+                />
+              </div>
+            )}
             <div className="dr-grid">
 
             {/* ── LEFT: Push String + Currently Dealing ── */}

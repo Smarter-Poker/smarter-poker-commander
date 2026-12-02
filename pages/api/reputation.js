@@ -148,6 +148,13 @@ async function getReputation(req, res, staff) {
   const supabase = getSupabase();
 
   try {
+    if (!rawPlayerId && (venueId === null || venueId === undefined)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'MISSING_FIELDS', message: 'Player ID Or Venue ID Required' }
+      });
+    }
+
     if (rawPlayerId) {
       if (venueId === null || venueId === undefined) {
         return res.status(400).json({
@@ -264,13 +271,9 @@ async function getReputation(req, res, staff) {
         data: { scores: enriched }
       });
     }
-
-    return res.status(400).json({
-      success: false,
-      error: { code: 'MISSING_FIELDS', message: 'Player ID Or Venue ID Required' }
-    });
   } catch (error) {
-    console.warn('Get reputation error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[reputation] Get reputation error:', error);
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Load Reputation Data' }

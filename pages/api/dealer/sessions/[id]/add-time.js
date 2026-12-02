@@ -167,8 +167,9 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
-      console.warn('Add time error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[dealer/sessions/add-time] error:', err);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 
   } catch (err) {

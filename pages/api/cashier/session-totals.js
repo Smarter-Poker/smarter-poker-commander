@@ -41,6 +41,9 @@ export default async function handler(req, res) {
     if (!staff) return;
 
     const { session_id, table_number, venue_id: rawVenueId } = req.query || {};
+    if (!session_id && !table_number) {
+      return res.status(400).json({ success: false, error: 'Session ID Or Table Number Required' });
+    }
 
     if (session_id) {
       // Verify session exists and belongs to the authenticated staff member's venue
@@ -145,8 +148,6 @@ export default async function handler(req, res) {
 
       return res.status(200).json({ success: true, data: result });
     }
-
-    return res.status(400).json({ success: false, error: 'Session ID Or Table Number Required' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Session totals error:', err);

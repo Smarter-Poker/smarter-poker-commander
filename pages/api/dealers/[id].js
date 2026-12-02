@@ -47,6 +47,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Dealer ID Is Required' });
     }
 
+    if (!['GET', 'PATCH', 'DELETE'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, PATCH, DELETE');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
     // Load dealer and enforce strict venue ownership on every method
     const { data: existing, error: fetchError } = await getSupabase()
       .from('commander_dealers')
@@ -176,8 +181,6 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ success: true, data: { deleted: true } });
     }
-
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/dealers/[id].js]', err);

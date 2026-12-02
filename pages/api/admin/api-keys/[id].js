@@ -47,44 +47,45 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Key ID Required' });
     }
 
-    if (req.method === 'DELETE') {
-      const { data: keyRow, error: lookupErr } = await supabase
-        .from('commander_api_keys')
-        .select('id, venue_id')
-        .eq('id', id)
-        .maybeSingle();
-
-      if (lookupErr) {
-        return res.status(500).json({ success: false, error: 'Failed To Look Up API Key' });
-      }
-      if (!keyRow) {
-        return res.status(404).json({ success: false, error: 'API Key Not Found' });
-      }
-
-      if (queryVenueId && String(keyRow.venue_id) !== String(queryVenueId)) {
-        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-      }
-
-      const staff = scope.staff;
-      const allowed = isVenueAllowedInScope(scope, keyRow.venue_id)
-        && await isAuthorizedForVenue(supabase, req, res, staff, keyRow.venue_id);
-      if (!allowed) {
-        return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-      }
-
-      const { error } = await supabase
-        .from('commander_api_keys')
-        .update({ is_active: false })
-        .eq('id', id)
-        .eq('venue_id', keyRow.venue_id);
-
-      if (error) {
-        return res.status(500).json({ success: false, error: 'Failed To Revoke API Key' });
-      }
-      return res.status(200).json({ success: true });
+    if (req.method !== 'DELETE') {
+      res.setHeader('Allow', 'DELETE');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    const { data: keyRow, error: lookupErr } = await supabase
+      .from('commander_api_keys')
+      .select('id, venue_id')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (lookupErr) {
+      return res.status(500).json({ success: false, error: 'Failed To Look Up API Key' });
+    }
+    if (!keyRow) {
+      return res.status(404).json({ success: false, error: 'API Key Not Found' });
+    }
+
+    if (queryVenueId && String(keyRow.venue_id) !== String(queryVenueId)) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    }
+
+    const staff = scope.staff;
+    const allowed = isVenueAllowedInScope(scope, keyRow.venue_id)
+      && await isAuthorizedForVenue(supabase, req, res, staff, keyRow.venue_id);
+    if (!allowed) {
+      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    }
+
+    const { error } = await supabase
+      .from('commander_api_keys')
+      .update({ is_active: false })
+      .eq('id', id)
+      .eq('venue_id', keyRow.venue_id);
+
+    if (error) {
+      return res.status(500).json({ success: false, error: 'Failed To Revoke API Key' });
+    }
+    return res.status(200).json({ success: true });
   } catch (err) {
     try {
       reportApiError(err, req);

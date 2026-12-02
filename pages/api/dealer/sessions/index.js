@@ -134,7 +134,8 @@ export default async function handler(req, res) {
 
       return res.status(200).json({ success: true, data: withTimeRemaining });
     } catch (err) {
-      console.warn('Dealer sessions error:', err);
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[dealer/sessions] Dealer sessions error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 

@@ -93,7 +93,8 @@ async function handleGet(req, res, deviceId, staff) {
       data: { display }
     });
   } catch (error) {
-    console.warn('Get config error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[displays/config] Get config error:', error);
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Get Config' }

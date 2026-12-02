@@ -26,6 +26,7 @@ const SeatActionDrawer = dynamic(() => import('../../src/components/commander/ta
 const AddTableModal = dynamic(() => import('../../src/components/commander/tables/AddTableModal'), { ssr: false });
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
+const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -107,6 +108,7 @@ export default function CommanderTablesPage() {
   const [seatDrawer, setSeatDrawer] = useState(null); // { tableId, seatNumber }
   const [showAddModal, setShowAddModal] = useState(false);
   const [showPrivateBookingModal, setShowPrivateBookingModal] = useState(false);
+  const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [page, setPage] = useState(1);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'live' | 'idle' | 'tournament' | 'maintenance'
@@ -618,7 +620,22 @@ export default function CommanderTablesPage() {
             status={`${venue?.name ? `${venue.name} - ` : ''}${tables.length} Tables (${allActiveCount} Active)`}
             style={{ position: 'sticky', top: 0, zIndex: 50, padding: '6px 16px', borderBottom: '1px solid #2A4560', background: '#0A1829' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                aria-expanded={showDemandAdvisor}
+                onClick={() => setShowDemandAdvisor((v) => !v)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44,
+                  background: showDemandAdvisor ? '#0C55C0' : '#0D192E',
+                  color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
+                  fontWeight: 600, fontSize: '13px', borderRadius: '8px',
+                  border: `1px solid ${showDemandAdvisor ? '#22D3EE' : '#445E77'}`,
+                  cursor: 'pointer',
+                }}
+              >
+                <Table2 size={15} aria-hidden="true" /> Demand Advisor
+              </button>
               <button
                 type="button"
                 onClick={() => setShowPrivateBookingModal(true)}
@@ -636,6 +653,17 @@ export default function CommanderTablesPage() {
           </PageBar>
 
           <main style={{ maxWidth: '1400px', margin: '0 auto', padding: '16px' }}>
+
+            {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
+            {showDemandAdvisor && venueId && (
+              <div style={{ marginBottom: 16 }}>
+                <TableDemandAdvisorPanel
+                  venueId={venueId}
+                  compact
+                  onClose={() => setShowDemandAdvisor(false)}
+                />
+              </div>
+            )}
 
             {/* Filter & Search Bar */}
             {tables.length > 0 && (

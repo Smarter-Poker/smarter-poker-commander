@@ -343,7 +343,9 @@ export default async function handler(req, res) {
         .maybeSingle();
       if (updErr) {
         if (respondToMembershipRpcError(res, updErr)) return;
-        return res.status(500).json({ success: false, error: updErr.message });
+        try { reportApiError(updErr, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('[rsvps/[id]] update failed:', updErr.message || updErr);
+        return res.status(500).json({ success: false, error: 'Database Error' });
       }
       if (!updated) {
         return res.status(404).json({ success: false, error: 'RSVP not found' });

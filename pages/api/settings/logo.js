@@ -179,12 +179,14 @@ export default async function handler(req, res) {
                   return res.status(500).json({ success: false, error: 'Failed To Save Logo Settings' });
               }
 
-              return res.status(200).json({
+              const responseBody = {
                   success: true,
                   data: { club_logo_url: logoUrl }
-              });
+              };
+              return res.status(200).json(responseBody);
           }
 
+          res.setHeader('Allow', ['POST', 'DELETE']);
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       } catch (err) {
           console.warn('Logo API error:', err);

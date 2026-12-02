@@ -135,11 +135,12 @@ export default async function handler(req, res) {
           }
 
           // Prevent caching - each request must hit the server
-          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Cache-Control', 'private, no-store');
           return res.status(200).json({ success: true, hands_dealt: newCount });
       } catch (err) {
-          console.warn('Hand count error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+          console.error('[dealer/hand-count] error:', err);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
 
   } catch (err) {

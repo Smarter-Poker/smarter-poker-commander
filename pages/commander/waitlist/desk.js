@@ -41,6 +41,7 @@ const TableChangeDrawer = dynamic(() => import('../../../src/components/commande
 const TableChangeBoardPanel = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeBoardPanel'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
+const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -220,6 +221,7 @@ export default function WaitlistDesk() {
   const [showAddWalkIn, setShowAddWalkIn] = useState(false);
   const [addDefaultSource, setAddDefaultSource] = useState('walk_in');
   const [showTableChanges, setShowTableChanges] = useState(false);
+  const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
@@ -1271,6 +1273,20 @@ export default function WaitlistDesk() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
+              aria-expanded={showDemandAdvisor}
+              onClick={() => setShowDemandAdvisor((v) => !v)}
+              style={{
+                ...makeBtn(c),
+                background: showDemandAdvisor ? '#0C55C0' : '#0D192E',
+                border: `2px solid ${showDemandAdvisor ? '#22D3EE' : c.borderColor}`,
+                color: showDemandAdvisor ? '#FFFFFF' : '#86DAFF',
+                fontSize: '13px', padding: '7px 12px',
+              }}
+            >
+              <Clock size={15} aria-hidden="true" /> Demand Advisor
+            </button>
+            <button
+              type="button"
               onClick={() => setShowTableChanges(true)}
               style={{
                 ...makeBtn(c),
@@ -1307,6 +1323,17 @@ export default function WaitlistDesk() {
             </button>
           </div>
         </div>
+
+        {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
+        {showDemandAdvisor && venueId && (
+          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: `1px solid ${c.borderColor}33` }}>
+            <TableDemandAdvisorPanel
+              venueId={venueId}
+              compact
+              onClose={() => setShowDemandAdvisor(false)}
+            />
+          </div>
+        )}
 
         {/* ═══ LAZY-LOADED DESK POWER PANEL (PA VOICE, ETA PILLS, AI GAME-START RADAR) ═══ */}
         <DeskPowerPanel

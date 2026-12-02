@@ -216,9 +216,11 @@ async function listEntries(req, res, tournamentId) {
       }
     }
 
-    return res.status(200).json({ success: true, data: payload });
+    const responseBody = { success: true, data: payload };
+    return res.status(200).json(responseBody);
   } catch (error) {
-    console.warn('List entries error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('List entries error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }

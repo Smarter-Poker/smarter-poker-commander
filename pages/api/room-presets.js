@@ -84,6 +84,11 @@ export default async function handler(req, res) {
       const staffName = _g.display_name || _g.name || 'Staff';
       const staffUserId = _g.user_id || _g.linked_user_id || _g.id || null;
 
+      if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) {
+        res.setHeader('Allow', 'GET, POST, PUT, DELETE');
+        return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      }
+
       // GET - List all presets (owner, manager, dualrate, floor)
       if (req.method === 'GET') {
         if (!READ_AND_APPLY_ROLES.includes(staffRole)) {
@@ -492,10 +497,9 @@ export default async function handler(req, res) {
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
         return res.status(200).json({ success: true });
       }
-
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
-      console.warn('Daily presets API error:', err);
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[room-presets] Daily presets API error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   } catch (err) {
