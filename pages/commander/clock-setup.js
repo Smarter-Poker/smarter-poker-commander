@@ -1,32 +1,37 @@
 /**
  * Tournament Clock Setup - Named Preset Manager
- * Full CRUD for clock display presets saved to Supabase
- * Presets selectable when creating/editing tournaments
+ * Full CRUD for clock display presets saved to Supabase with live preview,
+ * Set Default action, Sound Pack auditioning, and Preview Live Clock link.
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { Palette, Save, Loader2, Check, Plus, Trash2, Copy, Volume2, VolumeX, MonitorPlay } from 'lucide-react';
+import {
+    Palette, Save, Loader2, Check, Plus, Trash2, Copy, Volume2, VolumeX,
+    MonitorPlay, Star, ExternalLink
+} from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import SdSwatchPicker from '../../src/components/commander/shared/SdSwatchPicker';
 import { normalizeClockPreset } from '../../src/lib/commander/sdPalette';
+import { asArray, apiData, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 
 const DEFAULT_THEME = {
     background: '#0D192E',
     text: '#FFFFFF',
     accent: '#1981EC',
     blinds: '#FFFFFF',
-    headerBg: 'rgba(0,0,0,0.3)' };
+    headerBg: 'rgba(0,0,0,0.3)'
+};
 
 const DEFAULT_DISPLAY_OPTIONS = {
     chip_denominations: [
-        // Every default is an SD_SWATCHES colour, so the picker shows it chosen.
         { value: 25, color: '#31A24C', label: '25' },
         { value: 100, color: '#000000', label: '100' },
         { value: 500, color: '#1981EC', label: '500' },
@@ -50,7 +55,8 @@ const DEFAULT_DISPLAY_OPTIONS = {
     sound_final_table: true,
     burn_in_prevention: false,
     logo_url: '',
-    background_image_url: '' };
+    background_image_url: ''
+};
 
 const SOUND_PACKS = [
     { value: 'classic', label: 'Classic', desc: 'Single Clean Tones' },
@@ -60,9 +66,6 @@ const SOUND_PACKS = [
     { value: 'voice', label: 'Voice (Chime)', desc: 'Chime Fallback' },
 ];
 
-// Every starter colour is an SD_SWATCHES colour (src/lib/commander/sdPalette.js).
-// The old purple and gold starters painted prohibited hues; they are now
-// Royal Blue and Ice Elite.
 const STARTER_THEMES = [
     { name: 'Midnight Blue', theme: { background: '#0D192E', text: '#FFFFFF', accent: '#1981EC', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
     { name: 'Classic Green', theme: { background: '#0A3D0A', text: '#FFFFFF', accent: '#31A24C', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
@@ -72,7 +75,6 @@ const STARTER_THEMES = [
     { name: 'Stealth Black', theme: { background: '#000000', text: '#FFFFFF', accent: '#BDD0E2', blinds: '#FFFFFF', headerBg: 'rgba(0,0,0,0.3)' } },
 ];
 
-/* Page Help tours (Dan, 2026-10-17: the header words moved behind the "?"). */
 const LIST_STEPS = [
     {
         title: 'New Preset',
@@ -81,7 +83,7 @@ const LIST_STEPS = [
     },
     {
         title: 'Your Presets',
-        body: 'Each Saved Theme Shows Its Colors. Tap One To Edit It. Tournaments Pick A Preset For Their TV Clock.',
+        body: 'Each Saved Theme Shows Its Colors. Set A Default, Duplicate, Preview Live, Or Edit.',
         target: '[data-tour="cs-list"]',
     },
     {
@@ -90,6 +92,7 @@ const LIST_STEPS = [
         target: '[data-tour="cs-templates"]',
     },
 ];
+
 const EDITOR_STEPS = [
     {
         title: 'Live Preview',
@@ -113,33 +116,69 @@ const EDITOR_STEPS = [
     },
 ];
 
+function extractError(json, fallback) {
+    if (!json) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    return fallback;
+}
+
+function playTestSound(pack) {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return false;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        const freqs = pack === 'chime' || pack === 'voice'
+            ? [523.25, 659.25, 783.99]
+            : pack === 'bell'
+                ? [880]
+                : pack === 'arcade'
+                    ? [440, 660, 880, 1100]
+                    : [660, 660];
+        freqs.forEach((f, idx) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = pack === 'arcade' ? 'square' : pack === 'bell' ? 'triangle' : 'sine';
+            osc.frequency.setValueAtTime(f, now + idx * 0.12);
+            gain.gain.setValueAtTime(0.18, now + idx * 0.12);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + (pack === 'bell' ? 0.65 : 0.22));
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + idx * 0.12);
+            osc.stop(now + idx * 0.12 + (pack === 'bell' ? 0.7 : 0.25));
+        });
+        setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 1200);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export default function ClockSetup() {
+    const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
-  // ── Toast auto-dismiss ──
-  const { requestConfirm, ConfirmDialog } = useConfirmAction();
-
-  useEffect(() => { busEmit.sessionStart('commander-clock-setup'); }, []);
+    useEffect(() => { busEmit.sessionStart('commander-clock-setup'); }, []);
     const router = useRouter();
     const [staff, setStaff] = useState(null);
     const [presets, setPresets] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(null);
     const [saving, setSaving] = useState(false);
-    const [saved, setSaved] = useState(false);
-    const [editing, setEditing] = useState(null); // preset object being edited, or 'new'
+    const [settingDefaultId, setSettingDefaultId] = useState(null);
+    const [editing, setEditing] = useState(null); // preset object or 'new'
     const [formName, setFormName] = useState('');
     const [formTheme, setFormTheme] = useState({ ...DEFAULT_THEME });
     const [formDisplay, setFormDisplay] = useState({ ...DEFAULT_DISPLAY_OPTIONS });
     const [formDefault, setFormDefault] = useState(false);
+    const [previewTournamentId, setPreviewTournamentId] = useState(null);
+    const [toast, setToast] = useState(null);
 
-  // ── Toast notification state ──
-  const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
+    useEffect(() => {
+        if (!toast) return;
+        const t = setTimeout(() => setToast(null), 4000);
+        return () => clearTimeout(t);
+    }, [toast]);
 
     useEffect(() => {
         const stored = getStaffSession();
@@ -148,120 +187,233 @@ export default function ClockSetup() {
             const s = JSON.parse(stored);
             if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
             setStaff(s);
-        } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    }, []);
+        } catch {
+            router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        }
+    }, [router]);
 
-    const fetchPresets = useCallback(async () => {
+    const fetchPresets = useCallback(async (signal = undefined) => {
         setLoading(true);
         try {
-            const json = await commanderFetchJSON('/api/commander/clock-presets', {});
-            // Saved colours are read through normalizeSdColor (a banned hue saved
-            // before the swatch picker renders as its nearest approved colour).
-            if (json.success) setPresets((json.data || []).map(normalizeClockPreset));
-        } catch (err) { console.warn(err); }
-        finally { setLoading(false); }
+            const res = await commanderFetch('/api/commander/clock-presets', signal ? { signal } : {});
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setLoadError(extractError(json, 'Could Not Load Clock Presets'));
+                return;
+            }
+            setLoadError(null);
+            if (Array.isArray(json?.data)) {
+                setPresets((json.data || []).map(normalizeClockPreset));
+            } else {
+                setPresets([]);
+            }
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            console.warn(err);
+            setLoadError('Could Not Load Clock Presets');
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
-    useEffect(() => { if (staff) { const _c = new AbortController(); fetchPresets(_c.signal); return () => _c.abort(); } }, [staff, fetchPresets]);
+    useEffect(() => {
+        if (!staff?.venue_id) return;
+        const controller = new AbortController();
+        fetchPresets(controller.signal);
+        // Find one active/upcoming tournament for live TV clock preview link (P1-07)
+        (async () => {
+            try {
+                const res = await commanderFetch(
+                    `/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&status=current_future&limit=5`,
+                    { signal: controller.signal }
+                );
+                const json = await readJson(res);
+                if (!apiFailed(res, json)) {
+                    const list = asArray(apiData(json).tournaments);
+                    if (list.length > 0) setPreviewTournamentId(list[0].id);
+                }
+            } catch { /* optional preview link */ }
+        })();
+        return () => controller.abort();
+    }, [staff, fetchPresets]);
 
-    // Commander Data Bus - sync clock presets
-    useCommanderSync(staff?.venue_id || '', fetchPresets, { entities: ['tournaments'] });
+    useCommanderSync(staff?.venue_id || '', () => { fetchPresets(); }, { entities: ['tournaments'] });
 
     const startNew = (starterTheme = null) => {
         setEditing('new');
         setFormName(starterTheme?.name || '');
         setFormTheme(starterTheme?.theme ? { ...starterTheme.theme } : { ...DEFAULT_THEME });
-        setFormDisplay({ ...DEFAULT_DISPLAY_OPTIONS });
-        setFormDefault(false);
+        setFormDisplay({
+            ...DEFAULT_DISPLAY_OPTIONS,
+            chip_denominations: DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c }))
+        });
+        setFormDefault(presets.length === 0);
     };
 
     const startEdit = (preset) => {
         setEditing(preset);
-        setFormName(preset.name);
+        setFormName(preset.name || '');
         setFormTheme({ ...DEFAULT_THEME, ...(preset.theme || {}) });
-        setFormDisplay({ ...DEFAULT_DISPLAY_OPTIONS, ...(preset.display_options || {}) });
-        setFormDefault(preset.is_default || false);
+        setFormDisplay({
+            ...DEFAULT_DISPLAY_OPTIONS,
+            ...(preset.display_options || {}),
+            chip_denominations: Array.isArray(preset.display_options?.chip_denominations)
+                ? preset.display_options.chip_denominations.map(c => ({ ...c }))
+                : DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c }))
+        });
+        setFormDefault(Boolean(preset.is_default));
     };
 
     const duplicatePreset = (preset) => {
         setEditing('new');
-        setFormName(`${preset.name} (Copy)`);
+        setFormName(`${preset.name || 'Preset'} (Copy)`);
         setFormTheme({ ...DEFAULT_THEME, ...(preset.theme || {}) });
-        setFormDisplay({ ...DEFAULT_DISPLAY_OPTIONS, ...(preset.display_options || {}) });
+        setFormDisplay({
+            ...DEFAULT_DISPLAY_OPTIONS,
+            ...(preset.display_options || {}),
+            chip_denominations: Array.isArray(preset.display_options?.chip_denominations)
+                ? preset.display_options.chip_denominations.map(c => ({ ...c }))
+                : DEFAULT_DISPLAY_OPTIONS.chip_denominations.map(c => ({ ...c }))
+        });
         setFormDefault(false);
     };
 
     const handleSave = async () => {
-        if (!formName.trim()) return;
+        if (!formName.trim()) {
+            setToast({ type: 'error', text: 'Preset Name Is Required.' });
+            return;
+        }
         setSaving(true);
         try {
             const body = {
                 name: formName.trim(),
                 theme: formTheme,
                 display_options: formDisplay,
-                is_default: formDefault };
+                is_default: formDefault
+            };
 
             const isNew = editing === 'new';
-            const url = isNew ? '/api/commander/clock-presets' : `/api/commander/clock-presets?id=${editing.id}`;
+            const url = isNew ? '/api/commander/clock-presets' : `/api/commander/clock-presets?id=${encodeURIComponent(editing.id)}`;
             const method = isNew ? 'POST' : 'PUT';
-
             if (!isNew) body.id = editing.id;
 
             const res = await commanderFetch(url, {
                 method,
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body) });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const json = await res.json();
-            if (res.ok && json.success) {
-                setSaved(true);
-                setTimeout(() => setSaved(false), 2000);
-                setEditing(null);
-                fetchPresets();
-                broadcastChange('tournaments');
+                body: JSON.stringify(body)
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Save Clock Preset.') });
+                return;
             }
-        } catch (err) { console.warn(err); }
-        finally { setSaving(false); }
+            setToast({ type: 'success', text: isNew ? `Preset "${formName.trim()}" Created.` : `Preset "${formName.trim()}" Saved.` });
+            setEditing(null);
+            fetchPresets();
+            broadcastChange('tournaments');
+        } catch (err) {
+            console.warn(err);
+            setToast({ type: 'error', text: 'Failed To Save Clock Preset. Please Try Again.' });
+        } finally {
+            setSaving(false);
+        }
     };
 
-    const handleDelete = async (presetId) => {
-        if (!confirm('Delete This Clock Preset?')) return;
+    const handleSetDefault = async (preset) => {
+        if (preset.is_default || settingDefaultId) return;
+        setSettingDefaultId(preset.id);
         try {
-            const res = await commanderFetch(`/api/commander/clock-presets?id=${presetId}`, {
-                method: 'DELETE' });
-            if (res.ok) {
-                fetchPresets();
-                broadcastChange('tournaments');
-                if (editing?.id === presetId) setEditing(null);
+            const res = await commanderFetch(`/api/commander/clock-presets?id=${encodeURIComponent(preset.id)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: preset.id, is_default: true })
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Set Default Preset.') });
+                return;
             }
-        } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Delete Failed. Please Check Your Connection And Try Again.' }); }
+            setToast({ type: 'success', text: `"${preset.name}" Set As Default Preset.` });
+            fetchPresets();
+            broadcastChange('tournaments');
+        } catch (err) {
+            console.warn(err);
+            setToast({ type: 'error', text: 'Failed To Set Default Preset.' });
+        } finally {
+            setSettingDefaultId(null);
+        }
+    };
+
+    const handleDelete = (preset) => {
+        requestConfirm(
+            `Delete Clock Preset "${preset.name || 'This Preset'}"? Tournaments Using It Will Fall Back To The Default Theme.`,
+            async () => {
+                try {
+                    const res = await commanderFetch(`/api/commander/clock-presets?id=${encodeURIComponent(preset.id)}`, {
+                        method: 'DELETE'
+                    });
+                    const json = await readJson(res);
+                    if (apiFailed(res, json)) {
+                        setToast({ type: 'error', text: extractError(json, 'Failed To Delete Clock Preset.') });
+                        return;
+                    }
+                    setToast({ type: 'success', text: 'Clock Preset Deleted.' });
+                    if (editing && editing !== 'new' && editing.id === preset.id) setEditing(null);
+                    fetchPresets();
+                    broadcastChange('tournaments');
+                } catch (err) {
+                    console.warn(err);
+                    setToast({ type: 'error', text: 'Delete Failed. Please Check Your Connection And Try Again.' });
+                }
+            },
+            { confirmLabel: 'Delete Preset', variant: 'danger' }
+        );
+    };
+
+    const openLiveClockPreview = (presetId) => {
+        if (previewTournamentId) {
+            window.open(`/commander/tournaments/${previewTournamentId}/clock-display?preset=${encodeURIComponent(presetId)}`, '_blank');
+        } else {
+            router.push('/commander/tournament-controls');
+        }
     };
 
     if (!staff) {
-        return <div style={{ minHeight: '100vh', background: '#0a0a0a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-        </div>;
-    }
-
-    // ======= EDITOR VIEW =======
-    if (editing) {
         return (
             <CommanderLayout title="Clock Setup | Commander" backHref="/commander/dashboard?card=tournaments">
-                <SEOHead title="Commander - Clock Preset Editor" description="Configure clock display preset" noindex={true} />
-                <div style={{ minHeight: '100vh', background: '#0a0a0a', color: '#fff', fontFamily: "var(--font-inter), sans-serif" }}>
-                    <div style={{ maxWidth: 800, margin: '0 auto', padding: '20px 16px' }}>
+                <SEOHead title="Commander - Clock Setup" description="Tournament clock display presets" noindex={true} />
+                <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+                </div>
+            </CommanderLayout>
+        );
+    }
 
-                        {/* Editor Header: Cancel / Save on the left, page help top right */}
+    // Single shared CommanderLayout wrapper so Toast & ConfirmDialog ALWAYS render in both views (P0-11)
+    return (
+        <CommanderLayout title="Clock Setup | Commander" backHref="/commander/dashboard?card=tournaments">
+            <SEOHead
+                title={editing ? 'Commander - Clock Preset Editor' : 'Commander - Clock Setup'}
+                description="Tournament clock display presets"
+                noindex={true}
+            />
+            <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'var(--font-inter), sans-serif' }}>
+                {editing ? (
+                    <div style={{ maxWidth: 800, margin: '0 auto', padding: '20px 16px' }}>
                         <PageBar
                             title={editing === 'new' ? 'New Clock Preset' : 'Edit Preset'}
-                            summary="Configure The Display Theme And Options For This Clock Preset."
+                            summary="Configure The Display Theme, Sound Pack, And Options For This Clock Preset."
                             steps={EDITOR_STEPS}
                             style={{ marginBottom: 20 }}
                         >
                             <div style={{ display: 'flex', gap: 8 }} data-tour="cs-save">
-                                <button onClick={() => setEditing(null)} style={btnSecondary}>Cancel</button>
-                                <button onClick={handleSave} disabled={saving || !formName.trim()} style={{ ...btnPrimary, opacity: saving || !formName.trim() ? 0.5 : 1 }}>
-                                    {saving ? <Loader2 size={16} className="animate-spin" /> : saved ? <><Check size={16} /> Saved!</> : <><Save size={16} /> Save</>}
+                                <button onClick={() => setEditing(null)} disabled={saving} style={btnSecondary}>Cancel</button>
+                                <button
+                                    onClick={handleSave}
+                                    disabled={saving || !formName.trim()}
+                                    style={{ ...btnPrimary, opacity: saving || !formName.trim() ? 0.5 : 1 }}
+                                >
+                                    {saving ? <Loader2 size={16} className="animate-spin" /> : <><Save size={16} /> Save</>}
                                 </button>
                             </div>
                         </PageBar>
@@ -273,36 +425,59 @@ export default function ClockSetup() {
                                 type="text"
                                 value={formName}
                                 onChange={e => setFormName(e.target.value)}
-                                placeholder="e.g., Friday Night $100 Tournament"
+                                placeholder="Friday Night $100 Tournament"
                                 style={inputStyle}
                             />
-                            <label style={{ ...labelStyle, marginTop: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <label style={{ ...labelStyle, marginTop: 12, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
                                 <input type="checkbox" checked={formDefault} onChange={e => setFormDefault(e.target.checked)} style={{ accentColor: '#1981EC' }} />
                                 Set As Default Preset
                             </label>
                         </div>
 
-                        {/* Live Preview */}
+                        {/* Live Preview (reflects every display toggle live) */}
                         <div style={{ ...panelStyle, overflow: 'hidden' }} data-tour="cs-preview">
-                            <p style={{ fontSize: 11, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Live Preview</p>
+                            <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Live Preview</p>
                             <div style={{
                                 background: formDisplay.background_image_url ? `url(${formDisplay.background_image_url}) center/cover` : formTheme.background,
-                                borderRadius: 12, padding: 24, textAlign: 'center', border: '1px solid rgba(255,255,255,0.1)' }}>
-                                {formDisplay.logo_url && <img src={formDisplay.logo_url} alt="" style={{ height: 32, marginBottom: 8, opacity: 0.8 }} loading="lazy" decoding="async" />}
-                                <p style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 3, marginBottom: 2, color: formTheme.accent }}>
+                                borderRadius: 12, padding: 24, textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)'
+                            }}>
+                                {formDisplay.logo_url && (
+                                    <img src={formDisplay.logo_url} alt="Venue Logo" style={{ height: 32, margin: '0 auto 8px', opacity: 0.9 }} loading="lazy" decoding="async" />
+                                )}
+                                <p style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 3, marginBottom: 4, color: formTheme.accent }}>
                                     Level 8
                                 </p>
                                 <p style={{ fontSize: 56, fontWeight: 800, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", fontFeatureSettings: "'zero' 0", margin: 0, lineHeight: 1, color: formTheme.text }}>
                                     12:00
                                 </p>
-                                <div style={{ background: 'rgba(0,0,0,0.25)', borderRadius: 8, padding: '8px 16px', margin: '8px 0', border: '1px solid rgba(255,255,255,0.1)' }}>
-                                    <p style={{ fontSize: 12, opacity: 0.7, margin: 0, color: formTheme.text }}>No Limit Texas Hold 'Em</p>
-                                    <p style={{ fontSize: 16, fontWeight: 600, opacity: 0.4, margin: '2px 0', color: formTheme.text }}>Blinds</p>
+                                <div style={{ background: 'rgba(0,0,0,0.28)', borderRadius: 8, padding: '10px 16px', margin: '10px 0', border: '1px solid rgba(255,255,255,0.12)' }}>
+                                    <p style={{ fontSize: 12, opacity: 0.75, margin: 0, color: formTheme.text }}>No Limit Texas Hold &apos;Em</p>
+                                    <p style={{ fontSize: 14, fontWeight: 600, opacity: 0.6, margin: '2px 0', color: formTheme.text }}>Blinds</p>
                                     <p style={{ fontSize: 32, fontWeight: 800, margin: 0, color: formTheme.blinds }}>400 / 800</p>
-                                    <p style={{ fontSize: 10, opacity: 0.5, margin: '2px 0', color: formTheme.accent }}>Ante: 100 • Next: 500/1,000</p>
+                                    <p style={{ fontSize: 12, opacity: 0.85, margin: '4px 0 0', color: formTheme.accent }}>
+                                        Ante: 800{formDisplay.show_next_round ? ' • Next: 500/1,000' : ''}
+                                    </p>
                                 </div>
-                                {formDisplay.show_prize_pool && (
-                                    <p style={{ fontSize: 11, opacity: 0.5, color: formTheme.text }}>Prize Pool: $5,000.00</p>
+                                <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap', marginTop: 8 }}>
+                                    {formDisplay.show_prize_pool && (
+                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.text, opacity: 0.85 }}>Prize Pool: $5,000</span>
+                                    )}
+                                    {formDisplay.show_payouts && (
+                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.accent }}>1st $2,500 · 2nd $1,500 · 3rd $1,000</span>
+                                    )}
+                                    {formDisplay.show_seating && (
+                                        <span style={{ fontSize: 12, fontWeight: 600, color: formTheme.text, opacity: 0.8 }}>Seating Active</span>
+                                    )}
+                                </div>
+                                {formDisplay.show_chip_colors && Array.isArray(formDisplay.chip_denominations) && formDisplay.chip_denominations.length > 0 && (
+                                    <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+                                        {formDisplay.chip_denominations.map((chip, idx) => (
+                                            <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: formTheme.text, background: 'rgba(0,0,0,0.35)', padding: '3px 8px', borderRadius: 999 }}>
+                                                <span style={{ width: 12, height: 12, borderRadius: '50%', background: chip.color || '#445E77', border: '1px solid rgba(255,255,255,0.4)' }} />
+                                                {chip.label || chip.value}
+                                            </span>
+                                        ))}
+                                    </div>
                                 )}
                             </div>
                         </div>
@@ -328,17 +503,19 @@ export default function ClockSetup() {
                                 ))}
                             </div>
 
-                            {/* Quick Theme Buttons */}
-                            <p style={{ ...sectionTitle, marginTop: 16, fontSize: 10 }}>Quick Themes</p>
+                            <p style={{ ...sectionTitle, marginTop: 16 }}>Quick Themes</p>
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                                 {STARTER_THEMES.map(st => (
                                     <button
                                         key={st.name}
                                         onClick={() => setFormTheme({ ...st.theme })}
                                         style={{
-                                            padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.15)',
-                                            background: st.theme.background, color: '#fff', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}
-                                    >{st.name}</button>
+                                            padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.15)',
+                                            background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
+                                        }}
+                                    >
+                                        {st.name}
+                                    </button>
                                 ))}
                             </div>
                         </div>
@@ -359,10 +536,11 @@ export default function ClockSetup() {
                                 ].map(({ key, label }) => (
                                     <label key={key} style={{
                                         display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8,
-                                        background: formDisplay[key] ? 'rgba(25, 129, 236,0.1)' : 'rgba(255,255,255,0.03)',
-                                        border: `1px solid ${formDisplay[key] ? 'rgba(25, 129, 236,0.3)' : 'rgba(255,255,255,0.08)'}`,
-                                        cursor: 'pointer', transition: 'all 0.2s' }}>
-                                        <input type="checkbox" checked={formDisplay[key]} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                                        background: formDisplay[key] ? 'rgba(25, 129, 236,0.12)' : 'rgba(255,255,255,0.03)',
+                                        border: `1px solid ${formDisplay[key] ? 'rgba(25, 129, 236,0.35)' : 'rgba(255,255,255,0.08)'}`,
+                                        cursor: 'pointer', transition: 'all 0.2s'
+                                    }}>
+                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
                                         <span style={{ fontSize: 12, fontWeight: 500 }}>{label}</span>
                                     </label>
                                 ))}
@@ -372,8 +550,8 @@ export default function ClockSetup() {
                         {/* Screen Cycling */}
                         <div style={panelStyle}>
                             <p style={sectionTitle}>Screen Cycling</p>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-                                <input type="checkbox" checked={formDisplay.screen_cycle_enabled} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, cursor: 'pointer' }}>
+                                <input type="checkbox" checked={Boolean(formDisplay.screen_cycle_enabled)} onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_enabled: e.target.checked })} style={{ accentColor: '#1981EC' }} />
                                 <span style={{ fontSize: 13, fontWeight: 500 }}>Auto-Rotate Between Display Screens</span>
                             </label>
                             {formDisplay.screen_cycle_enabled && (
@@ -381,7 +559,7 @@ export default function ClockSetup() {
                                     <label style={{ fontSize: 12, color: '#9FB3C8' }}>Cycle Every</label>
                                     <input
                                         type="number" min="5" max="120" value={formDisplay.screen_cycle_interval}
-                                        onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value) || 15 })}
+                                        onChange={e => setFormDisplay({ ...formDisplay, screen_cycle_interval: parseInt(e.target.value, 10) || 15 })}
                                         style={{ ...inputStyle, width: 80 }}
                                     />
                                     <label style={{ fontSize: 12, color: '#9FB3C8' }}>Seconds</label>
@@ -389,20 +567,32 @@ export default function ClockSetup() {
                             )}
                         </div>
 
-                        {/* Sound & Display */}
+                        {/* Sound & Display Protection */}
                         <div style={panelStyle}>
                             <p style={sectionTitle}>Sound Alerts</p>
                             <div style={{ marginBottom: 12 }}>
                                 <label style={labelStyle}>Sound Pack</label>
-                                <select
-                                    value={formDisplay.sound_pack || 'classic'}
-                                    onChange={e => setFormDisplay({ ...formDisplay, sound_pack: e.target.value })}
-                                    style={{ ...inputStyle, cursor: 'pointer' }}
-                                >
-                                    {SOUND_PACKS.map(sp => (
-                                        <option key={sp.value} value={sp.value}>{sp.label} - {sp.desc}</option>
-                                    ))}
-                                </select>
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                    <select
+                                        value={formDisplay.sound_pack || 'classic'}
+                                        onChange={e => setFormDisplay({ ...formDisplay, sound_pack: e.target.value })}
+                                        style={{ ...inputStyle, cursor: 'pointer', flex: 1 }}
+                                    >
+                                        {SOUND_PACKS.map(sp => (
+                                            <option key={sp.value} value={sp.value}>{sp.label} - {sp.desc}</option>
+                                        ))}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            const ok = playTestSound(formDisplay.sound_pack || 'classic');
+                                            if (!ok) setToast({ type: 'error', text: 'Audio Playback Unavailable In This Browser.' });
+                                        }}
+                                        style={{ ...btnSecondary, whiteSpace: 'nowrap', color: '#86DAFF', borderColor: '#2A4560' }}
+                                    >
+                                        <Volume2 size={15} /> Test Sound
+                                    </button>
+                                </div>
                             </div>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                                 {[
@@ -410,8 +600,8 @@ export default function ClockSetup() {
                                     { key: 'sound_break', label: 'Break Start Alert' },
                                     { key: 'sound_final_table', label: 'Final Table Alert' },
                                 ].map(({ key, label }) => (
-                                    <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                                        <input type="checkbox" checked={formDisplay[key]} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                                    <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                                        <input type="checkbox" checked={Boolean(formDisplay[key])} onChange={e => setFormDisplay({ ...formDisplay, [key]: e.target.checked })} style={{ accentColor: '#1981EC' }} />
                                         {formDisplay[key] ? <Volume2 size={14} color="#1981EC" /> : <VolumeX size={14} color="#9FB3C8" />}
                                         {label}
                                     </label>
@@ -419,8 +609,8 @@ export default function ClockSetup() {
                             </div>
 
                             <p style={{ ...sectionTitle, marginTop: 16 }}>Display Protection</p>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                                <input type="checkbox" checked={formDisplay.burn_in_prevention} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1981EC' }} />
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                                <input type="checkbox" checked={Boolean(formDisplay.burn_in_prevention)} onChange={e => setFormDisplay({ ...formDisplay, burn_in_prevention: e.target.checked })} style={{ accentColor: '#1981EC' }} />
                                 <MonitorPlay size={14} color={formDisplay.burn_in_prevention ? '#1981EC' : '#9FB3C8'} />
                                 Burn-In Prevention (Subtle Pixel Shift For OLED/Plasma TVs)
                             </label>
@@ -429,7 +619,7 @@ export default function ClockSetup() {
                         {/* Chip Denominations */}
                         <div style={panelStyle} data-tour="cs-chips">
                             <p style={sectionTitle}>Chip Denominations</p>
-                            <p style={{ fontSize: 11, color: '#9FB3C8', marginBottom: 10 }}>Configure Chip Values And Colors Shown On The Clock Display. Obsolete Chips Auto-Dim Based On Current Blinds.</p>
+                            <p style={{ fontSize: 12, color: '#9FB3C8', marginBottom: 10 }}>Configure Chip Values And Colors Shown On The Clock Display. Obsolete Chips Auto-Dim Based On Current Blinds.</p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                                 {(formDisplay.chip_denominations || DEFAULT_DISPLAY_OPTIONS.chip_denominations).map((chip, idx) => (
                                     <div key={idx} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
@@ -438,7 +628,7 @@ export default function ClockSetup() {
                                             type="number" value={chip.value}
                                             onChange={e => {
                                                 const updated = [...(formDisplay.chip_denominations || DEFAULT_DISPLAY_OPTIONS.chip_denominations)];
-                                                const val = parseInt(e.target.value) || 0;
+                                                const val = parseInt(e.target.value, 10) || 0;
                                                 updated[idx] = { ...updated[idx], value: val, label: val.toLocaleString() };
                                                 setFormDisplay({ ...formDisplay, chip_denominations: updated });
                                             }}
@@ -454,6 +644,7 @@ export default function ClockSetup() {
                                             }}
                                             style={{ ...iconBtn, color: '#EF4444' }}
                                             title="Remove"
+                                            aria-label="Remove Chip"
                                         >
                                             <Trash2 size={14} />
                                         </button>
@@ -491,7 +682,7 @@ export default function ClockSetup() {
                         <div style={panelStyle}>
                             <p style={sectionTitle}>Custom Branding</p>
                             <label style={labelStyle}>Logo URL</label>
-                            <input type="text" value={formDisplay.logo_url} onChange={e => setFormDisplay({ ...formDisplay, logo_url: e.target.value })} placeholder="https://your-venue.com/logo.png" style={inputStyle} />
+                            <input type="text" value={formDisplay.logo_url || ''} onChange={e => setFormDisplay({ ...formDisplay, logo_url: e.target.value })} placeholder="https://your-venue.com/logo.png" style={inputStyle} />
                             {formDisplay.logo_url && (
                                 <div style={{ marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', gap: 10 }}>
                                     <img
@@ -502,160 +693,203 @@ export default function ClockSetup() {
                                         loading="lazy"
                                         decoding="async"
                                     />
-                                    <span style={{ fontSize: 11, color: '#9FB3C8' }}>Logo Preview</span>
+                                    <span style={{ fontSize: 12, color: '#9FB3C8' }}>Logo Preview</span>
                                 </div>
                             )}
                             <label style={{ ...labelStyle, marginTop: 12 }}>Background Image URL</label>
-                            <input type="text" value={formDisplay.background_image_url} onChange={e => setFormDisplay({ ...formDisplay, background_image_url: e.target.value })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
+                            <input type="text" value={formDisplay.background_image_url || ''} onChange={e => setFormDisplay({ ...formDisplay, background_image_url: e.target.value })} placeholder="https://your-venue.com/background.jpg" style={inputStyle} />
                         </div>
 
-                    </div>
-                </div>
-            </CommanderLayout>
-        );
-    }
-
-    // ======= LIST VIEW =======
-    return (
-        <CommanderLayout title="Clock Setup | Commander" backHref="/commander/dashboard?card=tournaments">
-            <SEOHead title="Commander - Clock Setup" description="Tournament clock display presets" noindex={true} />
-            <div style={{ minHeight: '100vh', background: '#0a0a0a', color: '#fff', fontFamily: "var(--font-inter), sans-serif" }}>
-                <div style={{ maxWidth: 700, margin: '0 auto', padding: '20px 16px' }}>
-
-                    {/* Header: New Preset on the left, page help top right */}
-                    <PageBar
-                        title="Clock Presets"
-                        summary="Named Themes For Tournament Clock Displays."
-                        steps={LIST_STEPS}
-                        style={{ marginBottom: 20 }}
-                    >
-                        <button onClick={() => startNew()} style={btnPrimary} data-tour="cs-new">
-                            <Plus size={16} /> New Preset
-                        </button>
-                    </PageBar>
-
-                    {/* Preset List */}
-                    <div data-tour="cs-list">
-                    {loading ? (
-                        <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
-                            <Loader2 size={24} className="animate-spin" color="#1981EC" />
-                        </div>
-                    ) : presets.length === 0 ? (
-                        <div style={{ ...panelStyle, textAlign: 'center', padding: 40 }}>
-                            <Palette size={40} color="#445E77" style={{ margin: '0 auto 12px' }} />
-                            <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
-                            <p style={{ color: '#445E77', fontSize: 12, marginBottom: 16 }}>Create One Or Start From A Template Below</p>
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-                                {STARTER_THEMES.map(st => (
-                                    <button key={st.name} onClick={() => startNew(st)} style={{
-                                        padding: '6px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)',
-                                        background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>{st.name}</button>
-                                ))}
+                        {editing !== 'new' && (
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+                                <button
+                                    onClick={() => handleDelete(editing)}
+                                    style={{ ...btnSecondary, borderColor: 'rgba(239,68,68,0.4)', color: '#EF4444' }}
+                                >
+                                    <Trash2 size={14} /> Delete Preset
+                                </button>
                             </div>
-                        </div>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {presets.map(preset => (
-                                <div key={preset.id} style={{
-                                    ...panelStyle, padding: 0, overflow: 'hidden',
-                                    display: 'flex', alignItems: 'stretch' }}>
-                                    {/* Color swatch */}
-                                    <div style={{ width: 6, background: preset.theme?.accent || '#1981EC', flexShrink: 0 }} />
-                                    <div style={{ flex: 1, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12 }}>
-                                        {/* Preview dot */}
-                                        <div style={{
-                                            width: 44, height: 44, borderRadius: 10, flexShrink: 0,
-                                            background: preset.theme?.background || '#0D192E',
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            border: `2px solid ${preset.theme?.accent || '#1981EC'}30` }}>
-                                            <span style={{ fontSize: 16, fontWeight: 800, fontFamily: 'monospace', color: preset.theme?.text || '#fff' }}>12</span>
-                                        </div>
-                                        <div style={{ flex: 1, minWidth: 0 }}>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                <p style={{ fontSize: 15, fontWeight: 600, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preset.name}</p>
-                                                {preset.is_default && (
-                                                    <span style={{ fontSize: 9, fontWeight: 700, color: '#22D3EE', background: 'rgba(34, 211, 238,0.1)', padding: '2px 6px', borderRadius: 4, textTransform: 'uppercase' }}>Default</span>
-                                                )}
+                        )}
+                    </div>
+                ) : (
+                    <div style={{ maxWidth: 740, margin: '0 auto', padding: '20px 16px' }}>
+                        <PageBar
+                            title="Clock Presets"
+                            summary="Named Themes For Tournament Clock Displays."
+                            steps={LIST_STEPS}
+                            style={{ marginBottom: 20 }}
+                        >
+                            <button onClick={() => startNew()} style={btnPrimary} data-tour="cs-new">
+                                <Plus size={16} /> New Preset
+                            </button>
+                        </PageBar>
+
+                        {loadError && <LoadError message={loadError} onRetry={() => fetchPresets()} />}
+
+                        <div data-tour="cs-list">
+                            {loading ? (
+                                <div style={{ display: 'flex', justifyContent: 'center', padding: 40 }}>
+                                    <Loader2 size={24} className="animate-spin" color="#1981EC" />
+                                </div>
+                            ) : !loadError && presets.length === 0 ? (
+                                <div style={{ ...panelStyle, textAlign: 'center', padding: 40 }}>
+                                    <Palette size={40} color="#445E77" style={{ margin: '0 auto 12px' }} />
+                                    <p style={{ color: '#9FB3C8', marginBottom: 4 }}>No Clock Presets Yet</p>
+                                    <p style={{ color: '#7F97B0', fontSize: 12, marginBottom: 16 }}>Create One Or Start From A Template Below</p>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                                        {STARTER_THEMES.map(st => (
+                                            <button
+                                                key={st.name}
+                                                onClick={() => startNew(st)}
+                                                style={{
+                                                    padding: '6px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)',
+                                                    background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
+                                                }}
+                                            >
+                                                {st.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                    {presets.map(preset => (
+                                        <div key={preset.id} style={{ ...panelStyle, padding: 0, overflow: 'hidden', display: 'flex', alignItems: 'stretch' }}>
+                                            <div style={{ width: 6, background: preset.theme?.accent || '#1981EC', flexShrink: 0 }} />
+                                            <div style={{ flex: 1, padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                                                <div style={{
+                                                    width: 44, height: 44, borderRadius: 10, flexShrink: 0,
+                                                    background: preset.theme?.background || '#0D192E',
+                                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                    border: `2px solid ${preset.theme?.accent || '#1981EC'}50`
+                                                }}>
+                                                    <span style={{ fontSize: 16, fontWeight: 800, fontFamily: 'monospace', color: preset.theme?.text || '#fff' }}>12</span>
+                                                </div>
+                                                <div style={{ flex: 1, minWidth: 160 }}>
+                                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                                        <p style={{ fontSize: 15, fontWeight: 600, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preset.name}</p>
+                                                        {preset.is_default && (
+                                                            <span style={{ fontSize: 12, fontWeight: 700, color: '#22D3EE', background: 'rgba(34, 211, 238,0.12)', padding: '2px 8px', borderRadius: 4, textTransform: 'uppercase' }}>Default</span>
+                                                        )}
+                                                    </div>
+                                                    <p style={{ fontSize: 12, color: '#9FB3C8', margin: '2px 0 0' }}>
+                                                        {[
+                                                            preset.display_options?.show_icm && 'ICM',
+                                                            preset.display_options?.show_payouts && 'Payouts',
+                                                            preset.display_options?.show_schedule_preview && 'Schedule',
+                                                            preset.display_options?.screen_cycle_enabled && 'Cycling',
+                                                        ].filter(Boolean).join(' • ') || 'Standard Display'}
+                                                    </p>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                    {!preset.is_default && (
+                                                        <button
+                                                            onClick={() => handleSetDefault(preset)}
+                                                            disabled={settingDefaultId === preset.id}
+                                                            title="Set As Default"
+                                                            style={{ ...iconBtn, padding: '6px 10px', gap: 4, fontSize: 12, color: '#22D3EE' }}
+                                                        >
+                                                            {settingDefaultId === preset.id ? <Loader2 size={14} className="animate-spin" /> : <Star size={14} />}
+                                                            Set Default
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        onClick={() => openLiveClockPreview(preset.id)}
+                                                        title="Preview Live TV Clock"
+                                                        aria-label="Preview Live Clock"
+                                                        style={{ ...iconBtn, color: '#86DAFF' }}
+                                                    >
+                                                        <ExternalLink size={14} />
+                                                    </button>
+                                                    <button onClick={() => duplicatePreset(preset)} title="Duplicate Preset" aria-label="Duplicate Preset" style={iconBtn}>
+                                                        <Copy size={14} />
+                                                    </button>
+                                                    <button onClick={() => startEdit(preset)} title="Edit Preset" aria-label="Edit Preset" style={iconBtn}>
+                                                        <Palette size={14} />
+                                                    </button>
+                                                    <button onClick={() => handleDelete(preset)} title="Delete Preset" aria-label="Delete Preset" style={{ ...iconBtn, color: '#EF4444' }}>
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
                                             </div>
-                                            <p style={{ fontSize: 11, color: '#9FB3C8', margin: 0 }}>
-                                                {[
-                                                    preset.display_options?.show_icm && 'ICM',
-                                                    preset.display_options?.show_payouts && 'Payouts',
-                                                    preset.display_options?.show_schedule_preview && 'Schedule',
-                                                    preset.display_options?.screen_cycle_enabled && 'Cycling',
-                                                ].filter(Boolean).join(' • ') || 'Standard Display'}
-                                            </p>
                                         </div>
-                                        <div style={{ display: 'flex', gap: 4 }}>
-                                            <button onClick={() => duplicatePreset(preset)} title="Duplicate" style={iconBtn}><Copy size={14} /></button>
-                                            <button onClick={() => startEdit(preset)} title="Edit" style={iconBtn}><Palette size={14} /></button>
-                                            <button onClick={() => handleDelete(preset.id)} title="Delete" style={{ ...iconBtn, color: '#EF4444' }}><Trash2 size={14} /></button>
+                                    ))}
+
+                                    <div style={{ marginTop: 8 }} data-tour="cs-templates">
+                                        <p style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Quick Add From Template</p>
+                                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                            {STARTER_THEMES.map(st => (
+                                                <button
+                                                    key={st.name}
+                                                    onClick={() => startNew(st)}
+                                                    style={{
+                                                        padding: '6px 12px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)',
+                                                        background: st.theme.background, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer'
+                                                    }}
+                                                >
+                                                    {st.name}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 </div>
-                            ))}
-
-                            {/* Add from template */}
-                            <div style={{ marginTop: 8 }} data-tour="cs-templates">
-                                <p style={{ fontSize: 10, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Quick Add From Template</p>
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    {STARTER_THEMES.map(st => (
-                                        <button key={st.name} onClick={() => startNew(st)} style={{
-                                            padding: '4px 10px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.1)',
-                                            background: st.theme.background, color: '#fff', fontSize: 10, fontWeight: 600, cursor: 'pointer' }}>{st.name}</button>
-                                    ))}
-                                </div>
-                            </div>
+                            )}
                         </div>
-                    )}
                     </div>
-                </div>
+                )}
             </div>
-        
-      {/* TOAST */}
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
-          <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
-        </div>
-      )}
-    
-      <ConfirmDialog />
-    </CommanderLayout>
+
+            {/* TOAST (always mounted in both Editor & List views!) */}
+            {toast && (
+                <div style={{
+                    position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+                    padding: '12px 20px', borderRadius: 12,
+                    background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+                    color: '#fff', fontSize: 13, fontWeight: 600,
+                    boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                    display: 'flex', alignItems: 'center', gap: 8,
+                    maxWidth: 360,
+                }}>
+                    <span>{toast.text}</span>
+                    <button
+                        onClick={() => setToast(null)}
+                        aria-label="Dismiss Notification"
+                        style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8 }}
+                    >
+                        ×
+                    </button>
+                </div>
+            )}
+
+            <ConfirmDialog />
+        </CommanderLayout>
     );
 }
 
 // ── Inline Styles ──
 const panelStyle = {
-    background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',
-    borderRadius: 12, padding: 16, marginBottom: 12 };
+    background: '#0A1829', border: '1px solid #2A4560',
+    borderRadius: 12, padding: 16, marginBottom: 12
+};
 const labelStyle = { fontSize: 12, fontWeight: 600, color: '#A9BDD1', marginBottom: 4, display: 'block' };
-const sectionTitle = { fontSize: 11, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10, marginTop: 0 };
+const sectionTitle = { fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 10, marginTop: 0 };
 const inputStyle = {
     width: '100%', padding: '10px 12px', borderRadius: 8, border: '2px solid #1E3A5F',
-    background: 'rgba(0,0,0,0.3)', color: '#fff', fontSize: 14, fontFamily: "var(--font-inter), sans-serif",
-    outline: 'none', boxSizing: 'border-box' };
+    background: '#0D192E', color: '#fff', fontSize: 14, fontFamily: 'var(--font-inter), sans-serif',
+    outline: 'none', boxSizing: 'border-box'
+};
 const btnPrimary = {
     display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8,
     border: 'none', background: '#1981EC', color: '#fff', fontSize: 13, fontWeight: 600,
-    cursor: 'pointer', fontFamily: "var(--font-inter), sans-serif" };
+    cursor: 'pointer', fontFamily: 'var(--font-inter), sans-serif'
+};
 const btnSecondary = {
     display: 'flex', alignItems: 'center', gap: 6, padding: '8px 16px', borderRadius: 8,
     border: '2px solid rgba(255,255,255,0.15)', background: 'transparent', color: '#A9BDD1',
-    fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: "var(--font-inter), sans-serif" };
+    fontSize: 13, fontWeight: 500, cursor: 'pointer', fontFamily: 'var(--font-inter), sans-serif'
+};
 const iconBtn = {
-    padding: 6, borderRadius: 6, border: '1px solid rgba(255,255,255,0.1)',
-    background: 'transparent', color: '#A9BDD1', cursor: 'pointer',
-    display: 'flex', alignItems: 'center', justifyContent: 'center' };
+    padding: 8, borderRadius: 6, border: '1px solid rgba(255,255,255,0.12)',
+    background: '#0D192E', color: '#A9BDD1', cursor: 'pointer',
+    display: 'flex', alignItems: 'center', justifyContent: 'center'
+};

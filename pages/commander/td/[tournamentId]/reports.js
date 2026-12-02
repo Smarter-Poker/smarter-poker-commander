@@ -1,11 +1,11 @@
 /**
- * Tournament Director - Reports
+ * Tournament Director - Reports & Cash Drawer Reconciliation
  * /commander/td/[tournamentId]/reports
- * Tab-based report viewer: Registration, Cashier, Activity
- * CSV export capability
+ * Tab-based report viewer: Registration, Cashier, Bounties, Activity, Drawer.
+ * CSV export capability with full formula-injection-safe escaping.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
@@ -14,15 +14,15 @@ import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
     FileText, Download, Loader2, ClipboardList,
     UserCheck, CreditCard, ChevronRight, Scale, Printer,
-    AlertTriangle, CheckCircle2, Receipt
+    AlertTriangle, CheckCircle2, Receipt, Coins, Search, ExternalLink
 } from 'lucide-react';
-import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject } from '../../../../src/lib/commander/apiShape';
+import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 
-const REPORT_ARRAYS = ['entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'w2g_candidates'];
+const REPORT_ARRAYS = ['entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'w2g_candidates', 'bounty_leaderboard'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
 
 /** One shape for every report tab, whatever the server sent. */
@@ -44,13 +44,20 @@ const NAV_ITEMS = [
 
 const NAV_ICONS = { control: Trophy, tables: LayoutGrid, players: Users, payouts: DollarSign, reports: FileText, clock: Monitor };
 
-// Labels stay short: four tabs at 375px leave roughly 80px each, and a longer
-// word ("Reconciliation") wraps and drops the row under the 44px target.
 const REPORT_TABS = [
-    { key: 'registration', label: 'Registration', icon: ClipboardList },
+    { key: 'registration', label: 'Reg', icon: ClipboardList },
     { key: 'cashier', label: 'Cashier', icon: CreditCard },
+    { key: 'bounties', label: 'Bounties', icon: Coins },
     { key: 'activity', label: 'Activity', icon: UserCheck },
     { key: 'reconciliation', label: 'Drawer', icon: Scale },
+];
+
+const ACTIVITY_FILTERS = [
+    { key: 'all', label: 'All' },
+    { key: 'registration', label: 'Registration' },
+    { key: 'elimination', label: 'Elimination' },
+    { key: 'rebuy', label: 'Rebuy' },
+    { key: 'addon', label: 'Add-On' },
 ];
 
 function formatMoney(n) {
@@ -60,7 +67,6 @@ function formatMoney(n) {
     return '$' + rounded.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
-/** Signed, so a short drawer reads "-$125" and never a bare "125". */
 function formatSigned(n) {
     const num = Number(n);
     if (!Number.isFinite(num)) return '$0';
@@ -83,9 +89,129 @@ function ordinal(n) {
     return `${num}th`;
 }
 
-function csvCell(value) {
-    const s = value === null || value === undefined ? '' : String(value);
+function extractError(json, fallback) {
+    if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+    if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
+}
+
+function escapeHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+/**
+ * Formula-injection-safe CSV cell escaping (matches pages/api/tournaments/[id]/export.js).
+ * Every cell is quoted, embedded quotes doubled, and leading =, +, -, @, tab, CR prefixed with '.
+ */
+export function csvCell(value) {
+    if (value === null || value === undefined) return '""';
+    let s = String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return `"${s.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Pure CSV generator for all 5 TD Report tabs.
+ * Exported so regression tests verify P0-20 Cashier field alignment and universal csvCell escaping.
+ */
+export function buildReportCSV(tab, reportData, tournamentId) {
+    if (!reportData) return { csv: '', filename: '' };
+
+    if (tab === 'registration') {
+        const lines = [['Player', 'Status', 'Table', 'Seat', 'Payment', 'Rebuys', 'Add-On', 'Payout', 'Registered'].map(csvCell).join(',')];
+        (reportData.entries || []).forEach(e => {
+            const name = e.profiles?.display_name || e.player_name || 'Unknown';
+            lines.push([
+                name,
+                e.status || '',
+                e.table_number ?? '',
+                e.seat_number ?? '',
+                e.payment_method || 'unknown',
+                Number(e.rebuy_count) || 0,
+                e.addon_taken ? 'Yes' : 'No',
+                e.payout_amount ?? '',
+                e.registered_at || ''
+            ].map(csvCell).join(','));
+        });
+        return { csv: lines.join('\n') + '\n', filename: `registration_report_${tournamentId}.csv` };
+    }
+
+    if (tab === 'cashier') {
+        const lines = [['Cashier', 'Entries', 'Collected', 'Fees', 'Rebuys', 'Add-Ons', 'Payment Methods'].map(csvCell).join(',')];
+        (reportData.cashiers || []).forEach(c => {
+            const name = c.cashier_name || (c.cashier_staff_id ? 'Staff Member' : 'Unattributed / Self-Reg');
+            const methodsMap = c.by_payment_method || {};
+            const methodsSummary = Object.entries(methodsMap)
+                .map(([method, amount]) => `${method}: $${Number(amount) || 0}`)
+                .join('; ');
+            lines.push([
+                name,
+                Number(c.entries) || 0,
+                Number(c.collected) || 0,
+                Number(c.fees) || 0,
+                Number(c.rebuys) || 0,
+                Number(c.addons) || 0,
+                methodsSummary
+            ].map(csvCell).join(','));
+        });
+        return { csv: lines.join('\n') + '\n', filename: `cashier_report_${tournamentId}.csv` };
+    }
+
+    if (tab === 'bounties') {
+        const lines = [['Rank', 'Player', 'Knockouts', 'Bounty Winnings', 'Current Head Value', 'Status'].map(csvCell).join(',')];
+        (reportData.bounty_leaderboard || []).forEach((b, idx) => {
+            lines.push([
+                idx + 1,
+                b.player_name || 'Player',
+                Number(b.knockouts) || 0,
+                Number(b.bounty_winnings) || 0,
+                Number(b.bounty_value) || 0,
+                b.status || ''
+            ].map(csvCell).join(','));
+        });
+        return { csv: lines.join('\n') + '\n', filename: `bounty_leaderboard_${tournamentId}.csv` };
+    }
+
+    if (tab === 'reconciliation') {
+        const v = reportData.variance || {};
+        const rows = [
+            ['Bucket', 'Expected', 'Actual', 'Difference'],
+            ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
+            ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
+            ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
+            ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
+            ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
+            ['Bounty Winnings (Paid At Table)', reportData.expected_out?.bounty_winnings ?? 0, 'Paid At Table', '--'],
+            ['Net', v.net?.expected ?? 0, v.net?.actual ?? 0, v.net?.variance ?? 0],
+            ['Over Short', '', '', v.over_short ?? 0]
+        ];
+        let csv = rows.map(r => r.map(csvCell).join(',')).join('\n') + '\n\n';
+        csv += ['Discrepancy Severity', 'Code', 'Message'].map(csvCell).join(',') + '\n';
+        (reportData.discrepancies || []).forEach(d => {
+            csv += [d.severity, d.code, d.message].map(csvCell).join(',') + '\n';
+        });
+        csv += '\n' + ['Unpaid In The Money', 'Position', 'Payout', 'Bounty Winnings'].map(csvCell).join(',') + '\n';
+        (reportData.unpaid_itm || []).forEach(u => {
+            csv += [u.player_name, u.finish_position ?? '', u.payout_amount ?? 0, u.bounty_winnings ?? 0]
+                .map(csvCell).join(',') + '\n';
+        });
+        csv += '\n' + ['W-2G Required', 'Gross', 'Buy-In', 'Net'].map(csvCell).join(',') + '\n';
+        (reportData.w2g_candidates || []).forEach(w => {
+            csv += [w.player_name, w.gross_amount, w.buy_in, w.net_amount].map(csvCell).join(',') + '\n';
+        });
+        return { csv, filename: `cash_drawer_reconciliation_${tournamentId}.csv` };
+    }
+
+    const lines = [['Type', 'Player', 'Details', 'Time'].map(csvCell).join(',')];
+    (reportData.activities || []).forEach(a => {
+        lines.push([a.type || '', a.player_name || '', a.details || '', a.timestamp || ''].map(csvCell).join(','));
+    });
+    return { csv: lines.join('\n') + '\n', filename: `activity_report_${tournamentId}.csv` };
 }
 
 export default function TDReports() {
@@ -98,6 +224,9 @@ export default function TDReports() {
     const [loadError, setLoadError] = useState('');
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState(null);
+    const [regQuery, setRegQuery] = useState('');
+    const [activityFilter, setActivityFilter] = useState('all');
+    const [activityLimit, setActivityLimit] = useState(100);
 
     useEffect(() => {
         if (!toast) return;
@@ -105,48 +234,42 @@ export default function TDReports() {
         return () => clearTimeout(t);
     }, [toast]);
 
-    const fetchReport = useCallback(async (type) => {
+    const fetchReport = useCallback(async (type, signal) => {
         if (!tournamentId) return;
+        const safeOpts = signal instanceof AbortSignal ? { signal } : {};
         setLoading(true);
         try {
-            // The drawer tab is its own endpoint: it reconciles the entries
-            // against commander_cash_transactions, which the three report
-            // types never look at.
+            const apiType = type === 'bounties' ? 'registration' : type;
             const url = type === 'reconciliation'
                 ? `/api/commander/tournaments/${tournamentId}/reconciliation`
-                : `/api/commander/tournaments/${tournamentId}/reports?type=${type}`;
-            const json = await commanderFetchJSON(url, {});
-            // Clear stale data rather than leaving the previous tab's payload
-            // on screen when a fetch fails: a cage sheet showing the wrong
-            // tournament's money is worse than an empty one.
-            if (apiFailed(null, json) || !isPlainObject(json.data)) {
+                : `/api/commander/tournaments/${tournamentId}/reports?type=${apiType}`;
+            const res = await commanderFetch(url, safeOpts);
+            const json = await readJson(res);
+            if (apiFailed(res, json) || !isPlainObject(json?.data)) {
                 setReportData(null);
-                setLoadError(apiError(null, json, 'This Report'));
+                setLoadError(apiError(res, json, 'This Report'));
             } else {
                 setReportData(normaliseReport(json.data));
                 setLoadError('');
             }
         } catch (err) {
-            console.warn('Fetch report error:', err);
-            setReportData(null);
-            setLoadError(`Could Not Load This Report${err?.message ? `: ${err.message}` : ''}`);
+            if (err?.name !== 'AbortError') {
+                console.warn('Fetch report error:', err);
+                setReportData(null);
+                setLoadError(`Could Not Load This Report${err?.message ? `: ${err.message}` : ''}`);
+            }
         } finally {
             setLoading(false);
         }
     }, [tournamentId]);
 
     useEffect(() => {
-        const _c = new AbortController();
-        fetchReport(tab);
-        return () => _c.abort();
-    }, [tab, fetchReport]);
+        if (!router.isReady || !tournamentId) return;
+        const controller = new AbortController();
+        fetchReport(tab, controller.signal);
+        return () => controller.abort();
+    }, [router.isReady, tournamentId, tab, fetchReport]);
 
-    /**
-     * Queue the reconciliation sheet at the floor print station.
-     * job_type 'payout' with receipt_kind 'reconciliation'; buildJobHtml
-     * dispatches on that marker (commander_print_jobs has no 'reconciliation'
-     * job_type and the CHECK constraint rejects one).
-     */
     const printReconciliation = async () => {
         if (!tournamentId || !reportData?.variance) return;
 
@@ -191,9 +314,9 @@ export default function TDReports() {
                     source: 'td_reports_reconciliation'
                 })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Queue The Reconciliation Sheet.' });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Queue The Reconciliation Sheet.') });
                 return;
             }
             setToast({ type: 'success', text: 'Reconciliation Sheet Queued At The Print Station.' });
@@ -205,63 +328,49 @@ export default function TDReports() {
         }
     };
 
+    const printBountySheet = () => {
+        const leaders = reportData?.bounty_leaderboard || [];
+        if (leaders.length === 0) return;
+        const pw = window.open('', '_blank', 'width=760,height=900');
+        if (!pw) {
+            setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print The Bounty Sheet.' });
+            return;
+        }
+        const tName = reportData?.tournament_name || 'Tournament';
+        const rowsHtml = leaders.map((b, i) => `<tr>
+            <td class="num">${i + 1}</td>
+            <td>${escapeHtml(b.player_name)}</td>
+            <td class="num">${Number(b.knockouts) || 0}</td>
+            <td class="num">${escapeHtml(formatMoney(b.bounty_winnings))}</td>
+            <td class="num">${escapeHtml(formatMoney(b.bounty_value))}</td>
+        </tr>`).join('');
+        pw.document.write(`<!DOCTYPE html><html><head><title>Bounty Leaderboard Sheet</title>
+<style>
+@page { margin: 12mm; }
+body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 13px; }
+h1 { font-size: 20px; margin-bottom: 4px; }
+.meta { font-size: 12px; color: #444; margin-bottom: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { border: 1px solid #888; padding: 6px 8px; text-align: left; }
+th { background: #eee; font-size: 12px; text-transform: uppercase; }
+td.num, th.num { text-align: right; }
+</style></head><body>
+<h1>Bounty Leaderboard</h1>
+<div class="meta"><strong>${escapeHtml(tName)}</strong> &middot; Bounty Pool ${escapeHtml(formatMoney(reportData?.summary?.bounty_pool))} &middot; Paid On Knockouts ${escapeHtml(formatMoney(reportData?.summary?.total_bounty_winnings))} &middot; ${escapeHtml(new Date().toLocaleString())}</div>
+<table>
+  <thead><tr><th class="num">#</th><th>Player</th><th class="num">Knockouts</th><th class="num">Bounty Winnings</th><th class="num">Head Value</th></tr></thead>
+  <tbody>${rowsHtml}</tbody>
+</table>
+</body></html>`);
+        pw.document.close();
+        setTimeout(() => { pw.print(); pw.close(); }, 350);
+    };
+
     const exportCSV = () => {
         if (!reportData) return;
-        let csv = '';
-        let filename = '';
-
-        if (tab === 'registration') {
-            csv = 'Player,Status,Table,Seat,Payment,Rebuys,Add-on,Payout,Registered\n';
-            (reportData.entries || []).forEach(e => {
-                const name = e.profiles?.display_name || e.player_name || 'Unknown';
-                // 2026-07-28 audit fix: this printed "cash" for every row even
-                // when no payment method was recorded - a fabricated value in a
-                // document that gets reconciled. Render 'unknown' instead.
-                csv += `"${name}",${e.status},${e.table_number || ''},${e.seat_number || ''},${e.payment_method || 'unknown'},${e.rebuy_count || 0},${e.addon_taken ? 'Yes' : 'No'},${e.payout_amount || ''},${e.registered_at}\n`;
-            });
-            filename = `registration_report_${tournamentId}.csv`;
-        } else if (tab === 'cashier') {
-            csv = 'Cashier,Entries,Rebuys,Add-ons,Total Cash,Fees\n';
-            (reportData.cashiers || []).forEach(c => {
-                csv += `"${c.cashier_name}",${c.entries_count},${c.rebuys_count},${c.addons_count},${c.total_cash},${c.total_fees}\n`;
-            });
-            filename = `cashier_report_${tournamentId}.csv`;
-        } else if (tab === 'reconciliation') {
-            const v = reportData.variance || {};
-            const rows = [
-                ['Bucket', 'Expected', 'Actual', 'Difference'],
-                ['Buy-Ins', reportData.expected_in?.buyins?.amount ?? 0, reportData.actual_in?.by_type?.buyin?.amount ?? 0, ''],
-                ['Rebuys', reportData.expected_in?.rebuys?.amount ?? 0, reportData.actual_in?.by_type?.rebuy?.amount ?? 0, ''],
-                ['Add-Ons', reportData.expected_in?.addons?.amount ?? 0, reportData.actual_in?.by_type?.addon?.amount ?? 0, ''],
-                ['Total Cash In', v.cash_in?.expected ?? 0, v.cash_in?.actual ?? 0, v.cash_in?.variance ?? 0],
-                ['Total Cash Out', v.cash_out?.expected ?? 0, v.cash_out?.actual ?? 0, v.cash_out?.variance ?? 0],
-                ['Net', v.net?.expected ?? 0, v.net?.actual ?? 0, v.net?.variance ?? 0],
-                ['Over Short', '', '', v.over_short ?? 0]
-            ];
-            csv = rows.map(r => r.map(csvCell).join(',')).join('\n') + '\n\n';
-            csv += 'Discrepancy Severity,Code,Message\n';
-            (reportData.discrepancies || []).forEach(d => {
-                csv += [d.severity, d.code, d.message].map(csvCell).join(',') + '\n';
-            });
-            csv += '\nUnpaid In The Money,Position,Payout,Bounty Winnings\n';
-            (reportData.unpaid_itm || []).forEach(u => {
-                csv += [u.player_name, u.finish_position ?? '', u.payout_amount ?? 0, u.bounty_winnings ?? 0]
-                    .map(csvCell).join(',') + '\n';
-            });
-            csv += '\nW-2G Required,Gross,Buy-In,Net\n';
-            (reportData.w2g_candidates || []).forEach(w => {
-                csv += [w.player_name, w.gross_amount, w.buy_in, w.net_amount].map(csvCell).join(',') + '\n';
-            });
-            filename = `cash_drawer_reconciliation_${tournamentId}.csv`;
-        } else {
-            csv = 'Type,Player,Details,Time\n';
-            (reportData.activities || []).forEach(a => {
-                csv += `${a.type},"${a.player_name}","${a.details}",${a.timestamp}\n`;
-            });
-            filename = `activity_report_${tournamentId}.csv`;
-        }
-
-        const blob = new Blob([csv], { type: 'text/csv' });
+        const { csv, filename } = buildReportCSV(tab, reportData, tournamentId);
+        if (!csv) return;
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -274,39 +383,69 @@ export default function TDReports() {
         router.push(`/commander/td/${tournamentId}${path}`);
     };
 
-    if (!router.isReady) return null;
+    const filteredEntries = useMemo(() => {
+        const list = reportData?.entries || [];
+        const q = regQuery.trim().toLowerCase();
+        if (!q) return list;
+        return list.filter(e => {
+            const name = String(e.profiles?.display_name || e.player_name || '').toLowerCase();
+            const method = String(e.payment_method || '').toLowerCase();
+            return name.includes(q) || method.includes(q);
+        });
+    }, [reportData, regQuery]);
+
+    const filteredActivities = useMemo(() => {
+        const list = reportData?.activities || [];
+        if (activityFilter === 'all') return list;
+        return list.filter(a => a.type === activityFilter);
+    }, [reportData, activityFilter]);
+
+    const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
+
+    if (!router.isReady) {
+        return (
+            <CommanderLayout title="Reports" backHref={backHref}>
+                <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
+                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                </div>
+            </CommanderLayout>
+        );
+    }
 
     return (
-        <CommanderLayout title="Reports">
-            <SEOHead title="TD Reports" />
+        <CommanderLayout title="Reports" backHref={backHref}>
+            <SEOHead title="TD Reports" noindex={true} />
             <div className="min-h-screen bg-[#040D18] pb-24">
                 {/* Header */}
                 <PageBar
                     title="Reports"
-                    summary="Reports For This Tournament In Four Tabs: Registration, Cashier, Activity And Drawer. Drawer Reconciles The Money Taken Against What Should Be There. Print The Drawer Report Or Download Any Tab As CSV."
+                    summary="Reports For This Tournament In Five Tabs: Registration, Cashier, Bounties, Activity And Drawer. Drawer Reconciles The Money Taken Against What Should Be There. Print Or Download Any Tab As CSV."
                     className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
                     innerClassName="max-w-2xl mx-auto"
                     sticky
                 >
-                        <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
-                            {tab === 'reconciliation' && (
-                                <button onClick={printReconciliation} disabled={busy || loading || !reportData?.variance}
-                                    className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
-                                    {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print
-                                </button>
-                            )}
-                            <button onClick={exportCSV} disabled={loading || !reportData}
+                    <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
+                        {tab === 'reconciliation' && (
+                            <button onClick={printReconciliation} disabled={busy || loading || !reportData?.variance}
                                 className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
-                                <Download className="w-4 h-4" /> CSV
+                                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print
                             </button>
-                        </div>
+                        )}
+                        {tab === 'bounties' && (
+                            <button onClick={printBountySheet} disabled={loading || !(reportData?.bounty_leaderboard?.length > 0)}
+                                className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                                <Printer className="w-4 h-4" /> Print
+                            </button>
+                        )}
+                        <button onClick={exportCSV} disabled={loading || !reportData}
+                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
+                            <Download className="w-4 h-4" /> CSV
+                        </button>
+                    </div>
                 </PageBar>
 
                 <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
-                    {/* Final Results.
-                        Lives here rather than as a seventh bottom-nav item: a
-                        seventh entry drops every nav target below the 44px
-                        minimum at 375px. */}
+                    {/* Final Results link */}
                     <button onClick={() => navigateTo('/results')}
                         className="w-full bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center justify-between active:bg-[#132A42] transition-colors">
                         <div className="flex items-center gap-3">
@@ -322,15 +461,15 @@ export default function TDReports() {
                     </button>
 
                     {/* Tabs */}
-                    <div className="flex gap-2">
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
                         {REPORT_TABS.map(t => {
                             const Icon = t.icon;
                             return (
                                 <button key={t.key} onClick={() => setTab(t.key)}
-                                    className={`flex-1 py-2.5 rounded-xl text-sm font-medium flex items-center justify-center gap-1.5 transition-colors ${tab === t.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+                                    className={`flex-1 min-w-[72px] min-h-[44px] py-2 px-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 transition-colors ${tab === t.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
                                         }`}>
-                                    <Icon className="w-4 h-4" />
-                                    {t.label}
+                                    <Icon className="w-4 h-4 flex-shrink-0" />
+                                    <span>{t.label}</span>
                                 </button>
                             );
                         })}
@@ -347,7 +486,6 @@ export default function TDReports() {
                             {/* Registration Report */}
                             {tab === 'registration' && reportData && (
                                 <div className="space-y-4">
-                                    {/* Summary Cards */}
                                     <div className="grid grid-cols-2 gap-3">
                                         <SummaryCard label="Entries" value={reportData.summary?.total_entries || 0} />
                                         <SummaryCard label="Prize Pool" value={formatMoney(reportData.summary?.prize_pool)} color="#31A24C" />
@@ -355,15 +493,55 @@ export default function TDReports() {
                                         <SummaryCard label="Rebuys" value={reportData.summary?.total_rebuys || 0} />
                                     </div>
 
+                                    {/* Quick Bounty Leaderboard Preview on Registration Tab */}
+                                    {(reportData.bounty_leaderboard || []).length > 0 && (
+                                        <div className="bg-[#0A1829] rounded-xl border border-[#22D3EE]/40 overflow-hidden">
+                                            <div className="px-4 py-2.5 border-b border-[#445E77] flex items-center justify-between">
+                                                <div className="flex items-center gap-2">
+                                                    <Coins className="w-4 h-4 text-[#22D3EE]" />
+                                                    <h3 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">Bounty Leaders</h3>
+                                                </div>
+                                                <button onClick={() => setTab('bounties')} className="text-xs text-[#86DAFF] font-semibold">
+                                                    View Full Board
+                                                </button>
+                                            </div>
+                                            <div className="divide-y divide-[#445E77]">
+                                                {(reportData.bounty_leaderboard || []).slice(0, 3).map((b, idx) => (
+                                                    <div key={b.entry_id || idx} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                                                        <span className="text-sm text-[#F2F7FF] truncate">
+                                                            {idx + 1}. {b.player_name} ({b.knockouts} KO)
+                                                        </span>
+                                                        <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
+                                                            {formatMoney(b.bounty_winnings)}
+                                                        </span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Search box for cage lookup */}
+                                    <div className="relative">
+                                        <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                                        <input
+                                            type="text"
+                                            value={regQuery}
+                                            onChange={e => setRegQuery(e.target.value)}
+                                            placeholder="Search Player Or Payment Method..."
+                                            aria-label="Search Registration Entries"
+                                            className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] placeholder-[#BDD0E2]/60 focus:outline-none focus:border-[#1981EC]"
+                                        />
+                                    </div>
+
                                     {/* Entries Table */}
                                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                                        <div className="px-4 py-2 border-b border-[#445E77]">
+                                        <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
                                             <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Entry Details</h3>
+                                            <span className="text-xs text-[#BDD0E2]">{filteredEntries.length}</span>
                                         </div>
                                         <div className="divide-y divide-[#445E77]">
-                                            {(reportData.entries || []).map((e, i) => (
+                                            {filteredEntries.map((e, i) => (
                                                 <div key={e.id || i} className="px-4 py-2.5 flex items-center gap-3">
-                                                    {/* Bagged gets its own colour: still in the event, but not playing right now. */}
                                                     <div className={`w-2 h-2 rounded-full flex-shrink-0 ${e.status === 'eliminated' ? 'bg-[#EF4444]' :
                                                         e.status === 'winner' ? 'bg-[#22D3EE]' :
                                                             e.status === 'bagged' ? 'bg-[#22D3EE]' :
@@ -371,7 +549,7 @@ export default function TDReports() {
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
                                                         <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
-                                                        <p className="text-[10px] text-[#BDD0E2]">
+                                                        <p className="text-xs text-[#BDD0E2]">
                                                             T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'unknown'} | {e.rebuy_count || 0}R
                                                             {e.addon_taken ? ' +A' : ''}
                                                         </p>
@@ -380,50 +558,121 @@ export default function TDReports() {
                                                         {e.payout_amount ? (
                                                             <p className="text-sm font-bold text-[#31A24C]">{formatMoney(e.payout_amount)}</p>
                                                         ) : null}
-                                                        <p className="text-[10px] text-[#BDD0E2]">
+                                                        <p className="text-xs text-[#BDD0E2]">
                                                             {e.registered_at ? new Date(e.registered_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                                                         </p>
                                                     </div>
                                                 </div>
                                             ))}
+                                            {filteredEntries.length === 0 && (
+                                                <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">No Matching Entries</div>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
                             )}
 
-                            {/* Cashier Report */}
+                            {/* Cashier Report (P0-20 aligned fields) */}
                             {tab === 'cashier' && reportData && (
                                 <div className="space-y-4">
-                                    <SummaryCard label="Total Collected" value={formatMoney(reportData.total_collected)} color="#31A24C" />
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <SummaryCard label="Entry Collected" value={formatMoney(reportData.total_collected)} color="#31A24C" />
+                                        <SummaryCard label="House Fees" value={formatMoney(reportData.total_fees)} color="#22D3EE" />
+                                        <SummaryCard label="Rebuy Cash" value={formatMoney(reportData.rebuy_collected)} />
+                                        <SummaryCard label="Add-On Cash" value={formatMoney(reportData.addon_collected)} />
+                                    </div>
+
+                                    {reportData.reconciliation_note && (
+                                        <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl px-4 py-3 text-xs text-[#86DAFF]">
+                                            {reportData.reconciliation_note}
+                                        </div>
+                                    )}
 
                                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                                         <div className="px-4 py-2 border-b border-[#445E77]">
                                             <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Cashier Breakdown</h3>
                                         </div>
                                         <div className="divide-y divide-[#445E77]">
-                                            {(reportData.cashiers || []).map((c, i) => (
-                                                <div key={c.cashier_id || i} className="px-4 py-3">
-                                                    <div className="flex items-center justify-between mb-1">
-                                                        <p className="text-sm font-medium text-[#F2F7FF]">{c.cashier_name}</p>
-                                                        <p className="text-sm font-bold text-[#31A24C]">{formatMoney(c.total_cash)}</p>
+                                            {(reportData.cashiers || []).map((c, i) => {
+                                                const label = c.cashier_name || (c.cashier_staff_id ? 'Staff Member' : 'Unattributed / Self-Reg');
+                                                const methodEntries = Object.entries(c.by_payment_method || {});
+                                                return (
+                                                    <div key={c.cashier_staff_id || `unattributed-${i}`} className="px-4 py-3">
+                                                        <div className="flex items-center justify-between mb-1">
+                                                            <p className="text-sm font-medium text-[#F2F7FF]">{label}</p>
+                                                            <p className="text-sm font-bold text-[#31A24C]">{formatMoney(c.collected)}</p>
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#BDD0E2]">
+                                                            <span>{Number(c.entries) || 0} Entr{Number(c.entries) === 1 ? 'y' : 'ies'}</span>
+                                                            <span>{Number(c.rebuys) || 0} Rebuys</span>
+                                                            <span>{Number(c.addons) || 0} Add-Ons</span>
+                                                            <span>Fees: {formatMoney(c.fees)}</span>
+                                                        </div>
+                                                        {methodEntries.length > 0 && (
+                                                            <div className="flex flex-wrap gap-2 mt-2">
+                                                                {methodEntries.map(([method, amount]) => (
+                                                                    <span key={method} className="px-2 py-0.5 rounded bg-[#132A42] text-xs text-[#BDD0E2] capitalize">
+                                                                        {method}: {formatMoney(amount)}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                    <div className="flex gap-4 text-[10px] text-[#BDD0E2]">
-                                                        <span>{c.entries_count} Entries</span>
-                                                        <span>{c.rebuys_count} Rebuys</span>
-                                                        <span>{c.addons_count} Add-Ons</span>
-                                                        <span>Fees: {formatMoney(c.total_fees)}</span>
-                                                    </div>
-                                                    <div className="flex gap-2 mt-1.5">
-                                                        {Object.entries(c.payment_methods || {}).map(([method, amount]) => (
-                                                            <span key={method} className="px-2 py-0.5 rounded bg-[#132A42] text-[10px] text-[#BDD0E2]">
-                                                                {method}: {formatMoney(amount)}
-                                                            </span>
-                                                        ))}
-                                                    </div>
-                                                </div>
-                                            ))}
+                                                );
+                                            })}
                                             {(reportData.cashiers || []).length === 0 && (
                                                 <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">No Cashier Data Recorded</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* P1-22: Bounty Leaderboard Tab */}
+                            {tab === 'bounties' && reportData && (
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-3 gap-3">
+                                        <SummaryCard label="Bounty Pool" value={formatMoney(reportData.summary?.bounty_pool)} color="#22D3EE" />
+                                        <SummaryCard label="Paid Out" value={formatMoney(reportData.summary?.total_bounty_winnings)} color="#31A24C" />
+                                        <SummaryCard
+                                            label="Remaining"
+                                            value={formatMoney(Math.max(0, (Number(reportData.summary?.bounty_pool) || 0) - (Number(reportData.summary?.total_bounty_winnings) || 0)))}
+                                        />
+                                    </div>
+
+                                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                                        <div className="px-4 py-2.5 border-b border-[#445E77] flex items-center justify-between">
+                                            <div className="flex items-center gap-2">
+                                                <Coins className="w-4 h-4 text-[#22D3EE]" />
+                                                <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Bounty Leaderboard</h3>
+                                            </div>
+                                            <span className="text-xs text-[#BDD0E2]">{(reportData.bounty_leaderboard || []).length} Player{(reportData.bounty_leaderboard || []).length === 1 ? '' : 's'}</span>
+                                        </div>
+                                        <div className="divide-y divide-[#445E77]">
+                                            {(reportData.bounty_leaderboard || []).map((b, idx) => (
+                                                <div key={b.entry_id || idx} className="px-4 py-3 flex items-center gap-3">
+                                                    <span className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${idx === 0 ? 'bg-[#22D3EE]/20 text-[#22D3EE]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                                                        {idx + 1}
+                                                    </span>
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="text-sm font-medium text-[#F2F7FF] truncate">{b.player_name}</p>
+                                                        <p className="text-xs text-[#BDD0E2]">
+                                                            {Number(b.knockouts) || 0} Knockout{Number(b.knockouts) === 1 ? '' : 's'}
+                                                            {Number(b.bounty_value) > 0 ? ` · Head ${formatMoney(b.bounty_value)}` : ''}
+                                                            {b.table_number ? ` · T${b.table_number}-S${b.seat_number ?? '-'}` : ''}
+                                                        </p>
+                                                    </div>
+                                                    <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
+                                                        {formatMoney(b.bounty_winnings)}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                            {(reportData.bounty_leaderboard || []).length === 0 && (
+                                                <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">
+                                                    {Number(reportData.summary?.bounty_pool) > 0
+                                                        ? 'No Knockouts Recorded Yet'
+                                                        : 'This Tournament Has No Bounty Pool'}
+                                                </div>
                                             )}
                                         </div>
                                     </div>
@@ -435,9 +684,23 @@ export default function TDReports() {
                                 <div className="space-y-4">
                                     <SummaryCard label="Total Events" value={reportData.total_events || 0} />
 
+                                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                        {ACTIVITY_FILTERS.map(f => (
+                                            <button
+                                                key={f.key}
+                                                onClick={() => { setActivityFilter(f.key); setActivityLimit(100); }}
+                                                className={`px-3 min-h-[36px] rounded-lg text-xs font-semibold flex-shrink-0 ${activityFilter === f.key
+                                                    ? 'bg-[#0C55C0] text-white'
+                                                    : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                                            >
+                                                {f.label}
+                                            </button>
+                                        ))}
+                                    </div>
+
                                     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                                         <div className="divide-y divide-[#445E77]">
-                                            {(reportData.activities || []).slice(0, 100).map((a, i) => (
+                                            {filteredActivities.slice(0, activityLimit).map((a, i) => (
                                                 <div key={i} className="px-4 py-2.5 flex items-center gap-3">
                                                     <div className={`w-2 h-2 rounded-full flex-shrink-0 ${a.type === 'elimination' ? 'bg-[#EF4444]' :
                                                         a.type === 'registration' ? 'bg-[#31A24C]' :
@@ -447,30 +710,44 @@ export default function TDReports() {
                                                         <p className="text-sm text-[#F2F7FF]">
                                                             <span className="font-medium">{a.player_name}</span>
                                                         </p>
-                                                        <p className="text-[10px] text-[#BDD0E2]">{a.details}</p>
+                                                        <p className="text-xs text-[#BDD0E2]">{a.details}</p>
                                                     </div>
                                                     <div className="text-right flex-shrink-0">
-                                                        <span className={`text-[10px] px-2 py-0.5 rounded uppercase font-medium ${a.type === 'elimination' ? 'bg-[#EF4444]/10 text-[#EF4444]' :
+                                                        <span className={`text-xs px-2 py-0.5 rounded uppercase font-medium ${a.type === 'elimination' ? 'bg-[#EF4444]/10 text-[#EF4444]' :
                                                             a.type === 'registration' ? 'bg-[#31A24C]/10 text-[#31A24C]' :
                                                                 'bg-[#22D3EE]/10 text-[#22D3EE]'
                                                             }`}>{a.type}</span>
-                                                        <p className="text-[10px] text-[#BDD0E2] mt-0.5">
+                                                        <p className="text-xs text-[#BDD0E2] mt-0.5">
                                                             {a.timestamp ? new Date(a.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                                                         </p>
                                                     </div>
                                                 </div>
                                             ))}
-                                            {(reportData.activities || []).length === 0 && (
+                                            {filteredActivities.length === 0 && (
                                                 <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">No Activity Yet</div>
                                             )}
                                         </div>
+                                        {filteredActivities.length > activityLimit && (
+                                            <div className="p-3 border-t border-[#445E77]">
+                                                <button
+                                                    onClick={() => setActivityLimit(prev => prev + 100)}
+                                                    className="w-full min-h-[44px] rounded-xl bg-[#132A42] text-[#86DAFF] text-sm font-semibold active:bg-[#1B3753]"
+                                                >
+                                                    Show More ({filteredActivities.length - activityLimit} Remaining)
+                                                </button>
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
                             )}
 
                             {/* Cash Drawer Reconciliation */}
                             {tab === 'reconciliation' && reportData && (
-                                <ReconciliationSection data={reportData} />
+                                <ReconciliationSection
+                                    data={reportData}
+                                    onOpenCageWindow={() => navigateTo('/payouts')}
+                                    onOpenTaxCompliance={() => router.push('/commander/reports/tax-compliance')}
+                                />
                             )}
                             {tab === 'reconciliation' && !reportData && (
                                 <LoadError message={loadError ? `The Cash Drawer Could Not Be Reconciled For This Tournament. ${loadError}` : 'The Cash Drawer Could Not Be Reconciled For This Tournament.'} onRetry={() => fetchReport(tab)} />
@@ -498,7 +775,7 @@ export default function TDReports() {
                                 <button key={item.key} onClick={() => navigateTo(item.path)}
                                     className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
                                     <Icon className="w-5 h-5" />
-                                    <span className="text-[9px] font-medium">{item.label}</span>
+                                    <span className="text-xs font-medium">{item.label}</span>
                                 </button>
                             );
                         })}
@@ -518,7 +795,6 @@ function SummaryCard({ label, value, color }) {
     );
 }
 
-/** One expected / actual / difference line. Zero difference is muted, not green. */
 function VarianceRow({ label, expected, actual }) {
     const diff = (Number(actual) || 0) - (Number(expected) || 0);
     const balanced = Math.abs(diff) <= 0.01;
@@ -537,15 +813,7 @@ function VarianceRow({ label, expected, actual }) {
     );
 }
 
-/**
- * The cage sheet.
- *
- * Expected, actual and difference side by side for every bucket, then the
- * single over/short figure a manager balances against, then everything that
- * needs a human: the specific discrepancies, the finishers still owed money
- * and the W-2G forms that have to be handled before those players leave.
- */
-function ReconciliationSection({ data }) {
+function ReconciliationSection({ data, onOpenCageWindow, onOpenTaxCompliance }) {
     const v = data.variance || {};
     const expIn = data.expected_in || {};
     const actIn = data.actual_in || {};
@@ -562,7 +830,7 @@ function ReconciliationSection({ data }) {
 
     return (
         <div className="space-y-4">
-            {/* The headline figure */}
+            {/* Headline figure */}
             <div
                 className="rounded-xl border p-5 text-center"
                 style={{
@@ -600,7 +868,7 @@ function ReconciliationSection({ data }) {
                     <Receipt className="w-4 h-4 text-[#BDD0E2]" />
                     <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider flex-1">Cash In</h3>
                 </div>
-                <div className="flex items-center gap-2 px-4 py-1.5 text-[10px] uppercase tracking-wider text-[#BDD0E2] border-b border-[#445E77]">
+                <div className="flex items-center gap-2 px-4 py-1.5 text-xs uppercase tracking-wider text-[#BDD0E2] border-b border-[#445E77]">
                     <span className="flex-1">Bucket</span>
                     <span className="w-20 text-right">Expected</span>
                     <span className="w-20 text-right">Actual</span>
@@ -627,7 +895,7 @@ function ReconciliationSection({ data }) {
                 {methods.length > 0 && (
                     <div className="px-4 py-2.5 border-t border-[#445E77] flex flex-wrap gap-2">
                         {methods.map(([method, m]) => (
-                            <span key={method} className="px-2 py-0.5 rounded bg-[#132A42] text-[10px] text-[#BDD0E2]">
+                            <span key={method} className="px-2 py-0.5 rounded bg-[#132A42] text-xs text-[#BDD0E2] capitalize">
                                 {method}: {formatMoney(m?.amount)}
                             </span>
                         ))}
@@ -654,7 +922,7 @@ function ReconciliationSection({ data }) {
                 <div className="px-4 py-2 border-b border-[#445E77]">
                     <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Cash Out</h3>
                 </div>
-                <div className="flex items-center gap-2 px-4 py-1.5 text-[10px] uppercase tracking-wider text-[#BDD0E2] border-b border-[#445E77]">
+                <div className="flex items-center gap-2 px-4 py-1.5 text-xs uppercase tracking-wider text-[#BDD0E2] border-b border-[#445E77]">
                     <span className="flex-1">Bucket</span>
                     <span className="w-20 text-right">Expected</span>
                     <span className="w-20 text-right">Actual</span>
@@ -662,8 +930,14 @@ function ReconciliationSection({ data }) {
                 </div>
                 <div className="divide-y divide-[#445E77]">
                     <VarianceRow label="Payouts" expected={expOut.payouts} actual={actOut.by_type?.payout?.amount} />
+                    {/* P0-20: Table-paid bounties are NOT a cage drawer shortage */}
                     {Number(expOut.bounty_winnings) > 0 && (
-                        <VarianceRow label="Bounty Winnings" expected={expOut.bounty_winnings} actual={0} />
+                        <div className="flex items-center gap-2 px-4 py-2.5 text-sm bg-[#22D3EE]/5">
+                            <span className="flex-1 min-w-0 truncate text-[#22D3EE]">Bounty Winnings</span>
+                            <span className="w-20 text-right text-[#22D3EE] tabular-nums">{formatMoney(expOut.bounty_winnings)}</span>
+                            <span className="w-20 text-right text-xs font-semibold text-[#22D3EE]">At Table</span>
+                            <span className="w-20 text-right font-bold text-[#BDD0E2] tabular-nums">--</span>
+                        </div>
                     )}
                     <VarianceRow label="Total Out" expected={expOut.total} actual={actOut.total} />
                 </div>
@@ -673,7 +947,7 @@ function ReconciliationSection({ data }) {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                 <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
                     <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Discrepancies</h3>
-                    <span className="text-[10px] text-[#BDD0E2]">{discrepancies.length}</span>
+                    <span className="text-xs text-[#BDD0E2]">{discrepancies.length}</span>
                 </div>
                 <div className="divide-y divide-[#445E77]">
                     {discrepancies.length === 0 ? (
@@ -686,19 +960,19 @@ function ReconciliationSection({ data }) {
                             />
                             <div className="flex-1 min-w-0">
                                 <p className="text-sm text-[#F2F7FF]">{d.message}</p>
-                                <p className="text-[10px] text-[#BDD0E2] mt-0.5">{d.code}</p>
+                                <p className="text-xs text-[#BDD0E2] mt-0.5">{d.code}</p>
                             </div>
                         </div>
                     ))}
                 </div>
             </div>
 
-            {/* Unpaid in the money */}
+            {/* Unpaid in the money (P1-22 direct Pay / Cage link) */}
             {unpaid.length > 0 && (
                 <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                     <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
                         <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Unpaid In The Money</h3>
-                        <span className="text-[10px] text-[#BDD0E2]">{unpaid.length}</span>
+                        <span className="text-xs text-[#BDD0E2]">{unpaid.length}</span>
                     </div>
                     <div className="divide-y divide-[#445E77]">
                         {unpaid.map(u => (
@@ -709,7 +983,7 @@ function ReconciliationSection({ data }) {
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm text-[#F2F7FF] truncate">{u.player_name}</p>
                                     {Number(u.bounty_winnings) > 0 && (
-                                        <p className="text-[10px] text-[#22D3EE]">
+                                        <p className="text-xs text-[#22D3EE]">
                                             Plus {formatMoney(u.bounty_winnings)} Bounty
                                         </p>
                                     )}
@@ -717,13 +991,19 @@ function ReconciliationSection({ data }) {
                                 <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
                                     {formatMoney(Number(u.payout_amount) > 0 ? u.payout_amount : u.scheduled_amount)}
                                 </span>
+                                <button
+                                    onClick={onOpenCageWindow}
+                                    className="min-h-[36px] px-3 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                >
+                                    <DollarSign className="w-3.5 h-3.5" /> Pay
+                                </button>
                             </div>
                         ))}
                     </div>
                 </div>
             )}
 
-            {/* W-2G */}
+            {/* W-2G (P1-22 direct W-2G Form action link) */}
             {w2g.length > 0 && (
                 <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 overflow-hidden">
                     <div className="px-4 py-2 border-b border-[#EF4444]/30 flex items-center gap-2">
@@ -731,26 +1011,30 @@ function ReconciliationSection({ data }) {
                         <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider flex-1">
                             W-2G Required
                         </h3>
-                        <span className="text-[10px] text-[#EF4444]">{w2g.length}</span>
+                        <span className="text-xs text-[#EF4444]">{w2g.length}</span>
                     </div>
                     <div className="divide-y divide-[#EF4444]/20">
                         {w2g.map(x => (
-                            <div key={x.entry_id} className="px-4 py-3">
-                                <div className="flex items-center gap-3">
-                                    <div className="flex-1 min-w-0">
-                                        <p className="text-sm text-[#F2F7FF] truncate">{x.player_name}</p>
-                                        <p className="text-[10px] text-[#BDD0E2]">
-                                            Gross {formatMoney(x.gross_amount)}, Buy-In {formatMoney(x.buy_in)}
-                                        </p>
-                                    </div>
-                                    <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
-                                        Net {formatMoney(x.net_amount)}
-                                    </span>
+                            <div key={x.entry_id} className="px-4 py-3 flex items-center gap-3">
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-sm text-[#F2F7FF] truncate">{x.player_name}</p>
+                                    <p className="text-xs text-[#BDD0E2]">
+                                        Gross {formatMoney(x.gross_amount)}, Buy-In {formatMoney(x.buy_in)}
+                                    </p>
                                 </div>
+                                <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
+                                    Net {formatMoney(x.net_amount)}
+                                </span>
+                                <button
+                                    onClick={onOpenTaxCompliance}
+                                    className="min-h-[36px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1 flex-shrink-0 active:opacity-90"
+                                >
+                                    <ExternalLink className="w-3.5 h-3.5" /> Record W-2G
+                                </button>
                             </div>
                         ))}
                     </div>
-                    <p className="px-4 py-2.5 text-[11px] text-[#F2F7FF] border-t border-[#EF4444]/20">
+                    <p className="px-4 py-2.5 text-xs text-[#F2F7FF] border-t border-[#EF4444]/20">
                         Reportable Amount Is Net Of That Entry Buy-In. Collect The Taxpayer Identification
                         Number Before The Player Leaves The Building.
                     </p>

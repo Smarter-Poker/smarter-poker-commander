@@ -45,6 +45,7 @@ export default async function handler(req, res) {
     // Auth guard: require staff auth
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id } = req.query;
 
@@ -144,7 +145,10 @@ async function handleRegister(req, res, tournamentId, staff) {
  * @returns {Promise<{ status: number, body: object }>}
  */
 export async function registerPlayerForTournament({ tournamentId, body = {}, staff, req }) {
-  const { player_id } = body;
+  const rawPlayerId = body?.player_id;
+  const player_id = (typeof rawPlayerId === 'string' && rawPlayerId.trim()) ? rawPlayerId.trim() : null;
+  const trimmedName = typeof body?.player_name === 'string' ? body.player_name.trim() : '';
+  const trimmedPhone = typeof body?.player_phone === 'string' ? body.player_phone.trim() : '';
 
   // payment_method is optional. Reject an unknown value outright rather than
   // silently coercing it - a wrong payment method on a money row is worse than
@@ -164,10 +168,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     paymentMethod = rawPaymentMethod;
   }
 
-  if (!player_id) {
+  if (!player_id && !trimmedName) {
     return _result(400, {
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'player_id Required' }
+      error: { code: 'MISSING_FIELDS', message: 'Player ID Or Player Name Required' }
     });
   }
 
@@ -267,7 +271,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           error: { code: 'ORIGINAL_ENTRY_NOT_FOUND', message: 'The Original Entry Was Not Found In This Tournament' }
         });
       }
-      if (prior.player_id && String(prior.player_id) !== String(player_id)) {
+      if (prior.player_id && (!player_id || String(prior.player_id) !== String(player_id))) {
         return _result(400, {
           success: false,
           error: {
@@ -290,15 +294,19 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       priorEntry = prior;
     }
 
-    // Parallel validation: existing registration, capacity, exclusions, and spending limits
+    // Parallel validation: existing registration, capacity, exclusions, and spending limits.
+    // Walk-in players without a linked player_id still undergo the capacity check
+    // while skipping account-scoped lookups (existing/exclusions/spending limits).
     const [existingResult, capacityResult, exclusionResult, limitsResult] = await Promise.all([
-      getSupabase()
-        .from('commander_tournament_entries')
-        .select('id, status')
-        .eq('tournament_id', tournamentId)
-        .eq('player_id', player_id)
-        .not('status', 'in', '("eliminated","cancelled")')
-        .maybeSingle(),
+      player_id
+        ? getSupabase()
+            .from('commander_tournament_entries')
+            .select('id, status')
+            .eq('tournament_id', tournamentId)
+            .eq('player_id', player_id)
+            .not('status', 'in', '("eliminated","cancelled")')
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
       getSupabase()
         .from('commander_tournament_entries')
         .select('id', { count: 'exact', head: true })
@@ -308,20 +316,24 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // would appear to have room and the room could oversell Day 2.
         .in('status', ['registered', 'seated', 'active', 'bagged'])
         .limit(100),
-      getSupabase()
-        .from('commander_self_exclusions')
-        .select('id, exclusion_type, expires_at')
-        .eq('player_id', player_id)
-        .or(`venue_id.eq.${tournament.venue_id},scope.eq.network`)
-        .is('lifted_at', null)
-        .or('expires_at.is.null,expires_at.gt.now()')
-        .limit(1)
-        .maybeSingle(),
-      getSupabase()
-        .from('commander_spending_limits')
-        .select('daily_limit')
-        .eq('player_id', player_id)
-        .maybeSingle()
+      player_id
+        ? getSupabase()
+            .from('commander_self_exclusions')
+            .select('id, exclusion_type, expires_at')
+            .eq('player_id', player_id)
+            .or(`venue_id.eq.${tournament.venue_id},scope.eq.network`)
+            .is('lifted_at', null)
+            .or('expires_at.is.null,expires_at.gt.now()')
+            .limit(1)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      player_id
+        ? getSupabase()
+            .from('commander_spending_limits')
+            .select('daily_limit')
+            .eq('player_id', player_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null })
     ]);
 
     // ── EVERY ONE OF THESE FOUR GATES USED TO FAIL OPEN ───────────────────
@@ -444,7 +456,9 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       .from('commander_tournament_entries')
       .insert({
         tournament_id: tournamentId,
-        player_id,
+        player_id: player_id || null,
+        ...(trimmedName ? { player_name: trimmedName } : {}),
+        ...(trimmedPhone ? { player_phone: trimmedPhone } : {}),
         registration_method: 'app',
         status: registerAsAlternate ? 'alternate' : 'registered',
         cashier_staff_id: cashierStaffId,
@@ -481,10 +495,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // but before logging the cash drawer transaction.
     const totalAmount = (tournament.buyin_amount || 0) + (tournament.buyin_fee || 0);
     // 2026-07-25 audit fix: hoist pName so the audit log below can also see it
-    let pName = null;
+    let pName = trimmedName || null;
     if (totalAmount > 0) {
-      const { data: profile } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
-      pName = body.player_name || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
+      let profile = null;
+      if (player_id) {
+        const { data: profileData } = await getSupabase().from('profiles').select('display_name, first_name, last_name').eq('id', player_id).maybeSingle();
+        profile = profileData;
+      }
+      pName = trimmedName || profile?.display_name || `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || 'Unknown Player';
 
       // 2026-07-28 audit fix: link the cash-drawer row to the tournament
       // (commander_cash_transactions.tournament_id), and surface the insert
@@ -592,7 +610,7 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       {
         venueId: tournament.venue_id,
         staffId: staff.id,
-        targetId: player_id,
+        targetId: player_id || entry?.id || null,
         targetType: 'commander_tournament_entries',
         targetName: pName || 'Player',
         metadata: {

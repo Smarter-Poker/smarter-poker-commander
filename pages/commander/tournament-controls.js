@@ -1,28 +1,55 @@
 /**
  * Tournament Director - Unified Selector
- * Lists all active/scheduled tournaments with 3 actions each:
- *   - TD Controls (floor management)
- *   - Launch Clock (TV/projector display)
- *   - Edit Settings (blind structure, configuration)
+ * Lists all active/scheduled tournaments with live mini-clock, quick play/pause,
+ * and one-tap launch into TD Controls, Registration, TV Clock Display, and Settings.
  * Route: /commander/tournament-controls
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Trophy, Users, Loader2, Play, Monitor, Settings, UserPlus } from 'lucide-react';
+import {
+    Trophy, Users, Loader2, Play, Pause, Monitor, Settings, UserPlus,
+    DollarSign, Clock, Plus, RefreshCw
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
+import useClientNow from '../../src/hooks/useClientNow';
 
-// Break-aware level label: current_level is an ARRAY INDEX into blind_structure,
-// which interleaves break rows. Count only non-break rows for the display number.
-function levelLabel(t) {
+const LIVE_STATUSES = ['running', 'break', 'final_table', 'hand_for_hand'];
+const CURRENT_STATUSES = ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering'];
+
+const STATUS_PRIORITY = {
+    hand_for_hand: 0,
+    final_table: 1,
+    running: 2,
+    break: 3,
+    paused: 4,
+    registration: 5,
+    registering: 5,
+    scheduled: 6,
+};
+
+function extractError(json, fallback) {
+    if (!json) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    return fallback;
+}
+
+function parseBlinds(t) {
     let bs = t?.blind_structure;
     if (typeof bs === 'string') { try { bs = JSON.parse(bs); } catch { bs = []; } }
-    if (!Array.isArray(bs)) bs = [];
+    return Array.isArray(bs) ? bs : [];
+}
+
+function levelLabel(t) {
+    const bs = parseBlinds(t);
     const idx = t?.current_level || 0;
     if (!bs.length) return `Level ${idx + 1}`;
     const row = bs[idx];
@@ -30,21 +57,48 @@ function levelLabel(t) {
     return `Level ${bs.slice(0, idx + 1).filter(l => !l.is_break).length}`;
 }
 
+function blindsText(t) {
+    const bs = parseBlinds(t);
+    const row = bs[t?.current_level || 0];
+    if (!row) return null;
+    if (row.is_break) return row.label || 'Break';
+    const sb = row.small_blind ?? row.small ?? 0;
+    const bb = row.big_blind ?? row.big ?? 0;
+    const ante = row.ante || 0;
+    if (!sb && !bb) return null;
+    return ante > 0 ? `${sb.toLocaleString()}/${bb.toLocaleString()} (${ante.toLocaleString()})` : `${sb.toLocaleString()}/${bb.toLocaleString()}`;
+}
+
+function computeRemainingSeconds(t, nowMs) {
+    const cs = t?.settings?.clock_state;
+    if (!cs || typeof cs !== 'object') return null;
+    const base = Number(cs.remainingSeconds ?? cs.seconds_remaining ?? cs.timeRemaining);
+    if (!Number.isFinite(base)) return null;
+    if (cs.isRunning && cs.lastUpdated && nowMs) {
+        const elapsed = Math.floor((nowMs - new Date(cs.lastUpdated).getTime()) / 1000);
+        if (Number.isFinite(elapsed) && elapsed > 0) return Math.max(0, base - elapsed);
+    }
+    return Math.max(0, Math.floor(base));
+}
+
+function formatClockMMSS(sec) {
+    if (sec === null || sec === undefined) return null;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 const STATUS_COLORS = {
     running: { bg: 'bg-[#31A24C]/10', text: 'text-[#31A24C]', label: 'Running' },
     break: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'On Break' },
-    paused: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'Paused' }, // 2026-08-04 audit fix: paused tournaments were unstyled
+    paused: { bg: 'bg-[#22D3EE]/10', text: 'text-[#22D3EE]', label: 'Paused' },
     final_table: { bg: 'bg-[#5AA9FF]/10', text: 'text-[#5AA9FF]', label: 'Final Table' },
-    // 2026-08-20 audit fix: the real commander_tournaments value is
-    // 'registration'. Only the legacy 'registering' spelling was mapped, so a
-    // tournament that had opened registration rendered with the grey
-    // "Scheduled" fallback pill.
     registration: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', label: 'Registration' },
     registering: { bg: 'bg-[#0C55C0]/10', text: 'text-[#86DAFF]', label: 'Registration' },
     hand_for_hand: { bg: 'bg-[#EF4444]/10', text: 'text-[#EF4444]', label: 'Hand For Hand' },
-    scheduled: { bg: 'bg-[#BDD0E2]/10', text: 'text-[#BDD0E2]', label: 'Scheduled' } };
+    scheduled: { bg: 'bg-[#BDD0E2]/10', text: 'text-[#BDD0E2]', label: 'Scheduled' }
+};
 
-/* Page Help tour (Dan, 2026-10-17: the header words moved behind the "?"). */
 const TD_STEPS = [
     {
         title: 'Current Or Upcoming',
@@ -53,7 +107,7 @@ const TD_STEPS = [
     },
     {
         title: 'Your Tournaments',
-        body: 'Each Card Shows The Status, Start Time, Entries And Current Level. Live Events Are Marked Live.',
+        body: 'Each Card Shows Live Blinds, Remaining Clock, Entries, Prize Pool And Quick Pause Or Resume.',
         target: '[data-tour="td-list"]',
     },
     {
@@ -65,93 +119,186 @@ const TD_STEPS = [
 
 export default function TournamentDirector() {
     const router = useRouter();
+    const [now] = useClientNow({ intervalMs: 1000 });
 
-    // ── EventBus: Commander session telemetry ──
     useEffect(() => { busEmit.sessionStart('commander-tournament-controls'); }, []);
+
     const [tournaments, setTournaments] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [tab, setTab] = useState('current'); // 'current' or 'upcoming'
-
-    const fetchTournaments = useCallback(async (signal) => {
-        try {
-            // 2026-07-25 audit fix: the list API requires venue_id - omit and it 400s
-            const venueId = getVenueId();
-            if (!venueId) return;
-            const data = await commanderFetchJSON(`/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}`, { });
-            if (data.success) {
-                const active = (data.data?.tournaments || [])
-                    .filter(t => !['completed', 'cancelled'].includes(t.status));
-                setTournaments(active);
-            }
-        } catch (err) { console.warn(err); }
-        finally { setLoading(false); }
-    }, []);
+    const [loadError, setLoadError] = useState(null);
+    const [refreshing, setRefreshing] = useState(false);
+    const [tab, setTab] = useState('current');
+    // Fix P0-08: initialize null (SSR-safe) and populate in useEffect after reading staff session
+    const [syncVenueId, setSyncVenueId] = useState(null);
+    const [clockBusyId, setClockBusyId] = useState(null);
+    const [toast, setToast] = useState(null);
 
     useEffect(() => {
-        const _c = new AbortController();
+        if (!toast) return;
+        const timer = setTimeout(() => setToast(null), 4000);
+        return () => clearTimeout(timer);
+    }, [toast]);
 
-        const staff = getStaffSession();
-        if (!staff) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
-        fetchTournaments();
-        return () => _c.abort();
-    }, [router, fetchTournaments]);
+    const fetchTournaments = useCallback(async (signal = undefined, showRefresh = false) => {
+        const venueId = syncVenueId || getVenueId();
+        if (!venueId) {
+            setLoading(false);
+            return;
+        }
+        if (showRefresh) setRefreshing(true);
+        try {
+            // Fix P0-08: request status=current_future & limit=200 so historical completed events never hide active/upcoming ones
+            const res = await commanderFetch(
+                `/api/commander/tournaments?venue_id=${encodeURIComponent(venueId)}&status=current_future&limit=200&sort=desc`,
+                signal ? { signal } : {}
+            );
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setLoadError(extractError(json, 'Could Not Load Tournaments'));
+                return;
+            }
+            setLoadError(null);
+            const rows = asArray(apiData(json).tournaments)
+                .filter(t => !['completed', 'cancelled'].includes(t.status));
+            setTournaments(rows);
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            console.warn(err);
+            setLoadError('Could Not Load Tournaments');
+        } finally {
+            setLoading(false);
+            setRefreshing(false);
+        }
+    }, [syncVenueId]);
 
-    // Commander Data Bus - sync tournaments across tabs
-    const [syncVenueId] = useState(() => getVenueId());
-    useCommanderSync(syncVenueId, fetchTournaments, { entities: ['tournaments'] });
+    useEffect(() => {
+        const staffRaw = getStaffSession();
+        if (!staffRaw) {
+            router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+            return;
+        }
+        try {
+            const parsed = JSON.parse(staffRaw);
+            if (!parsed?.venue_id) {
+                router.push('/commander/login').catch(() => {});
+                return;
+            }
+            setSyncVenueId(parsed.venue_id);
+        } catch {
+            router.push('/commander/login').catch(() => {});
+        }
+    }, [router]);
 
-    // 2026-08-04 audit fix: include 'paused' - the clock API sets status 'paused',
-    // and without it a paused tournament vanished from both tabs of this selector.
-    // 2026-08-20 audit fix: 'registration' (the value actually stored in
-    // commander_tournaments; only the legacy 'registering' spelling was listed)
-    // and 'hand_for_hand'. A tournament in either state matched NEITHER tab and
-    // was unreachable from the one page built for reaching the TD console.
-    const currentStatuses = ['running', 'paused', 'break', 'final_table', 'hand_for_hand', 'registration', 'registering'];
-    const currentTournaments = tournaments.filter(t => currentStatuses.includes(t.status));
-    // Catch-all rather than status === 'scheduled': any future status value is
-    // still reachable instead of silently disappearing from both tabs.
-    const upcomingTournaments = tournaments.filter(t => !currentStatuses.includes(t.status));
+    useEffect(() => {
+        if (!syncVenueId) return;
+        const controller = new AbortController();
+        fetchTournaments(controller.signal);
+        return () => controller.abort();
+    }, [syncVenueId, fetchTournaments]);
+
+    useCommanderSync(syncVenueId, () => { fetchTournaments(); }, { entities: ['tournaments'] });
+
+    // Sort live/registration first, then newest scheduled_start
+    const currentTournaments = useMemo(() => {
+        return tournaments
+            .filter(t => CURRENT_STATUSES.includes(t.status))
+            .sort((a, b) => {
+                const pa = STATUS_PRIORITY[a.status] ?? 9;
+                const pb = STATUS_PRIORITY[b.status] ?? 9;
+                if (pa !== pb) return pa - pb;
+                return new Date(b.scheduled_start || 0) - new Date(a.scheduled_start || 0);
+            });
+    }, [tournaments]);
+
+    const upcomingTournaments = useMemo(() => {
+        return tournaments
+            .filter(t => !CURRENT_STATUSES.includes(t.status))
+            .sort((a, b) => new Date(a.scheduled_start || 0) - new Date(b.scheduled_start || 0));
+    }, [tournaments]);
+
     const displayList = tab === 'current' ? currentTournaments : upcomingTournaments;
 
-    // A freshly created tournament is 'scheduled'. Land on the tab that has it
-    // rather than on an empty "No Live Tournaments" panel.
     useEffect(() => {
         if (loading) return;
         if (currentTournaments.length === 0 && upcomingTournaments.length > 0) setTab('upcoming');
-        // Runs once per load result, not on every user tab click.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [loading, currentTournaments.length, upcomingTournaments.length]);
+
+    /* ── Quick Play / Pause Clock from Director Hub (P1-03) ── */
+    const toggleQuickClock = async (t) => {
+        if (clockBusyId) return;
+        const isPaused = t.status === 'paused';
+        const isUnstarted = ['scheduled', 'registration', 'registering'].includes(t.status);
+        const action = isUnstarted ? 'start' : isPaused ? 'resume' : 'pause';
+        setClockBusyId(t.id);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${t.id}/clock`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action })
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Clock Action Failed') });
+                return;
+            }
+            const verb = action === 'pause' ? 'Paused' : action === 'resume' ? 'Resumed' : 'Started';
+            setToast({ type: 'success', text: `${t.name || 'Tournament'} ${verb}` });
+            broadcastChange('tournaments');
+            fetchTournaments();
+        } catch (err) {
+            console.warn('Quick clock error:', err);
+            setToast({ type: 'error', text: 'Clock Action Failed' });
+        } finally {
+            setClockBusyId(null);
+        }
+    };
+
+    const nowMs = now ? now.getTime() : null;
 
     return (
         <CommanderLayout title="Tournament Director | Commander" backHref="/commander/dashboard?card=tournaments">
             <SEOHead title="Commander - Tournament Director" description="Club Commander Poker Room Management Tool." noindex={true} />
             <div className="cmd-page">
                 <div className="max-w-2xl mx-auto px-4 py-6 space-y-4">
-                    {/* Current / Upcoming Tabs, with the page help top right */}
                     <PageBar
                         title="Tournament Director"
                         summary="Manage Live Tournaments, Controls, Clock Display, And Settings."
                         steps={TD_STEPS}
                     >
-                    <div className="flex flex-1 gap-2" data-tour="td-tabs">
-                        <button onClick={() => setTab('current')}
-                            className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'current'
-                                ? 'bg-[#0C55C0] text-white'
-                                : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                                }`}>
-                            Current ({currentTournaments.length})
-                        </button>
-                        <button onClick={() => setTab('upcoming')}
-                            className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'upcoming'
-                                ? 'bg-[#0C55C0] text-white'
-                                : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
-                                }`}>
-                            Upcoming ({upcomingTournaments.length})
-                        </button>
-                    </div>
+                        <div className="flex flex-1 gap-2 items-center" data-tour="td-tabs">
+                            <button
+                                onClick={() => setTab('current')}
+                                className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'current'
+                                    ? 'bg-[#0C55C0] text-white'
+                                    : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                                    }`}
+                            >
+                                Current ({currentTournaments.length})
+                            </button>
+                            <button
+                                onClick={() => setTab('upcoming')}
+                                className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-colors ${tab === 'upcoming'
+                                    ? 'bg-[#0C55C0] text-white'
+                                    : 'bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753]'
+                                    }`}
+                            >
+                                Upcoming ({upcomingTournaments.length})
+                            </button>
+                            <button
+                                onClick={() => fetchTournaments(undefined, true)}
+                                disabled={refreshing}
+                                aria-label="Refresh Tournaments"
+                                title="Refresh"
+                                className="min-h-[44px] min-w-[44px] rounded-lg bg-[#132A42] text-[#BDD0E2] hover:bg-[#1B3753] flex items-center justify-center flex-shrink-0"
+                            >
+                                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+                            </button>
+                        </div>
                     </PageBar>
 
-                    {loading ? (
+                    {loadError ? (
+                        <LoadError message={loadError} onRetry={() => fetchTournaments(undefined, true)} />
+                    ) : loading ? (
                         <div className="py-20 text-center">
                             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto" />
                         </div>
@@ -161,26 +308,43 @@ export default function TournamentDirector() {
                             <p className="text-[#BDD0E2] mb-4">
                                 {tab === 'current' ? 'No Live Tournaments' : 'No Upcoming Tournaments'}
                             </p>
-                            <button onClick={() => router.push('/commander/tournaments')}
-                                className="px-4 py-2 cmd-btn cmd-btn-primary rounded-lg text-sm font-medium">
-                                Go To Tournament Manager
-                            </button>
+                            <div className="flex items-center justify-center gap-3 flex-wrap">
+                                <button
+                                    onClick={() => router.push('/commander/tournaments')}
+                                    className="px-4 py-2.5 cmd-btn cmd-btn-primary rounded-lg text-sm font-medium inline-flex items-center gap-2"
+                                >
+                                    <Plus className="w-4 h-4" /> Create Tournament
+                                </button>
+                                <button
+                                    onClick={() => router.push('/commander/tournament-settings')}
+                                    className="px-4 py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] rounded-lg text-sm font-medium"
+                                >
+                                    Launch From Template
+                                </button>
+                            </div>
                         </div>
                     ) : (
                         <div className="space-y-4" data-tour="td-list">
                             {displayList.map(t => {
                                 const sc = STATUS_COLORS[t.status] || STATUS_COLORS.scheduled;
-                                const isLive = ['running', 'break', 'final_table'].includes(t.status);
+                                const isLive = LIVE_STATUSES.includes(t.status);
+                                const isPaused = t.status === 'paused';
+                                const remSec = computeRemainingSeconds(t, nowMs);
+                                const clockStr = formatClockMMSS(remSec);
+                                const blinds = blindsText(t);
+                                const prizePool = t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0);
+                                const playersLeft = t.players_remaining ?? t.current_entries ?? 0;
+
                                 return (
-                                    <div key={t.id} className={`cmd-panel overflow-hidden ${isLive ? 'border-[#1981EC]/30' : ''}`}>
+                                    <div key={t.id} className={`cmd-panel overflow-hidden ${isLive ? 'border-[#1981EC]/40' : ''}`}>
                                         {/* Tournament Info Header */}
                                         <div className="p-4 pb-3">
                                             <div className="flex items-start gap-3">
-                                                <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isLive ? 'bg-[#0C55C0]/10' : 'bg-[#0A1829]'}`}>
+                                                <div className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isLive ? 'bg-[#0C55C0]/15' : 'bg-[#0A1829]'}`}>
                                                     <Trophy className={`w-5 h-5 ${isLive ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`} />
                                                 </div>
                                                 <div className="flex-1 min-w-0">
-                                                    <p className="font-semibold text-white truncate">{t.name}</p>
+                                                    <p className="font-semibold text-white truncate">{t.name || 'Tournament'}</p>
                                                     <div className="flex items-center gap-2 mt-1 flex-wrap">
                                                         <span className={`px-2 py-0.5 rounded text-xs font-medium ${sc.bg} ${sc.text}`}>{sc.label}</span>
                                                         {t.scheduled_start && (
@@ -190,35 +354,64 @@ export default function TournamentDirector() {
                                                                 {new Date(t.scheduled_start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                                                             </span>
                                                         )}
-                                                        {t.current_entries > 0 && (/* 2026-08-04 audit fix: rows expose current_entries, not player_count */
-                                                            <span className="text-xs text-[#BDD0E2] flex items-center gap-1">
-                                                                <Users className="w-3 h-3" /> {t.current_entries}
+                                                        <span className="text-xs text-[#BDD0E2] flex items-center gap-1">
+                                                            <Users className="w-3 h-3" /> {playersLeft}/{t.current_entries || 0}
+                                                        </span>
+                                                        {prizePool > 0 && (
+                                                            <span className="text-xs text-[#31A24C] font-semibold flex items-center gap-0.5">
+                                                                <DollarSign className="w-3 h-3" />{prizePool.toLocaleString()}
                                                             </span>
                                                         )}
-                                                        {t.current_level > 0 && <span className="text-xs text-[#BDD0E2]">{levelLabel(t)}</span>}
                                                     </div>
                                                 </div>
-                                                {isLive && (
-                                                    <span className="flex items-center gap-1 text-xs font-medium text-[#31A24C] flex-shrink-0">
-                                                        <span className="w-2 h-2 bg-[#31A24C] rounded-full animate-pulse" />
-                                                        LIVE
-                                                    </span>
-                                                )}
+
+                                                <div className="flex items-center gap-2 flex-shrink-0">
+                                                    {isLive && (
+                                                        <span className="flex items-center gap-1 text-xs font-medium text-[#31A24C]">
+                                                            <span className="w-2 h-2 bg-[#31A24C] rounded-full animate-pulse" />
+                                                            LIVE
+                                                        </span>
+                                                    )}
+                                                    {(isLive || isPaused) && (
+                                                        <button
+                                                            onClick={() => toggleQuickClock(t)}
+                                                            disabled={clockBusyId === t.id}
+                                                            title={isPaused ? 'Resume Clock' : 'Pause Clock'}
+                                                            aria-label={isPaused ? 'Resume Clock' : 'Pause Clock'}
+                                                            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${isPaused
+                                                                ? 'bg-[#31A24C] text-white'
+                                                                : 'bg-[#132A42] text-[#22D3EE] border border-[#22D3EE]/30 hover:bg-[#1B3753]'
+                                                                }`}
+                                                        >
+                                                            {clockBusyId === t.id ? (
+                                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                            ) : isPaused ? (
+                                                                <><Play className="w-3.5 h-3.5" /> Resume</>
+                                                            ) : (
+                                                                <><Pause className="w-3.5 h-3.5" /> Pause</>
+                                                            )}
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </div>
+
+                                            {/* Live Mini-Clock Strip (P1-03) */}
+                                            {(isLive || isPaused || clockStr) && (
+                                                <div className="mt-3 px-3 py-2 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center justify-between gap-3 flex-wrap">
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="text-xs font-bold text-[#86DAFF]">{levelLabel(t)}</span>
+                                                        {blinds && <span className="text-xs text-[#F2F7FF] font-semibold">Blinds {blinds}</span>}
+                                                    </div>
+                                                    {clockStr && (
+                                                        <span className={`text-sm font-mono font-bold flex items-center gap-1 ${isPaused ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                                                            <Clock className="w-3.5 h-3.5" /> {clockStr}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
                                         </div>
 
-                                        {/* Action Buttons.
-                                            2026-08-20: a fourth action, Register,
-                                            was added when the standalone cashier
-                                            screen (/commander/tournament-registration)
-                                            was retired. That screen existed only
-                                            because it let a cashier CHOOSE the
-                                            event; this list already does that, so
-                                            the choice now lands directly on the
-                                            modern register screen.
-                                            2x2 rather than a 4-across row: four
-                                            across drops every target under 44px
-                                            at 375px. */}
+                                        {/* 2x2 Action Buttons */}
                                         <div className="border-t border-[#445E77] grid grid-cols-2 divide-x divide-y divide-[#445E77]" data-tour="td-actions">
                                             <button
                                                 onClick={() => router.push(`/commander/td/${t.id}`)}
@@ -255,6 +448,14 @@ export default function TournamentDirector() {
                         </div>
                     )}
                 </div>
+
+                {toast && (
+                    <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
+                        <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                            {toast.text}
+                        </div>
+                    </div>
+                )}
             </div>
         </CommanderLayout>
     );

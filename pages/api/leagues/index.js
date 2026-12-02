@@ -29,12 +29,14 @@ export default async function handler(req, res) {
     // without verifying anything - the league list (organizer ids, member
     // venues, prize pools) was public.
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'POST') return createLeague(req, res, _g);
     if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'GET and POST allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'GET And POST Allowed' }
       });
     }
 
@@ -43,7 +45,7 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }
 
@@ -102,23 +104,18 @@ async function listLeagues(req, res, staff) {
     // a flat venue_id equality.
     const leagues = (allLeagues || []).filter(l => leagueBelongsToVenue(l, staffVenueId));
 
-    // Get player counts for each league
-    const leagueIds = (leagues || []).map(l => l.id);
-    const { data: standingsCounts } = await getSupabase()
-      .from('commander_league_standings')
-      .select('league_id')
-      .in('league_id', leagueIds.length > 0 ? leagueIds : ['none'])
-          .limit(100);
-
-    const playerCounts = {};
-    (standingsCounts || []).forEach(s => {
-      playerCounts[s.league_id] = (playerCounts[s.league_id] || 0) + 1;
-    });
-
-    const enrichedLeagues = (leagues || []).map(league => ({
-      ...league,
-      player_count: playerCounts[league.id] || 0,
-      events_count: 0 // Would come from events table
+    // Get exact player counts per league (never truncated by a global .limit(100)
+    // across all leagues combined - P0-12).
+    const enrichedLeagues = await Promise.all((leagues || []).map(async (league) => {
+      const { count } = await getSupabase()
+        .from('commander_league_standings')
+        .select('id', { count: 'exact', head: true })
+        .eq('league_id', league.id);
+      return {
+        ...league,
+        player_count: count || 0,
+        events_count: 0
+      };
     }));
 
     return res.status(200).json({
@@ -136,12 +133,19 @@ async function listLeagues(req, res, staff) {
 }
 
 async function createLeague(req, res, staff) {
-  const { name, description, scoring_system, season_start, season_end, prize_pool, venues, status } = req.body;
+  const { name, description, scoring_system, season_start, season_end, prize_pool, venues, status } = req.body || {};
 
-  if (!name) {
+  if (!name || !String(name).trim()) {
     return res.status(400).json({
       success: false,
       error: { code: 'MISSING_FIELDS', message: 'League Name Required' }
+    });
+  }
+
+  if (season_start && season_end && new Date(season_end) < new Date(season_start)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Season End Must Not Be Before Season Start' }
     });
   }
 
@@ -163,26 +167,20 @@ async function createLeague(req, res, staff) {
       : [staffVenueId, ...requestedVenues]);
 
   try {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.replace('Bearer ', '');
-    let organizerId = null;
-    if (token) {
-      const { data: authData } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      organizerId = user?.id;
-    }
+    // Use verified staff user_id when present (works on PIN-only terminals without calling getUser).
+    const organizerId = (staff && typeof staff === 'object') ? (staff.user_id || null) : null;
 
     const { data: league, error } = await getSupabase()
       .from('commander_leagues')
       .insert({
-        name,
-        description: description || null,
+        name: String(name).trim(),
+        description: description ? String(description).trim() : null,
         organizer_id: organizerId,
         venue_id: staffVenueId,
         scoring_system: scoring_system || 'points',
         season_start: season_start || null,
         season_end: season_end || null,
-        prize_pool: prize_pool || null,
+        prize_pool: prize_pool !== undefined && prize_pool !== null && prize_pool !== '' ? Number(prize_pool) : null,
         venues: venueList,
         status: status || 'active'
       })
@@ -190,15 +188,15 @@ async function createLeague(req, res, staff) {
       .maybeSingle();
 
     if (error) throw error;
-    if (!league) throw new Error('Failed to create league');
+    if (!league) throw new Error('Failed To Create League');
 
     return res.status(201).json({ success: true, data: { league } });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create league error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: error.message }
+      error: { code: 'SERVER_ERROR', message: 'Failed To Create League' }
     });
   }
 }

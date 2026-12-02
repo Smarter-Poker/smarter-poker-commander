@@ -1,21 +1,32 @@
 /**
  * Tournament Seating Chart TV Display
  * /commander/tournaments/[id]/seating-display
- * 
- * Full-screen display showing all tournament tables with player seat assignments.
- * Players check this screen to find their table and seat.
- * Auto-refreshes as players are moved/eliminated.
+ *
+ * Full-screen display showing tournament tables and alphabetical player lookup
+ * with 10ft TV legibility, auto-paging for large multi-table fields, and
+ * authenticated commanderFetch with automatic public TV fallback.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import Link from 'next/link';
+import { Search, Maximize2, RefreshCw, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import DealerTicker from '../../../../src/components/commander/shared/DealerTicker';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import useWakeLock from '../../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../../src/engine/EventBus';
-import { getToken } from '../../../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../../src/hooks/useClientNow';
+import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+
+const SEATED_LIVE_STATUSES = ['active', 'seated', 'playing', 'registered'];
+const TABLES_PER_PAGE = 6;
+const PLAYERS_PER_ALPHA_PAGE = 24;
+
+function getPlayerLabel(p) {
+  return p?.player_name || p?.profiles?.display_name || p?.alias || `${p?.first_name || ''} ${p?.last_name || ''}`.trim() || 'Player';
+}
 
 export default function SeatingDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-seating-display'); }, []);
@@ -23,61 +34,170 @@ export default function SeatingDisplay() {
   const { id } = router.query;
   const [tournament, setTournament] = useState(null);
   const [entries, setEntries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [viewMode, setViewMode] = useState('tables'); // 'tables' | 'alpha' | 'split'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [autoPage, setAutoPage] = useState(true);
+  const [currentPage, setCurrentPage] = useState(0);
   const [now, setNow] = useClientNow();
   useWakeLock();
 
-  const fetchData = useCallback(async () => {
-
-  if (!router.isReady) return null;
-
-    if (!id) return;
+  const fetchData = useCallback(async (signal) => {
+    if (!router.isReady || !id) return;
+    const opts = signal ? { signal } : {};
     try {
-      const bearerToken = typeof window !== 'undefined' ? (getToken()) : '';
-      const headers = { Authorization: `Bearer ${bearerToken}` };
-      const [tRes, eRes] = await Promise.all([
-        fetch(`/api/commander/tournaments/${id}`, { headers }).then(r => r.json()).catch(() => ({ success: false })),
-        fetch(`/api/commander/tournaments/${id}/entries`, { headers }).then(r => r.json()).catch(() => ({ success: false }))
-      ]);
-      // 2026-07-25 audit fix: unwrap API payloads - data is { tournament } / { entries }
-      if (tRes.success) setTournament(tRes.data?.tournament || null);
-      if (eRes.success) setEntries(eRes.data?.entries || []);
-    } catch (err) { console.warn(err); }
-    setNow(new Date());
-  }, [id]);
+      // Primary: authenticated staff floor-view via commanderFetch (handles PIN + Bearer + 401 self-heal)
+      const fvRes = await commanderFetch(
+        `/api/commander/tournaments/${id}/floor-view?include=tournament,tables,entries,stats`,
+        opts
+      );
 
-  // Supabase Realtime - instant sync when player seating changes, with the
-  // fallback poll adapting: 30s while the channel is unproven (unchanged),
-  // 5 minutes once it has actually delivered an event to this display.
-  useTournamentRealtime(id, fetchData, { poll: true });
+      if (fvRes.ok) {
+        const fvJson = await fvRes.json().catch(() => null);
+        if (fvJson?.success) {
+          const payload = apiData(fvJson);
+          setTournament(asObject(payload.tournament));
+          const fvEntries = asArray(payload.entries);
+          if (fvEntries.length > 0) {
+            setEntries(fvEntries);
+          } else {
+            // Reconstruct seated rows from floor-view tables if entries list was omitted
+            const flattened = [];
+            for (const tbl of asArray(payload.tables)) {
+              for (const p of asArray(tbl.players)) {
+                flattened.push({
+                  ...p,
+                  id: p.entry_id || p.id,
+                  table_number: tbl.table_number,
+                  status: p.status || 'seated',
+                });
+              }
+            }
+            setEntries(flattened);
+          }
+          setLoadError(null);
+          setLoading(false);
+          setNow(new Date());
+          return;
+        }
+      }
+
+      // Public fallback for unauthenticated lobby TVs (401/403 on floor-view)
+      if (fvRes.status === 401 || fvRes.status === 403) {
+        const [tRes, eRes] = await Promise.all([
+          fetch(`/api/commander/tournaments/${id}`, opts).then(r => r.json()).catch(() => ({ success: false })),
+          fetch(`/api/commander/tournaments/${id}/entries`, opts).then(r => r.json()).catch(() => ({ success: false })),
+        ]);
+        const tData = apiData(tRes);
+        const eData = apiData(eRes);
+        if (tRes?.success && tData.tournament) {
+          setTournament(tData.tournament);
+          setEntries(asArray(eData.entries).length > 0 ? asArray(eData.entries) : asArray(tData.tournament?.entries));
+          setLoadError(null);
+        } else {
+          const msg = typeof tRes?.error === 'string'
+            ? tRes.error
+            : (tRes?.error?.message || 'Unable To Load Seating Chart');
+          setLoadError(msg);
+        }
+      } else {
+        const errBody = await fvRes.json().catch(() => null);
+        const msg = typeof errBody?.error === 'string'
+          ? errBody.error
+          : (errBody?.error?.message || `Unable To Load Seating Chart (${fvRes.status})`);
+        setLoadError(msg);
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Connection Error Loading Seating Chart.');
+      }
+    } finally {
+      setLoading(false);
+      setNow(new Date());
+    }
+  }, [id, router.isReady, setNow]);
+
+  useTournamentRealtime(id, () => fetchData(), { poll: true });
 
   useEffect(() => {
-    if (!id) return;
-    fetchData();
+    if (!router.isReady || !id) return;
+    const controller = new AbortController();
+    fetchData(controller.signal);
     const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(clock); };
-  }, [id, fetchData]);
+    return () => {
+      controller.abort();
+      clearInterval(clock);
+    };
+  }, [router.isReady, id, fetchData, setNow]);
 
+  const active = useMemo(
+    () => entries.filter((e) => SEATED_LIVE_STATUSES.includes(e?.status)),
+    [entries]
+  );
 
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredActive = useMemo(() => {
+    if (!trimmedQuery) return active;
+    return active.filter((p) => {
+      const name = getPlayerLabel(p).toLowerCase();
+      const tbl = p.table_number != null ? `table ${p.table_number}` : 'unassigned';
+      return name.includes(trimmedQuery) || tbl.includes(trimmedQuery) || String(p.table_number || '') === trimmedQuery;
+    });
+  }, [active, trimmedQuery]);
+
+  const { byTable, tableNumbers } = useMemo(() => {
+    const grouped = {};
+    filteredActive.forEach((e) => {
+      const t = e.table_number || 'Unassigned';
+      if (!grouped[t]) grouped[t] = [];
+      grouped[t].push(e);
+    });
+    Object.values(grouped).forEach((arr) => arr.sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0)));
+    const nums = Object.keys(grouped).sort((a, b) => {
+      if (a === 'Unassigned') return 1;
+      if (b === 'Unassigned') return -1;
+      return parseInt(a, 10) - parseInt(b, 10);
+    });
+    return { byTable: grouped, tableNumbers: nums };
+  }, [filteredActive]);
+
+  const alphaPlayers = useMemo(
+    () => [...filteredActive].sort((a, b) => getPlayerLabel(a).localeCompare(getPlayerLabel(b))),
+    [filteredActive]
+  );
+
+  // Pagination for 10ft TV legibility on large multi-table fields
+  const totalPages = useMemo(() => {
+    if (viewMode === 'alpha') {
+      return Math.max(1, Math.ceil(alphaPlayers.length / PLAYERS_PER_ALPHA_PAGE));
+    }
+    const perPage = viewMode === 'split' ? 4 : TABLES_PER_PAGE;
+    return Math.max(1, Math.ceil(tableNumbers.length / perPage));
+  }, [viewMode, alphaPlayers.length, tableNumbers.length]);
+
+  useEffect(() => {
+    setCurrentPage(0);
+  }, [viewMode, trimmedQuery, totalPages]);
+
+  useEffect(() => {
+    if (!autoPage || totalPages <= 1 || trimmedQuery) return;
+    const timer = setInterval(() => {
+      setCurrentPage((prev) => (prev + 1) % totalPages);
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [autoPage, totalPages, trimmedQuery]);
+
+  const tablesPerPage = viewMode === 'split' ? 4 : TABLES_PER_PAGE;
+  const visibleTables = tableNumbers.slice(currentPage * tablesPerPage, (currentPage + 1) * tablesPerPage);
+  const visibleAlphaPlayers = alphaPlayers.slice(
+    currentPage * PLAYERS_PER_ALPHA_PAGE,
+    (currentPage + 1) * PLAYERS_PER_ALPHA_PAGE
+  );
 
   const goFullscreen = () => document.documentElement.requestFullscreen?.();
-
-  // Group active entries by table
-  // 2026-08-04 audit fix: entries use status 'seated' as well - include it so
-  // seated players appear on the chart.
-  const active = entries.filter(e => e.status === 'active' || e.status === 'seated' || e.status === 'playing');
-  const byTable = {};
-  active.forEach(e => {
-    const t = e.table_number || 'Unassigned';
-    if (!byTable[t]) byTable[t] = [];
-    byTable[t].push(e);
-  });
-  // Sort each table by seat
-  Object.values(byTable || {}).forEach(arr => arr.sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0)));
-  const tableNumbers = Object.keys(byTable || {}).sort((a, b) => {
-    if (a === 'Unassigned') return 1;
-    if (b === 'Unassigned') return -1;
-    return parseInt(a) - parseInt(b);
-  });
 
   return (
     <>
@@ -87,79 +207,250 @@ export default function SeatingDisplay() {
         noindex={true}
       />
       <InlineStyle css={`
-        * { cursor: none !important; }
         body { overflow: hidden; }
       `} />
 
-      <div onClick={goFullscreen}
-        className="h-screen bg-black text-white font-['Inter'] select-none flex flex-col">
+      <div className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-8 py-3 flex items-center justify-between flex-shrink-0">
-          <div>
-            <h1 className="text-2xl font-bold">{tournament?.name || 'Tournament'} - Seating Chart</h1>
-            <p className="text-sm opacity-80">{active.length} Players, {tableNumbers.filter(t => t !== 'Unassigned').length} Tables</p>
+        <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between gap-4 flex-shrink-0">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
+            <p className="text-sm text-[#E0F2FE]">
+              {active.length} Players · {tableNumbers.filter(t => t !== 'Unassigned').length} Tables
+              {totalPages > 1 ? ` · Page ${currentPage + 1} Of ${totalPages}` : ''}
+            </p>
           </div>
-          <p className="text-3xl font-mono font-bold tabular-nums">
-            {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
-          </p>
+
+          {/* Search + View Switcher + Display Links */}
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#BDD0E2] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Find Player Or Table..."
+                aria-label="Find Player Or Table"
+                className="pl-9 pr-3 py-1.5 w-52 rounded-lg bg-[#040D18]/80 border border-[#86DAFF]/40 text-sm text-white placeholder-[#BDD0E2] focus:border-[#86DAFF] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex rounded-lg overflow-hidden border border-white/25 bg-[#040D18]/40">
+              {[
+                { key: 'tables', label: 'Tables' },
+                { key: 'alpha', label: 'A-Z List' },
+                { key: 'split', label: 'Split' },
+              ].map((m) => (
+                <button
+                  type="button"
+                  key={m.key}
+                  onClick={() => setViewMode(m.key)}
+                  className={`px-3 py-1.5 text-xs font-bold transition-colors ${
+                    viewMode === m.key ? 'bg-[#1981EC] text-white' : 'text-[#BDD0E2] hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1 bg-[#040D18]/40 rounded-lg px-2 py-1 border border-white/20">
+                <button
+                  type="button"
+                  aria-label="Previous Page"
+                  onClick={() => setCurrentPage((p) => (p - 1 + totalPages) % totalPages)}
+                  className="p-1 text-white hover:text-[#86DAFF]"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoPage((prev) => !prev)}
+                  className="px-2 py-0.5 text-xs font-bold text-[#86DAFF] inline-flex items-center gap-1"
+                >
+                  {autoPage ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  {autoPage ? 'Auto' : 'Hold'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next Page"
+                  onClick={() => setCurrentPage((p) => (p + 1) % totalPages)}
+                  className="p-1 text-white hover:text-[#86DAFF]"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {id && (
+              <div className="hidden xl:flex items-center gap-1.5">
+                <Link
+                  href={`/commander/tournaments/${id}/clock-display`}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#040D18]/50 border border-white/20 text-xs font-semibold text-white hover:bg-[#040D18]/80"
+                >
+                  Clock
+                </Link>
+                <Link
+                  href={`/commander/tournaments/${id}/structure-display`}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#040D18]/50 border border-white/20 text-xs font-semibold text-white hover:bg-[#040D18]/80"
+                >
+                  Structure
+                </Link>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={goFullscreen}
+              aria-label="Enter Fullscreen"
+              className="p-2 rounded-lg bg-[#040D18]/50 border border-white/25 text-white hover:bg-[#040D18]/80"
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+
+            <p className="text-2xl font-mono font-bold tabular-nums text-white pl-2">
+              {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
+            </p>
+          </div>
         </div>
 
-        {/* Tables Grid */}
-        <div className="flex-1 p-6 overflow-y-auto">
-          <div className={`grid gap-4 ${tableNumbers.length <= 4 ? 'grid-cols-2' :
-            tableNumbers.length <= 6 ? 'grid-cols-3' :
-              tableNumbers.length <= 9 ? 'grid-cols-3' : 'grid-cols-4'
-            }`}>
-            {tableNumbers.map(tableNum => {
-              const players = byTable[tableNum];
-              const isUnassigned = tableNum === 'Unassigned';
-
-              return (
-                <div key={tableNum}
-                  className={`rounded-xl p-4 border ${isUnassigned ? 'bg-[#22D3EE]/5 border-[#22D3EE]/30' : 'bg-white/3 border-white/10'
-                    }`}>
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className={`text-lg font-bold ${isUnassigned ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>
-                      {isUnassigned ? 'Unassigned' : `Table ${tableNum}`}
-                    </h3>
-                    <span className="text-sm text-white/40">{players.length} Players</span>
-                  </div>
-                  <div className="space-y-1">
-                    {players.map(p => (
-                      <div key={p.id || p.entry_id} className="flex items-center gap-2 px-2 py-1 rounded bg-white/3">
-                        <span className="text-xs text-white/40 w-5 text-right">{p.seat_number || '-'}</span>
-                        <span className="text-sm text-white flex-1 truncate">
-                          {p.player_name || `${p.first_name || ''} ${p.last_name || ''}`.trim()}
-                        </span>
-                        {p.current_chips > 0 && (/* 2026-08-04 audit fix: entry rows expose current_chips, not chip_count */
-                          <span className="text-xs text-white/30">{p.current_chips?.toLocaleString()}</span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+        {/* Main Display Area */}
+        <div className="flex-1 p-5 overflow-y-auto">
+          {loadError ? (
+            <div className="h-full flex flex-col items-center justify-center gap-4 text-center">
+              <p className="text-2xl font-bold text-[#EF4444]">Seating Chart Unavailable</p>
+              <p className="text-base text-[#BDD0E2] max-w-md">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => { setLoadError(null); setLoading(true); fetchData(); }}
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-bold"
+              >
+                <RefreshCw className="w-4 h-4" /> Try Again
+              </button>
+            </div>
+          ) : loading && active.length === 0 ? (
+            <div className="h-full flex items-center justify-center">
+              <p className="text-2xl font-semibold text-[#BDD0E2]">Loading Seating Chart...</p>
+            </div>
+          ) : filteredActive.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center gap-2 text-center">
+              <p className="text-2xl font-bold text-[#BDD0E2]">
+                {trimmedQuery ? 'No Matching Players Found' : 'No Seated Players Yet'}
+              </p>
+              <p className="text-base text-[#9FB3C8]">
+                {trimmedQuery ? 'Clear The Search Box To View All Tables.' : 'Seat Assignments Will Appear Here Automatically.'}
+              </p>
+            </div>
+          ) : viewMode === 'alpha' ? (
+            /* ALPHABETICAL PLAYER DIRECTORY (10ft TV LEGIBLE) */
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
+              {visibleAlphaPlayers.map((p, idx) => (
+                <div
+                  key={p.id || p.entry_id || idx}
+                  className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-[#0A1829] border border-[#445E77]"
+                >
+                  <span className="text-lg font-bold text-white truncate">{getPlayerLabel(p)}</span>
+                  <span className="px-3 py-1 rounded-lg bg-[#0C55C0]/30 border border-[#1981EC] text-[#86DAFF] text-base font-extrabold whitespace-nowrap">
+                    {p.table_number ? `T${p.table_number} · S${p.seat_number || '-'}` : 'Unassigned'}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          ) : viewMode === 'split' ? (
+            /* SPLIT VIEW: TABLES + ALPHABETICAL DIRECTORY */
+            <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 h-full">
+              <div className="grid grid-cols-2 gap-4 content-start">
+                {visibleTables.map((tableNum) => {
+                  const players = byTable[tableNum];
+                  const isUnassigned = tableNum === 'Unassigned';
+                  return (
+                    <TableCard key={tableNum} tableNum={tableNum} players={players} isUnassigned={isUnassigned} />
+                  );
+                })}
+              </div>
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex flex-col overflow-hidden">
+                <h2 className="text-lg font-bold text-[#86DAFF] uppercase tracking-wider mb-3 border-b border-[#445E77] pb-2">
+                  Player Index (A-Z)
+                </h2>
+                <div className="space-y-1.5 overflow-y-auto flex-1 pr-1">
+                  {alphaPlayers.map((p, idx) => (
+                    <div key={p.id || p.entry_id || idx} className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
+                      <span className="text-base font-semibold text-white truncate">{getPlayerLabel(p)}</span>
+                      <span className="text-sm font-bold text-[#22D3EE] whitespace-nowrap">
+                        {p.table_number ? `T${p.table_number}-S${p.seat_number || '-'}` : 'Wait'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* TABLES GRID VIEW (10ft TV LEGIBLE, AUTO-PAGED) */
+            <div className={`grid gap-4 ${
+              visibleTables.length <= 2 ? 'grid-cols-1 md:grid-cols-2' :
+              visibleTables.length <= 4 ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'
+            }`}>
+              {visibleTables.map((tableNum) => {
+                const players = byTable[tableNum];
+                const isUnassigned = tableNum === 'Unassigned';
+                return (
+                  <TableCard key={tableNum} tableNum={tableNum} players={players} isUnassigned={isUnassigned} />
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Dealer Push/Break + Promo Ticker */}
         <DealerTicker
           accentColor="#1981EC"
-          bgColor="#000"
+          bgColor="#040D18"
           fontSize={16}
-          borderColor="rgba(255,255,255,0.1)"
+          borderColor="rgba(255,255,255,0.12)"
           speed={50}
           showBorder={true}
         />
 
         {/* Footer */}
-        <div className="border-t border-white/10 px-8 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-sm text-white/20">Find Your Name Above For Your Table And Seat Assignment</p>
-          <p className="text-white/15 text-xs tracking-wider">Powered By Smarter.Poker</p>
+        <div className="border-t border-[#445E77]/60 px-6 py-2 flex items-center justify-between flex-shrink-0 bg-[#0A1829]">
+          <p className="text-sm text-[#BDD0E2]">Find Your Name Above For Your Table And Seat Assignment</p>
+          <p className="text-[#9FB3C8] text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
     </>
+  );
+}
+
+function TableCard({ tableNum, players, isUnassigned }) {
+  return (
+    <div
+      className={`rounded-xl p-4 border ${
+        isUnassigned ? 'bg-[#22D3EE]/10 border-[#22D3EE]/40' : 'bg-[#0A1829] border-[#445E77]'
+      }`}
+    >
+      <div className="flex items-center justify-between mb-3 pb-2 border-b border-white/10">
+        <h3 className={`text-xl font-extrabold ${isUnassigned ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>
+          {isUnassigned ? 'Unassigned' : `Table ${tableNum}`}
+        </h3>
+        <span className="text-sm font-semibold text-[#BDD0E2]">{players.length} Players</span>
+      </div>
+      <div className="space-y-1.5">
+        {players.map((p, idx) => (
+          <div key={p.id || p.entry_id || idx} className="flex items-center gap-3 px-3 py-1.5 rounded-lg bg-[#132A42]/60">
+            <span className="text-sm font-bold text-[#86DAFF] w-7 text-right">S{p.seat_number || '-'}</span>
+            <span className="text-base font-semibold text-white flex-1 truncate">
+              {getPlayerLabel(p)}
+            </span>
+            {Number(p.current_chips) > 0 && (
+              <span className="text-sm font-bold text-[#31A24C] tabular-nums">
+                {Number(p.current_chips).toLocaleString()}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

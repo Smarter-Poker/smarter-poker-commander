@@ -66,20 +66,41 @@ export default async function handler(req, res) {
     if (!applyRateLimit(req, res, LIMITS.write)) return;
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id: sourceId } = req.query;
-    const { scheduled_start, name } = req.body || {};
+    const { scheduled_start, name, dates } = req.body || {};
 
-    const start = scheduled_start ? new Date(scheduled_start) : null;
-    if (!start || isNaN(start.getTime())) {
-      return res.status(400).json({
-        success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'A Valid scheduled_start Is Required' }
-      });
+    let targetDates = [];
+    if (Array.isArray(dates) && dates.length > 0) {
+      const parsed = dates
+        .slice(0, 12)
+        .map((d) => new Date(d))
+        .filter((d) => !isNaN(d.getTime()));
+      if (parsed.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'At Least One Valid Date Is Required' }
+        });
+      }
+      targetDates = parsed;
+    } else {
+      const start = scheduled_start ? new Date(scheduled_start) : null;
+      if (!start || isNaN(start.getTime())) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'A Valid Scheduled Start Is Required' }
+        });
+      }
+      const count = Math.min(12, Math.max(1, Number(req.body?.count) || 1));
+      const intervalDays = Math.min(31, Math.max(1, Number(req.body?.interval_days) || 7));
+      for (let i = 0; i < count; i++) {
+        targetDates.push(new Date(start.getTime() + i * intervalDays * 24 * 60 * 60 * 1000));
+      }
     }
-
-    const count = Math.min(12, Math.max(1, Number(req.body?.count) || 1));
+    const count = targetDates.length;
     const intervalDays = Math.min(31, Math.max(1, Number(req.body?.interval_days) || 7));
+    const start = targetDates[0];
 
     const { data: source } = await getSupabase()
       .from('commander_tournaments')
@@ -107,19 +128,15 @@ export default async function handler(req, res) {
     const sourceSettings = source.settings && typeof source.settings === 'object' ? source.settings : {};
     const { clock_state: _dropped, ...carriedSettings } = sourceSettings;
 
-    const rows = [];
-    for (let i = 0; i < count; i++) {
-      const startAt = new Date(start.getTime() + i * intervalDays * 24 * 60 * 60 * 1000);
-      rows.push({
-        ...config,
-        name: name || source.name,
-        status: 'scheduled',
-        scheduled_start: startAt.toISOString(),
-        current_level: 0,
-        settings: carriedSettings,
-        created_by: staff.role === 'owner' ? null : staff.id
-      });
-    }
+    const rows = targetDates.map((startAt) => ({
+      ...config,
+      name: name || source.name,
+      status: 'scheduled',
+      scheduled_start: startAt.toISOString(),
+      current_level: 0,
+      settings: carriedSettings,
+      created_by: staff.role === 'owner' ? null : staff.id
+    }));
 
     const { data: created, error } = await getSupabase()
       .from('commander_tournaments')

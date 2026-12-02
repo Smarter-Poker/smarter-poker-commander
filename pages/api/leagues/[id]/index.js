@@ -1,11 +1,14 @@
 /**
  * League Detail API
  * GET /api/commander/leagues/[id] - Get league details
+ * PUT / PATCH /api/commander/leagues/[id] - Update or close league (staff-only, venue-scoped)
  * Per API_REFERENCE.md
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { leagueBelongsToVenue } from '../index';
 
 let _supabase = null;
 function getSupabase() {
@@ -17,14 +20,25 @@ function getSupabase() {
     return _supabase;
 }
 
+const VALID_LEAGUE_STATUSES = ['upcoming', 'active', 'completed', 'closed', 'cancelled'];
+
 export default async function handler(req, res) {
   try {
+    if (['PUT', 'PATCH'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      res.setHeader('Cache-Control', 'private, no-store');
+      return updateLeague(req, res, staff);
+    }
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET', 'PUT', 'PATCH']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, PUT, Or PATCH Allowed' }
       });
     }
 
@@ -45,12 +59,11 @@ export default async function handler(req, res) {
         });
       }
 
-      // Get player count
+      // Get exact player count
       const { count: playerCount } = await getSupabase()
         .from('commander_league_standings')
-        .select('*', { count: 'exact', head: true })
-        .eq('league_id', id)
-            .limit(100);
+        .select('id', { count: 'exact', head: true })
+        .eq('league_id', id);
 
       // Check if current user is joined (if authenticated)
       let isJoined = false;
@@ -93,6 +106,104 @@ export default async function handler(req, res) {
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
+  }
+}
+
+async function updateLeague(req, res, staff) {
+  const { id } = req.query;
+  if (!id) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'League ID Required' }
+    });
+  }
+
+  try {
+    const { data: existing, error: fetchErr } = await getSupabase()
+      .from('commander_leagues')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr || !existing) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'League Not Found' }
+      });
+    }
+
+    const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
+      ? staff.venue_id
+      : null;
+
+    if (!leagueBelongsToVenue(existing, staffVenueId)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    const body = req.body || {};
+    const updates = {};
+    const allowed = ['name', 'description', 'scoring_system', 'season_start', 'season_end', 'prize_pool', 'status'];
+    for (const k of allowed) {
+      if (body[k] !== undefined) updates[k] = body[k];
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'No Editable Fields Were Provided' }
+      });
+    }
+
+    if (updates.name !== undefined) {
+      const trimmed = String(updates.name).trim();
+      if (!trimmed) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'League Name Required' }
+        });
+      }
+      updates.name = trimmed;
+    }
+
+    if (updates.status !== undefined && !VALID_LEAGUE_STATUSES.includes(updates.status)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid League Status' }
+      });
+    }
+
+    const effectiveStart = updates.season_start ?? existing.season_start;
+    const effectiveEnd = updates.season_end ?? existing.season_end;
+    if (effectiveStart && effectiveEnd && new Date(effectiveEnd) < new Date(effectiveStart)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Season End Must Not Be Before Season Start' }
+      });
+    }
+
+    if (updates.prize_pool !== undefined) {
+      updates.prize_pool = updates.prize_pool === '' || updates.prize_pool === null ? null : Number(updates.prize_pool);
+    }
+
+    const { data: updated, error: updErr } = await getSupabase()
+      .from('commander_leagues')
+      .update(updates)
+      .eq('id', id)
+      .select()
+      .maybeSingle();
+
+    if (updErr) throw updErr;
+
+    return res.status(200).json({ success: true, data: { league: updated } });
+  } catch (error) {
+    console.warn('Update league error:', error);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'SERVER_ERROR', message: 'Failed To Update League' }
+    });
   }
 }

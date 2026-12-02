@@ -35,6 +35,8 @@ export default async function handler(req, res) {
       const _staff = await guardStaff(req, res);
       if (!_staff) return;
 
+      res.setHeader('Cache-Control', 'private, no-store');
+
       if (req.method !== 'GET') {
           return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
       }
@@ -46,7 +48,7 @@ export default async function handler(req, res) {
           case 'cashier': return cashierReport(req, res, tournamentId, _staff);
           case 'activity': return activityReport(req, res, tournamentId, _staff);
           default:
-              return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'type Required: registration, cashier, Or activity' } });
+              return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Type Required: Registration, Cashier, Or Activity' } });
       }
 
   } catch (err) {
@@ -147,6 +149,10 @@ async function registrationReport(req, res, tournamentId, staff) {
                     player_name: e.profiles?.display_name || e.player_name || 'Player',
                     player_id: e.player_id || null,
                     entry_id: e.id,
+                    status: e.status || null,
+                    finish_position: e.finish_position || null,
+                    table_number: e.table_number || null,
+                    seat_number: e.seat_number || null,
                     knockouts: Number(e.bounties_collected) || 0,
                     bounty_winnings: entryBountyWinnings(e),
                     bounty_value: entryBountyValue(tournament, e)
@@ -255,10 +261,22 @@ async function cashierReport(req, res, tournamentId, staff) {
         for (const e of nonCancelled) {
             const key = e.cashier_staff_id || 'unattributed';
             if (!byCashier[key]) {
-                byCashier[key] = { cashier_staff_id: e.cashier_staff_id || null, cashier_name: null, entries: 0, collected: 0, by_payment_method: {} };
+                byCashier[key] = {
+                    cashier_staff_id: e.cashier_staff_id || null,
+                    cashier_name: e.cashier_staff_id ? 'Staff Member' : 'Unattributed / Self-Reg',
+                    entries: 0,
+                    rebuys: 0,
+                    addons: 0,
+                    collected: 0,
+                    fees: 0,
+                    by_payment_method: {}
+                };
             }
             byCashier[key].entries += 1;
+            byCashier[key].rebuys += Number(e.rebuy_count) || 0;
+            byCashier[key].addons += e.addon_taken ? 1 : 0;
             byCashier[key].collected += entryTotal;
+            byCashier[key].fees += buyinFee;
             const method = e.payment_method || 'unrecorded';
             byCashier[key].by_payment_method[method] = (byCashier[key].by_payment_method[method] || 0) + entryTotal;
         }
@@ -271,7 +289,9 @@ async function cashierReport(req, res, tournamentId, staff) {
                 .select('id, display_name')
                 .in('id', cashierIds);
             for (const s of (staffRows || [])) {
-                if (byCashier[s.id]) byCashier[s.id].cashier_name = s.display_name || null;
+                if (byCashier[s.id] && s.display_name) {
+                    byCashier[s.id].cashier_name = s.display_name;
+                }
             }
         }
 

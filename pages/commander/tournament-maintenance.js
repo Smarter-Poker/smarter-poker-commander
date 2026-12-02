@@ -1,39 +1,131 @@
 /**
- * Tournament Maintenance - Calendar View
- * See entire tournament schedule and make corrections to scheduled tournaments
+ * Tournament Maintenance - Calendar & Agenda Schedule Manager
+ * Venue-timezone bucketed schedule with month-scoped date-range queries,
+ * inline Reschedule, Clone, Cancel, Create-On-Date, Print Schedule, and CSV Export.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
-import { Calendar, ChevronLeft, ChevronRight, Edit2, Loader2, Clock, DollarSign, Users } from 'lucide-react';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import CreateTournamentModal from '../../src/components/commander/modals/CreateTournamentModal';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import {
+    Calendar, ChevronLeft, ChevronRight, Edit2, Loader2, Clock, DollarSign, Users,
+    List, Copy, XCircle, Plus, Play, Printer, Download, CalendarClock, X
+} from 'lucide-react';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
+import {
+    businessDateKey, addDaysToKey, endOfMonthKey, formatDateKey, toDateTimeLocalValue
+} from '../../src/lib/commander/businessDate';
+import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 
-/* Page Help tour (Dan, 2026-10-17: the header words moved behind the "?"). */
 const MAINT_STEPS = [
     {
         title: 'The Calendar',
-        body: 'Every Scheduled Tournament Shows On Its Day. Use The Arrows To Move Between Months.',
+        body: 'Every Scheduled Tournament Shows On Its Local Venue Day. Use Arrows Or Today To Navigate, Or Switch To Agenda View.',
         target: '[data-tour="tm-calendar"]',
     },
     {
         title: 'Make A Correction',
-        body: 'Tap A Day To See Its Tournaments, Then Open One To Fix Its Time, Buy In Or Structure.',
+        body: 'Tap A Day To Reschedule, Clone, Cancel, Launch TD Controls, Or Schedule A New Event On That Date.',
     },
 ];
 
+const STATUS_COLORS = {
+    scheduled: 'bg-[#0C55C0]/15 text-[#86DAFF]',
+    registration: 'bg-[#22D3EE]/15 text-[#22D3EE]',
+    registering: 'bg-[#22D3EE]/15 text-[#22D3EE]',
+    running: 'bg-[#31A24C]/15 text-[#31A24C]',
+    break: 'bg-[#22D3EE]/15 text-[#22D3EE]',
+    hand_for_hand: 'bg-[#EF4444]/15 text-[#EF4444]',
+    completed: 'bg-[#9FB3C8]/15 text-[#9FB3C8]',
+    cancelled: 'bg-[#EF4444]/15 text-[#EF4444]',
+    paused: 'bg-[#22D3EE]/15 text-[#22D3EE]',
+    final_table: 'bg-[#5AA9FF]/15 text-[#5AA9FF]'
+};
+
+const STATUS_DOT = {
+    scheduled: 'text-[#86DAFF]',
+    registration: 'text-[#22D3EE]',
+    registering: 'text-[#22D3EE]',
+    running: 'text-[#31A24C]',
+    break: 'text-[#22D3EE]',
+    hand_for_hand: 'text-[#EF4444]',
+    completed: 'text-[#9FB3C8]',
+    cancelled: 'text-[#EF4444]',
+    paused: 'text-[#22D3EE]',
+    final_table: 'text-[#5AA9FF]'
+};
+
+function extractError(json, fallback) {
+    if (!json) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    return fallback;
+}
+
+function escapeCsvCell(v) {
+    const s = String(v ?? '');
+    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+}
+
+function formatVenueTime(iso, tz) {
+    if (!iso) return '--';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '--';
+    const opts = { hour: 'numeric', minute: '2-digit' };
+    if (tz) opts.timeZone = tz;
+    return d.toLocaleTimeString('en-US', opts);
+}
+
 export default function TournamentMaintenance() {
-  useEffect(() => { busEmit.sessionStart('commander-tournament-maintenance'); }, []);
+    useEffect(() => { busEmit.sessionStart('commander-tournament-maintenance'); }, []);
     const router = useRouter();
+    const { requestConfirm, ConfirmDialog } = useConfirmAction();
+    const { timeZone: venueTz, today: businessToday } = useBusinessDate();
+
     const [staff, setStaff] = useState(null);
     const [tournaments, setTournaments] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [currentMonth, setCurrentMonth] = useState(new Date());
-    const [selectedDate, setSelectedDate] = useState(null);
+    const [loadError, setLoadError] = useState(null);
+    const [viewMode, setViewMode] = useState('calendar'); // 'calendar' | 'agenda'
+
+    // Month state derived cleanly from venue business date (hydration-safe)
+    const [monthAnchor, setMonthAnchor] = useState(null); // { year, month } (month 0-11)
+    const [selectedDateKey, setSelectedDateKey] = useState(null);
+
+    // Inline modals
+    const [rescheduleTarget, setRescheduleTarget] = useState(null);
+    const [rescheduleValue, setRescheduleValue] = useState('');
+    const [rescheduling, setRescheduling] = useState(false);
+
+    const [cloneTarget, setCloneTarget] = useState(null);
+    const [cloneValue, setCloneValue] = useState('');
+    const [cloneCount, setCloneCount] = useState(1);
+    const [cloning, setCloning] = useState(false);
+
+    const [showCreateModal, setShowCreateModal] = useState(false);
+    const [toast, setToast] = useState(null);
+
+    useEffect(() => {
+        if (!toast) return;
+        const timer = setTimeout(() => setToast(null), 4000);
+        return () => clearTimeout(timer);
+    }, [toast]);
+
+    useEffect(() => {
+        if (!businessToday || monthAnchor) return;
+        const [y, m] = businessToday.split('-').map(Number);
+        setMonthAnchor({ year: y, month: m - 1 });
+        setSelectedDateKey(businessToday);
+    }, [businessToday, monthAnchor]);
 
     useEffect(() => {
         const stored = getStaffSession();
@@ -42,62 +134,296 @@ export default function TournamentMaintenance() {
             const s = JSON.parse(stored);
             if (!s.venue_id) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
             setStaff(s);
-        } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    }, []);
+        } catch {
+            router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        }
+    }, [router]);
 
-    const fetchTournaments = useCallback(async () => {
-        // 2026-07-25 audit fix: the list API requires venue_id - omit and it 400s
-        if (!staff?.venue_id) return;
+    const year = monthAnchor?.year ?? 2026;
+    const month = monthAnchor?.month ?? 0;
+
+    // Month date-key bounds padded ±1 day for timezone safety
+    const monthStartKey = useMemo(
+        () => `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-01`,
+        [year, month]
+    );
+    const monthEndKey = useMemo(() => endOfMonthKey(monthStartKey) || monthStartKey, [monthStartKey]);
+
+    const fetchTournaments = useCallback(async (signal = undefined) => {
+        if (!staff?.venue_id || !monthAnchor) return;
         setLoading(true);
         try {
-            const json = await commanderFetchJSON(`/api/commander/tournaments?venue_id=${encodeURIComponent(staff.venue_id)}&limit=100`, {});
-            if (json.success || json.data) {
-                setTournaments(json.data?.tournaments || json.data || []);
+            const fromKey = addDaysToKey(monthStartKey, -1) || monthStartKey;
+            const toKey = addDaysToKey(monthEndKey, 1) || monthEndKey;
+            const params = new URLSearchParams({
+                venue_id: String(staff.venue_id),
+                from_date: fromKey,
+                to_date: toKey,
+                limit: '250',
+            });
+            const res = await commanderFetch(`/api/commander/tournaments?${params}`, signal ? { signal } : {});
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setLoadError(extractError(json, 'Could Not Load Schedule'));
+                return;
             }
-        } catch (err) { console.warn(err); }
-        finally { setLoading(false); }
-    }, [staff]); // 2026-07-25 audit fix: re-create when the staff session loads
+            setLoadError(null);
+            setTournaments(asArray(apiData(json).tournaments));
+        } catch (err) {
+            if (err?.name === 'AbortError') return;
+            console.warn(err);
+            setLoadError('Could Not Load Schedule');
+        } finally {
+            setLoading(false);
+        }
+    }, [staff, monthAnchor, monthStartKey, monthEndKey]);
 
-    useEffect(() => { if (staff) { const _c = new AbortController(); fetchTournaments(_c.signal); return () => _c.abort(); } }, [staff, fetchTournaments]);
+    useEffect(() => {
+        if (!staff || !monthAnchor) return;
+        const controller = new AbortController();
+        fetchTournaments(controller.signal);
+        return () => controller.abort();
+    }, [staff, monthAnchor, fetchTournaments]);
 
-    // Commander Data Bus - sync tournaments across tabs
-    useCommanderSync(staff?.venue_id || '', fetchTournaments, { entities: ['tournaments'] });
+    useCommanderSync(staff?.venue_id || '', () => { fetchTournaments(); }, { entities: ['tournaments'] });
 
-    // Calendar helpers
-    const year = currentMonth.getFullYear();
-    const month = currentMonth.getMonth();
+    // Bucket tournaments by VENUE business date (P0-10: eliminates UTC day-shift!)
+    const tournamentsByDateKey = useMemo(() => {
+        const map = {};
+        for (const t of tournaments) {
+            if (!t?.scheduled_start) continue;
+            const key = businessDateKey(t.scheduled_start, venueTz || undefined);
+            if (!key) continue;
+            if (!map[key]) map[key] = [];
+            map[key].push(t);
+        }
+        for (const k of Object.keys(map)) {
+            map[k].sort((a, b) => new Date(a.scheduled_start) - new Date(b.scheduled_start));
+        }
+        return map;
+    }, [tournaments, venueTz]);
+
+    const monthTournaments = useMemo(() => {
+        return tournaments
+            .filter(t => {
+                if (!t?.scheduled_start) return false;
+                const k = businessDateKey(t.scheduled_start, venueTz || undefined);
+                return Boolean(k && k >= monthStartKey && k <= monthEndKey);
+            })
+            .sort((a, b) => new Date(a.scheduled_start) - new Date(b.scheduled_start));
+    }, [tournaments, venueTz, monthStartKey, monthEndKey]);
+
     const firstDay = new Date(year, month, 1).getDay();
     const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const monthName = currentMonth.toLocaleString('default', { month: 'long', year: 'numeric' });
+    const monthName = formatDateKey(monthStartKey, { month: 'long', year: 'numeric' });
 
-    const prevMonth = () => setCurrentMonth(new Date(year, month - 1, 1));
-    const nextMonth = () => setCurrentMonth(new Date(year, month + 1, 1));
-
-    // Get tournaments for a specific date
-    const getTournamentsForDate = (day) => {
-        const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-        return tournaments.filter(t => {
-            if (!t.scheduled_start) return false;
-            return t.scheduled_start.startsWith(dateStr);
+    const prevMonth = () => {
+        setMonthAnchor(prev => {
+            if (!prev) return prev;
+            const d = new Date(prev.year, prev.month - 1, 1);
+            return { year: d.getFullYear(), month: d.getMonth() };
         });
+        setSelectedDateKey(null);
     };
 
-    const selectedTournaments = selectedDate ? getTournamentsForDate(selectedDate) : [];
+    const nextMonth = () => {
+        setMonthAnchor(prev => {
+            if (!prev) return prev;
+            const d = new Date(prev.year, prev.month + 1, 1);
+            return { year: d.getFullYear(), month: d.getMonth() };
+        });
+        setSelectedDateKey(null);
+    };
 
-    const STATUS_COLORS = {
-        scheduled: 'bg-[#0C55C0]/10 text-[#86DAFF]',
-        registration: 'bg-[#22D3EE]/10 text-[#22D3EE]',
-        running: 'bg-[#31A24C]/10 text-[#31A24C]',
-        completed: 'bg-[#9FB3C8]/10 text-[#9FB3C8]',
-        cancelled: 'bg-[#EF4444]/10 text-[#EF4444]',
-        paused: 'bg-[#22D3EE]/10 text-[#22D3EE]',
-        final_table: 'bg-[#5AA9FF]/10 text-[#5AA9FF]' };
+    const jumpToToday = () => {
+        if (!businessToday) return;
+        const [y, m] = businessToday.split('-').map(Number);
+        setMonthAnchor({ year: y, month: m - 1 });
+        setSelectedDateKey(businessToday);
+    };
 
-    if (!staff) {
+    const selectedTournaments = selectedDateKey ? (tournamentsByDateKey[selectedDateKey] || []) : [];
+
+    /* ── Inline Actions (P1-05) ── */
+    const openReschedule = (t) => {
+        setRescheduleTarget(t);
+        setRescheduleValue(toDateTimeLocalValue(t.scheduled_start));
+    };
+
+    const submitReschedule = async () => {
+        if (!rescheduleTarget || !rescheduleValue || rescheduling) return;
+        const dt = new Date(rescheduleValue);
+        if (Number.isNaN(dt.getTime())) {
+            setToast({ type: 'error', text: 'Enter A Valid Date And Time.' });
+            return;
+        }
+        setRescheduling(true);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${rescheduleTarget.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scheduled_start: dt.toISOString() })
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Reschedule Tournament.') });
+                return;
+            }
+            setToast({ type: 'success', text: `"${rescheduleTarget.name || 'Tournament'}" Rescheduled.` });
+            setRescheduleTarget(null);
+            broadcastChange('tournaments');
+            fetchTournaments();
+        } catch (err) {
+            console.warn(err);
+            setToast({ type: 'error', text: 'Failed To Reschedule Tournament.' });
+        } finally {
+            setRescheduling(false);
+        }
+    };
+
+    const openClone = (t) => {
+        const base = t?.scheduled_start ? new Date(t.scheduled_start) : new Date();
+        const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
+        setCloneTarget(t);
+        setCloneValue(toDateTimeLocalValue(next));
+        setCloneCount(1);
+    };
+
+    const submitClone = async () => {
+        if (!cloneTarget || !cloneValue || cloning) return;
+        const dt = new Date(cloneValue);
+        if (Number.isNaN(dt.getTime())) {
+            setToast({ type: 'error', text: 'Enter A Valid Start Date And Time.' });
+            return;
+        }
+        setCloning(true);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/${cloneTarget.id}/clone`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ scheduled_start: dt.toISOString(), count: cloneCount, interval_days: 7 })
+            });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Clone Tournament.') });
+                return;
+            }
+            setToast({ type: 'success', text: apiData(json).message || 'Tournament Cloned.' });
+            setCloneTarget(null);
+            broadcastChange('tournaments');
+            fetchTournaments();
+        } catch (err) {
+            console.warn(err);
+            setToast({ type: 'error', text: 'Failed To Clone Tournament.' });
+        } finally {
+            setCloning(false);
+        }
+    };
+
+    const handleCancelEvent = (t) => {
+        requestConfirm(
+            `Cancel "${t.name || 'Tournament'}"? This Marks The Event As Cancelled On The Schedule.`,
+            async () => {
+                try {
+                    const res = await commanderFetch(`/api/commander/tournaments/${t.id}`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ status: 'cancelled' })
+                    });
+                    const json = await readJson(res);
+                    if (apiFailed(res, json)) {
+                        setToast({ type: 'error', text: extractError(json, 'Failed To Cancel Event.') });
+                        return;
+                    }
+                    setToast({ type: 'success', text: `"${t.name || 'Tournament'}" Cancelled.` });
+                    broadcastChange('tournaments');
+                    fetchTournaments();
+                } catch (err) {
+                    console.warn(err);
+                    setToast({ type: 'error', text: 'Failed To Cancel Event.' });
+                }
+            },
+            { confirmLabel: 'Cancel Event', variant: 'danger' }
+        );
+    };
+
+    /* ── CSV Export & Print Schedule ── */
+    const exportScheduleCsv = () => {
+        if (monthTournaments.length === 0) {
+            setToast({ type: 'error', text: 'No Scheduled Tournaments In This Month To Export.' });
+            return;
+        }
+        const headers = ['Date', 'Time', 'Name', 'Type', 'Buy-In', 'House Fee', 'Starting Chips', 'Guaranteed', 'Entries', 'Status'];
+        const rows = monthTournaments.map(t => [
+            businessDateKey(t.scheduled_start, venueTz || undefined) || '',
+            formatVenueTime(t.scheduled_start, venueTz),
+            t.name || 'Tournament',
+            t.tournament_type || '',
+            t.buyin_amount ?? 0,
+            t.buyin_fee ?? 0,
+            t.starting_chips ?? '',
+            t.guaranteed_pool ?? '',
+            t.current_entries ?? 0,
+            t.status || ''
+        ]);
+        const csv = [headers, ...rows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `tournament-schedule-${monthStartKey.slice(0, 7)}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+        setToast({ type: 'success', text: 'Schedule CSV Exported.' });
+    };
+
+    const printSchedule = () => {
+        const w = window.open('', '_blank', 'width=840,height=700');
+        if (!w) {
+            setToast({ type: 'error', text: 'Allow Pop-Ups To Print The Schedule.' });
+            return;
+        }
+        const rowsHtml = monthTournaments.map(t => {
+            const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
+            const dateLabel = dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+            const buyinStr = Number(t.buyin_amount) === 0
+                ? 'Freeroll'
+                : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`;
+            return `<tr>
+                <td>${dateLabel}</td>
+                <td>${formatVenueTime(t.scheduled_start, venueTz)}</td>
+                <td><strong>${(t.name || 'Tournament').replace(/</g, '&lt;')}</strong></td>
+                <td>${buyinStr}</td>
+                <td>${t.starting_chips ? Number(t.starting_chips).toLocaleString() : '--'}</td>
+                <td>${t.guaranteed_pool ? '$' + Number(t.guaranteed_pool).toLocaleString() : '--'}</td>
+                <td style="text-transform:capitalize">${(t.status || '').replace(/_/g, ' ')}</td>
+            </tr>`;
+        }).join('');
+
+        w.document.write(`<!doctype html><html><head><title>Tournament Schedule - ${monthName}</title>
+            <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0F172A;}
+            h1{font-size:20px;margin:0 0 4px;} p{margin:0 0 16px;color:#475569;font-size:13px;}
+            table{width:100%;border-collapse:collapse;font-size:13px;}
+            th,td{border:1px solid #CBD5E1;padding:8px 10px;text-align:left;}
+            th{background:#F1F5F9;font-weight:700;}</style></head>
+            <body><h1>${(staff?.venue_name || 'Poker Room').replace(/</g, '&lt;')} — Tournament Schedule</h1>
+            <p>${monthName} · ${monthTournaments.length} Event${monthTournaments.length === 1 ? '' : 's'}</p>
+            <table><thead><tr><th>Date</th><th>Time</th><th>Tournament</th><th>Buy-In</th><th>Chips</th><th>Guarantee</th><th>Status</th></tr></thead>
+            <tbody>${rowsHtml || '<tr><td colspan="7">No Tournaments Scheduled</td></tr>'}</tbody></table>
+            <script>window.onload=function(){window.print();};</script></body></html>`);
+        w.document.close();
+    };
+
+    if (!staff || !monthAnchor) {
         return (
-            <div className="cmd-page flex items-center justify-center">
-                <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
-            </div>
+            <CommanderLayout title="Tournament Maintenance | Commander" backHref="/commander/dashboard?card=tournaments">
+                <SEOHead title="Commander - Tournament Maintenance" description="Tournament schedule calendar" noindex={true} />
+                <div className="cmd-page flex items-center justify-center">
+                    <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
+                </div>
+            </CommanderLayout>
         );
     }
 
@@ -109,119 +435,224 @@ export default function TournamentMaintenance() {
 
                     <PageBar
                         title="Tournament Maintenance"
-                        summary="View The Schedule And Make Corrections To Tournaments."
+                        summary="View The Venue Schedule, Reschedule Or Clone Events, Print Schedules, And Export CSV."
                         steps={MAINT_STEPS}
-                    />
+                    >
+                        <div className="flex items-center gap-2 flex-wrap">
+                            <button
+                                onClick={() => setViewMode(viewMode === 'calendar' ? 'agenda' : 'calendar')}
+                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                            >
+                                {viewMode === 'calendar' ? <><List className="w-4 h-4" /> Agenda</> : <><Calendar className="w-4 h-4" /> Calendar</>}
+                            </button>
+                            <button
+                                onClick={printSchedule}
+                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                title="Print Monthly Schedule"
+                            >
+                                <Printer className="w-4 h-4" /> Print
+                            </button>
+                            <button
+                                onClick={exportScheduleCsv}
+                                className="h-10 px-3 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                title="Export Schedule CSV"
+                            >
+                                <Download className="w-4 h-4" /> CSV
+                            </button>
+                        </div>
+                    </PageBar>
 
-                    {/* Calendar */}
+                    {loadError && <LoadError message={loadError} onRetry={() => fetchTournaments()} />}
+
+                    {/* Calendar / Agenda Panel */}
                     <div className="cmd-panel p-4" data-tour="tm-calendar">
                         {/* Month Navigation */}
-                        <div className="flex items-center justify-between mb-4">
-                            <button onClick={prevMonth} className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
+                        <div className="flex items-center justify-between mb-4 gap-2">
+                            <button onClick={prevMonth} aria-label="Previous Month" className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
                                 <ChevronLeft className="w-5 h-5" />
                             </button>
-                            <h2 className="text-lg font-bold text-white">{monthName}</h2>
-                            <button onClick={nextMonth} className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
+                            <div className="flex items-center gap-3">
+                                <h2 className="text-lg font-bold text-white">{monthName}</h2>
+                                <button
+                                    onClick={jumpToToday}
+                                    className="px-2.5 py-1 rounded-md bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold"
+                                >
+                                    Today
+                                </button>
+                            </div>
+                            <button onClick={nextMonth} aria-label="Next Month" className="p-2 rounded-lg hover:bg-[#132240] text-[#9FB3C8] hover:text-white transition-colors">
                                 <ChevronRight className="w-5 h-5" />
                             </button>
                         </div>
 
-                        {/* Day Headers */}
-                        <div className="grid grid-cols-7 gap-1 mb-1">
-                            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-                                <div key={d} className="text-center text-[10px] font-semibold text-[#9FB3C8] uppercase py-1">{d}</div>
-                            ))}
-                        </div>
+                        {viewMode === 'calendar' ? (
+                            <>
+                                {/* Day Headers */}
+                                <div className="grid grid-cols-7 gap-1 mb-1">
+                                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
+                                        <div key={d} className="text-center text-xs font-semibold text-[#9FB3C8] uppercase py-1">{d}</div>
+                                    ))}
+                                </div>
 
-                        {/* Calendar Grid */}
-                        <div className="grid grid-cols-7 gap-1">
-                            {/* Empty cells for days before 1st */}
-                            {Array(firstDay).fill(null).map((_, i) => (
-                                <div key={`empty-${i}`} className="min-h-[72px]"></div>
-                            ))}
-                            {/* Day cells */}
-                            {Array(daysInMonth).fill(null).map((_, i) => {
-                                const day = i + 1;
-                                const dayTournaments = getTournamentsForDate(day);
-                                const isToday = new Date().getDate() === day && new Date().getMonth() === month && new Date().getFullYear() === year;
-                                const isSelected = selectedDate === day;
+                                {/* Calendar Grid */}
+                                <div className="grid grid-cols-7 gap-1">
+                                    {Array(firstDay).fill(null).map((_, i) => (
+                                        <div key={`empty-${i}`} className="min-h-[76px]" />
+                                    ))}
+                                    {Array(daysInMonth).fill(null).map((_, i) => {
+                                        const day = i + 1;
+                                        const dayKey = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                                        const dayTournaments = tournamentsByDateKey[dayKey] || [];
+                                        const isTodayCell = businessToday === dayKey;
+                                        const isSelected = selectedDateKey === dayKey;
 
-                                const STATUS_DOT = {
-                                    scheduled: 'text-[#86DAFF]',
-                                    registration: 'text-[#22D3EE]',
-                                    running: 'text-[#31A24C]',
-                                    completed: 'text-[#9FB3C8]',
-                                    cancelled: 'text-[#EF4444]',
-                                    paused: 'text-[#22D3EE]',
-                                    final_table: 'text-[#5AA9FF]' };
-
-                                return (
-                                    <button
-                                        key={day}
-                                        onClick={() => setSelectedDate(isSelected ? null : day)}
-                                        className={`min-h-[72px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected ? 'bg-[#0C55C0] text-white ring-2 ring-[#1981EC]/50'
-                                            : isToday ? 'bg-[#0C55C0]/10 text-white border border-[#1981EC]/30'
-                                                : 'text-[#A9BDD1] hover:bg-[#132240]'
-                                            }`}
-                                    >
-                                        <span className="text-xs font-semibold">{day}</span>
-                                        {dayTournaments.length > 0 && (
-                                            <div className="mt-0.5 w-full space-y-px overflow-hidden flex-1">
-                                                {dayTournaments.slice(0, 3).map((t, j) => {
-                                                    const dotColor = isSelected ? 'text-white/70' : (STATUS_DOT[t.status] || 'text-[#86DAFF]');
-                                                    // Abbreviate: take first ~8 chars of name
-                                                    const shortName = t.name.length > 10 ? t.name.slice(0, 9) + '…' : t.name;
-                                                    return (
-                                                        <div key={j} className={`text-[8px] leading-[11px] font-medium truncate ${isSelected ? 'text-white/90' : dotColor}`}>
-                                                            {shortName}
-                                                        </div>
-                                                    );
-                                                })}
-                                                {dayTournaments.length > 3 && (
-                                                    <div className={`text-[7px] leading-[10px] font-semibold ${isSelected ? 'text-white/60' : 'text-[#9FB3C8]'}`}>
-                                                        +{dayTournaments.length - 3} More
+                                        return (
+                                            <button
+                                                key={dayKey}
+                                                onClick={() => setSelectedDateKey(isSelected ? null : dayKey)}
+                                                className={`min-h-[76px] rounded-lg flex flex-col items-start p-1.5 transition-all relative text-left ${isSelected
+                                                    ? 'bg-[#0C55C0] text-white ring-2 ring-[#1981EC]/60'
+                                                    : isTodayCell
+                                                        ? 'bg-[#0C55C0]/15 text-white border border-[#1981EC]/40'
+                                                        : 'text-[#A9BDD1] hover:bg-[#132240]'
+                                                    }`}
+                                            >
+                                                <span className="text-xs font-semibold">{day}</span>
+                                                {dayTournaments.length > 0 && (
+                                                    <div className="mt-1 w-full space-y-0.5 overflow-hidden flex-1">
+                                                        {dayTournaments.slice(0, 2).map((t, j) => {
+                                                            const dotColor = isSelected ? 'text-white/90' : (STATUS_DOT[t.status] || 'text-[#86DAFF]');
+                                                            const safeName = t.name || 'Tournament';
+                                                            const shortName = safeName.length > 10 ? safeName.slice(0, 9) + '…' : safeName;
+                                                            return (
+                                                                <div key={t.id || j} className={`text-xs leading-tight font-medium truncate ${dotColor}`}>
+                                                                    {shortName}
+                                                                </div>
+                                                            );
+                                                        })}
+                                                        {dayTournaments.length > 2 && (
+                                                            <div className={`text-xs leading-tight font-semibold ${isSelected ? 'text-white/80' : 'text-[#9FB3C8]'}`}>
+                                                                +{dayTournaments.length - 2} More
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </>
+                        ) : (
+                            /* Agenda View */
+                            <div className="space-y-2">
+                                {monthTournaments.length === 0 ? (
+                                    <p className="text-center text-sm text-[#9FB3C8] py-8">No Tournaments Scheduled In {monthName}</p>
+                                ) : monthTournaments.map(t => {
+                                    const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
+                                    return (
+                                        <div key={t.id} className="p-3 rounded-lg bg-[#0D192E] border border-[#1E3A5F] flex items-center justify-between gap-3 flex-wrap">
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className="text-xs font-bold text-[#86DAFF]">
+                                                        {dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '--'} · {formatVenueTime(t.scheduled_start, venueTz)}
+                                                    </span>
+                                                    <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
+                                                        {(t.status || '').replace(/_/g, ' ')}
+                                                    </span>
+                                                </div>
+                                                <p className="text-sm font-semibold text-white truncate mt-1">{t.name || 'Tournament'}</p>
+                                                <p className="text-xs text-[#9FB3C8] mt-0.5">
+                                                    {Number(t.buyin_amount) === 0 ? 'Freeroll' : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`}
+                                                    {' · '}{t.current_entries || 0}/{t.max_entries || '∞'} Entries
+                                                </p>
                                             </div>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                                            <div className="flex items-center gap-1">
+                                                <button onClick={() => router.push(`/commander/td/${t.id}`)} className="p-2 rounded-lg bg-[#132A42] text-[#22D3EE]" title="TD Controls"><Play className="w-4 h-4" /></button>
+                                                <button onClick={() => openReschedule(t)} className="p-2 rounded-lg bg-[#132A42] text-[#86DAFF]" title="Reschedule"><CalendarClock className="w-4 h-4" /></button>
+                                                <button onClick={() => openClone(t)} className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]" title="Clone"><Copy className="w-4 h-4" /></button>
+                                                <button onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)} className="p-2 rounded-lg bg-[#132A42] text-[#BDD0E2]" title="Edit Settings"><Edit2 className="w-4 h-4" /></button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
 
-                    {/* Selected Date Detail */}
-                    {selectedDate && (
-                        <div>
-                            <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider mb-2">
-                                {new Date(year, month, selectedDate).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
-                            </p>
+                    {/* Selected Date Detail (Calendar Mode) */}
+                    {viewMode === 'calendar' && selectedDateKey && (
+                        <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider">
+                                    {formatDateKey(selectedDateKey, { weekday: 'long', month: 'long', day: 'numeric' })}
+                                </p>
+                                <button
+                                    onClick={() => setShowCreateModal(true)}
+                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                                >
+                                    <Plus className="w-3.5 h-3.5" /> New Tournament On This Date
+                                </button>
+                            </div>
+
                             {selectedTournaments.length > 0 ? (
                                 <div className="space-y-2">
                                     {selectedTournaments.map(t => (
-                                        <div key={t.id} className="cmd-panel p-4 flex items-center gap-3">
-                                            <div className="flex-1 min-w-0">
-                                                <p className="font-semibold text-white truncate">{t.name}</p>
-                                                <div className="flex items-center gap-3 mt-1 text-xs text-[#9FB3C8]">
-                                                    <span className="flex items-center gap-1"><Clock className="w-3 h-3" />
-                                                        {new Date(t.scheduled_start).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                                                    </span>
-                                                    <span className="flex items-center gap-1"><DollarSign className="w-3 h-3" />
-                                                        ${t.buyin_amount || 0}
-                                                    </span>
-                                                    <span className="flex items-center gap-1"><Users className="w-3 h-3" />
-                                                        {t.current_entries || 0}/{t.max_entries || '∞'}
-                                                    </span>
+                                        <div key={t.id} className="cmd-panel p-4 space-y-3">
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div className="flex-1 min-w-0">
+                                                    <p className="font-semibold text-white truncate">{t.name || 'Tournament'}</p>
+                                                    <div className="flex items-center gap-3 mt-1 text-xs text-[#9FB3C8] flex-wrap">
+                                                        <span className="flex items-center gap-1">
+                                                            <Clock className="w-3.5 h-3.5" /> {formatVenueTime(t.scheduled_start, venueTz)}
+                                                        </span>
+                                                        <span className="flex items-center gap-1">
+                                                            <DollarSign className="w-3.5 h-3.5" />
+                                                            {Number(t.buyin_amount) === 0 ? 'Freeroll' : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`}
+                                                        </span>
+                                                        <span className="flex items-center gap-1">
+                                                            <Users className="w-3.5 h-3.5" /> {t.current_entries || 0}/{t.max_entries || '∞'}
+                                                        </span>
+                                                    </div>
                                                 </div>
+                                                <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase flex-shrink-0 ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
+                                                    {(t.status || '').replace(/_/g, ' ')}
+                                                </span>
                                             </div>
-                                            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>{(t.status || '').replace(/_/g, ' ')}</span>
-                                            <button
-                                                onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)} /* 2026-08-04 audit fix: tournaments list ignores ?edit= - open the settings editor directly */
-                                                className="p-2 rounded-lg hover:bg-[#0C55C0]/10 text-[#9FB3C8] hover:text-[#86DAFF] transition-colors"
-                                                title="Edit Tournament"
-                                            >
-                                                <Edit2 className="w-4 h-4" />
-                                            </button>
+
+                                            <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-[#1E3A5F]">
+                                                <button
+                                                    onClick={() => router.push(`/commander/td/${t.id}`)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <Play className="w-3.5 h-3.5" /> TD Controls
+                                                </button>
+                                                <button
+                                                    onClick={() => openReschedule(t)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <CalendarClock className="w-3.5 h-3.5" /> Reschedule
+                                                </button>
+                                                <button
+                                                    onClick={() => openClone(t)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <Copy className="w-3.5 h-3.5" /> Clone
+                                                </button>
+                                                <button
+                                                    onClick={() => router.push(`/commander/tournaments/${t.id}/settings`)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <Edit2 className="w-3.5 h-3.5" /> Settings
+                                                </button>
+                                                {t.status !== 'cancelled' && t.status !== 'completed' && (
+                                                    <button
+                                                        onClick={() => handleCancelEvent(t)}
+                                                        className="px-3 py-1.5 rounded-lg bg-[#EF4444]/10 hover:bg-[#EF4444]/20 text-[#EF4444] text-xs font-semibold flex items-center gap-1.5 ml-auto"
+                                                    >
+                                                        <XCircle className="w-3.5 h-3.5" /> Cancel
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -234,12 +665,110 @@ export default function TournamentMaintenance() {
                     )}
 
                     {loading && (
-                        <div className="flex items-center justify-center py-12">
+                        <div className="flex items-center justify-center py-8">
                             <Loader2 className="w-6 h-6 animate-spin text-[#86DAFF]" />
                         </div>
                     )}
                 </div>
             </div>
+
+            {/* Reschedule Modal */}
+            {rescheduleTarget && (
+                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => !rescheduling && setRescheduleTarget(null)}>
+                    <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-base font-bold text-white">Reschedule Tournament</h3>
+                            <button onClick={() => !rescheduling && setRescheduleTarget(null)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <p className="text-xs text-[#9FB3C8] truncate">{rescheduleTarget.name || 'Tournament'}</p>
+                        <div>
+                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">New Start Date And Time</label>
+                            <input
+                                type="datetime-local"
+                                value={rescheduleValue}
+                                onChange={e => setRescheduleValue(e.target.value)}
+                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                            />
+                        </div>
+                        <div className="flex gap-2">
+                            <button onClick={() => setRescheduleTarget(null)} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">
+                                Cancel
+                            </button>
+                            <button onClick={submitReschedule} disabled={rescheduling} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                                {rescheduling ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
+                                Save Date
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Clone Modal */}
+            {cloneTarget && (
+                <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => !cloning && setCloneTarget(null)}>
+                    <div className="cmd-panel w-full max-w-md p-5 space-y-4" onClick={e => e.stopPropagation()}>
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-base font-bold text-white">Clone To Another Day</h3>
+                            <button onClick={() => !cloning && setCloneTarget(null)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <p className="text-xs text-[#9FB3C8] truncate">{cloneTarget.name || 'Tournament'}</p>
+                        <div>
+                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Start Date And Time</label>
+                            <input
+                                type="datetime-local"
+                                value={cloneValue}
+                                onChange={e => setCloneValue(e.target.value)}
+                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs text-[#BDD0E2] font-semibold uppercase mb-1">Repeat Weekly</label>
+                            <select
+                                value={cloneCount}
+                                onChange={e => setCloneCount(Number(e.target.value) || 1)}
+                                className="w-full px-3 py-2.5 bg-[#0D192E] border border-[#1E3A5F] rounded-lg text-white text-sm"
+                            >
+                                {Array.from({ length: 12 }, (_, i) => i + 1).map(c => (
+                                    <option key={c} value={c}>{c === 1 ? '1 Event' : `${c} Weekly Events`}</option>
+                                ))}
+                            </select>
+                        </div>
+                        <div className="flex gap-2">
+                            <button onClick={() => setCloneTarget(null)} disabled={cloning} className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold">
+                                Cancel
+                            </button>
+                            <button onClick={submitClone} disabled={cloning} className="flex-1 py-2.5 rounded-lg bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                                {cloning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Copy className="w-4 h-4" />}
+                                Clone
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <CreateTournamentModal
+                isOpen={showCreateModal}
+                onClose={() => setShowCreateModal(false)}
+                onSubmit={() => {
+                    fetchTournaments();
+                    setToast({ type: 'success', text: 'Tournament Added To Schedule.' });
+                }}
+                venueId={staff?.venue_id}
+            />
+
+            {toast && (
+                <div className="fixed bottom-6 left-4 right-4 z-50 flex justify-center">
+                    <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
+                        {toast.text}
+                    </div>
+                </div>
+            )}
+
+            <ConfirmDialog />
         </CommanderLayout>
     );
 }

@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -112,6 +113,7 @@ async function getTournament(req, res, id) {
       String(staffCheck.staff.venue_id) === String(tournament.venue_id));
 
     if (isVenueStaff) {
+      res.setHeader('Cache-Control', 'private, no-store');
       return res.status(200).json({ success: true, data: { tournament } });
     }
 
@@ -180,6 +182,7 @@ async function getTournament(req, res, id) {
 
 async function updateTournament(req, res, id, staff) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     // staff is already validated by guardWriteStaff at the handler level
     if (!staff || staff === true) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
@@ -197,9 +200,21 @@ async function updateTournament(req, res, id, staff) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
-    // Verify staff belongs to this venue
-    if (staff.venue_id !== undefined && String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
+    // Verify staff belongs to this venue (fail closed on missing/mismatched venue_id)
+    if (denyCrossVenue(res, staff, existing)) return;
+
+    // Validate buyin_amount and buyin_fee allow $0 freerolls but reject negative numbers
+    if (req.body.buyin_amount !== undefined && req.body.buyin_amount !== null) {
+      const b = Number(req.body.buyin_amount);
+      if (!Number.isFinite(b) || b < 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Buy-In Amount Must Be Zero Or Greater' } });
+      }
+    }
+    if (req.body.buyin_fee !== undefined && req.body.buyin_fee !== null) {
+      const f = Number(req.body.buyin_fee);
+      if (!Number.isFinite(f) || f < 0) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'House Fee Must Be Zero Or Greater' } });
+      }
     }
 
     // Reject obviously invalid structures before persisting. Only provided
@@ -297,6 +312,7 @@ async function updateTournament(req, res, id, staff) {
 
 async function cancelTournament(req, res, id, staff) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     // staff is already validated by guardWriteStaff at the handler level
     if (!staff || staff === true) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
@@ -318,10 +334,8 @@ async function cancelTournament(req, res, id, staff) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
-    // Verify staff belongs to this venue
-    if (staff.venue_id !== undefined && String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
-    }
+    // Verify staff belongs to this venue (fail closed on missing/mismatched venue_id)
+    if (denyCrossVenue(res, staff, existing)) return;
 
     if (existing.status === 'completed') {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Cannot Cancel A Completed Tournament' } });

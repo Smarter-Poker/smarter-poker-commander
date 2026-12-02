@@ -97,12 +97,13 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     const { id: tournamentId } = req.query;
     if (!tournamentId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Tournament Id Is Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Tournament ID Is Required' }
       });
     }
 

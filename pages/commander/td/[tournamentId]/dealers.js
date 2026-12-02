@@ -3,14 +3,8 @@
  * /commander/td/[tournamentId]/dealers
  *
  * Who is down on each of this tournament's tables, how long they have been
- * there, and who pushes in next. The room-wide screen at
- * /commander/dealer-rotation shows the whole floor including cash; this one is
- * scoped to the event the TD is actually running.
- *
- * Reached from the Control Center (a card, not a seventh bottom-nav item: the
- * nav already carries six and a seventh drops every target under 44px at
- * 375px).
- *
+ * there, and who pushes in next. Uses useCommanderSync on dealers/tournaments,
+ * supports configurable push intervals, Send On Break, and Dead Spread.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
 import { useState, useEffect, useCallback } from 'react';
@@ -18,7 +12,16 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { busEmit } from '../../../../src/engine/EventBus';
+import {
+  Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
+  Loader2, RefreshCw, Coffee, ArrowRightLeft, UserPlus, Clock, X, PauseCircle
+} from 'lucide-react';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { getVenueId } from '../../../../src/lib/commander/clientAuth';
+import { useCommanderSync, broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
+import PageBar from '../../../../src/components/commander/shared/PageBar';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -26,20 +29,13 @@ function normalise(d) {
   const alerts = asObject(d.alerts);
   return {
     ...d,
+    tournament: asObject(d.tournament),
     tables: asArray(d.tables),
     available_dealers: asArray(d.available_dealers),
     on_break_dealers: asArray(d.on_break_dealers),
-    alerts: { ...alerts, over_limit: asArray(alerts.over_limit), on_break: asArray(alerts.on_break) },
+    alerts: { ...alerts, over_limit: asArray(alerts.over_limit), on_break: !!alerts.on_break },
   };
 }
-import { busEmit } from '../../../../src/engine/EventBus';
-import {
-  Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
-  Loader2, RefreshCw, AlertTriangle, Coffee, ArrowRightLeft, UserPlus, Clock, X
-} from 'lucide-react';
-import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import PageBar from '../../../../src/components/commander/shared/PageBar';
 
 const NAV_ITEMS = [
   { key: 'control', icon: Trophy, label: 'Control', path: '' },
@@ -50,22 +46,35 @@ const NAV_ITEMS = [
   { key: 'clock', icon: Monitor, label: 'Clock', path: '/clock' },
 ];
 
-export default function TDDealers() {
+const PUSH_INTERVALS = [15, 20, 30, 45, 60];
 
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+export default function TDDealers() {
   useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-dealers'); }, []);
   const router = useRouter();
   const { tournamentId } = router.query;
 
+  const [venueId, setVenueId] = useState(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [toast, setToast] = useState(null);
-  // { action, tableNumber, dealerId, message } - shown when the clock is on
-  // break and the API refused the push.
   const [breakConfirm, setBreakConfirm] = useState(null);
-  // Table number whose "bring a dealer in" picker is open.
   const [assignTable, setAssignTable] = useState(null);
+
+  useEffect(() => {
+    try {
+      const id = getVenueId();
+      if (id) setVenueId(id);
+    } catch { /* ignore */ }
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -75,36 +84,49 @@ export default function TDDealers() {
 
   const fetchDealers = useCallback(async (signal) => {
     if (!tournamentId) return;
+    const safeOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
       const res = await commanderFetch(
         `/api/commander/tournaments/${tournamentId}/dealers`,
-        { ...(signal ? { signal } : {}) }
+        safeOpts
       );
       const json = await readJson(res);
       const next = apiFailed(res, json) ? null : normalise(json.data);
       if (next) {
         setData(next);
+        if (next.tournament?.venue_id) setVenueId(prev => prev || next.tournament.venue_id);
         setError(null);
       } else {
         setError(apiFailed(res, json) ? apiError(res, json, 'Dealer Rotation') : 'Tournament Not Found');
       }
     } catch (err) {
-      if (err.name !== 'AbortError') setError('Could Not Load Dealer Rotation');
+      if (err?.name !== 'AbortError') setError('Could Not Load Dealer Rotation');
     } finally {
       setLoading(false);
     }
   }, [tournamentId]);
 
+  // P1-21: Realtime sync on dealers & tournaments (replaces blind setInterval)
+  useCommanderSync(venueId, () => fetchDealers(), {
+    entities: ['dealers', 'tournaments'],
+    poll: { fastMs: 30000 }
+  });
+
   useEffect(() => {
+    if (!router.isReady || !tournamentId) return;
     const controller = new AbortController();
     fetchDealers(controller.signal);
-    // Down time is the whole point of this screen, so it refreshes on its own.
-    const poll = setInterval(() => fetchDealers(controller.signal), 30000);
-    return () => { controller.abort(); clearInterval(poll); };
-  }, [fetchDealers]);
+    return () => { controller.abort(); };
+  }, [router.isReady, tournamentId, fetchDealers]);
 
-  const push = async ({ action, tableNumber, dealerId, force = false }) => {
-    setBusy(action === 'push_all' ? 'push_all' : `table-${tableNumber}`);
+  const push = async ({ action, tableNumber, dealerId, force = false, downTimeLimitMinutes }) => {
+    setBusy(
+      action === 'push_all'
+        ? 'push_all'
+        : action === 'set_interval'
+          ? 'interval'
+          : `table-${tableNumber}`
+    );
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/dealers`, {
         method: 'POST',
@@ -113,28 +135,35 @@ export default function TDDealers() {
           action,
           ...(tableNumber != null ? { table_number: tableNumber } : {}),
           ...(dealerId ? { dealer_id: dealerId } : {}),
+          ...(downTimeLimitMinutes != null ? { down_time_limit_minutes: downTimeLimitMinutes } : {}),
           ...(force ? { force: true } : {})
         })
       });
-      const json = await res.json().catch(() => null);
+      const json = await readJson(res);
 
       if (res.status === 409 && json?.error?.code === 'ON_BREAK') {
-        setBreakConfirm({ action, tableNumber, dealerId, message: json.error.message });
+        setBreakConfirm({
+          action,
+          tableNumber,
+          dealerId,
+          message: extractError(json, 'The Clock Is On Break. Push Again With Force To Rotate During The Break.')
+        });
         return;
       }
       if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Push Failed.' });
+        setToast({ type: 'error', text: extractError(json, 'Dealer Action Failed.') });
         return;
       }
 
-      setToast({ type: 'success', text: json.data?.message || 'Rotation Pushed.' });
+      const payload = apiData(json);
+      setToast({ type: 'success', text: payload.message || 'Rotation Updated.' });
       setAssignTable(null);
       setBreakConfirm(null);
       await fetchDealers();
       broadcastChange('dealers');
     } catch (err) {
       console.warn('[td/dealers] push failed:', err?.message || err);
-      setToast({ type: 'error', text: 'Push Failed. Check Your Connection.' });
+      setToast({ type: 'error', text: 'Dealer Action Failed. Check Your Connection.' });
     } finally {
       setBusy(null);
     }
@@ -190,7 +219,7 @@ export default function TDDealers() {
         {/* ===== HEADER ===== */}
         <PageBar
           title="Dealer Rotation"
-          summary="Which Dealer Is On Which Table And For How Long. Dealers Push On The Interval Shown And Overdue Tables Are Flagged. Push Every Dealer Up One Table In One Tap. While The Clock Is On Break, Pushing Waits Until You Confirm."
+          summary="Which Dealer Is On Which Table And For How Long. Configure Your Push Interval, Send Dealers On Break, Mark Dead Spread Tables, Or Push Every Dealer Up One Table In One Tap."
           status={`${manned.toLocaleString()} Of ${tables.length.toLocaleString()} Table${tables.length === 1 ? '' : 's'} Manned, Push Every ${limit.toLocaleString()} Minutes`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
@@ -225,6 +254,30 @@ export default function TDDealers() {
             ))}
           </div>
         )}
+
+        {/* ===== CONFIGURABLE PUSH INTERVAL (P1-21) ===== */}
+        <div className="px-4 pt-3">
+          <div className="bg-[#0A1829] rounded-xl border border-[#445E77] px-3 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#86DAFF]" />
+              <span className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Push Interval</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {PUSH_INTERVALS.map(mins => (
+                <button
+                  key={mins}
+                  onClick={() => push({ action: 'set_interval', downTimeLimitMinutes: mins })}
+                  disabled={busy === 'interval'}
+                  className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold transition-colors ${limit === mins
+                    ? 'bg-[#0C55C0] text-white'
+                    : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'}`}
+                >
+                  {mins}m
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
 
         {/* ===== PUSH ALL ===== */}
         <div className="px-4 pt-3">
@@ -275,19 +328,19 @@ export default function TDDealers() {
                         </p>
                       </>
                     ) : (
-                      <p className="text-xs text-[#22D3EE] font-medium">No Dealer Down</p>
+                      <p className="text-xs text-[#22D3EE] font-medium">No Dealer Down (Dead Spread)</p>
                     )}
                   </div>
 
                   <div className="flex flex-col items-end gap-1 flex-shrink-0">
                     {t.next_dealer ? (
-                      <span className="text-[11px] text-[#BDD0E2] text-right">
+                      <span className="text-xs text-[#BDD0E2] text-right">
                         Next: {t.next_dealer.dealer_name}
                         <br />
                         From Table {t.next_dealer.from_table_number}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-[#BDD0E2]">Next: Nobody</span>
+                      <span className="text-xs text-[#BDD0E2]">Next: Nobody</span>
                     )}
                   </div>
                 </div>
@@ -308,6 +361,26 @@ export default function TDDealers() {
                   </button>
                 </div>
 
+                {/* P1-21: Relief Break & Dead Spread Actions */}
+                {d && (
+                  <div className="flex gap-2 mt-2">
+                    <button
+                      onClick={() => push({ action: 'send_on_break', tableNumber: t.table_number })}
+                      disabled={isBusy}
+                      className="flex-1 min-h-[40px] rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#22D3EE]/20 disabled:opacity-40"
+                    >
+                      <Coffee className="w-3.5 h-3.5" /> Send On Break
+                    </button>
+                    <button
+                      onClick={() => push({ action: 'clear_table', tableNumber: t.table_number })}
+                      disabled={isBusy}
+                      className="flex-1 min-h-[40px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#1B3753] disabled:opacity-40"
+                    >
+                      <PauseCircle className="w-3.5 h-3.5" /> Dead Spread
+                    </button>
+                  </div>
+                )}
+
                 {assignTable === t.table_number && (
                   <div className="mt-2 border-t border-[#445E77] pt-2 space-y-1 max-h-56 overflow-y-auto">
                     {[...(data.available_dealers || []), ...(data.on_break_dealers || [])].length === 0 ? (
@@ -319,7 +392,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-[11px] text-[#31A24C] flex-shrink-0">Available</span>
+                            <span className="text-xs text-[#31A24C] flex-shrink-0">Available</span>
                           </button>
                         ))}
                         {(data.on_break_dealers || []).map(dealer => (
@@ -327,7 +400,7 @@ export default function TDDealers() {
                             onClick={() => push({ action: 'push_table', tableNumber: t.table_number, dealerId: dealer.id })}
                             className="w-full min-h-[44px] px-3 rounded-lg bg-[#132A42] text-left text-sm text-[#F2F7FF] flex items-center justify-between active:bg-[#1B3753]">
                             <span className="truncate">{dealer.name}</span>
-                            <span className="text-[11px] text-[#22D3EE] flex-shrink-0">
+                            <span className="text-xs text-[#22D3EE] flex-shrink-0">
                               On Break {dealer.minutes_on_break != null ? `${Number(dealer.minutes_on_break).toLocaleString()}m` : ''}
                             </span>
                           </button>
@@ -388,7 +461,7 @@ export default function TDDealers() {
                 <button key={item.key} onClick={() => navigateTo(item.path)}
                   className="flex flex-col items-center justify-center gap-0.5 w-16 h-14 rounded-lg text-[#BDD0E2] active:text-[#F2F7FF]">
                   <Icon className="w-5 h-5" />
-                  <span className="text-[10px] font-medium">{item.label}</span>
+                  <span className="text-xs font-medium">{item.label}</span>
                 </button>
               );
             })}

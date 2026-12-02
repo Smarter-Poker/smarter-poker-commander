@@ -12,14 +12,24 @@ import CommanderLayout from '../../../../src/components/commander/shared/Command
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import ConnectionPill from '../../../../src/components/commander/shared/ConnectionPill';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
-import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench } from 'lucide-react';
+import { Trophy, LayoutGrid, Users, Monitor, Loader2, RefreshCw, X, ArrowRightLeft, AlertTriangle, Printer, UserX, DollarSign, FileText, Shuffle, Coins, Scale, CheckCircle2, Wrench, Star, ListOrdered } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import { useConfirmAction } from "../../../../src/components/commander/shared/ConfirmModal";
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+
+const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
+  typeof err === 'string' ? err : err?.message || fallback;
+
+function formatBreakOrdinal(position) {
+  if (position === 1) return 'Break 1st';
+  if (position === 2) return 'Break 2nd';
+  if (position === 3) return 'Break 3rd';
+  return `Break #${position}`;
+}
 
 const NAV_ITEMS = [
   { key: 'control', icon: Trophy, label: 'Control', path: '' },
@@ -85,6 +95,9 @@ export default function TDTablesMap() {
   const [conflictLoading, setConflictLoading] = useState(null);
   const [conflictExecuting, setConflictExecuting] = useState(false);
   const [conflictResult, setConflictResult] = useState(null);
+  // ── Break Order Queue + Post-Break Reprint Summary ──
+  const [breakOrderBusy, setBreakOrderBusy] = useState(false);
+  const [lastBreakReceipts, setLastBreakReceipts] = useState(null);
 
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
@@ -97,39 +110,32 @@ export default function TDTablesMap() {
   }, [toast]);
 
   const fetchFloor = useCallback(async (signal) => {
-
-  if (!router.isReady) return null;
-
+    if (!router.isReady) return null;
     if (!tournamentId) return;
     try {
       const headers = { };
       const fetchOpts = signal ? { headers, signal } : { headers };
       const [floorRes, breakRes] = await Promise.all([
-        // Payload split: the table map needs the header, the counts, the
-        // alerts (imbalance and seat conflicts), the tables themselves and
-        // the entry list (chipsForEntry looks a stack up by entry_id when it
-        // prints a seat change card). It never reads the clock, the
-        // alternates queue, the eliminated feed or the chip-count board.
         commanderFetch(
           `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,alerts,tables,entries`,
           fetchOpts
         ),
         commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break`, fetchOpts).catch(() => null)
       ]);
-      const json = await floorRes.json();
-      if (json.success) setFloor(json.data);
+      const json = await floorRes.json().catch(() => null);
+      if (json?.success) setFloor(apiData(json));
       if (breakRes) {
-        const breakJson = await breakRes.json();
-        if (breakJson.success) setAutoBreak(breakJson.data);
+        const breakJson = await breakRes.json().catch(() => null);
+        if (breakJson?.success) setAutoBreak(apiData(breakJson));
       }
     } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
     finally { setLoading(false); }
-  }, [tournamentId]);
+  }, [router.isReady, tournamentId]);
 
   // Realtime first. The 30s fallback poll is unchanged while the channel is
   // unproven or broken, and stretches to 5 minutes only once the channel has
   // actually delivered an event to this screen.
-  const conn = useTournamentRealtime(tournamentId, fetchFloor, { poll: true });
+  const conn = useTournamentRealtime(tournamentId, () => fetchFloor(), { poll: true });
   useEffect(() => {
     const controller = new AbortController();
     fetchFloor(controller.signal);
@@ -234,11 +240,11 @@ export default function TDTablesMap() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/balance-suggest`, {});
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Could Not Read Table Balance.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Read Table Balance.') });
         return;
       }
-      const data = json.data || {};
-      const moves = Array.isArray(data.moves) ? data.moves : [];
+      const data = apiData(json);
+      const moves = asArray(data.moves);
       if (moves.length === 0) {
         setToast({ type: 'success', text: data.message || 'Tables Are Balanced.' });
         return;
@@ -284,13 +290,13 @@ export default function TDTablesMap() {
 
       // 409 SEAT_OCCUPIED / 400 DUPLICATE_SEAT abort the whole batch server-side.
       if (!res.ok) {
-        setToast({ type: 'error', text: json?.error?.message || `Balance Failed (${res.status}).` });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, `Balance Failed (${res.status}).`) });
         return;
       }
 
-      const data = json?.data || {};
-      const executed = Array.isArray(data.moves) ? data.moves : [];
-      const errors = Array.isArray(data.errors) ? data.errors : [];
+      const data = apiData(json);
+      const executed = asArray(data.moves);
+      const errors = asArray(data.errors);
 
       // Name the failures so the floor knows exactly who did not move, and
       // narrow the sheet to just those moves so pressing the button again
@@ -491,10 +497,105 @@ export default function TDTablesMap() {
     setConflictResult(null);
   };
 
+  const updateBreakOrder = async (tableNumber, mode) => {
+    setBreakOrderBusy(true);
+    try {
+      const current = Array.isArray(floor?.tournament?.settings?.break_order)
+        ? floor.tournament.settings.break_order.map(Number).filter(Number.isFinite)
+        : [];
+      let next;
+      if (mode === 'first') {
+        next = [tableNumber, ...current.filter(n => n !== tableNumber)];
+      } else if (mode === 'add') {
+        next = current.includes(tableNumber) ? current : [...current, tableNumber];
+      } else {
+        next = current.filter(n => n !== tableNumber);
+      }
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...(floor?.tournament?.settings || {}),
+            break_order: next
+          }
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Could Not Update Break Order.') });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: mode === 'remove'
+          ? `Removed Table ${tableNumber} From Break Order.`
+          : `Table ${tableNumber} Updated In Break Order.`
+      });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Could Not Update Break Order.' });
+    } finally {
+      setBreakOrderBusy(false);
+    }
+  };
+
+  const handleFinalTableRedraw = async () => {
+    const confirmed = await requestConfirm({
+      title: 'Redraw Final Table?',
+      message: 'Combines All Remaining Players Onto Table 1 In Seat Order And Activates Final Table Mode.',
+      confirmLabel: 'Redraw Final Table',
+      variant: 'primary'
+    });
+    if (!confirmed) return;
+    setActionLoading('final_table');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/final-table`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ final_table_number: 1 })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Final Table Redraw Failed.') });
+        return;
+      }
+      const d = apiData(json);
+      const moves = asArray(d.moves);
+      if (moves.length > 0) {
+        setLastBreakReceipts({
+          title: 'Final Table Seat Assignments',
+          receipts: moves.map(m => ({
+            ...readVenueIdentity(),
+            tournament_name: floor?.tournament?.name || 'Tournament',
+            buyin_amount: floor?.tournament?.buyin_amount ?? null,
+            player_name: m.player_name || 'Player',
+            from_table: m.from_table,
+            from_seat: m.from_seat,
+            to_table: m.to_table,
+            to_seat: m.to_seat,
+            chips: m.chips ?? chipsForEntry(m.entry_id),
+            timestamp: new Date().toISOString()
+          }))
+        });
+      }
+      setToast({ type: 'success', text: 'Final Table Redraw Complete.' });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Final Table Redraw Failed.' });
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
   const handleEliminate = async (entryId, playerName) => {
     setConfirmAction({
       type: 'eliminate',
-      message: `Eliminate ${playerName || 'this player'}?`,
+      message: `Eliminate ${playerName || 'This Player'}?`,
       detail: `Position #${floor?.stats?.players_remaining || '?'}. Cannot Be Undone.`,
       color: '#EF4444',
       onConfirm: async () => {
@@ -505,24 +606,21 @@ export default function TDTablesMap() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ entry_id: entryId, finish_position: floor?.stats?.players_remaining || 0 })
           });
-          if (!elimRes.ok) throw new Error('Request Failed');
-          const elimJson = await elimRes.json();
-          // Auto-print receipts if elimination triggered an auto table break
-          if (elimJson.success) {
-            if (elimJson.data?.auto_break?.executed) {
-              printAutoBreakReceipts(apiData(elimJson).auto_break);
+          const elimJson = await elimRes.json().catch(() => null);
+          if (elimRes.ok && elimJson?.success) {
+            const elimData = apiData(elimJson);
+            if (elimData.auto_break?.executed) {
+              printAutoBreakReceipts(elimData.auto_break);
             }
-            // An alternate may have been auto-seated into the freed seat
-            if (elimJson.data?.promoted_alternate) {
-              const pa = apiData(elimJson).promoted_alternate;
+            if (elimData.promoted_alternate) {
+              const pa = elimData.promoted_alternate;
               setToast({ type: 'success', text: `Alternate ${pa.player_name || 'Player'} Seated At Table ${pa.table_number}, Seat ${pa.seat_number}` });
             }
           } else {
-            setToast({ type: 'error', text: elimJson.error || 'Elimination Failed.' });
+            setToast({ type: 'error', text: extractErrorMessage(elimJson?.error, 'Elimination Failed.') });
           }
           await fetchFloor();
           broadcastChange('tournaments');
-          // Close modal after elimination - fresh data shown on next open
           setSelectedTable(null);
         } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Elimination Failed. Check Console.' }); }
         finally { setActionLoading(null); }
@@ -547,12 +645,12 @@ export default function TDTablesMap() {
             body: JSON.stringify({})
           });
           const json = await res.json().catch(() => null);
-          if (json?.success) {
-            setSeatDrawResults(json.data);
+          if (res.ok && json?.success) {
+            setSeatDrawResults(apiData(json));
             await fetchFloor();
             broadcastChange('tournaments');
           } else {
-            setToast({ type: 'error', text: json?.error?.message || 'Seat Draw Failed.' });
+            setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Seat Draw Failed.') });
           }
         } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Seat Draw Failed. Check Console.' }); }
         finally { setActionLoading(null); }
@@ -565,9 +663,24 @@ export default function TDTablesMap() {
     router.push(path ? `${base}${path}` : base);
   };
 
-  if (loading) return <div className="min-h-screen bg-[#040D18] flex items-center justify-center"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>;
+  if (loading) {
+    return (
+      <CommanderLayout title="Commander - Tables" backHref={`/commander/td/${tournamentId}`}>
+        <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
 
   const tables = floor?.tables || [];
+  const breakOrder = Array.isArray(floor?.tournament?.settings?.break_order)
+    ? floor.tournament.settings.break_order.map(Number).filter(Number.isFinite)
+    : [];
+  const canRedrawFinalTable = tables.length >= 2 &&
+    (floor?.stats?.players_remaining || 0) > 0 &&
+    (floor?.stats?.players_remaining || 0) <= 10 &&
+    floor?.tournament?.status !== 'final_table';
 
   // Seat conflicts come from floor-view alerts: two live players holding the
   // same table + seat. Mark the table tile and the exact seat dot so the floor
@@ -606,7 +719,7 @@ export default function TDTablesMap() {
           {/* Realtime health, so the floor knows whether this map is live
               or riding the fallback poll. */}
           <ConnectionPill conn={conn} />
-          <button onClick={fetchFloor} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh">
+          <button onClick={() => fetchFloor()} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh">
             <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
           </button>
         </PageBar>
@@ -644,16 +757,19 @@ export default function TDTablesMap() {
                       assignments: autoBreak.assignments
                     })
                   });
-                  if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-                  const json = await res.json();
-                  if (json.success && apiData(json).receipts) {
-                    // Print SEAT CHANGE CARDs via shared helper
-                    printAutoBreakReceipts({ receipts: apiData(json).receipts });
+                  const json = await res.json().catch(() => null);
+                  const d = apiData(json);
+                  if (res.ok && json?.success && d.receipts) {
+                    printAutoBreakReceipts({ receipts: d.receipts });
+                    setLastBreakReceipts({
+                      title: `Table ${autoBreak.break_table} Break Seat-Change Cards`,
+                      receipts: d.receipts
+                    });
                     setAutoBreak(null);
                     await fetchFloor();
                     broadcastChange('tournaments');
                   } else {
-                    setToast({ type: 'error', text: json.error || 'Break Failed. Please Try Again.' });
+                    setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Break Failed. Please Try Again.') });
                   }
                 } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Break Failed. Check Console.' }); }
                 finally { setBreakExecuting(false); }
@@ -734,6 +850,35 @@ export default function TDTablesMap() {
           )}
         </div>
 
+        {/* Final Table Redraw (when <= 10 players across 2+ tables) */}
+        {canRedrawFinalTable && (
+          <div className="mx-4 mt-3">
+            <button
+              onClick={handleFinalTableRedraw}
+              disabled={actionLoading === 'final_table'}
+              className="w-full py-3.5 rounded-xl bg-[#0C55C0] border border-[#86DAFF]/40 text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
+            >
+              {actionLoading === 'final_table'
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> Redrawing Final Table...</>
+                : <><Star className="w-4 h-4 text-[#00D4FF]" /> Final Table Redraw ({floor?.stats?.players_remaining} Remaining)</>
+              }
+            </button>
+          </div>
+        )}
+
+        {/* Break Order Queue Strip */}
+        {breakOrder.length > 0 && (
+          <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center gap-2 flex-wrap">
+            <ListOrdered className="w-4 h-4 text-[#00D4FF] flex-shrink-0" />
+            <span className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Break Order:</span>
+            {breakOrder.map((tn, idx) => (
+              <span key={tn} className="px-2 py-0.5 rounded-md bg-[#00D4FF]/15 border border-[#00D4FF]/40 text-[#00D4FF] text-xs font-bold font-mono">
+                {idx + 1}. T{tn}
+              </span>
+            ))}
+          </div>
+        )}
+
         {/* Tables Grid */}
         <div className="p-4">
           <div className="grid grid-cols-2 gap-4">
@@ -743,6 +888,7 @@ export default function TDTablesMap() {
               const seatPositions = getSeatPositions(maxSeats);
               const occupiedSeats = table.players.map(p => p.seat_number);
               const hasConflict = conflictTableNumbers.has(table.table_number);
+              const breakRank = breakOrder.indexOf(table.table_number) + 1;
 
               return (
                 <button
@@ -750,6 +896,11 @@ export default function TDTablesMap() {
                   onClick={() => setSelectedTable(table)}
                   className={`relative rounded-2xl border-2 p-4 aspect-[4/3] flex flex-col items-center justify-center ${colors.bg} ${colors.border} active:scale-[0.98] transition-transform ${hasConflict ? 'ring-2 ring-[#EF4444] ring-offset-2 ring-offset-[#040D18]' : ''}`}
                 >
+                  {breakRank > 0 && (
+                    <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#00D4FF]/20 border border-[#00D4FF]/50 text-[#00D4FF] text-xs font-bold z-10">
+                      {formatBreakOrdinal(breakRank)}
+                    </span>
+                  )}
                   {hasConflict && (
                     <span className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-[#EF4444] flex items-center justify-center z-10"
                       title="Seat Conflict On This Table">
@@ -924,8 +1075,37 @@ export default function TDTablesMap() {
 
               {/* Player list */}
               <div className="flex-1 overflow-y-auto px-5 pb-5">
+                {/* Break Order Controls */}
+                <div className="flex gap-2 mb-3">
+                  <button
+                    onClick={() => updateBreakOrder(selectedTable.table_number, 'first')}
+                    disabled={breakOrderBusy}
+                    className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-[#00D4FF]/15 border border-[#00D4FF]/40 text-[#00D4FF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#00D4FF]/25 disabled:opacity-50"
+                  >
+                    <ListOrdered className="w-3.5 h-3.5" />
+                    Set Break 1st
+                  </button>
+                  {breakOrder.includes(selectedTable.table_number) ? (
+                    <button
+                      onClick={() => updateBreakOrder(selectedTable.table_number, 'remove')}
+                      disabled={breakOrderBusy}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                    >
+                      Remove Order
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => updateBreakOrder(selectedTable.table_number, 'add')}
+                      disabled={breakOrderBusy}
+                      className="min-h-[40px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-xs font-bold active:bg-[#1B3753] disabled:opacity-50"
+                    >
+                      Queue Next
+                    </button>
+                  )}
+                </div>
+
                 <div className="space-y-1">
-                  {selectedTable.players
+                  {[...selectedTable.players]
                     .sort((a, b) => a.seat_number - b.seat_number)
                     .map(player => {
                       const seatConflicted = conflictSeatKeys.has(`${selectedTable.table_number}:${player.seat_number}`);
@@ -982,25 +1162,31 @@ export default function TDTablesMap() {
                   <div className="px-5 pb-5">
                     <button
                       onClick={async () => {
-                        if (!confirm(`Break Table ${selectedTable.table_number}? All ${selectedTable.players.length} Players Will Be Auto-Assigned To Available Seats.`)) return;
+                        const confirmed = await requestConfirm({
+                          title: `Break Table ${selectedTable.table_number}?`,
+                          message: `All ${selectedTable.players.length} Players Will Be Auto-Assigned To Available Seats.`,
+                          confirmLabel: 'Break Table',
+                          variant: 'danger'
+                        });
+                        if (!confirmed) return;
                         setActionLoading('break');
                         try {
                           // Step 1: Fetch auto-break assignments for THIS specific table
-                          // Use ?force_table= so the API generates assignments for the TD's chosen table,
-                          // not the system's automatically-detected smallest table.
                           const breakSuggestRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/auto-break?force_table=${selectedTable.table_number}`,
                             {}
                           );
-                          if (!breakSuggestRes.ok) throw new Error(`Request Failed (${breakSuggestRes.status})`);
-                          const breakSuggestJson = await breakSuggestRes.json();
+                          const breakSuggestJson = await breakSuggestRes.json().catch(() => null);
+                          const suggestData = apiData(breakSuggestJson);
+                          const assignments = asArray(suggestData.assignments);
 
-                          // Use assignments if available - these are now specifically for selectedTable.table_number
-                          let assignments = breakSuggestJson.data?.assignments || [];
-
-                          if (!breakSuggestJson.success || assignments.length === 0) {
-                            // No auto assignments available - alert the TD
-                            setToast({ type: 'error', text: `Cannot Auto-Break Table ${selectedTable.table_number}: Not Enough Available Seats At Other Tables. Manually Move Players First.` });
-                            setActionLoading(null);
+                          if (!breakSuggestRes.ok || !breakSuggestJson?.success || assignments.length === 0) {
+                            setToast({
+                              type: 'error',
+                              text: extractErrorMessage(
+                                breakSuggestJson?.error,
+                                `Cannot Auto-Break Table ${selectedTable.table_number}: Not Enough Available Seats At Other Tables. Manually Move Players First.`
+                              )
+                            });
                             return;
                           }
 
@@ -1013,14 +1199,23 @@ export default function TDTablesMap() {
                               assignments
                             })
                           });
-                          if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-                          const json = await res.json();
+                          const json = await res.json().catch(() => null);
+                          const breakData = apiData(json);
 
-                          // Step 3: Print Potawatomi SEAT CHANGE CARDs
-                          if (json.success && json.data?.receipts?.length) {
-                            printAutoBreakReceipts({ receipts: apiData(json).receipts });
-                          } else if (!json.success) {
-                            setToast({ type: 'error', text: `Break Failed: ${json.error || 'Unknown Error'}` });
+                          // Step 3: Print SEAT CHANGE CARDs & offer reprint summary
+                          if (res.ok && json?.success) {
+                            const receipts = asArray(breakData.receipts);
+                            if (receipts.length > 0) {
+                              printAutoBreakReceipts({ receipts });
+                              setLastBreakReceipts({
+                                title: `Table ${selectedTable.table_number} Break Seat-Change Cards`,
+                                receipts
+                              });
+                            }
+                            setToast({ type: 'success', text: `Table ${selectedTable.table_number} Broken.` });
+                          } else {
+                            setToast({ type: 'error', text: `Break Failed: ${extractErrorMessage(json?.error, 'Unknown Error')}` });
+                            return;
                           }
 
                           setSelectedTable(null);
@@ -1348,6 +1543,48 @@ export default function TDTablesMap() {
                 <button onClick={() => setSeatDrawResults(null)}
                   className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-bold active:scale-[0.98] transition-transform">
                   Done
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== POST-BREAK SEAT-CHANGE CARDS SUMMARY ===== */}
+        {lastBreakReceipts && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
+            onClick={() => setLastBreakReceipts(null)}>
+            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[80vh] overflow-hidden flex flex-col border-t border-[#445E77]"
+              onClick={e => e.stopPropagation()}>
+              <div className="px-5 py-4 border-b border-[#445E77] flex items-center justify-between">
+                <div>
+                  <h3 className="text-lg font-bold text-white">{lastBreakReceipts.title}</h3>
+                  <p className="text-xs text-[#BDD0E2]">
+                    {lastBreakReceipts.receipts.length} Seat-Change Card{lastBreakReceipts.receipts.length === 1 ? '' : 's'} Ready
+                  </p>
+                </div>
+                <button onClick={() => setLastBreakReceipts(null)}
+                  className="w-10 h-10 rounded-full bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+                  <X className="w-5 h-5 text-[#F2F7FF]" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto px-5 py-3 space-y-1">
+                {lastBreakReceipts.receipts.map((r, i) => (
+                  <div key={i} className="flex items-center gap-2 px-3 py-2.5 bg-[#132A42]/50 rounded-xl">
+                    <span className="flex-1 min-w-0 text-sm font-medium text-[#F2F7FF] truncate">{r.player_name || 'Player'}</span>
+                    <span className="text-xs text-[#BDD0E2] font-mono">T{r.from_table ?? '-'}-S{r.from_seat ?? '-'}</span>
+                    <ArrowRightLeft className="w-3.5 h-3.5 text-[#86DAFF]" />
+                    <span className="text-xs font-bold text-[#31A24C] font-mono">T{r.to_table}-S{r.to_seat}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="px-5 pb-5 pt-3 border-t border-[#445E77] flex gap-3">
+                <button onClick={() => setLastBreakReceipts(null)}
+                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium">
+                  Done
+                </button>
+                <button onClick={() => printAutoBreakReceipts({ receipts: lastBreakReceipts.receipts })}
+                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-bold flex items-center justify-center gap-2">
+                  <Printer className="w-4 h-4" /> Reprint All Cards
                 </button>
               </div>
             </div>

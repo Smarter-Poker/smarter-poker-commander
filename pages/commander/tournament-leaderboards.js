@@ -1,33 +1,24 @@
 /**
  * Tournament Season Leaderboards
  * /commander/tournament-leaderboards
- *
- * The season points system existed end to end in the API layer and had never
- * produced a single row in production, because nothing in the UI could create
- * a season and nothing could mark one active. Points are awarded on finalize
- * against the venue's ACTIVE season, so with zero seasons every finish scored
- * against nothing.
- *
- * This screen closes that: create a season (name, dates, points per entry,
- * points by finishing position), activate exactly one, and read the standings
- * aggregated from commander_tournament_points.
- *
- * NOT the same thing as /commander/leaderboard-builder, which manages the TV
- * display boards in commander_leaderboards. These are the tournament points
- * seasons in commander_tournament_leaderboards.
- *
- * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
+ * Create, edit, activate/deactivate season points leaderboards,
+ * inspect per-player event history drilldowns, print standings, and export CSV.
  */
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { busEmit } from '../../src/engine/EventBus';
-import { broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import {
-    Trophy, Plus, Loader2, ChevronDown, Check, Power, Medal
+    Trophy, Plus, Loader2, ChevronDown, Check, Power, Medal, Edit2, Download, Printer, X
 } from 'lucide-react';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/apiShape';
 import { endOfYearKey, formatDateKey, isDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../src/hooks/useVenueTimeZone';
 
@@ -44,11 +35,21 @@ const DEFAULT_STRUCTURE = [
     { position: 10, points: 15 }
 ];
 
+function extractError(json, fallback) {
+    if (!json) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    return fallback;
+}
+
+function escapeCsvCell(v) {
+    const s = String(v ?? '');
+    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+    return s;
+}
 
 function formatDate(ts) {
     if (!ts) return '--';
-    // season_start / season_end are DATEs: print their own calendar day (as a
-    // Date they were UTC midnight, the previous evening in US zones).
     if (isDateKey(String(ts).slice(0, 10)) && String(ts).length <= 10) {
         return formatDateKey(ts, { month: 'short', day: 'numeric', year: 'numeric' });
     }
@@ -59,18 +60,25 @@ function formatDate(ts) {
 
 export default function TournamentLeaderboards() {
     useEffect(() => { busEmit.sessionStart('commander-tournament-leaderboards'); }, []);
+    const router = useRouter();
+    const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
+    const [staff, setStaff] = useState(null);
     const [boards, setBoards] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(null);
     const [busy, setBusy] = useState(false);
     const [expandedId, setExpandedId] = useState(null);
+    const [detailByBoard, setDetailByBoard] = useState({});
+    const [detailLoadingId, setDetailLoadingId] = useState(null);
+    const [expandedPlayerKey, setExpandedPlayerKey] = useState(null);
+
     const [showCreate, setShowCreate] = useState(false);
+    const [editingBoardId, setEditingBoardId] = useState(null);
     const [toast, setToast] = useState(null);
 
     const [form, setForm] = useState({
         name: '',
-        // Filled with today / Dec 31 at the venue after mount (hydration law;
-        // both were UTC dates, so after 6 PM Central the season began tomorrow).
         season_start: '',
         season_end: '',
         point_for_entry: '1',
@@ -80,13 +88,13 @@ export default function TournamentLeaderboards() {
 
     const today = useBusinessToday();
     useEffect(() => {
-        if (!today) return;
+        if (!today || editingBoardId) return;
         setForm(f => ({
             ...f,
             season_start: f.season_start || today,
             season_end: f.season_end || endOfYearKey(today),
         }));
-    }, [today]);
+    }, [today, editingBoardId]);
 
     useEffect(() => {
         if (!toast) return;
@@ -94,25 +102,75 @@ export default function TournamentLeaderboards() {
         return () => clearTimeout(t);
     }, [toast]);
 
-    const fetchBoards = useCallback(async (signal) => {
+    useEffect(() => {
+        const raw = getStaffSession();
+        if (!raw) { router.push('/commander/login').catch(() => {}); return; }
         try {
-            const json = await commanderFetchJSON(
+            const s = JSON.parse(raw);
+            if (!s?.venue_id) { router.push('/commander/login').catch(() => {}); return; }
+            setStaff(s);
+        } catch {
+            router.push('/commander/login').catch(() => {});
+        }
+    }, [router]);
+
+    const fetchBoards = useCallback(async (signal = undefined) => {
+        try {
+            const res = await commanderFetch(
                 '/api/commander/tournaments/leaderboards',
-                { ...(signal ? { signal } : {}) }
+                signal ? { signal } : {}
             );
-            if (json?.success) setBoards(json.data?.leaderboards || []);
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setLoadError(extractError(json, 'Could Not Load Leaderboards'));
+                return;
+            }
+            setLoadError(null);
+            setBoards(asArray(apiData(json).leaderboards));
         } catch (err) {
+            if (err?.name === 'AbortError') return;
             console.warn('Fetch leaderboards error:', err);
+            setLoadError('Could Not Load Leaderboards');
         } finally {
             setLoading(false);
         }
     }, []);
 
     useEffect(() => {
+        if (!staff) return;
         const c = new AbortController();
         fetchBoards(c.signal);
         return () => c.abort();
-    }, [fetchBoards]);
+    }, [staff, fetchBoards]);
+
+    useCommanderSync(staff?.venue_id || '', () => { fetchBoards(); }, { entities: ['tournaments'] });
+
+    // Fetch per-player event-history breakdown when expanding a season (P1-06)
+    const fetchBoardDetail = useCallback(async (boardId) => {
+        setDetailLoadingId(boardId);
+        try {
+            const res = await commanderFetch(`/api/commander/tournaments/leaderboards/${boardId}`);
+            const json = await readJson(res);
+            if (!apiFailed(res, json)) {
+                setDetailByBoard(prev => ({ ...prev, [boardId]: asArray(apiData(json).standings) }));
+            }
+        } catch (err) {
+            console.warn('Fetch board detail error:', err);
+        } finally {
+            setDetailLoadingId(null);
+        }
+    }, []);
+
+    const toggleExpandBoard = (boardId) => {
+        if (expandedId === boardId) {
+            setExpandedId(null);
+            setExpandedPlayerKey(null);
+        } else {
+            setExpandedId(boardId);
+            setExpandedPlayerKey(null);
+            fetchBoardDetail(boardId);
+        }
+    };
 
     // ── Structure editing ─────────────────────────────────────────────────
     const setStructurePoints = (index, value) => {
@@ -138,10 +196,43 @@ export default function TournamentLeaderboards() {
         }));
     };
 
-    // ── Create ────────────────────────────────────────────────────────────
-    const createSeason = async () => {
+    const openCreateForm = () => {
+        setEditingBoardId(null);
+        setForm({
+            name: '',
+            season_start: today || '',
+            season_end: today ? endOfYearKey(today) : '',
+            point_for_entry: '1',
+            structure: DEFAULT_STRUCTURE.map(s => ({ ...s })),
+            is_active: true
+        });
+        setShowCreate(true);
+    };
+
+    const openEditForm = (board) => {
+        setEditingBoardId(board.id);
+        const struct = Array.isArray(board.point_structure) && board.point_structure.length > 0
+            ? board.point_structure.map((s, idx) => ({ position: s.position || idx + 1, points: s.points ?? 0 }))
+            : DEFAULT_STRUCTURE.map(s => ({ ...s }));
+        setForm({
+            name: board.name || '',
+            season_start: String(board.season_start || '').slice(0, 10),
+            season_end: String(board.season_end || '').slice(0, 10),
+            point_for_entry: String(board.point_for_entry ?? 1),
+            structure: struct,
+            is_active: Boolean(board.is_active)
+        });
+        setShowCreate(true);
+    };
+
+    // ── Create OR Update Season (P1-06) ───────────────────────────────────
+    const saveSeason = async () => {
         if (!form.name.trim()) {
             setToast({ type: 'error', text: 'Season Name Is Required.' });
+            return;
+        }
+        if (!form.season_start || !form.season_end) {
+            setToast({ type: 'error', text: 'Season Start And Season End Are Required.' });
             return;
         }
         if (new Date(form.season_end) < new Date(form.season_start)) {
@@ -151,8 +242,12 @@ export default function TournamentLeaderboards() {
 
         setBusy(true);
         try {
-            const res = await commanderFetch('/api/commander/tournaments/leaderboards', {
-                method: 'POST',
+            const isEdit = Boolean(editingBoardId);
+            const url = isEdit
+                ? `/api/commander/tournaments/leaderboards/${editingBoardId}`
+                : '/api/commander/tournaments/leaderboards';
+            const res = await commanderFetch(url, {
+                method: isEdit ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     name: form.name.trim(),
@@ -166,26 +261,29 @@ export default function TournamentLeaderboards() {
                     is_active: form.is_active
                 })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Create The Season.' });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, isEdit ? 'Failed To Update The Season.' : 'Failed To Create The Season.') });
                 return;
             }
-            setToast({ type: 'success', text: `Season "${form.name.trim()}" Created.` });
+            setToast({
+                type: 'success',
+                text: isEdit ? `Season "${form.name.trim()}" Updated.` : `Season "${form.name.trim()}" Created.`
+            });
             setShowCreate(false);
-            setForm(prev => ({ ...prev, name: '' }));
-            broadcastChange('leaderboards');
+            setEditingBoardId(null);
+            broadcastChange('tournaments');
             await fetchBoards();
         } catch (err) {
-            console.warn('Create season error:', err);
-            setToast({ type: 'error', text: 'Failed To Create The Season.' });
+            console.warn('Save season error:', err);
+            setToast({ type: 'error', text: 'Failed To Save The Season.' });
         } finally {
             setBusy(false);
         }
     };
 
-    // ── Activate / Deactivate ─────────────────────────────────────────────
-    const toggleActive = async (board) => {
+    // ── Activate / Deactivate (ConfirmDialog before deactivating active season) ──
+    const runToggleActive = async (board) => {
         setBusy(true);
         try {
             const res = await commanderFetch(`/api/commander/tournaments/leaderboards/${board.id}`, {
@@ -193,9 +291,9 @@ export default function TournamentLeaderboards() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ is_active: !board.is_active })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Update The Season.' });
+            const json = await readJson(res);
+            if (apiFailed(res, json)) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Update The Season.') });
                 return;
             }
             setToast({
@@ -204,7 +302,7 @@ export default function TournamentLeaderboards() {
                     ? 'Season Deactivated. New Finishes Will Not Score Into It.'
                     : 'Season Activated. New Finishes Score Into It Automatically.'
             });
-            broadcastChange('leaderboards');
+            broadcastChange('tournaments');
             await fetchBoards();
         } catch (err) {
             console.warn('Toggle season error:', err);
@@ -214,7 +312,84 @@ export default function TournamentLeaderboards() {
         }
     };
 
+    const toggleActive = (board) => {
+        if (board.is_active) {
+            requestConfirm(
+                `Deactivate "${board.name}"? New Tournament Finishes Will Stop Scoring Into This Season.`,
+                () => runToggleActive(board),
+                { confirmLabel: 'Deactivate', variant: 'warning' }
+            );
+            return;
+        }
+        runToggleActive(board);
+    };
+
+    // ── CSV Export & Print Standings (P1-06) ──────────────────────────────
+    const exportBoardCsv = (board, rows) => {
+        if (!rows || rows.length === 0) {
+            setToast({ type: 'error', text: 'No Standings Data To Export.' });
+            return;
+        }
+        const headers = ['Rank', 'Player Name', 'Total Points', 'Events Played', 'Best Finish'];
+        const csvRows = rows.map(r => [
+            r.rank ?? '',
+            r.player_name || 'Player',
+            r.total_points ?? 0,
+            r.events_played ?? 0,
+            r.best_finish ?? ''
+        ]);
+        const csv = [headers, ...csvRows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${String(board.name || 'leaderboard').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-standings.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        setToast({ type: 'success', text: 'Leaderboard CSV Exported.' });
+    };
+
+    const printBoard = (board, rows) => {
+        const w = window.open('', '_blank', 'width=800,height=680');
+        if (!w) {
+            setToast({ type: 'error', text: 'Allow Pop-Ups To Print Standings.' });
+            return;
+        }
+        const bodyRows = (rows || []).map(r => `<tr>
+            <td>${r.rank}</td>
+            <td><strong>${String(r.player_name || 'Player').replace(/</g, '&lt;')}</strong></td>
+            <td>${(r.events_played || 0).toLocaleString()}</td>
+            <td>${r.best_finish ? `#${r.best_finish}` : '--'}</td>
+            <td><strong>${(r.total_points || 0).toLocaleString()}</strong></td>
+        </tr>`).join('');
+        w.document.write(`<!doctype html><html><head><title>${String(board.name || 'Leaderboard').replace(/</g, '&lt;')}</title>
+            <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0F172A;}
+            h1{font-size:20px;margin:0 0 4px;} p{margin:0 0 16px;color:#475569;font-size:13px;}
+            table{width:100%;border-collapse:collapse;font-size:13px;}
+            th,td{border:1px solid #CBD5E1;padding:8px 10px;text-align:left;}
+            th{background:#F1F5F9;font-weight:700;}</style></head>
+            <body><h1>${String(board.name || 'Season Leaderboard').replace(/</g, '&lt;')}</h1>
+            <p>${formatDate(board.season_start)} To ${formatDate(board.season_end)} · ${(rows || []).length} Players</p>
+            <table><thead><tr><th>Rank</th><th>Player</th><th>Events</th><th>Best Finish</th><th>Points</th></tr></thead>
+            <tbody>${bodyRows || '<tr><td colspan="5">No Standings Yet</td></tr>'}</tbody></table>
+            <script>window.onload=function(){window.print();};</script></body></html>`);
+        w.document.close();
+    };
+
     const activeCount = boards.filter(b => b.is_active).length;
+
+    if (!staff) {
+        return (
+            <CommanderLayout title="Tournament Leaderboards" backHref="/commander/dashboard?card=tournaments">
+                <SEOHead title="Commander - Tournament Leaderboards" description="Club Commander Poker Room Management Tool." noindex={true} />
+                <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                </div>
+            </CommanderLayout>
+        );
+    }
 
     return (
         <CommanderLayout title="Tournament Leaderboards" backHref="/commander/dashboard?card=tournaments">
@@ -225,75 +400,95 @@ export default function TournamentLeaderboards() {
             />
             <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-16">
 
-                {/* Header */}
                 <PageBar
                     title="Tournament Leaderboards"
-                    summary="Season Points From Tournament Finishes. Points Are Awarded Automatically When A Tournament Is Finalized From The Director's Final Results Screen. A Finish Scores Into The Season Attached To That Tournament, Or Into This Venue's Active Season When None Is Attached. Keep Exactly One Season Active At A Time."
+                    summary="Season Points From Tournament Finishes. Points Are Awarded Automatically When A Tournament Is Finalized. Click Any Player Row To View Their Event Breakdown, Edit Season Rules, Or Export CSV."
                     className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
                     innerClassName="max-w-3xl mx-auto"
                 >
-                    <button onClick={() => setShowCreate(v => !v)}
-                        className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0">
-                        <Plus className="w-4 h-4" /> {showCreate ? 'Close' : 'New Season'}
+                    <button
+                        onClick={() => (showCreate ? (setShowCreate(false), setEditingBoardId(null)) : openCreateForm())}
+                        className="h-11 px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-2 active:opacity-90 flex-shrink-0"
+                    >
+                        {showCreate ? <><X className="w-4 h-4" /> Close</> : <><Plus className="w-4 h-4" /> New Season</>}
                     </button>
                 </PageBar>
 
                 <div className="max-w-3xl mx-auto px-4 py-4 space-y-4">
 
-                    {/* The "how this works" paragraph moved behind the "?"
-                        (Dan, 2026-10-17). The live warning stays. */}
-                    {activeCount === 0 && !loading && (
+                    {loadError && <LoadError message={loadError} onRetry={() => fetchBoards()} />}
+
+                    {activeCount === 0 && !loading && !loadError && (
                         <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-3">
                             <p className="text-xs text-[#22D3EE] font-medium">
-                                No Active Season. Create One So Finishes Start Scoring.
+                                No Active Season. Create Or Activate One So Finishes Start Scoring.
                             </p>
                         </div>
                     )}
 
-                    {/* Create form */}
+                    {/* Create / Edit Season Form */}
                     {showCreate && (
                         <div className="bg-[#0A1829] border border-[#1981EC] rounded-xl p-4 space-y-4">
-                            <h2 className="text-sm font-bold text-white">Create Season</h2>
+                            <h2 className="text-sm font-bold text-white">
+                                {editingBoardId ? 'Edit Season' : 'Create Season'}
+                            </h2>
 
                             <div>
                                 <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Season Name</label>
-                                <input type="text" value={form.name}
+                                <input
+                                    type="text"
+                                    value={form.name}
                                     onChange={e => setForm({ ...form, name: e.target.value })}
                                     placeholder="Fall Points Race"
-                                    className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]" />
+                                    className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC] placeholder-[#93A9C0]"
+                                />
                             </div>
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Season Start</label>
-                                    <input type="date" value={form.season_start}
+                                    <input
+                                        type="date"
+                                        value={form.season_start}
                                         onChange={e => setForm({ ...form, season_start: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]" />
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                    />
                                 </div>
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Season End</label>
-                                    <input type="date" value={form.season_end}
+                                    <input
+                                        type="date"
+                                        value={form.season_end}
                                         onChange={e => setForm({ ...form, season_end: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]" />
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                    />
                                 </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
                                     <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Points Per Entry</label>
-                                    <input type="number" min="0" value={form.point_for_entry}
+                                    <input
+                                        type="number"
+                                        min="0"
+                                        value={form.point_for_entry}
                                         onChange={e => setForm({ ...form, point_for_entry: e.target.value })}
-                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]" />
-                                    <p className="text-[10px] text-[#BDD0E2] mt-1">Awarded To Every Scored Finisher</p>
+                                        className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] text-sm focus:outline-none focus:border-[#1981EC]"
+                                    />
+                                    <p className="text-xs text-[#BDD0E2] mt-1">Awarded To Every Scored Finisher</p>
                                 </div>
                                 <div>
-                                    <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Activate On Create</label>
-                                    <button onClick={() => setForm({ ...form, is_active: !form.is_active })}
-                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                                    <label className="block text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">
+                                        {editingBoardId ? 'Season Status' : 'Activate On Create'}
+                                    </label>
+                                    <button
+                                        onClick={() => setForm({ ...form, is_active: !form.is_active })}
+                                        className={`w-full h-12 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 ${form.is_active ? 'bg-[#31A24C] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}
+                                    >
                                         {form.is_active ? <Check className="w-4 h-4" /> : <Power className="w-4 h-4" />}
                                         {form.is_active ? 'Active' : 'Inactive'}
                                     </button>
-                                    <p className="text-[10px] text-[#BDD0E2] mt-1">Deactivates Any Other Active Season</p>
+                                    <p className="text-xs text-[#BDD0E2] mt-1">Deactivates Any Other Active Season</p>
                                 </div>
                             </div>
 
@@ -301,12 +496,16 @@ export default function TournamentLeaderboards() {
                                 <div className="flex items-center justify-between mb-2">
                                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider">Points By Finishing Position</label>
                                     <div className="flex gap-2">
-                                        <button onClick={removePlace}
-                                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]">
+                                        <button
+                                            onClick={removePlace}
+                                            className="h-10 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                        >
                                             Remove Place
                                         </button>
-                                        <button onClick={addPlace}
-                                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]">
+                                        <button
+                                            onClick={addPlace}
+                                            className="h-10 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-xs font-medium active:bg-[#1B3753]"
+                                        >
                                             Add Place
                                         </button>
                                     </div>
@@ -315,37 +514,47 @@ export default function TournamentLeaderboards() {
                                     {form.structure.map((slot, i) => (
                                         <div key={slot.position || i} className="flex items-center gap-2 bg-[#132A42] rounded-xl px-3 h-12">
                                             <span className="text-xs text-[#BDD0E2] w-10 flex-shrink-0">
-                                                {slot.position || i + 1}
+                                                #{slot.position || i + 1}
                                             </span>
-                                            <input type="number" min="0" value={slot.points}
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                value={slot.points}
                                                 onChange={e => setStructurePoints(i, e.target.value)}
-                                                className="flex-1 min-w-0 bg-transparent text-[#F2F7FF] text-sm text-right focus:outline-none" />
-                                            <span className="text-[10px] text-[#BDD0E2] flex-shrink-0">Pts</span>
+                                                className="flex-1 min-w-0 bg-transparent text-[#F2F7FF] text-sm text-right focus:outline-none"
+                                            />
+                                            <span className="text-xs text-[#BDD0E2] flex-shrink-0">Pts</span>
                                         </div>
                                     ))}
                                 </div>
                             </div>
 
                             <div className="flex gap-2">
-                                <button onClick={() => setShowCreate(false)} disabled={busy}
-                                    className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
+                                <button
+                                    onClick={() => { setShowCreate(false); setEditingBoardId(null); }}
+                                    disabled={busy}
+                                    className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50"
+                                >
                                     Cancel
                                 </button>
-                                <button onClick={createSeason} disabled={busy}
-                                    className="flex-1 h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                                    {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />}
-                                    Create Season
+                                <button
+                                    onClick={saveSeason}
+                                    disabled={busy}
+                                    className="flex-1 h-12 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50"
+                                >
+                                    {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : editingBoardId ? <Check className="w-5 h-5" /> : <Plus className="w-5 h-5" />}
+                                    {editingBoardId ? 'Save Changes' : 'Create Season'}
                                 </button>
                             </div>
                         </div>
                     )}
 
-                    {/* Board list */}
+                    {/* Board List */}
                     {loading ? (
                         <div className="flex items-center justify-center py-20">
                             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
                         </div>
-                    ) : boards.length === 0 ? (
+                    ) : !loadError && boards.length === 0 ? (
                         <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-8 text-center">
                             <Trophy className="w-10 h-10 text-[#7F97B0] mx-auto mb-3" />
                             <p className="text-[#BDD0E2] text-sm">No Seasons Yet</p>
@@ -353,17 +562,23 @@ export default function TournamentLeaderboards() {
                         </div>
                     ) : boards.map(board => {
                         const isExpanded = expandedId === board.id;
-                        const standings = board.standings || [];
+                        const detailedRows = detailByBoard[board.id];
+                        const standings = detailedRows || asArray(board.standings);
+
                         return (
-                            <div key={board.id}
+                            <div
+                                key={board.id}
                                 className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden"
-                                style={{ borderLeft: `4px solid ${board.is_active ? '#31A24C' : '#2A4560'}` }}>
-                                <div className="p-4 flex items-center gap-3">
-                                    <button onClick={() => setExpandedId(isExpanded ? null : board.id)}
-                                        className="flex-1 min-w-0 text-left">
-                                        <div className="flex items-center gap-2">
+                                style={{ borderLeft: `4px solid ${board.is_active ? '#31A24C' : '#2A4560'}` }}
+                            >
+                                <div className="p-4 flex items-center gap-2 flex-wrap">
+                                    <button
+                                        onClick={() => toggleExpandBoard(board.id)}
+                                        className="flex-1 min-w-[200px] text-left"
+                                    >
+                                        <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base font-semibold text-white truncate">{board.name}</h3>
-                                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
+                                            <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
                                                 {board.is_active ? 'ACTIVE' : 'INACTIVE'}
                                             </span>
                                         </div>
@@ -373,48 +588,132 @@ export default function TournamentLeaderboards() {
                                             {' '}{standings.length.toLocaleString()} Player{standings.length === 1 ? '' : 's'}
                                         </p>
                                     </button>
-                                    <button onClick={() => toggleActive(board)} disabled={busy}
-                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'bg-[#132A42] text-[#EF4444]' : 'bg-[#31A24C] text-white'}`}>
+                                    <button
+                                        onClick={() => openEditForm(board)}
+                                        disabled={busy}
+                                        title="Edit Season"
+                                        aria-label="Edit Season"
+                                        className="h-11 px-3 rounded-xl bg-[#132A42] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 flex-shrink-0"
+                                    >
+                                        <Edit2 className="w-3.5 h-3.5" /> Edit
+                                    </button>
+                                    <button
+                                        onClick={() => toggleActive(board)}
+                                        disabled={busy}
+                                        className={`h-11 px-3 rounded-xl text-xs font-bold flex-shrink-0 disabled:opacity-50 ${board.is_active ? 'bg-[#132A42] text-[#EF4444]' : 'bg-[#31A24C] text-white'}`}
+                                    >
                                         {board.is_active ? 'Deactivate' : 'Activate'}
                                     </button>
-                                    <button onClick={() => setExpandedId(isExpanded ? null : board.id)}
-                                        className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0">
+                                    <button
+                                        onClick={() => toggleExpandBoard(board.id)}
+                                        aria-label="Toggle Standings"
+                                        className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0"
+                                    >
                                         <ChevronDown className={`w-5 h-5 text-[#BDD0E2] transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                                     </button>
                                 </div>
 
                                 {isExpanded && (
                                     <div className="border-t border-[#445E77]">
-                                        {standings.length === 0 ? (
+                                        {/* Export / Print Toolbar */}
+                                        <div className="px-4 py-2.5 bg-[#0D192E] border-b border-[#2A4560] flex items-center justify-between gap-2 flex-wrap">
+                                            <span className="text-xs text-[#9FB3C8] font-semibold">
+                                                Tap Any Player To Inspect Event History
+                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    onClick={() => printBoard(board, standings)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <Printer className="w-3.5 h-3.5" /> Print
+                                                </button>
+                                                <button
+                                                    onClick={() => exportBoardCsv(board, standings)}
+                                                    className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] text-xs font-semibold flex items-center gap-1.5"
+                                                >
+                                                    <Download className="w-3.5 h-3.5" /> Export CSV
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {detailLoadingId === board.id && standings.length === 0 ? (
+                                            <div className="py-8 flex items-center justify-center">
+                                                <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" />
+                                            </div>
+                                        ) : standings.length === 0 ? (
                                             <p className="px-4 py-6 text-center text-sm text-[#BDD0E2]">
                                                 No Points Awarded Yet. Finalize A Tournament To Populate This Board.
                                             </p>
                                         ) : (
                                             <div className="divide-y divide-[#445E77]">
-                                                {standings.slice(0, 100).map(row => (
-                                                    <div key={`${board.id}-${row.player_id || row.player_name}`}
-                                                        className="px-4 py-3 flex items-center gap-3">
-                                                        <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${row.rank === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                                                            : row.rank <= 3 ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
-                                                                : 'bg-[#132A42] text-[#BDD0E2]'
-                                                            }`}>
-                                                            {row.rank}
-                                                        </span>
-                                                        <div className="flex-1 min-w-0">
-                                                            <p className="text-sm text-[#F2F7FF] truncate">{row.player_name || 'Player'}</p>
-                                                            <p className="text-[10px] text-[#BDD0E2]">
-                                                                {(row.events_played || 0).toLocaleString()} Event{row.events_played === 1 ? '' : 's'}
-                                                                {row.best_finish ? `, Best Finish ${row.best_finish}` : ''}
-                                                            </p>
+                                                {standings.slice(0, 100).map(row => {
+                                                    const pKey = `${board.id}-${row.player_id || row.player_name}`;
+                                                    const playerExpanded = expandedPlayerKey === pKey;
+                                                    const results = asArray(row.results);
+
+                                                    return (
+                                                        <div key={pKey}>
+                                                            <button
+                                                                onClick={() => setExpandedPlayerKey(playerExpanded ? null : pKey)}
+                                                                className="w-full px-4 py-3 flex items-center gap-3 text-left hover:bg-[#132A42]/40 transition-colors"
+                                                            >
+                                                                <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${row.rank === 1
+                                                                    ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                                                    : row.rank <= 3
+                                                                        ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                                                        : 'bg-[#132A42] text-[#BDD0E2]'
+                                                                    }`}>
+                                                                    {row.rank}
+                                                                </span>
+                                                                <div className="flex-1 min-w-0">
+                                                                    <p className="text-sm text-[#F2F7FF] font-medium truncate">{row.player_name || 'Player'}</p>
+                                                                    <p className="text-xs text-[#BDD0E2]">
+                                                                        {(row.events_played || 0).toLocaleString()} Event{row.events_played === 1 ? '' : 's'}
+                                                                        {row.best_finish ? `, Best Finish #${row.best_finish}` : ''}
+                                                                    </p>
+                                                                </div>
+                                                                <div className="flex items-center gap-1.5 flex-shrink-0">
+                                                                    <Medal className="w-4 h-4 text-[#22D3EE]" />
+                                                                    <span className="text-sm font-bold text-white">
+                                                                        {(row.total_points || 0).toLocaleString()}
+                                                                    </span>
+                                                                </div>
+                                                                <ChevronDown className={`w-4 h-4 text-[#9FB3C8] transition-transform ${playerExpanded ? 'rotate-180' : ''}`} />
+                                                            </button>
+
+                                                            {playerExpanded && (
+                                                                <div className="px-4 pb-3 pt-1 bg-[#040D18]/70">
+                                                                    {results.length === 0 ? (
+                                                                        <p className="text-xs text-[#9FB3C8] py-2">
+                                                                            {detailLoadingId === board.id ? 'Loading Event History...' : 'No Individual Event Details Available.'}
+                                                                        </p>
+                                                                    ) : (
+                                                                        <div className="space-y-1.5">
+                                                                            {results.map((ev, idx) => (
+                                                                                <div key={idx} className="px-3 py-2 rounded-lg bg-[#0D192E] flex items-center justify-between gap-2 text-xs">
+                                                                                    <div className="min-w-0">
+                                                                                        <p className="text-[#F2F7FF] font-semibold truncate">{ev.tournament_name || 'Tournament'}</p>
+                                                                                        <p className="text-[#9FB3C8]">{formatDate(ev.tournament_date)}</p>
+                                                                                    </div>
+                                                                                    <div className="flex items-center gap-3 flex-shrink-0">
+                                                                                        {ev.finish_position && (
+                                                                                            <span className="px-2 py-0.5 rounded bg-[#132A42] text-[#86DAFF] font-semibold">
+                                                                                                #{ev.finish_position}
+                                                                                            </span>
+                                                                                        )}
+                                                                                        <span className="text-[#22D3EE] font-bold">
+                                                                                            +{(ev.points || 0).toLocaleString()} Pts
+                                                                                        </span>
+                                                                                    </div>
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            )}
                                                         </div>
-                                                        <div className="flex items-center gap-1.5 flex-shrink-0">
-                                                            <Medal className="w-4 h-4 text-[#22D3EE]" />
-                                                            <span className="text-sm font-bold text-white">
-                                                                {(row.total_points || 0).toLocaleString()}
-                                                            </span>
-                                                        </div>
-                                                    </div>
-                                                ))}
+                                                    );
+                                                })}
                                             </div>
                                         )}
                                     </div>
@@ -432,6 +731,7 @@ export default function TournamentLeaderboards() {
                     </div>
                 )}
             </div>
+            <ConfirmDialog />
         </CommanderLayout>
     );
 }

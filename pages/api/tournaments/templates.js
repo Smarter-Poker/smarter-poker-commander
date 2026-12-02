@@ -56,33 +56,74 @@ function venueMismatch(staff, venueId) {
     return String(staff.venue_id) !== String(venueId);
 }
 
+function hydrateTemplate(row) {
+    if (!row || typeof row !== 'object') return row;
+    const settings = (row.settings && typeof row.settings === 'object') ? row.settings : {};
+    return {
+        ...row,
+        bounty_amount: row.bounty_amount !== undefined ? row.bounty_amount : (settings.bounty_amount ?? null),
+    };
+}
+
+function isMissingBountyColumnError(err) {
+    if (!err) return false;
+    const msg = String(err.message || '');
+    return err.code === 'PGRST204' || /bounty_amount/i.test(msg);
+}
+
 async function listTemplates(req, res, staff) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         const { venue_id } = req.query;
-        if (!venue_id) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'venue_id Required' } });
+        const resolvedVenueId = venue_id || (staff && staff !== true ? staff.venue_id : null);
+        if (!resolvedVenueId) return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' } });
 
-        if (venueMismatch(staff, venue_id)) {
+        if (venueMismatch(staff, resolvedVenueId)) {
             return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
         }
 
         const { data, error } = await getSupabase()
             .from('commander_tournament_templates')
             .select('*')
-            .eq('venue_id', venue_id)
+            .eq('venue_id', resolvedVenueId)
             .order('created_at', { ascending: false })
             .limit(200);
 
         if (error) throw error;
 
-        return res.status(200).json({ success: true, data: { templates: data || [] } });
+        return res.status(200).json({ success: true, data: { templates: (data || []).map(hydrateTemplate) } });
     } catch (error) {
         console.warn('List templates error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
 }
 
+async function insertTemplateRow(row) {
+    let result = await getSupabase()
+        .from('commander_tournament_templates')
+        .insert(row)
+        .select()
+        .maybeSingle();
+
+    // If PostgREST schema lacks a dedicated bounty_amount column, persist it
+    // cleanly inside settings.bounty_amount so bounty configuration is never lost.
+    if (result.error && 'bounty_amount' in row && isMissingBountyColumnError(result.error)) {
+        const { bounty_amount, ...fallbackRow } = row;
+        const nextSettings = (fallbackRow.settings && typeof fallbackRow.settings === 'object') ? { ...fallbackRow.settings } : {};
+        if (bounty_amount !== undefined) nextSettings.bounty_amount = bounty_amount;
+        fallbackRow.settings = nextSettings;
+        result = await getSupabase()
+            .from('commander_tournament_templates')
+            .insert(fallbackRow)
+            .select()
+            .maybeSingle();
+    }
+    return result;
+}
+
 async function createTemplate(req, res, staff) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         if (!staff || staff === true) {
             return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
         }
@@ -92,10 +133,10 @@ async function createTemplate(req, res, staff) {
             starting_chips, blind_structure, break_schedule, payout_structure,
             late_registration_levels, allows_rebuys, rebuy_amount, rebuy_chips,
             max_rebuys, rebuy_end_level, allows_addon, addon_amount, addon_chips,
-            max_entries, settings, leaderboard_id,
+            max_entries, bounty_amount, settings, leaderboard_id,
             // "Save from tournament" mode
             from_tournament_id
-        } = req.body;
+        } = req.body || {};
 
         // If saving from existing tournament, fetch its data
         if (from_tournament_id) {
@@ -118,62 +159,82 @@ async function createTemplate(req, res, staff) {
             const srcSettings = (tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {};
             const { clock_state: _droppedClock, ...templateSettings } = srcSettings;
 
-            const { data: template, error } = await getSupabase()
-                .from('commander_tournament_templates')
-                .insert({
-                    venue_id: tournament.venue_id,
-                    name: name || `${tournament.name} Template`,
-                    tournament_type: tournament.tournament_type,
-                    buyin_amount: tournament.buyin_amount,
-                    buyin_fee: tournament.buyin_fee,
-                    starting_chips: tournament.starting_chips,
-                    blind_structure: tournament.blind_structure,
-                    break_schedule: tournament.break_schedule,
-                    payout_structure: tournament.payout_structure,
-                    late_registration_levels: tournament.late_registration_levels,
-                    allows_rebuys: tournament.allows_rebuys,
-                    rebuy_amount: tournament.rebuy_amount,
-                    rebuy_chips: tournament.rebuy_chips,
-                    max_rebuys: tournament.max_rebuys,
-                    rebuy_end_level: tournament.rebuy_end_level,
-                    allows_addon: tournament.allows_addon,
-                    addon_amount: tournament.addon_amount,
-                    addon_chips: tournament.addon_chips,
-                    max_entries: tournament.max_entries,
-                    settings: templateSettings,
-                    leaderboard_id: tournament.leaderboard_id
-                })
-                .select()
-                .maybeSingle();
+            const { data: template, error } = await insertTemplateRow({
+                venue_id: tournament.venue_id,
+                name: (name && String(name).trim()) || `${tournament.name} Template`,
+                tournament_type: tournament.tournament_type,
+                buyin_amount: tournament.buyin_amount ?? 0,
+                buyin_fee: tournament.buyin_fee ?? 0,
+                starting_chips: tournament.starting_chips,
+                blind_structure: tournament.blind_structure,
+                break_schedule: tournament.break_schedule,
+                payout_structure: tournament.payout_structure,
+                late_registration_levels: tournament.late_registration_levels,
+                allows_rebuys: tournament.allows_rebuys,
+                rebuy_amount: tournament.rebuy_amount,
+                rebuy_chips: tournament.rebuy_chips,
+                max_rebuys: tournament.max_rebuys,
+                rebuy_end_level: tournament.rebuy_end_level,
+                allows_addon: tournament.allows_addon,
+                addon_amount: tournament.addon_amount,
+                addon_chips: tournament.addon_chips,
+                max_entries: tournament.max_entries,
+                bounty_amount: tournament.bounty_amount ?? null,
+                settings: templateSettings,
+                leaderboard_id: tournament.leaderboard_id
+            });
 
             if (error) throw error;
-            return res.status(201).json({ success: true, data: { template } });
+            return res.status(201).json({ success: true, data: { template: hydrateTemplate(template) } });
         }
 
         // Manual creation
-        if (!venue_id || !name) {
-            return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'venue_id And name Required' } });
+        const resolvedVenueId = venue_id || staff.venue_id;
+        if (!resolvedVenueId || !name || !String(name).trim()) {
+            return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And Template Name Required' } });
         }
 
-        if (venueMismatch(staff, venue_id)) {
+        if (venueMismatch(staff, resolvedVenueId)) {
             return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' } });
         }
 
-        const { data: template, error } = await getSupabase()
-            .from('commander_tournament_templates')
-            .insert({
-                venue_id, name, tournament_type, buyin_amount, buyin_fee,
-                starting_chips, blind_structure, break_schedule, payout_structure,
-                late_registration_levels, allows_rebuys, rebuy_amount, rebuy_chips,
-                max_rebuys, rebuy_end_level, allows_addon, addon_amount, addon_chips,
-                max_entries, settings, leaderboard_id
-            })
-            .select()
-            .maybeSingle();
+        const parsedBuyin = buyin_amount !== undefined && buyin_amount !== null && buyin_amount !== '' ? Number(buyin_amount) : 0;
+        const parsedFee = buyin_fee !== undefined && buyin_fee !== null && buyin_fee !== '' ? Number(buyin_fee) : 0;
+        if (!Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedFee) || parsedFee < 0) {
+            return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Buy-In And Fee Must Be Zero Or Greater' } });
+        }
+
+        const cleanSettings = (settings && typeof settings === 'object') ? { ...settings } : {};
+        delete cleanSettings.clock_state;
+
+        const { data: template, error } = await insertTemplateRow({
+            venue_id: resolvedVenueId,
+            name: String(name).trim(),
+            tournament_type: tournament_type || 'freezeout',
+            buyin_amount: parsedBuyin,
+            buyin_fee: parsedFee,
+            starting_chips: starting_chips ?? 15000,
+            blind_structure,
+            break_schedule,
+            payout_structure,
+            late_registration_levels,
+            allows_rebuys: Boolean(allows_rebuys),
+            rebuy_amount,
+            rebuy_chips,
+            max_rebuys,
+            rebuy_end_level,
+            allows_addon: Boolean(allows_addon),
+            addon_amount,
+            addon_chips,
+            max_entries,
+            bounty_amount: bounty_amount !== undefined && bounty_amount !== null && bounty_amount !== '' ? Number(bounty_amount) : null,
+            settings: cleanSettings,
+            leaderboard_id
+        });
 
         if (error) throw error;
 
-        return res.status(201).json({ success: true, data: { template } });
+        return res.status(201).json({ success: true, data: { template: hydrateTemplate(template) } });
     } catch (error) {
         try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
         console.warn('Create template error:', error);

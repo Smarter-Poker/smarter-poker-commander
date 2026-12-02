@@ -43,6 +43,8 @@ export default async function handler(req, res) {
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
 
+    res.setHeader('Cache-Control', 'private, no-store');
+
     const { id } = req.query;
 
     if (req.method === 'GET') return handleGetPayouts(req, res, id, _staff);
@@ -864,9 +866,35 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     // assigns the real finishing order. Send deal_only: false to force the
     // old finalize-now behavior (paying out a completed tournament).
     const dealOnly = req.body?.deal_only !== false;
+    const explicitClear = req.body?.clear === true;
 
     if (!payouts || !Array.isArray(payouts)) {
-      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'payouts Array Required' } });
+      return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Payouts Array Required' } });
+    }
+
+    // P0-18 guard: never wipe a previously saved deal (commander_tournaments.final_payouts)
+    // when a client accidentally submits an empty array (e.g. after stripping is_projected rows
+    // mid-tournament). Callers must pass explicit clear: true to reset saved payouts.
+    if (payouts.length === 0 && !explicitClear) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'EMPTY_PAYOUTS',
+          message: 'At Least One Non-Projected Payout Is Required. Use Clear To Reset A Saved Deal.'
+        }
+      });
+    }
+
+    // Also block payloads consisting solely of projected preview slots so
+    // they can never wipe an already-recorded deal.
+    if (!explicitClear && payouts.length > 0 && payouts.every(p => p?.is_projected)) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'PROJECTED_ONLY',
+          message: 'Projected Finish Slots Cannot Be Saved. Record Actual Finishes Or Use The Deal Calculator.'
+        }
+      });
     }
 
     // Get tournament for leaderboard. settings carries the payout denomination
@@ -1125,22 +1153,30 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
     // much was collected. So the pool is only recorded on a true finalize,
     // where `payouts` is the complete ladder. final_payouts is still stored on
     // the deal path - that IS the agreed schedule and the public page reads it.
-    const payoutsTotal = payouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
-    const poolPatch = (!dealOnly && payoutsTotal > 0)
-      ? { actual_prizepool: payoutsTotal, final_payouts: payouts }
-      : { final_payouts: payouts };
+    // Persist final_payouts only when rows actually landed OR an explicit clear
+    // was requested. Never overwrite a recorded deal with an empty or all-skipped payload.
+    const persistedPayouts = explicitClear
+      ? []
+      : payouts.filter(p => !p?.is_projected);
+    const payoutsTotal = persistedPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
-    // The result of this write used to be discarded entirely: a rejected
-    // update left the entries paid and the tournament's pool stale, silently.
-    const { error: poolErr } = await getSupabase()
-      .from('commander_tournaments')
-      .update(poolPatch)
-      .eq('id', tournamentId);
+    if (explicitClear || results.length > 0) {
+      const poolPatch = (!dealOnly && payoutsTotal > 0)
+        ? { actual_prizepool: payoutsTotal, final_payouts: persistedPayouts }
+        : { final_payouts: persistedPayouts };
 
-    if (poolErr) {
-      console.error('[payout] failed to record final payouts', {
-        tournamentId, dealOnly, code: poolErr.code, message: poolErr.message
-      });
+      // The result of this write used to be discarded entirely: a rejected
+      // update left the entries paid and the tournament's pool stale, silently.
+      const { error: poolErr } = await getSupabase()
+        .from('commander_tournaments')
+        .update(poolPatch)
+        .eq('id', tournamentId);
+
+      if (poolErr) {
+        console.error('[payout] failed to record final payouts', {
+          tournamentId, dealOnly, code: poolErr.code, message: poolErr.message
+        });
+      }
     }
 
     return res.status(200).json({
@@ -1159,10 +1195,12 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         rounding_adjustments: roundingAdjustments,
         w2g_events: w2gEvents,
         message: skipped.length > 0
-          ? `${results.length.toLocaleString()} Payout${results.length === 1 ? '' : 's'} Saved. ${skipped.length.toLocaleString()} Could Not Be Written - See skipped.`
-          : (dealOnly
-            ? 'Deal Recorded. Play Continues And Finishing Order Is Still Assigned On Elimination.'
-            : 'Final Payouts Saved.'),
+          ? `${results.length.toLocaleString()} Payout${results.length === 1 ? '' : 's'} Saved. ${skipped.length.toLocaleString()} Could Not Be Written.`
+          : (explicitClear
+            ? 'Saved Deal Cleared.'
+            : (dealOnly
+              ? 'Deal Recorded. Play Continues And Finishing Order Is Still Assigned On Elimination.'
+              : 'Final Payouts Saved.')),
         pool_recorded: !dealOnly && payoutsTotal > 0
       }
     });

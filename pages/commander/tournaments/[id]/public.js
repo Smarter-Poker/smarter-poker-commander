@@ -1,39 +1,93 @@
 /**
  * Tournament Public Page
  * /commander/tournaments/[id]/public
- * 
+ *
  * Player-facing tournament info page (linked from QR codes, texts, clock display).
  * Features:
  * - Dynamic SEO/OG tags (shareable on social media)
- * - Tournament name, date, buy-in, status
- * - Live clock & blinds (when running)
- * - Chip counts leaderboard (during breaks)
+ * - Tournament name, date, buy-in, status (including Paused & Hand-For-Hand)
+ * - Live clock & blinds (when running/paused/break/hand-for-hand/final table)
+ * - Live Player Search ("Find My Seat / Stack") & Chip Counts Leaderboard
  * - Final standings (when completed)
- * - Blind structure & payouts
- * - Share button (native share / clipboard copy)
- * - Post to My Smarter.Poker Page
- * 
+ * - Blind structure & payouts (supporting both p.pct & p.percentage + official clock payouts)
+ * - Share button (native share / clipboard copy with toast)
+ * - Post Tournament Story (via first-party /api/commander/tournaments/[id]/story with graceful clipboard fallback)
+ *
  * No staff login required for viewing.
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
-import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy } from 'lucide-react';
+import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search, RefreshCw } from 'lucide-react';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit, eventBus, EventType } from '../../../../src/engine/EventBus';
 import useTrainingBus from '../../../../src/hooks/useTrainingBus';
-import { getAuthToken, getAuthData } from '../../../../src/lib/getAuthToken';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { getAuthData } from '../../../../src/lib/getAuthToken';
+import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string' && raw.length > 0) { try { const p = JSON.parse(raw); if (Array.isArray(p)) return p; } catch (e) { console.warn('[App] Handled exception:', e); } }
+  if (typeof raw === 'string' && raw.length > 0) {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) return p;
+    } catch (e) {
+      console.warn('[App] Handled exception:', e);
+    }
+  }
   return [];
 };
 
-// Prefer real name from profiles over manually typed player_name (alias)
+export const LIVE_PUBLIC_STATUSES = Object.freeze(['active', 'playing', 'registered', 'seated', 'bagged']);
+
+export function countRemainingPlayers(entries, tournament) {
+  const list = asArray(entries);
+  if (list.length > 0) {
+    return list.filter((e) => LIVE_PUBLIC_STATUSES.includes(e?.status)).length;
+  }
+  const fallback = Number(tournament?.players_remaining);
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : 0;
+}
+
+export function resolvePublicPayoutPct(payout) {
+  if (!payout || typeof payout !== 'object') return 0;
+  const raw = payout.pct ?? payout.percentage ?? 0;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function computePublicPayoutAmount(payout, prizePool) {
+  if (!payout || typeof payout !== 'object') return 0;
+  const explicit = Number(payout.amount);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  const pct = resolvePublicPayoutPct(payout);
+  const pool = Number(prizePool) || 0;
+  return pct > 0 && pool > 0 ? Math.round((pool * pct) / 100) : 0;
+}
+
+export function computePublicPrizePool(tournament, entries, publicPayouts) {
+  if (publicPayouts && Number(publicPayouts.prize_pool) > 0) {
+    return Number(publicPayouts.prize_pool);
+  }
+  const t = asObject(tournament);
+  if (Number(t.actual_prizepool) > 0) return Number(t.actual_prizepool);
+  const list = asArray(entries);
+  const entryCount = list.length || Number(t.current_entries) || 0;
+  const buyin = Number(t.buyin_amount) || 0;
+  const bounty = ['bounty', 'pko'].includes(t.tournament_type) ? Math.min(buyin, Number(t.bounty_amount) || 0) : 0;
+  const netBuyin = Math.max(0, buyin - bounty);
+  const rebuys = list.reduce((sum, e) => sum + (Number(e?.rebuy_count) || 0), 0);
+  const addons = list.filter((e) => e?.addon_taken).length;
+  const rebuyNet = Math.max(0, (Number(t.rebuy_amount) || buyin) - bounty);
+  const addonAmt = Number(t.addon_amount) || 0;
+  const collected = entryCount * netBuyin + rebuys * rebuyNet + addons * addonAmt;
+  const guarantee = Number(t.guaranteed_pool) || 0;
+  return Math.max(collected, guarantee);
+}
+
+// Prefer real name from profiles over alias / player_name
 function getName(e) {
-  return e?.profiles?.display_name || e?.player_name || 'Unknown';
+  return e?.profiles?.display_name || e?.player_name || e?.alias || 'Player';
 }
 
 function formatTime(seconds) {
@@ -50,15 +104,17 @@ function ordinal(n) {
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
-const STATUS_CONFIG = {
+export const STATUS_CONFIG = {
   scheduled: { color: '#BDD0E2', label: 'Upcoming', bg: '#BDD0E2' },
   registering: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
   registration: { color: '#1981EC', label: 'Registration Open', bg: '#1981EC' },
   running: { color: '#31A24C', label: 'In Progress', bg: '#31A24C' },
+  paused: { color: '#22D3EE', label: 'Paused', bg: '#22D3EE' },
   break: { color: '#22D3EE', label: 'On Break', bg: '#22D3EE' },
+  hand_for_hand: { color: '#EF4444', label: 'Hand-For-Hand', bg: '#EF4444' },
   final_table: { color: '#5AA9FF', label: 'Final Table', bg: '#5AA9FF' },
   completed: { color: '#31A24C', label: 'Completed', bg: '#31A24C' },
-  cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' }
+  cancelled: { color: '#EF4444', label: 'Cancelled', bg: '#EF4444' },
 };
 
 export default function TournamentPublic() {
@@ -69,81 +125,100 @@ export default function TournamentPublic() {
   useEffect(() => { busEmit.sessionStart('commander-tournament-public'); }, []);
   const [tournament, setTournament] = useState(null);
   const [clock, setClock] = useState(null);
+  const [publicPayouts, setPublicPayouts] = useState(null);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [showStructure, setShowStructure] = useState(false);
-  const [showPayouts, setShowPayouts] = useState(false);
+  const [showPayouts, setShowPayouts] = useState(true);
   const [showChipCounts, setShowChipCounts] = useState(false);
   const [showResults, setShowResults] = useState(true);
+  const [playerQuery, setPlayerQuery] = useState('');
   const [copied, setCopied] = useState(false);
   const [posting, setPosting] = useState(false);
   const [posted, setPosted] = useState(false);
+  const [pageUrl, setPageUrl] = useState('');
 
-  // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') setPageUrl(window.location.href);
+  }, [id]);
+
   const fetchData = useCallback(async (signal) => {
+    if (!id) return;
     try {
       const fo = signal ? { signal } : {};
       const [tRes, cRes, eRes] = await Promise.all([
         fetch(`/api/commander/tournaments/${id}`, fo).then(r => r.json()).catch(() => ({ success: false })),
-        fetch(`/api/commander/tournaments/${id}/clock`, fo).then(r => r.json()).catch(() => ({})),
-        fetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] }))
+        fetch(`/api/commander/tournaments/${id}/clock?include=payouts`, fo).then(r => r.json()).catch(() => ({})),
+        fetch(`/api/commander/tournaments/${id}/entries`, fo).then(r => r.json()).catch(() => ({ entries: [] })),
       ]);
 
-      // Tournament API returns { success, data: { tournament } }
-      if (tRes.data?.tournament) setTournament(apiData(tRes).tournament);
-      else if (tRes.data) setTournament(tRes.data);
-      else if (tRes.success) setTournament(tRes);
-
-      // Clock API returns { success, data: { clock, currentBlind, nextBlind, tournament } }
-      // Normalize to flat clock object the render expects
-      if (cRes.data) {
-        const cd = cRes.data;
-        setClock({
-          // currentBlind.level from the clock API is already the break-aware display number
-          current_level: cd.currentBlind?.level || cd.tournament?.current_level || null,
-          is_break: !!cd.currentBlind?.isBreak,
-          break_label: cd.currentBlind?.label || null,
-          time_remaining: cd.clock?.timeRemaining ?? null,
-          is_running: cd.clock?.isRunning || false,
-          blinds: cd.currentBlind ? {
-            small_blind: cd.currentBlind.smallBlind,
-            big_blind: cd.currentBlind.bigBlind,
-            ante: cd.currentBlind.ante || 0
-          } : null
-        });
+      const tPayload = apiData(tRes);
+      if (tPayload.tournament) {
+        setTournament(tPayload.tournament);
+        setLoadError(null);
+      } else if (tRes?.success && tPayload.id) {
+        setTournament(tPayload);
+        setLoadError(null);
+      } else if (!tRes?.success) {
+        const msg = typeof tRes?.error === 'string'
+          ? tRes.error
+          : (tRes?.error?.message || 'Tournament Not Found');
+        setLoadError(msg);
       }
 
-      // 2026-07-25 audit fix: entries API returns { success, data: { entries } };
-      // storing the whole data object made `entries` a non-array.
-      setEntries(eRes.data?.entries || eRes.entries || []);
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
+      const cd = apiData(cRes);
+      if (Object.keys(cd).length > 0) {
+        const cb = asObject(cd.currentBlind);
+        const ck = asObject(cd.clock);
+        const ct = asObject(cd.tournament);
+        setClock({
+          current_level: cb.level || ct.current_level || null,
+          is_break: Boolean(cb.isBreak),
+          break_label: cb.label || null,
+          time_remaining: ck.timeRemaining ?? null,
+          is_running: Boolean(ck.isRunning),
+          blinds: cb.smallBlind != null || cb.bigBlind != null ? {
+            small_blind: cb.smallBlind,
+            big_blind: cb.bigBlind,
+            ante: cb.ante || 0,
+          } : null,
+        });
+        if (cd.payouts) setPublicPayouts(cd.payouts);
+      }
+
+      const ePayload = apiData(eRes);
+      const loadedEntries = asArray(ePayload.entries).length > 0
+        ? asArray(ePayload.entries)
+        : (asArray(eRes?.entries).length > 0 ? asArray(eRes.entries) : asArray(tPayload.tournament?.entries));
+      setEntries(loadedEntries);
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Connection Error Loading Tournament.');
+      }
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
   useEffect(() => {
-    if (!router.isReady) return;
-
-    const _c = new AbortController();
-    fetchData(_c.signal);
-    return () => { _c.abort(); };
+    if (!router.isReady || !id) return;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    return () => { controller.abort(); };
   }, [id, fetchData, router.isReady]);
 
-  // Supabase Realtime - instant sync when tournament data changes, with the
-  // fallback poll adapting: 30s while the channel is unproven (unchanged),
-  // 5 minutes once it has actually delivered an event to this page. This is
-  // the public live page, so it is polled by every player in the room at once.
-  useTournamentRealtime(id, fetchData, { poll: true });
+  useTournamentRealtime(id, () => fetchData(), { poll: true });
 
-  // EventBus - refresh on cross-page mutations
   useEffect(() => {
     const unsub = eventBus.on(EventType.DATA_MUTATED, (e) => {
       const relevant = ['tournament_updated', 'tournament_registration', 'tournament_created'];
@@ -156,19 +231,18 @@ export default function TournamentPublic() {
   useEffect(() => {
     if (!clock?.is_running) return;
     const tick = setInterval(() => {
-      setClock(prev => prev ? ({
+      setClock(prev => (prev ? {
         ...prev,
-        time_remaining: Math.max(0, (prev.time_remaining || 0) - 1)
-      }) : null);
+        time_remaining: Math.max(0, (prev.time_remaining || 0) - 1),
+      } : null));
     }, 1000);
     return () => clearInterval(tick);
   }, [clock?.is_running, clock?.current_level]);
 
-  // Local clock tick
   const handleShare = async () => {
-    const url = typeof window !== 'undefined' ? window.location.href : '';
+    const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
     const title = tournament ? `${tournament.name} - Tournament Results` : 'Tournament';
-    const text = tournament ? `Check Out ${tournament.name}, $${tournament.buyin_amount || 0} Buy-In Tournament` : '';
+    const text = tournament ? `Check Out ${tournament.name}, $${tournament.buyin_amount ?? 0} Buy-In Tournament` : '';
 
     if (navigator.share) {
       try {
@@ -177,97 +251,131 @@ export default function TournamentPublic() {
         if (err.name !== 'AbortError') console.warn(err);
       }
     } else {
-      // Fallback: copy to clipboard
       try {
         await navigator.clipboard.writeText(url);
         setCopied(true);
+        setToast({ type: 'success', text: 'Tournament Link Copied To Clipboard.' });
         setTimeout(() => setCopied(false), 2000);
-      } catch { /* ignore */ }
+      } catch {
+        setToast({ type: 'error', text: 'Could Not Copy Link.' });
+      }
     }
   };
 
-  // Post to My Smarter.Poker Page
+  // Post tournament milestone story via first-party /api/commander/tournaments/[id]/story
   const handlePostToMyPage = async () => {
     const authData = getAuthData();
     const token = authData?.access_token;
     if (!token) {
-      // Redirect to login if not authenticated
-      router.push(`/auth/login?redirect=${encodeURIComponent(router.asPath)}`);
+      router.push(`/commander/login?redirect=${encodeURIComponent(router.asPath)}`);
       return;
     }
 
     setPosting(true);
     try {
       const t = tournament;
-      const url = typeof window !== 'undefined' ? window.location.href : '';
-      const localAllEntries = entries.length || t.current_entries || 0;
-      const localPrizePool = localAllEntries * (t.buyin_amount || 0);
-      const localActiveEntries = entries.filter(e => e.status === 'active' || e.status === 'playing' || e.status === 'registered');
+      const url = pageUrl || (typeof window !== 'undefined' ? window.location.href : '');
+      const localPrizePool = computePublicPrizePool(t, entries, publicPayouts);
+      const remainingCount = countRemainingPlayers(entries, t);
 
       const content = t.status === 'completed'
-        ? `Tournament Results: ${t.name} | $${t.buyin_amount || 0} Buy-In | ${entries.length} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
-        : `Playing In: ${t.name} | $${t.buyin_amount || 0} Buy-In | ${localActiveEntries.length} Players Remaining | ${url}`;
+        ? `Tournament Results: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${entries.length || t.current_entries || 0} Entries | $${localPrizePool.toLocaleString()} Prize Pool | ${url}`
+        : `Playing In: ${t.name} | $${t.buyin_amount ?? 0} Buy-In | ${remainingCount} Players Remaining | ${url}`;
 
-      const res = await fetch('/api/social/create-post', {
+      const res = await fetch(`/api/commander/tournaments/${id}/story`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
+          story_type: t.status === 'completed' ? 'itm' : 'chip_update',
           content,
-          content_type: 'tournament_result',
-          visibility: 'public',
-          metadata: {
-            tournament_id: id,
-            tournament_name: t.name,
-            buyin: t.buyin_amount,
-            entries: entries.length,
-            prize_pool: localPrizePool
-          }
-        })
+        }),
       });
-      if (res.ok) {
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
         setPosted(true);
+        setToast({ type: 'success', text: 'Tournament Update Shared To Your Story.' });
         setTimeout(() => setPosted(false), 3000);
+      } else if (res.status === 403 || res.status === 404) {
+        // Spectator or non-registered user: copy formatted share update cleanly without 404 error
+        try {
+          await navigator.clipboard.writeText(content);
+          setToast({ type: 'success', text: 'Update Copied To Clipboard To Share.' });
+        } catch {
+          const msg = typeof json?.error === 'string'
+            ? json.error
+            : (json?.error?.message || 'Only Registered Players Can Post Stories.');
+          setToast({ type: 'error', text: msg });
+        }
       } else {
-        // 2026-07-25 audit fix: surface non-OK responses instead of failing silently
-        setToast({ type: 'error', text: 'Could Not Post To Your Page. Please Try Again.' });
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || 'Could Not Share Update. Please Try Again.');
+        setToast({ type: 'error', text: msg });
       }
-    } catch (err) { console.warn('Post error:', err); setToast({ type: 'error', text: 'Post Failed. Please Try Again.' }); }
-    finally { setPosting(false); }
+    } catch (err) {
+      console.warn('Post error:', err);
+      setToast({ type: 'error', text: 'Share Failed. Please Try Again.' });
+    } finally {
+      setPosting(false);
+    }
   };
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-    </div>
-  );
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+      </div>
+    );
+  }
 
-  if (!tournament) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
-      <p className="text-[#BDD0E2] text-lg">Tournament Not Found</p>
-    </div>
-  );
+  if (!tournament) {
+    return (
+      <div className="min-h-screen bg-[#040D18] flex flex-col items-center justify-center gap-4 p-6 text-center">
+        <p className="text-[#BDD0E2] text-lg font-semibold">{loadError || 'Tournament Not Found'}</p>
+        <button
+          type="button"
+          onClick={() => { setLoading(true); setLoadError(null); fetchData(); }}
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold"
+        >
+          <RefreshCw className="w-4 h-4" /> Try Again
+        </button>
+      </div>
+    );
+  }
 
   const t = tournament;
   const sc = STATUS_CONFIG[t.status] || STATUS_CONFIG.scheduled;
-  const activeEntries = entries.filter(e => e.status === 'active' || e.status === 'playing' || e.status === 'registered');
-  const eliminatedEntries = entries.filter(e => e.status === 'eliminated' || e.status === 'busted');
+  const activeEntries = entries.filter((e) => LIVE_PUBLIC_STATUSES.includes(e?.status));
+  const remainingCount = countRemainingPlayers(entries, t);
   const blindStructure = parseBlinds(t.blind_structure);
-  const payoutStructure = t.payout_structure || t.custom_payouts || [];
+  const officialPlaces = asArray(publicPayouts?.places);
+  const payoutStructure = officialPlaces.length > 0
+    ? officialPlaces
+    : (asArray(t.payout_structure).length > 0 ? asArray(t.payout_structure) : asArray(t.custom_payouts));
   const allEntries = entries.length || t.current_entries || 0;
-  // 2026-08-04 audit fix: prefer the recorded prize pool over the buy-in estimate
-  const prizePool = t.actual_prizepool || allEntries * (t.buyin_amount || 0);
+  const prizePool = computePublicPrizePool(t, entries, publicPayouts);
   const isCompleted = t.status === 'completed';
-  const isLive = ['running', 'break', 'final_table'].includes(t.status);
+  const isLive = ['running', 'break', 'paused', 'hand_for_hand', 'final_table'].includes(t.status);
 
-  // Final standings: entries with finish_position, sorted
-  const finalStandings = entries
+  const finalStandings = [...entries]
     .filter(e => e.finish_position)
     .sort((a, b) => a.finish_position - b.finish_position);
 
-  // Dynamic SEO
+  // Live players for chip counts & "Find My Seat / Stack" search
+  const livePlayersSorted = [...activeEntries]
+    .sort((a, b) => (Number(b.current_chips) || 0) - (Number(a.current_chips) || 0));
+
+  const trimmedQuery = playerQuery.trim().toLowerCase();
+  const filteredPlayers = trimmedQuery
+    ? livePlayersSorted.filter((e) => {
+        const nm = getName(e).toLowerCase();
+        const tbl = e.table_number != null ? `table ${e.table_number}` : '';
+        return nm.includes(trimmedQuery) || tbl.includes(trimmedQuery) || String(e.table_number || '') === trimmedQuery;
+      })
+    : livePlayersSorted;
+
   const pageTitle = t.name ? `${t.name} - ${isCompleted ? 'Results' : isLive ? 'Live' : 'Tournament'}` : 'Tournament';
-  const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount || 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
-  const pageUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const pageDesc = `${t.name || 'Tournament'} - $${t.buyin_amount ?? 0} Buy-In | ${allEntries} Entries | $${prizePool.toLocaleString()} Prize Pool`;
 
   return (
     <>
@@ -302,24 +410,26 @@ export default function TournamentPublic() {
           )}
           {/* Share + Post buttons */}
           <div className="flex items-center justify-center gap-2 mt-3">
-            <button onClick={handleShare}
+            <button type="button" onClick={handleShare}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-semibold active:bg-[#132A42]">
               {copied ? <CheckCircle2 className="w-3.5 h-3.5 text-[#31A24C]" /> : <Share2 className="w-3.5 h-3.5" />}
-              {copied ? 'Link Copied!' : 'Share'}
+              {copied ? 'Link Copied' : 'Share'}
             </button>
-            <button onClick={handlePostToMyPage} disabled={posting || posted}
+            <button type="button" onClick={handlePostToMyPage} disabled={posting || posted}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold ${posted ? 'bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C]' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'} disabled:opacity-60`}>
               {posting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : posted ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {posted ? 'Posted!' : 'Post To My Page'}
+              {posted ? 'Shared' : 'Post To My Page'}
             </button>
           </div>
         </div>
 
-        {/* Live Clock (if running) */}
+        {/* Live Clock (if running / paused / break / hand-for-hand / final table) */}
         {clock && isLive && (
           <div className="mx-4 mt-4 bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 text-center">
             <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">
               {(t.status === 'break' || clock.is_break) ? (clock.break_label || 'Break') : `Level ${clock.current_level || '?'}`}
+              {t.status === 'paused' ? ' · Paused' : ''}
+              {t.status === 'hand_for_hand' ? ' · Hand-For-Hand' : ''}
             </p>
             <p className="text-5xl font-mono font-bold text-white mb-2">
               {formatTime(clock.time_remaining)}
@@ -340,7 +450,7 @@ export default function TournamentPublic() {
             <p className="text-xs text-[#22D3EE] uppercase tracking-wider mb-1">Champion</p>
             <p className="text-2xl font-bold text-white">{getName(finalStandings[0]) || 'TBD'}</p>
             {finalStandings[0]?.payout_amount > 0 && (
-              <p className="text-lg font-semibold text-[#31A24C] mt-1">${finalStandings[0].payout_amount.toLocaleString()}</p>
+              <p className="text-lg font-semibold text-[#31A24C] mt-1">${Number(finalStandings[0].payout_amount).toLocaleString()}</p>
             )}
           </div>
         )}
@@ -350,21 +460,21 @@ export default function TournamentPublic() {
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <DollarSign className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">
-              ${t.buyin_amount || 0}{t.buyin_fee ? `+$${t.buyin_fee}` : ''}
+              ${t.buyin_amount ?? 0}{t.buyin_fee ? `+$${t.buyin_fee}` : ''}
             </p>
-            <p className="text-[10px] text-[#BDD0E2]">Buy-In</p>
+            <p className="text-xs text-[#BDD0E2]">Buy-In</p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
-            <p className="text-lg font-bold text-white">{isCompleted ? allEntries : activeEntries.length}</p>
-            <p className="text-[10px] text-[#BDD0E2]">
+            <p className="text-lg font-bold text-white">{isCompleted ? allEntries : remainingCount}</p>
+            <p className="text-xs text-[#BDD0E2]">
               {isCompleted ? 'Total Entries' : isLive ? 'Remaining' : 'Registered'}
             </p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <Trophy className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
             <p className="text-lg font-bold text-white">${prizePool.toLocaleString()}</p>
-            <p className="text-[10px] text-[#BDD0E2]">Prize Pool</p>
+            <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
           </div>
         </div>
 
@@ -373,7 +483,7 @@ export default function TournamentPublic() {
           {t.starting_chips && (
             <div className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm text-[#BDD0E2]">Starting Chips</span>
-              <span className="text-sm font-bold text-white">{t.starting_chips?.toLocaleString()}</span>
+              <span className="text-sm font-bold text-white">{Number(t.starting_chips).toLocaleString()}</span>
             </div>
           )}
           {t.tournament_type && (
@@ -382,9 +492,7 @@ export default function TournamentPublic() {
               <span className="text-sm font-bold text-white capitalize">{t.tournament_type}</span>
             </div>
           )}
-          {/* 2026-08-04 audit fix: real columns are late_registration_levels / guaranteed_pool -
-              the old field names never existed so these rows never rendered */}
-          {t.late_registration_levels && (
+          {t.late_registration_levels > 0 && (
             <div className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm text-[#BDD0E2]">Late Reg</span>
               <span className="text-sm font-bold text-white">Through Level {t.late_registration_levels}</span>
@@ -393,7 +501,7 @@ export default function TournamentPublic() {
           {t.guaranteed_pool > 0 && (
             <div className="flex items-center justify-between px-4 py-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl">
               <span className="text-sm text-[#22D3EE]">Guaranteed</span>
-              <span className="text-sm font-bold text-[#22D3EE]">${t.guaranteed_pool?.toLocaleString()}</span>
+              <span className="text-sm font-bold text-[#22D3EE]">${Number(t.guaranteed_pool).toLocaleString()}</span>
             </div>
           )}
         </div>
@@ -401,7 +509,7 @@ export default function TournamentPublic() {
         {/* COMPLETED: Final Standings */}
         {isCompleted && finalStandings.length > 0 && (
           <div className="px-4 mt-4">
-            <button onClick={() => setShowResults(!showResults)}
+            <button type="button" onClick={() => setShowResults(!showResults)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} Places)</span>
               {showResults ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
@@ -409,18 +517,20 @@ export default function TournamentPublic() {
             {showResults && (
               <div className="mt-1 space-y-1">
                 {finalStandings.map((e, i) => (
-                  <div key={e.id || i} className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border ${i === 0 ? 'bg-[#22D3EE]/10 border-[#22D3EE]/30' :
+                  <div key={e.id || i} className={`flex items-center gap-3 px-4 py-2.5 rounded-lg border ${
+                    i === 0 ? 'bg-[#22D3EE]/10 border-[#22D3EE]/30' :
                     i === 1 ? 'bg-[#BDD0E2]/10 border-[#BDD0E2]/20' :
-                      i === 2 ? 'bg-[#CD7F32]/10 border-[#CD7F32]/20' :
-                        'bg-[#0A1829] border-[#445E77]'
+                    i === 2 ? 'bg-[#38BDF8]/10 border-[#38BDF8]/25' :
+                    'bg-[#0A1829] border-[#445E77]'
+                  }`}>
+                    <span className={`w-8 text-center text-sm font-bold ${
+                      i === 0 ? 'text-[#22D3EE]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#38BDF8]' : 'text-[#BDD0E2]'
                     }`}>
-                    <span className={`w-8 text-center text-sm font-bold ${i === 0 ? 'text-[#22D3EE]' : i === 1 ? 'text-[#BDD0E2]' : i === 2 ? 'text-[#CD7F32]' : 'text-[#BDD0E2]'
-                      }`}>
                       {ordinal(e.finish_position)}
                     </span>
                     <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
                     {e.payout_amount > 0 && (
-                      <span className="text-sm font-bold text-[#31A24C]">${e.payout_amount.toLocaleString()}</span>
+                      <span className="text-sm font-bold text-[#31A24C]">${Number(e.payout_amount).toLocaleString()}</span>
                     )}
                   </div>
                 ))}
@@ -432,7 +542,7 @@ export default function TournamentPublic() {
         {/* Blind Structure (collapsible) */}
         {blindStructure.length > 0 && (
           <div className="px-4 mt-4">
-            <button onClick={() => setShowStructure(!showStructure)}
+            <button type="button" onClick={() => setShowStructure(!showStructure)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Blind Structure ({blindStructure.filter(l => !l.is_break).length} Levels)</span>
               {showStructure ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
@@ -451,17 +561,16 @@ export default function TournamentPublic() {
                   </thead>
                   <tbody>
                     {(() => {
-                      // Break-aware numbering: current_level is the display number,
-                      // so compare it against a counter that skips break rows.
                       let displayNum = 0;
                       return blindStructure.map((level, i) => {
                         const isBreakLvl = level.is_break;
                         if (!isBreakLvl) displayNum++;
                         const isCurrent = !isBreakLvl && !clock?.is_break && clock?.current_level === displayNum;
                         return (
-                          <tr key={i} className={`border-b border-[#445E77]/50 ${isCurrent ? 'bg-[#0C55C0]/10 text-[#86DAFF]' :
+                          <tr key={i} className={`border-b border-[#445E77]/50 ${
+                            isCurrent ? 'bg-[#0C55C0]/15 text-[#86DAFF]' :
                             isBreakLvl ? 'bg-[#22D3EE]/5 text-[#22D3EE]' : 'text-white'
-                            }`}>
+                          }`}>
                             <td className="px-3 py-2 font-medium">
                               {isBreakLvl ? (level.label || 'Break') : displayNum}{isCurrent ? ' *' : ''}
                             </td>
@@ -480,10 +589,10 @@ export default function TournamentPublic() {
           </div>
         )}
 
-        {/* Payouts (collapsible) */}
+        {/* Payouts (collapsible - reads BOTH p.pct and p.percentage) */}
         {payoutStructure.length > 0 && (
           <div className="px-4 mt-3">
-            <button onClick={() => setShowPayouts(!showPayouts)}
+            <button type="button" onClick={() => setShowPayouts(!showPayouts)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">Payouts ({payoutStructure.length} Places)</span>
               {showPayouts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
@@ -491,19 +600,24 @@ export default function TournamentPublic() {
             {showPayouts && (
               <div className="mt-1 space-y-1">
                 {payoutStructure.map((p, i) => {
-                  const placeColors = ['#22D3EE', '#BDD0E2', '#CD7F32'];
+                  const placeColors = ['#22D3EE', '#BDD0E2', '#38BDF8'];
                   const color = placeColors[i] || '#BDD0E2';
-                  const amount = p.amount || (prizePool * (p.percentage || 0) / 100);
+                  const pct = resolvePublicPayoutPct(p);
+                  const amount = computePublicPayoutAmount(p, prizePool);
+                  const placeNum = p.position || p.place || i + 1;
                   return (
                     <div key={i} className="flex items-center justify-between px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-bold" style={{ color }}>
-                          {ordinal(i + 1)}
+                          {ordinal(placeNum)}
                         </span>
+                        {p.is_seat && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-[#0C55C0]/25 text-[#86DAFF] font-semibold">Seat</span>
+                        )}
                       </div>
                       <div className="text-right">
                         <span className="text-sm font-bold text-white">${amount.toLocaleString()}</span>
-                        {p.percentage && <span className="text-[10px] text-[#BDD0E2] ml-1">({p.percentage}%)</span>}
+                        {pct > 0 && <span className="text-xs text-[#BDD0E2] ml-1.5">({pct}%)</span>}
                       </div>
                     </div>
                   );
@@ -513,33 +627,57 @@ export default function TournamentPublic() {
           </div>
         )}
 
-        {/* Chip Counts Leaderboard (live - during running/break/final_table) */}
-        {isLive && entries
-            .filter(e => (e.status === 'active' || e.status === 'playing' || e.status === 'seated') && e.current_chips > 0)
-            .sort((a, b) => (b.current_chips || 0) - (a.current_chips || 0))
-            .length > 0 && (
+        {/* Find My Seat / Stack + Live Chip Counts */}
+        {!isCompleted && livePlayersSorted.length > 0 && (
           <div className="px-4 mt-3">
-            <button onClick={() => setShowChipCounts(!showChipCounts)}
+            <button type="button" onClick={() => setShowChipCounts(!showChipCounts)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
               <span className="text-sm font-semibold text-white">
-                Chip Counts ({entries.filter(e => (e.status === 'active' || e.status === 'playing' || e.status === 'seated') && e.current_chips > 0).length} Players)
+                Players &amp; Chip Counts ({livePlayersSorted.length} Players)
               </span>
               {showChipCounts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </button>
             {showChipCounts && (
-              <div className="mt-1 space-y-1">
-                {entries
-                  .filter(e => (e.status === 'active' || e.status === 'playing' || e.status === 'seated') && e.current_chips > 0)
-                  .sort((a, b) => (b.current_chips || 0) - (a.current_chips || 0))
-                  .map((e, i) => (
-                    <div key={e.id || i} className="flex items-center gap-3 px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
-                      <span className="w-8 text-center text-sm font-bold text-[#BDD0E2]">
-                        {i + 1}.
-                      </span>
-                      <span className="flex-1 text-sm font-medium text-white">{getName(e)}</span>
-                      <span className="text-sm font-bold text-[#31A24C] tabular-nums">{(e.current_chips || 0).toLocaleString()}</span>
-                    </div>
-                ))}
+              <div className="mt-2 space-y-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={playerQuery}
+                    onChange={(e) => setPlayerQuery(e.target.value)}
+                    placeholder="Find My Seat Or Stack..."
+                    aria-label="Find My Seat Or Stack"
+                    className="w-full pl-9 pr-3 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-xl text-sm text-[#F2F7FF] placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                  />
+                </div>
+                {filteredPlayers.length === 0 ? (
+                  <p className="text-xs text-[#9FB3C8] text-center py-4">No Matching Players Found</p>
+                ) : (
+                  <div className="space-y-1">
+                    {filteredPlayers.map((e, i) => (
+                      <div key={e.id || i} className="flex items-center gap-3 px-4 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                        <span className="w-8 text-center text-sm font-bold text-[#BDD0E2]">
+                          {i + 1}.
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-white truncate">{getName(e)}</p>
+                          {(e.table_number || e.status === 'bagged') && (
+                            <p className="text-xs text-[#86DAFF]">
+                              {e.status === 'bagged'
+                                ? 'Bagged'
+                                : `Table ${e.table_number}${e.seat_number ? ` · Seat ${e.seat_number}` : ''}`}
+                            </p>
+                          )}
+                        </div>
+                        {Number(e.current_chips) > 0 && (
+                          <span className="text-sm font-bold text-[#31A24C] tabular-nums">
+                            {Number(e.current_chips).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -547,26 +685,33 @@ export default function TournamentPublic() {
 
         {/* Branding */}
         <div className="mt-8 text-center">
-          <p className="text-white/10 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-white/20 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            aria-label="Dismiss Notification"
+            onClick={() => setToast(null)}
+            style={{
+              background: 'none', border: 'none', color: '#FFFFFF',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
     </>

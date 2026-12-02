@@ -6,7 +6,7 @@
  * Used for announcements like "Table 3 is breaking", "Hand for hand", "Color up"
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, guardStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -43,6 +43,7 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
@@ -73,7 +74,7 @@ export default async function handler(req, res) {
       }
 
       const msgType = type || 'announcement'; // announcement, alert, info, break_table, hand_for_hand
-      const duration = duration_seconds || 30;
+      const duration = Math.min(3600, Math.max(5, Number(duration_seconds) || 30));
 
       // Store message in clock state so display screens can read it
       // (there is no clock_state column - clock state lives in the settings

@@ -2,47 +2,32 @@
  * Tournament Director - Final Results / End Of Event
  * /commander/td/[tournamentId]/results
  *
- * The end of an event was the weakest part of the director. Payouts could be
- * recorded, but nothing stamped the finishing order, nothing closed the clock,
- * nothing printed a results sheet and nothing awarded season points. This
- * screen is the single place a TD ends a tournament:
- *
- *   - Shows the finishing order, payout per place and the champion
- *   - Shows prize pool, collected, overlay, entries, rebuys, add-ons
- *   - Shows start time, end time and duration
- *   - "Finalize Tournament" stamps finish_position + status on every paid
- *     entry (PUT payout with deal_only:false, which also awards leaderboard
- *     points) and then ends the clock (POST clock {action:'end'})
- *   - "Print Results" queues a print job so the sheet comes out at the floor
- *     print station instead of relying on a popup on this tablet
- *   - "Export CSV" downloads the same table for the room's records
- *
+ * Shows finishing order, payout per place, champion, W-2G alerts, cage payouts,
+ * pre-close checklist, one-click Publish To Club Page, and Hendon Mob + CSV exports.
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
+import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
+import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
+import useClientNow from '../../../../src/hooks/useClientNow';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
     Download, Loader2, Printer, CheckCircle2, AlertTriangle, Clock, Ticket, Coins,
-    FileJson, FileSpreadsheet, Scale, X
+    FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink
 } from 'lucide-react';
-import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
-// Paying a finisher is a money-out-of-the-drawer event with its own endpoint,
-// its own ledger row and its own idempotency. The whole cage window lives in
-// one shared component so this screen and the Payouts screen cannot drift.
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
-// W-2G is assessed on NET winnings (payout minus that entry's own buy-in).
-// Same helper the server uses, so this screen and the filed tax event can
-// never disagree about who needs a form.
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
 
 const NAV_ITEMS = [
     { key: 'control', label: 'Control', path: '' },
@@ -58,11 +43,14 @@ const NAV_ICONS = {
     payouts: DollarSign, reports: FileText, clock: Monitor
 };
 
-// Still alive in the tournament, used for "players without a finish position
-// yet". 'bagged' (multi-day, chips in a bag overnight) belongs here: those
-// players have not finished, so leaving them out understated how many places
-// were still to be decided.
 const ACTIVE_STATUSES = ['seated', 'active', 'bagged'];
+
+const PRINT_CSS = `
+@media print {
+  nav, .no-print { display: none !important; }
+  body, .print-root { background: #fff !important; color: #111 !important; }
+}
+`;
 
 function formatMoney(n) {
     const num = Number(n);
@@ -97,10 +85,10 @@ function formatDateTime(ts) {
     });
 }
 
-function formatDuration(startTs, endTs) {
+function formatDuration(startTs, endTs, clientNow) {
     if (!startTs) return '--';
     const start = new Date(startTs).getTime();
-    const end = endTs ? new Date(endTs).getTime() : Date.now();
+    const end = endTs ? new Date(endTs).getTime() : (clientNow ? clientNow.getTime() : NaN);
     if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return '--';
     const totalMinutes = Math.round((end - start) / 60000);
     const hours = Math.floor(totalMinutes / 60);
@@ -110,20 +98,33 @@ function formatDuration(startTs, endTs) {
 }
 
 function csvCell(value) {
-    const s = value === null || value === undefined ? '' : String(value);
+    if (value === null || value === undefined) return '""';
+    let s = String(value);
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
     return `"${s.replace(/"/g, '""')}"`;
+}
+
+function extractError(json, fallback) {
+    if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim();
+    if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
 }
 
 export default function TDResults() {
     useEffect(() => { busEmit.sessionStart('commander-td-tournamentId-results'); }, []);
     const router = useRouter();
     const { tournamentId } = router.query;
+    const [clientNow] = useClientNow({ intervalMs: 60000 });
 
     const [tournament, setTournament] = useState(null);
     const [payoutData, setPayoutData] = useState(null);
     const [entries, setEntries] = useState([]);
+    const [reconciliation, setReconciliation] = useState(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState('');
     const [busy, setBusy] = useState(false);
+    const [publishing, setPublishing] = useState(false);
     const [confirmFinalize, setConfirmFinalize] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [toast, setToast] = useState(null);
@@ -134,30 +135,69 @@ export default function TDResults() {
         return () => clearTimeout(t);
     }, [toast]);
 
+    // P0-21: Check all response statuses cleanly instead of swallowing errors into blank results
     const fetchAll = useCallback(async (signal) => {
         if (!tournamentId) return;
+        const opts = signal instanceof AbortSignal ? { signal } : {};
         try {
-            const opts = { ...(signal ? { signal } : {}) };
-            const [tJson, pJson, eJson] = await Promise.all([
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}`, opts).catch(() => null),
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate`, opts).catch(() => null),
-                commanderFetchJSON(`/api/commander/tournaments/${tournamentId}/entries`, opts).catch(() => null)
+            const [tRes, pRes, eRes, rRes] = await Promise.all([
+                commanderFetch(`/api/commander/tournaments/${tournamentId}`, opts),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/payout?mode=calculate`, opts),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/entries`, opts),
+                commanderFetch(`/api/commander/tournaments/${tournamentId}/reconciliation`, opts).catch(() => null),
             ]);
-            if (tJson?.success) setTournament(tJson.data?.tournament || tJson.data || null);
-            if (pJson?.success) setPayoutData(pJson.data || null);
-            if (eJson?.success) setEntries(Array.isArray(eJson.data?.entries) ? apiData(eJson).entries : []);
+
+            const [tJson, pJson, eJson, rJson] = await Promise.all([
+                readJson(tRes),
+                readJson(pRes),
+                readJson(eRes),
+                rRes ? readJson(rRes) : Promise.resolve(null),
+            ]);
+
+            const tFailed = apiFailed(tRes, tJson);
+            const pFailed = apiFailed(pRes, pJson);
+            const eFailed = apiFailed(eRes, eJson);
+
+            if (tFailed && pFailed && eFailed) {
+                setLoadError(apiError(tRes, tJson, 'Final Results'));
+                setTournament(null);
+                setPayoutData(null);
+                setEntries([]);
+                setReconciliation(null);
+                return;
+            }
+
+            if (tFailed) {
+                setLoadError(apiError(tRes, tJson, 'Tournament Details'));
+                return;
+            }
+
+            const tData = apiData(tJson);
+            const tObj = asObject(tData.tournament && typeof tData.tournament === 'object' ? tData.tournament : tData);
+            setTournament(tObj.id || tObj.name ? tObj : null);
+            setPayoutData(pFailed ? null : apiData(pJson));
+            setEntries(eFailed ? [] : asArray(apiData(eJson).entries));
+            setReconciliation(rRes && !apiFailed(rRes, rJson) ? apiData(rJson) : null);
+            setLoadError('');
         } catch (err) {
-            console.warn('Fetch results error:', err);
+            if (err?.name !== 'AbortError') {
+                console.warn('Fetch results error:', err);
+                setLoadError('Could Not Load Final Results. Please Check Your Connection And Retry.');
+            }
         } finally {
             setLoading(false);
         }
     }, [tournamentId]);
 
+    // P0-21: Live updates when payouts are marked paid on another tablet
+    useTournamentRealtime(tournamentId, () => fetchAll());
+
     useEffect(() => {
+        if (!router.isReady || !tournamentId) return;
         const c = new AbortController();
         fetchAll(c.signal);
         return () => c.abort();
-    }, [fetchAll]);
+    }, [router.isReady, tournamentId, fetchAll]);
 
     // ── Derived ───────────────────────────────────────────────────────────
     const liveEntries = useMemo(
@@ -170,8 +210,6 @@ export default function TDResults() {
         [liveEntries]
     );
 
-    // A recorded deal wins over the calculated table: those are the amounts the
-    // players actually agreed to and the cage already knows about.
     const dealTable = useMemo(() => {
         const deal = payoutData?.final_payouts;
         if (!Array.isArray(deal) || deal.length === 0) return null;
@@ -180,18 +218,9 @@ export default function TDResults() {
         return map;
     }, [payoutData]);
 
-    /**
-     * The finishing order as it stands right now. Entries carrying a
-     * finish_position are authoritative; the calculated table fills in the
-     * still-unassigned paid places from the current chip order so the TD can
-     * see (and finalize) what the sheet will say.
-     */
-    // Satellite: which places win a SEAT rather than a cash prize. Taken from
-    // the calculated table, which is built by the same shared helper the busts
-    // use, so the sheet says "Seat" for exactly the places that were paid one.
     const seatPositions = useMemo(() => {
         const set = new Set();
-        (payoutData?.calculated_payouts || []).forEach(slot => {
+        asArray(payoutData?.calculated_payouts).forEach(slot => {
             if (slot.is_seat) set.add(Number(slot.position));
         });
         return set;
@@ -200,8 +229,6 @@ export default function TDResults() {
     const isSatellite = !!payoutData?.is_satellite;
     const seatValue = Number(payoutData?.seat_value) || 0;
 
-    // A recorded deal replaces the seat schedule with cash, so a dealt place is
-    // never labelled as a seat.
     const wonSeatAt = useCallback((position, entry) => {
         if (dealTable && dealTable[position] !== undefined) return false;
         if (entry?.metadata?.won_seat) return true;
@@ -220,24 +247,19 @@ export default function TDResults() {
                 player_id: e.player_id || null,
                 rebuys: e.rebuy_count || 0,
                 addon: !!e.addon_taken,
-                // entryTotalInvested, not the raw column: a row written before
-                // the total_invested trigger existed reads 0, and a 0 wager
-                // would make every payout look like a W-2G.
                 invested: entryTotalInvested(tournament, e),
                 eliminated_at: e.eliminated_at || null,
                 knockouts: Number(e.bounties_collected) || 0,
                 bounty_winnings: Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0,
                 is_seat: wonSeatAt(e.finish_position, e),
                 projected: false,
-                // Has the money physically left the drawer for this entry?
-                // Written only by entries/[entryId]/pay.js.
                 paid: isEntryPaid(e),
                 paid_at: e.paid_at || null,
                 payout_status: entryPayoutStatus(e)
             }));
 
         const takenPositions = new Set(finished.map(r => r.position));
-        const projected = (payoutData?.calculated_payouts || [])
+        const projected = asArray(payoutData?.calculated_payouts)
             .filter(slot => slot.is_projected && !takenPositions.has(slot.position))
             .map(slot => {
                 const entry = liveEntries.find(e => e.id === slot.entry_id) || {};
@@ -255,8 +277,6 @@ export default function TDResults() {
                     bounty_winnings: Number(entry.bounty_winnings ?? entry.metadata?.bounty_winnings) || 0,
                     is_seat: wonSeatAt(slot.position, entry),
                     projected: true,
-                    // A provisional place has not finished, so it can never
-                    // have been paid.
                     paid: false,
                     paid_at: null,
                     payout_status: 'unpaid'
@@ -264,19 +284,8 @@ export default function TDResults() {
             });
 
         return [...finished, ...projected].sort((a, b) => a.position - b.position);
-        // `tournament` is a dependency because entryTotalInvested derives the
-        // wager from its prices when total_invested is missing.
     }, [liveEntries, payoutData, dealTable, wonSeatAt, tournament]);
 
-    /**
-     * Finishers who trigger a W-2G.
-     *
-     * Net of THAT ENTRY's own buy-in, more than $5,000. Bounty winnings are
-     * deliberately not folded in: they are paid at the table as they are won,
-     * not as tournament proceeds at the window, and the server-side assessment
-     * (which is what actually files the event) reads payout_amount alone. The
-     * two must agree or the floor gets a different list from the cage.
-     */
     const w2gRows = useMemo(() => standings
         .map(r => ({ row: r, assessment: assessW2G({ grossPayout: r.amount, totalInvested: r.invested }) }))
         .filter(x => x.assessment.reportable)
@@ -291,8 +300,6 @@ export default function TDResults() {
             net: assessment.net
         })), [standings]);
 
-    // Bounty winnings, whole field (not just the money places): a player can
-    // take five bounties and still bust on the bubble.
     const bountyStandings = useMemo(() => {
         if (!(Number(payoutData?.bounty_pool) > 0)) return [];
         return liveEntries
@@ -307,17 +314,11 @@ export default function TDResults() {
     }, [liveEntries, payoutData]);
 
     const totalBountyWinnings = bountyStandings.reduce((s, r) => s + r.winnings, 0);
-
     const winner = standings.find(r => r.position === 1) || null;
-    // Money AWARDED across the finishing order. Not the same thing as money
-    // that has left the drawer: the Cage Payouts card below reports that.
     const totalPaid = standings.reduce((sum, r) => sum + (Number(r.amount) || 0), 0);
     const isCompleted = tournament?.status === 'completed';
     const hasProjected = standings.some(r => r.projected);
 
-    // ── Cage payouts ──────────────────────────────────────────────────────
-    // Every place that is owed money. CagePayoutsCard does the rest: paid /
-    // still owed totals, per-place Pay, Pay All Remaining and the void path.
     const cageRows = useMemo(
         () => standings.filter(r => Number(r.amount) > 0),
         [standings]
@@ -326,10 +327,6 @@ export default function TDResults() {
     // ── Finalize ──────────────────────────────────────────────────────────
     const finalize = async () => {
         if (!tournamentId) return;
-        // The WHOLE finishing order is sent, not just the money places, so
-        // every finisher accrues season leaderboard points. The API only
-        // rewrites status for 1st place or a place that was actually paid, so
-        // a $0 bustout keeps its 'eliminated' status.
         const payouts = standings
             .filter(r => r.entry_id || r.player_id)
             .map(r => ({
@@ -347,33 +344,28 @@ export default function TDResults() {
 
         setBusy(true);
         try {
-            // 1. Stamp the finishing order + award leaderboard points.
-            //    deal_only:false is what turns a recorded chop into a result.
             const payoutRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ payouts, deal_only: false })
             });
-            const payoutJson = await payoutRes.json().catch(() => ({}));
-            if (!payoutRes.ok || !payoutJson.success) {
-                setToast({ type: 'error', text: payoutJson?.error?.message || 'Failed To Record The Finishing Order.' });
+            const payoutJson = await readJson(payoutRes);
+            if (!payoutRes.ok || !payoutJson?.success) {
+                setToast({ type: 'error', text: extractError(payoutJson, 'Failed To Record The Finishing Order.') });
                 return;
             }
 
-            // 2. End the clock. The finishing order is already saved at this
-            //    point, so a rejected clock action is reported but never
-            //    silently rolls the payouts back.
             const clockRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ action: 'end' })
             });
-            const clockJson = await clockRes.json().catch(() => ({}));
+            const clockJson = await readJson(clockRes);
 
-            if (!clockRes.ok || !clockJson.success) {
+            if (!clockRes.ok || !clockJson?.success) {
                 setToast({
                     type: 'error',
-                    text: `Results Saved, But The Clock Did Not End: ${clockJson?.error?.message || 'Unknown Error'}`
+                    text: `Results Saved, But The Clock Did Not End: ${extractError(clockJson, 'Unknown Error')}`
                 });
             } else {
                 setToast({ type: 'success', text: 'Tournament Finalized. Results Recorded And Clock Ended.' });
@@ -387,6 +379,33 @@ export default function TDResults() {
         } finally {
             setBusy(false);
             setConfirmFinalize(false);
+        }
+    };
+
+    // P1-23: Publish Official Results To Club Page
+    const publishToClubPage = async () => {
+        if (!tournament || publishing) return;
+        setPublishing(true);
+        try {
+            const res = await commanderFetch('/api/commander/sync-tournament-to-club', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    venue_id: tournament.venue_id,
+                    tournament
+                })
+            });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Publish Results To Club Page.') });
+                return;
+            }
+            setToast({ type: 'success', text: 'Official Results Synced To Your Club Page.' });
+        } catch (err) {
+            console.warn('Publish to club error:', err);
+            setToast({ type: 'error', text: 'Failed To Publish Results To Club Page.' });
+        } finally {
+            setPublishing(false);
         }
     };
 
@@ -419,11 +438,6 @@ export default function TDResults() {
             total_paid: totalPaid,
             overlay: payoutData?.overlay ?? 0,
             timestamp: new Date().toISOString(),
-            // The paper sheet lists the money places plus the final table, not
-            // every one of a 150-runner field. The CSV export carries the full
-            // finishing order for anyone who needs it.
-            // Satellites pay seats, so the sheet has to say so or the cage
-            // hands over cash for a place that won a tournament entry.
             is_satellite: isSatellite,
             seat_value: seatValue,
             seats_awarded: Number(payoutData?.seats_awarded) || 0,
@@ -453,9 +467,9 @@ export default function TDResults() {
                     source: 'td_results'
                 })
             });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Queue The Results Sheet.' });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+                setToast({ type: 'error', text: extractError(json, 'Failed To Queue The Results Sheet.') });
                 return;
             }
             setToast({ type: 'success', text: 'Results Sheet Queued At The Print Station.' });
@@ -467,14 +481,6 @@ export default function TDResults() {
         }
     };
 
-    // ── Event packet export ───────────────────────────────────────────────
-    /**
-     * Pull one format of the end-of-event packet and hand it to the browser.
-     *
-     * Goes through commanderFetch so the staff session travels with it: the
-     * export route is staff-guarded and venue-scoped, so a plain anchor href
-     * would just download a 401 body as a file.
-     */
     const downloadPacket = async (format, filename) => {
         if (!tournamentId) return;
         setExportOpen(false);
@@ -484,8 +490,8 @@ export default function TDResults() {
                 `/api/commander/tournaments/${tournamentId}/export?format=${encodeURIComponent(format)}`
             );
             if (!res.ok) {
-                const json = await res.json().catch(() => ({}));
-                setToast({ type: 'error', text: json?.error?.message || 'Failed To Build The Export.' });
+                const json = await readJson(res);
+                setToast({ type: 'error', text: extractError(json, 'Failed To Build The Export.') });
                 return;
             }
             const blob = await res.blob();
@@ -504,16 +510,15 @@ export default function TDResults() {
         }
     };
 
-    // ── CSV ───────────────────────────────────────────────────────────────
     const exportCSV = () => {
         setExportOpen(false);
         if (standings.length === 0) return;
-        const header = 'Position,Player,Payout,Prize Type,Knockouts,Bounty Winnings,Rebuys,Add-On,Total Invested,Eliminated At,Provisional\n';
+        const header = ['Position', 'Player', 'Payout', 'Prize Type', 'Knockouts', 'Bounty Winnings', 'Rebuys', 'Add-On', 'Total Invested', 'Eliminated At', 'Provisional'].map(csvCell).join(',') + '\n';
         const rows = standings.map(r => [
             r.position,
-            csvCell(r.player_name),
+            r.player_name,
             Number(r.amount) || 0,
-            csvCell(Number(r.amount) > 0 ? (r.is_seat ? 'Seat' : 'Cash') : ''),
+            Number(r.amount) > 0 ? (r.is_seat ? 'Seat' : 'Cash') : '',
             r.knockouts || 0,
             Number(r.bounty_winnings) || 0,
             r.rebuys,
@@ -521,7 +526,7 @@ export default function TDResults() {
             r.invested,
             r.eliminated_at || '',
             r.projected ? 'Yes' : 'No'
-        ].join(','));
+        ].map(csvCell).join(','));
 
         const csv = header + rows.join('\n') + '\n';
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -534,302 +539,376 @@ export default function TDResults() {
     };
 
     const navigateTo = (path) => router.push(`/commander/td/${tournamentId}${path}`);
+    const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
-    if (!router.isReady) return null;
+    const allRanked = playersRemaining <= 1 && !hasProjected && standings.length > 0;
+    const drawerBalanced = reconciliation?.balanced === true;
+
+    if (loading || !router.isReady) {
+        return (
+            <CommanderLayout title="Final Results" backHref={backHref}>
+                <div className="min-h-[50vh] bg-[#040D18] flex items-center justify-center">
+                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+                </div>
+            </CommanderLayout>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <CommanderLayout title="Final Results" backHref={backHref}>
+                <div className="min-h-screen bg-[#040D18] p-4">
+                    <LoadError
+                        message={loadError}
+                        onRetry={() => { setLoading(true); fetchAll(); }}
+                    >
+                        <button
+                            onClick={() => navigateTo('')}
+                            className="min-h-[44px] px-6 py-3 bg-[#132A42] text-[#F2F7FF] rounded-lg text-base font-medium"
+                        >
+                            Back To Control Center
+                        </button>
+                    </LoadError>
+                </div>
+            </CommanderLayout>
+        );
+    }
 
     return (
-        <CommanderLayout title="Final Results">
+        <CommanderLayout title="Final Results" backHref={backHref}>
             <SEOHead title="TD Final Results" noindex={true} />
-            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-24">
+            <InlineStyle css={PRINT_CSS} />
+            <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-24 print-root">
 
                 {/* Header */}
                 <PageBar
                     title="Final Results"
-                    summary="The Finishing Order And Prizes For This Tournament. Check Every Place, Then Print The Results Or Export Them. Finalizing Here Also Awards Season Leaderboard Points."
+                    summary="The Finishing Order And Prizes For This Tournament. Review The Pre-Close Checklist, Export For Hendon Mob Or CSV, Print Official Results, And Finalize To Award Season Leaderboard Points."
                     status={tournament?.name || 'Tournament'}
-                    className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+                    className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 no-print"
                     innerClassName="max-w-2xl mx-auto"
                     sticky
                 >
-                        <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
-                            <button onClick={printResults} disabled={busy || loading || standings.length === 0}
-                                className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
-                                <Printer className="w-4 h-4" /> Print
-                            </button>
-                            <button onClick={() => setExportOpen(true)} disabled={busy || loading}
-                                className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-2 active:scale-95 disabled:opacity-50">
-                                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export
-                            </button>
-                        </div>
+                    <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
+                        <button onClick={() => window.print()} disabled={standings.length === 0}
+                            className="h-11 px-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50"
+                            title="Print Final Results Sheet">
+                            <Printer className="w-4 h-4" /> Print
+                        </button>
+                        <button onClick={() => setExportOpen(true)} disabled={busy}
+                            className="h-11 px-3 rounded-xl bg-[#0C55C0] text-white text-sm font-medium flex items-center gap-1.5 active:scale-95 disabled:opacity-50">
+                            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export
+                        </button>
+                    </div>
                 </PageBar>
 
-                {loading ? (
-                    <div className="flex items-center justify-center py-20">
-                        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-                    </div>
-                ) : (
-                    <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
+                <div className="max-w-2xl mx-auto px-4 py-4 space-y-4">
 
-                        {/* Champion */}
-                        <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
-                            <Trophy className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
-                            <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">
-                                {isCompleted ? 'Champion' : 'Current Chip Leader Or Winner'}
-                            </p>
-                            <p className="text-2xl font-bold text-white mt-1 break-words">
-                                {winner ? winner.player_name : 'Not Decided Yet'}
-                            </p>
-                            {winner && Number(winner.amount) > 0 && (
-                                winner.is_seat ? (
-                                    <p className="text-lg font-bold text-[#86DAFF] mt-1 flex items-center justify-center gap-2">
-                                        <Ticket className="w-5 h-5" /> Seat, {formatMoney(winner.amount)} Value
-                                    </p>
-                                ) : (
-                                    <p className="text-lg font-bold text-[#31A24C] mt-1">{formatMoney(winner.amount)}</p>
-                                )
-                            )}
-                            {winner?.projected && (
-                                <p className="text-[11px] text-[#22D3EE] mt-2">
-                                    Provisional. Finalize To Lock This In.
+                    {/* Champion */}
+                    <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-xl p-5 text-center">
+                        <Trophy className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+                        <p className="text-xs uppercase tracking-wider text-[#BDD0E2]">
+                            {isCompleted ? 'Champion' : 'Current Chip Leader Or Winner'}
+                        </p>
+                        <p className="text-2xl font-bold text-white mt-1 break-words">
+                            {winner ? winner.player_name : 'Not Decided Yet'}
+                        </p>
+                        {winner && Number(winner.amount) > 0 && (
+                            winner.is_seat ? (
+                                <p className="text-lg font-bold text-[#86DAFF] mt-1 flex items-center justify-center gap-2">
+                                    <Ticket className="w-5 h-5" /> Seat, {formatMoney(winner.amount)} Value
                                 </p>
-                            )}
-                        </div>
-
-                        {/* Money summary */}
-                        <div className="grid grid-cols-2 gap-3">
-                            <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#31A24C" />
-                            {/* AWARDED, not handed over. The Cage Payouts card
-                                below is the one that says what actually left
-                                the drawer. */}
-                            <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#31A24C" />
-                            <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
-                            <SummaryCard
-                                label="Overlay"
-                                value={formatMoney(payoutData?.overlay)}
-                                color={Number(payoutData?.overlay) > 0 ? '#EF4444' : '#BDD0E2'}
-                            />
-                            <SummaryCard label="Entries" value={formatCount(payoutData?.total_entries ?? liveEntries.length)} />
-                            <SummaryCard label="House Fees" value={formatMoney(payoutData?.house_fees)} color="#22D3EE" />
-                            <SummaryCard label="Rebuys" value={formatCount(payoutData?.total_rebuys)} />
-                            <SummaryCard label="Add-Ons" value={formatCount(payoutData?.total_addons)} />
-                            {isSatellite && (
-                                <>
-                                    <SummaryCard label="Seats Awarded" value={formatCount(payoutData?.seats_awarded)} color="#1981EC" />
-                                    <SummaryCard label="Seat Value" value={formatMoney(seatValue)} color="#1981EC" />
-                                </>
-                            )}
-                            {Number(payoutData?.bounty_pool) > 0 && (
-                                <>
-                                    <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#22D3EE" />
-                                    <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#22D3EE" />
-                                </>
-                            )}
-                        </div>
-
-                        {/* W-2G, before the player leaves the building */}
-                        {w2gRows.length > 0 && (
-                            <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 overflow-hidden">
-                                <div className="px-4 py-2 border-b border-[#EF4444]/30 flex items-center gap-2">
-                                    <AlertTriangle className="w-4 h-4 text-[#EF4444]" />
-                                    <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider flex-1">
-                                        W-2G Required
-                                    </h3>
-                                    <span className="text-[10px] text-[#EF4444]">{w2gRows.length}</span>
-                                </div>
-                                <div className="divide-y divide-[#EF4444]/20">
-                                    {w2gRows.map(x => (
-                                        <div key={x.key} className="px-4 py-3 flex items-center gap-3">
-                                            <span className="w-10 text-xs font-bold text-[#BDD0E2] flex-shrink-0">
-                                                {ordinal(x.position)}
-                                            </span>
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-sm text-[#F2F7FF] truncate">{x.player_name}</p>
-                                                <p className="text-[10px] text-[#BDD0E2]">
-                                                    Gross {formatMoney(x.gross)}, Buy-In {formatMoney(x.buy_in)}
-                                                    {x.projected ? ', Provisional' : ''}
-                                                </p>
-                                            </div>
-                                            <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
-                                                Net {formatMoney(x.net)}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                                <p className="px-4 py-2.5 text-[11px] text-[#F2F7FF] border-t border-[#EF4444]/20">
-                                    Reportable Amount Is Net Of That Entry Buy-In, Over {formatMoney(W2G_NET_THRESHOLD)}.
-                                    Collect The Taxpayer Identification Number At The Window. No TIN Is Stored By This
-                                    System, So Backup Withholding Is Never Applied Automatically.
-                                </p>
-                            </div>
+                            ) : (
+                                <p className="text-lg font-bold text-[#31A24C] mt-1">{formatMoney(winner.amount)}</p>
+                            )
                         )}
+                        {winner?.projected && (
+                            <p className="text-xs text-[#22D3EE] mt-2">
+                                Provisional. Finalize To Lock This In.
+                            </p>
+                        )}
+                    </div>
 
-                        {/* Cage payouts: who has actually been handed money */}
+                    {/* Quick Hendon Mob + CSV Export & Publish Bar (P1-23) */}
+                    <div className="grid grid-cols-2 gap-2 no-print">
+                        <button
+                            onClick={() => downloadPacket('hendon_csv', `hendon_mob_${tournamentId}.csv`)}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <Scale className="w-4 h-4 text-[#86DAFF]" /> Hendon Mob CSV
+                        </button>
+                        <button
+                            onClick={() => downloadPacket('csv', `results_${tournamentId}.csv`)}
+                            disabled={busy}
+                            className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#132A42] disabled:opacity-50"
+                        >
+                            <FileSpreadsheet className="w-4 h-4 text-[#31A24C]" /> Official Results CSV
+                        </button>
+                        <button
+                            onClick={publishToClubPage}
+                            disabled={publishing || !tournament}
+                            className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                        >
+                            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                            {publishing ? 'Publishing Results...' : 'Publish Official Results To Club Page'}
+                        </button>
+                    </div>
+
+                    {/* Money summary */}
+                    <div className="grid grid-cols-2 gap-3">
+                        <SummaryCard label="Prize Pool" value={formatMoney(payoutData?.prize_pool)} color="#31A24C" />
+                        <SummaryCard label="Total Awarded" value={formatMoney(totalPaid)} color="#31A24C" />
+                        <SummaryCard label="Collected" value={formatMoney(payoutData?.collected_pool)} />
+                        <SummaryCard
+                            label="Overlay"
+                            value={formatMoney(payoutData?.overlay)}
+                            color={Number(payoutData?.overlay) > 0 ? '#EF4444' : '#BDD0E2'}
+                        />
+                        <SummaryCard label="Entries" value={formatCount(payoutData?.total_entries ?? liveEntries.length)} />
+                        <SummaryCard label="House Fees" value={formatMoney(payoutData?.house_fees)} color="#22D3EE" />
+                        <SummaryCard label="Rebuys" value={formatCount(payoutData?.total_rebuys)} />
+                        <SummaryCard label="Add-Ons" value={formatCount(payoutData?.total_addons)} />
+                        {isSatellite && (
+                            <>
+                                <SummaryCard label="Seats Awarded" value={formatCount(payoutData?.seats_awarded)} color="#86DAFF" />
+                                <SummaryCard label="Seat Value" value={formatMoney(seatValue)} color="#86DAFF" />
+                            </>
+                        )}
+                        {Number(payoutData?.bounty_pool) > 0 && (
+                            <>
+                                <SummaryCard label="Bounty Pool" value={formatMoney(payoutData?.bounty_pool)} color="#22D3EE" />
+                                <SummaryCard label="Bounties Paid" value={formatMoney(totalBountyWinnings)} color="#22D3EE" />
+                            </>
+                        )}
+                    </div>
+
+                    {/* W-2G */}
+                    {w2gRows.length > 0 && (
+                        <div className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 overflow-hidden">
+                            <div className="px-4 py-2 border-b border-[#EF4444]/30 flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <AlertTriangle className="w-4 h-4 text-[#EF4444]" />
+                                    <h3 className="text-xs font-bold text-[#EF4444] uppercase tracking-wider">
+                                        W-2G Required ({w2gRows.length})
+                                    </h3>
+                                </div>
+                                <button
+                                    onClick={() => router.push('/commander/reports/tax-compliance')}
+                                    className="no-print min-h-[34px] px-2.5 rounded-lg bg-[#EF4444] text-white text-xs font-bold flex items-center gap-1"
+                                >
+                                    <ExternalLink className="w-3.5 h-3.5" /> Open W-2G Forms
+                                </button>
+                            </div>
+                            <div className="divide-y divide-[#EF4444]/20">
+                                {w2gRows.map(x => (
+                                    <div key={x.key} className="px-4 py-3 flex items-center gap-3">
+                                        <span className="w-10 text-xs font-bold text-[#BDD0E2] flex-shrink-0">
+                                            {ordinal(x.position)}
+                                        </span>
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-sm text-[#F2F7FF] truncate">{x.player_name}</p>
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                Gross {formatMoney(x.gross)}, Buy-In {formatMoney(x.buy_in)}
+                                                {x.projected ? ', Provisional' : ''}
+                                            </p>
+                                        </div>
+                                        <span className="text-sm font-bold text-[#EF4444] flex-shrink-0">
+                                            Net {formatMoney(x.net)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                            <p className="px-4 py-2.5 text-xs text-[#F2F7FF] border-t border-[#EF4444]/20">
+                                Reportable Amount Is Net Of That Entry Buy-In, Over {formatMoney(W2G_NET_THRESHOLD)}.
+                                Collect The Taxpayer Identification Number At The Window.
+                            </p>
+                        </div>
+                    )}
+
+                    {/* Cage payouts */}
+                    <div className="no-print">
                         <CagePayoutsCard
                             tournamentId={tournamentId}
                             rows={cageRows}
                             setToast={setToast}
                             onRefresh={async () => { broadcastChange('tournaments'); await fetchAll(); }}
                         />
+                    </div>
 
-                        {/* Bounty winnings, whole field */}
-                        {bountyStandings.length > 0 && (
-                            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                                <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <Coins className="w-4 h-4 text-[#22D3EE]" />
-                                        <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Bounty Winnings</h3>
-                                    </div>
-                                    <span className="text-[10px] text-[#BDD0E2]">
-                                        {formatMoney(totalBountyWinnings)} Paid On Knockouts
-                                    </span>
-                                </div>
-                                <div className="divide-y divide-[#445E77]">
-                                    {bountyStandings.map(r => (
-                                        <div key={r.entry_id} className="px-4 py-3 flex items-center gap-3">
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-sm text-[#F2F7FF] truncate">{r.player_name}</p>
-                                                <p className="text-[10px] text-[#BDD0E2]">
-                                                    {formatCount(r.knockouts)} Knockout{r.knockouts === 1 ? '' : 's'}
-                                                </p>
-                                            </div>
-                                            <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
-                                                {formatMoney(r.winnings)}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Timing */}
-                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-2">
-                            <div className="flex items-center gap-2 mb-1">
-                                <Clock className="w-4 h-4 text-[#BDD0E2]" />
-                                <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Event Timing</h3>
-                            </div>
-                            <InfoRow label="Started" value={formatDateTime(tournament?.actual_start || tournament?.scheduled_start)} />
-                            <InfoRow label="Ended" value={formatDateTime(tournament?.ended_at)} />
-                            <InfoRow
-                                label="Duration"
-                                value={formatDuration(
-                                    tournament?.actual_start || tournament?.scheduled_start,
-                                    tournament?.ended_at
-                                )}
-                            />
-                            <InfoRow label="Players Remaining" value={formatCount(playersRemaining)} />
-                        </div>
-
-                        {/* Finishing order */}
+                    {/* Bounty winnings */}
+                    {bountyStandings.length > 0 && (
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
                             <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
-                                <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Finishing Order</h3>
-                                <span className="text-[10px] text-[#BDD0E2]">{standings.length} Place{standings.length === 1 ? '' : 's'}</span>
+                                <div className="flex items-center gap-2">
+                                    <Coins className="w-4 h-4 text-[#22D3EE]" />
+                                    <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Bounty Winnings</h3>
+                                </div>
+                                <span className="text-xs text-[#BDD0E2]">
+                                    {formatMoney(totalBountyWinnings)} Paid On Knockouts
+                                </span>
                             </div>
                             <div className="divide-y divide-[#445E77]">
-                                {standings.length === 0 ? (
-                                    <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">
-                                        No Finishing Order Recorded Yet
-                                    </div>
-                                ) : standings.map(r => (
-                                    <div key={`${r.position}-${r.entry_id || r.player_name}`} className="px-4 py-3 flex items-center gap-3">
-                                        <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${r.position === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                                            : r.position <= 3 ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
-                                                : 'bg-[#132A42] text-[#BDD0E2]'
-                                            }`}>
-                                            {r.position}
-                                        </span>
+                                {bountyStandings.map(r => (
+                                    <div key={r.entry_id} className="px-4 py-3 flex items-center gap-3">
                                         <div className="flex-1 min-w-0">
                                             <p className="text-sm text-[#F2F7FF] truncate">{r.player_name}</p>
-                                            <p className="text-[10px] text-[#BDD0E2]">
-                                                {ordinal(r.position)}
-                                                {r.rebuys > 0 ? `, ${r.rebuys}R` : ''}
-                                                {r.addon ? ', Add-On' : ''}
-                                                {r.knockouts > 0 ? `, ${r.knockouts} KO` : ''}
-                                                {r.bounty_winnings > 0 ? `, ${formatMoney(r.bounty_winnings)} Bounty` : ''}
-                                                {r.is_seat && Number(r.amount) > 0 ? `, Seat Worth ${formatMoney(r.amount)}` : ''}
-                                                {r.paid ? ', Paid' : ''}
-                                                {r.projected ? ', Provisional' : ''}
+                                            <p className="text-xs text-[#BDD0E2]">
+                                                {formatCount(r.knockouts)} Knockout{r.knockouts === 1 ? '' : 's'}
                                             </p>
                                         </div>
-                                        <span className={`text-sm font-bold flex-shrink-0 ${Number(r.amount) <= 0
-                                            ? 'text-[#BDD0E2]'
-                                            : r.is_seat ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>
-                                            {Number(r.amount) <= 0 ? '--' : (r.is_seat ? 'Seat' : formatMoney(r.amount))}
+                                        <span className="text-sm font-bold text-[#22D3EE] flex-shrink-0">
+                                            {formatMoney(r.winnings)}
                                         </span>
                                     </div>
                                 ))}
                             </div>
                         </div>
+                    )}
 
-                        {/* Finalize */}
-                        {!isCompleted && (
-                            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
-                                <h3 className="text-sm font-bold text-white">Finalize Tournament</h3>
-                                <p className="text-xs text-[#BDD0E2]">
-                                    Stamps The Finishing Order And Payouts Onto Every Paid Entry, Awards Season
-                                    Leaderboard Points And Ends The Clock. This Marks The Event Completed.
-                                </p>
-
-                                {playersRemaining > 1 && (
-                                    <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30">
-                                        <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0 mt-0.5" />
-                                        <p className="text-xs text-[#22D3EE]">
-                                            {playersRemaining} Players Are Still In. Finalizing Now Ends The Event Early
-                                            And Locks The Provisional Order Below.
-                                        </p>
-                                    </div>
-                                )}
-
-                                {hasProjected && playersRemaining <= 1 && (
-                                    <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30">
-                                        <AlertTriangle className="w-4 h-4 text-[#86DAFF] flex-shrink-0 mt-0.5" />
-                                        <p className="text-xs text-[#86DAFF]">
-                                            Some Places Are Still Provisional And Will Be Stamped From The Order Above.
-                                        </p>
-                                    </div>
-                                )}
-
-                                {!confirmFinalize ? (
-                                    <button onClick={() => setConfirmFinalize(true)} disabled={busy || standings.length === 0}
-                                        className="w-full h-12 rounded-xl bg-[#31A24C] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                                        <CheckCircle2 className="w-5 h-5" /> Finalize Tournament
-                                    </button>
-                                ) : (
-                                    <div className="space-y-2">
-                                        <p className="text-xs text-[#F2F7FF]">
-                                            {playersRemaining > 1
-                                                ? `Confirm Early Finalize With ${playersRemaining} Players Still Seated?`
-                                                : 'Confirm Finalize? This Cannot Be Undone From This Screen.'}
-                                        </p>
-                                        <div className="flex gap-2">
-                                            <button onClick={() => setConfirmFinalize(false)} disabled={busy}
-                                                className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
-                                                Cancel
-                                            </button>
-                                            <button onClick={finalize} disabled={busy}
-                                                className="flex-1 h-12 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
-                                                {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                                                Yes, Finalize
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-
-                        {isCompleted && (
-                            <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#31A24C]/10 border border-[#31A24C]/30">
-                                <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
-                                <p className="text-sm text-[#31A24C] font-medium">This Tournament Is Completed.</p>
-                            </div>
-                        )}
+                    {/* Timing */}
+                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-2">
+                        <div className="flex items-center gap-2 mb-1">
+                            <Clock className="w-4 h-4 text-[#BDD0E2]" />
+                            <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Event Timing</h3>
+                        </div>
+                        <InfoRow label="Started" value={formatDateTime(tournament?.actual_start || tournament?.scheduled_start)} />
+                        <InfoRow label="Ended" value={formatDateTime(tournament?.ended_at)} />
+                        <InfoRow
+                            label="Duration"
+                            value={formatDuration(
+                                tournament?.actual_start || tournament?.scheduled_start,
+                                tournament?.ended_at,
+                                clientNow
+                            )}
+                        />
+                        <InfoRow label="Players Remaining" value={formatCount(playersRemaining)} />
                     </div>
-                )}
+
+                    {/* Finishing order */}
+                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                        <div className="px-4 py-2 border-b border-[#445E77] flex items-center justify-between">
+                            <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Finishing Order</h3>
+                            <span className="text-xs text-[#BDD0E2]">{standings.length} Place{standings.length === 1 ? '' : 's'}</span>
+                        </div>
+                        <div className="divide-y divide-[#445E77]">
+                            {standings.length === 0 ? (
+                                <div className="px-4 py-8 text-center text-[#BDD0E2] text-sm">
+                                    No Finishing Order Recorded Yet
+                                </div>
+                            ) : standings.map(r => (
+                                <div key={`${r.position}-${r.entry_id || r.player_name}`} className="px-4 py-3 flex items-center gap-3">
+                                    <span className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${r.position === 1 ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                                        : r.position <= 3 ? 'bg-[#0C55C0]/20 text-[#86DAFF]'
+                                            : 'bg-[#132A42] text-[#BDD0E2]'
+                                        }`}>
+                                        {r.position}
+                                    </span>
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm text-[#F2F7FF] truncate">{r.player_name}</p>
+                                        <p className="text-xs text-[#BDD0E2]">
+                                            {ordinal(r.position)}
+                                            {r.rebuys > 0 ? `, ${r.rebuys}R` : ''}
+                                            {r.addon ? ', Add-On' : ''}
+                                            {r.knockouts > 0 ? `, ${r.knockouts} KO` : ''}
+                                            {r.bounty_winnings > 0 ? `, ${formatMoney(r.bounty_winnings)} Bounty` : ''}
+                                            {r.is_seat && Number(r.amount) > 0 ? `, Seat Worth ${formatMoney(r.amount)}` : ''}
+                                            {r.paid ? ', Paid' : ''}
+                                            {r.projected ? ', Provisional' : ''}
+                                        </p>
+                                    </div>
+                                    <span className={`text-sm font-bold flex-shrink-0 ${Number(r.amount) <= 0
+                                        ? 'text-[#BDD0E2]'
+                                        : r.is_seat ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>
+                                        {Number(r.amount) <= 0 ? '--' : (r.is_seat ? 'Seat' : formatMoney(r.amount))}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* P1-23: Pre-Close Checklist & Finalize */}
+                    {!isCompleted && (
+                        <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3 no-print">
+                            <h3 className="text-sm font-bold text-white">Pre-Close Checklist &amp; Finalize</h3>
+                            <p className="text-xs text-[#BDD0E2]">
+                                Stamps The Finishing Order And Payouts Onto Every Paid Entry, Awards Season
+                                Leaderboard Points And Ends The Clock. This Marks The Event Completed.
+                            </p>
+
+                            <div className="space-y-2">
+                                <ChecklistRow
+                                    ok={allRanked}
+                                    label={allRanked ? 'All Finishers Ranked' : `${playersRemaining} Player${playersRemaining === 1 ? '' : 's'} Still In Or Provisional`}
+                                />
+                                <ChecklistRow
+                                    ok={w2gRows.length === 0}
+                                    label={w2gRows.length === 0
+                                        ? 'No W-2G Forms Pending'
+                                        : `${w2gRows.length} W-2G Form${w2gRows.length === 1 ? '' : 's'} Required`}
+                                    actionLabel={w2gRows.length > 0 ? 'W-2G Forms' : undefined}
+                                    onAction={w2gRows.length > 0 ? () => router.push('/commander/reports/tax-compliance') : undefined}
+                                />
+                                <ChecklistRow
+                                    ok={drawerBalanced}
+                                    label={reconciliation
+                                        ? (drawerBalanced ? 'Cash Drawer Balanced' : `Cash Drawer Variance (${reconciliation.variance?.over_short_label || 'Check'})`)
+                                        : 'Cash Drawer Status Unavailable'}
+                                    actionLabel={!drawerBalanced ? 'View Drawer' : undefined}
+                                    onAction={!drawerBalanced ? () => navigateTo('/reports') : undefined}
+                                />
+                            </div>
+
+                            {playersRemaining > 1 && (
+                                <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30">
+                                    <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0 mt-0.5" />
+                                    <p className="text-xs text-[#22D3EE]">
+                                        {playersRemaining} Players Are Still In. Finalizing Now Ends The Event Early
+                                        And Locks The Provisional Order Above.
+                                    </p>
+                                </div>
+                            )}
+
+                            {!confirmFinalize ? (
+                                <button onClick={() => setConfirmFinalize(true)} disabled={busy || standings.length === 0}
+                                    className="w-full h-12 rounded-xl bg-[#31A24C] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                                    <CheckCircle2 className="w-5 h-5" /> Finalize Tournament
+                                </button>
+                            ) : (
+                                <div className="space-y-2">
+                                    <p className="text-xs text-[#F2F7FF]">
+                                        {playersRemaining > 1
+                                            ? `Confirm Early Finalize With ${playersRemaining} Players Still Seated?`
+                                            : 'Confirm Finalize? This Cannot Be Undone From This Screen.'}
+                                    </p>
+                                    <div className="flex gap-2">
+                                        <button onClick={() => setConfirmFinalize(false)} disabled={busy}
+                                            className="flex-1 h-12 rounded-xl bg-[#132A42] text-[#F2F7FF] text-sm font-bold active:bg-[#1B3753] disabled:opacity-50">
+                                            Cancel
+                                        </button>
+                                        <button onClick={finalize} disabled={busy}
+                                            className="flex-1 h-12 rounded-xl bg-[#EF4444] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90 disabled:opacity-50">
+                                            {busy ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                                            Yes, Finalize
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {isCompleted && (
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#31A24C]/10 border border-[#31A24C]/30">
+                            <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
+                            <p className="text-sm text-[#31A24C] font-medium">This Tournament Is Completed.</p>
+                        </div>
+                    )}
+                </div>
 
                 {/* Export sheet */}
                 {exportOpen && (
                     <div
-                        className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center"
+                        className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center no-print"
                         onClick={() => setExportOpen(false)}
                         role="presentation"
                     >
@@ -839,7 +918,7 @@ export default function TDResults() {
                         >
                             <div className="flex items-center justify-between mb-2">
                                 <h3 className="text-sm font-bold text-white">Export Event</h3>
-                                <button onClick={() => setExportOpen(false)}
+                                <button onClick={() => setExportOpen(false)} aria-label="Close Export Menu"
                                     className="w-11 h-11 rounded-xl flex items-center justify-center text-[#BDD0E2] active:bg-[#132A42]">
                                     <X className="w-5 h-5" />
                                 </button>
@@ -875,8 +954,8 @@ export default function TDResults() {
                             />
                             <ExportOption
                                 icon={Printer}
-                                title="Print Results Sheet"
-                                subtitle="Queued At The Floor Print Station"
+                                title="Queue At Floor Print Station"
+                                subtitle="Sends The Final Results Sheet To The Floor Print Station"
                                 onClick={() => { setExportOpen(false); printResults(); }}
                                 disabled={busy || standings.length === 0}
                             />
@@ -886,7 +965,7 @@ export default function TDResults() {
 
                 {/* Toast */}
                 {toast && (
-                    <div className="fixed bottom-24 left-4 right-4 z-50 flex justify-center">
+                    <div className="fixed bottom-24 left-4 right-4 z-50 flex justify-center no-print">
                         <div className={`max-w-md w-full px-4 py-3 rounded-xl text-sm font-semibold text-white shadow-lg ${toast.type === 'error' ? 'bg-[#EF4444]' : 'bg-[#31A24C]'}`}>
                             {toast.text}
                         </div>
@@ -894,19 +973,16 @@ export default function TDResults() {
                 )}
 
                 {/* Bottom Nav */}
-                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40">
+                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
                     <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
                         {NAV_ITEMS.map(item => {
                             const Icon = NAV_ICONS[item.key];
-                            // Results is reached from Reports, so Reports stays lit while
-                            // this screen is open rather than adding a seventh nav item
-                            // (a seventh drops every target under 44px at 375px).
                             const isActive = item.key === 'reports';
                             return (
                                 <button key={item.key} onClick={() => navigateTo(item.path)}
                                     className={`flex flex-col items-center justify-center gap-0.5 w-14 h-14 rounded-lg ${isActive ? 'text-[#86DAFF]' : 'text-[#BDD0E2] active:text-[#F2F7FF]'}`}>
                                     <Icon className="w-5 h-5" />
-                                    <span className="text-[9px] font-medium">{item.label}</span>
+                                    <span className="text-xs font-medium">{item.label}</span>
                                 </button>
                             );
                         })}
@@ -914,6 +990,29 @@ export default function TDResults() {
                 </nav>
             </div>
         </CommanderLayout>
+    );
+}
+
+function ChecklistRow({ ok, label, actionLabel, onAction }) {
+    return (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77]">
+            <div className="flex items-center gap-2 min-w-0">
+                {ok
+                    ? <CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+                    : <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />}
+                <span className={`text-xs font-medium truncate ${ok ? 'text-[#31A24C]' : 'text-[#F2F7FF]'}`}>
+                    {label}
+                </span>
+            </div>
+            {actionLabel && onAction && (
+                <button
+                    onClick={onAction}
+                    className="px-2.5 py-1 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex-shrink-0 active:bg-[#1B3753]"
+                >
+                    {actionLabel}
+                </button>
+            )}
+        </div>
     );
 }
 
@@ -936,7 +1035,7 @@ function ExportOption({ icon: Icon, title, subtitle, onClick, disabled }) {
             <Icon className="w-5 h-5 text-[#86DAFF] flex-shrink-0" />
             <span className="flex-1 min-w-0">
                 <span className="block text-sm font-semibold text-[#F2F7FF]">{title}</span>
-                <span className="block text-[11px] text-[#BDD0E2] leading-snug">{subtitle}</span>
+                <span className="block text-xs text-[#BDD0E2] leading-snug">{subtitle}</span>
             </span>
         </button>
     );

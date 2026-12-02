@@ -47,6 +47,7 @@ export default async function handler(req, res) {
       const _staff = await requireAuth(req, res);
       if (!_staff) return;
     }
+    res.setHeader('Cache-Control', 'private, no-store');
 
       if (req.method !== 'POST') {
           res.setHeader('Allow', ['POST']);

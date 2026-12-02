@@ -79,6 +79,8 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
+    res.setHeader('Cache-Control', 'private, no-store');
+
     const { id: tournamentId } = req.query;
     if (!tournamentId) {
       return res.status(400).json({

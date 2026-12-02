@@ -40,11 +40,6 @@
       "file": "pages/api/tournaments/[id]/entries/[entryId]/pay.js",
       "text": "{} Is Already Marked Paid. Send force To Re-Pay.",
       "reason": "`force` is the literal request field the caller must send; every other word is already Title Case"
-    },
-    {
-      "file": "pages/api/tournaments/[id]/payout.js",
-      "text": "{} Payout {} Saved. {} Could Not Be Written - See skipped.",
-      "reason": "`skipped` names the response field that lists the unwritten rows; every other word is already Title Case"
     }
   ]
 }

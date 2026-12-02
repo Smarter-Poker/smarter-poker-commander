@@ -19,12 +19,34 @@ import {
   AlertTriangle, ChevronRight, RefreshCw, Loader2,
   LayoutGrid, UserPlus, Monitor,
   Star, Volume2, X, FileText, Coins, Layers,
-  Package, Play, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings
+  Package, Play, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings,
+  Bell, Coffee, Hand, Megaphone, Send
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+
+const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
+  typeof err === 'string' ? err : err?.message || fallback;
+
+const PUSH_ALERT_TYPES = [
+  { key: 'tournament_starting', label: 'Tournament Starting' },
+  { key: 'break', label: 'Break Started' },
+  { key: 'break_ending', label: 'Break Ending Soon' },
+  { key: 'level_up', label: 'Next Blind Level' },
+  { key: 'final_table', label: 'Final Table Ready' },
+  { key: 'custom', label: 'Custom Alert' }
+];
+
+const ANNOUNCEMENT_PRESETS = [
+  'Late-Reg Closing Next Level',
+  'Break In 2 Minutes',
+  'Color-Up Next Break',
+  'Hand-For-Hand Active',
+  'Final Table',
+  'Dealers Stand'
+];
 
 /**
  * One shape for the floor view, whatever the server sent (2026-11-28: an
@@ -92,6 +114,12 @@ export default function TDControlCenter() {
   const [messageModal, setMessageModal] = useState(false);
   const [messageText, setMessageText] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
+  const [pushModal, setPushModal] = useState(false);
+  const [pushType, setPushType] = useState('custom');
+  const [pushText, setPushText] = useState('');
+  const [sendingPush, setSendingPush] = useState(false);
+  const [floorControlBusy, setFloorControlBusy] = useState(null);
+  const [confirmFinalTable, setConfirmFinalTable] = useState(false);
   const [showActivityLog, setShowActivityLog] = useState(false);
 
   // ── Table assignment state ──
@@ -163,7 +191,7 @@ export default function TDControlCenter() {
   // The Control Center is the one screen that genuinely reads every section
   // (the activity log walks the whole entry list), so it deliberately does
   // NOT pass ?include and keeps the full payload.
-  const conn = useTournamentRealtime(tournamentId, fetchFloor, {
+  const conn = useTournamentRealtime(tournamentId, () => fetchFloor(), {
     poll: true,
     fastMs: 300000,
     slowMs: 300000
@@ -190,10 +218,10 @@ export default function TDControlCenter() {
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Tables Could Not Be Assigned.' });
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Tables Could Not Be Assigned.') });
         return;
       }
-      setToast({ type: 'success', text: json.data?.message || 'Tables Assigned.' });
+      setToast({ type: 'success', text: apiData(json).message || 'Tables Assigned.' });
       setAssignModal(false);
       await fetchTables();
       await fetchFloor();
@@ -225,14 +253,14 @@ export default function TDControlCenter() {
       if (json?.success) {
         setToast({
           type: 'success',
-          text: json.data?.message || (isBag ? 'Day Closed.' : 'Day Resumed.')
+          text: apiData(json).message || (isBag ? 'Day Closed.' : 'Day Resumed.')
         });
         setMultiDayAction(null);
       } else {
         setToast({
           type: 'error',
-          text: json?.error?.message || json?.data?.message ||
-            (isBag ? 'The Day Could Not Be Closed.' : 'The Day Could Not Be Resumed.')
+          text: extractErrorMessage(json?.error, apiData(json).message ||
+            (isBag ? 'The Day Could Not Be Closed.' : 'The Day Could Not Be Resumed.'))
         });
       }
       await fetchFloor();
@@ -265,35 +293,156 @@ export default function TDControlCenter() {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: messageText, type: 'announcement', duration_seconds: 60 })
+        body: JSON.stringify({ message: messageText.trim(), type: 'announcement', duration_seconds: 120 })
       });
-      if (!res.ok) throw new Error('Request Failed');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Broadcast Announcement. Please Try Again.')
+        });
+        return;
+      }
       setMessageText('');
       setMessageModal(false);
+      setToast({ type: 'success', text: 'Floor Announcement Broadcast To Displays.' });
+      await fetchFloor();
+      broadcastChange('tournaments');
     } catch (err) {
       console.warn('Send message failed:', err);
-      setError('Failed To Send Tournament Message. Please Try Again.');
+      setToast({ type: 'error', text: 'Failed To Broadcast Announcement. Please Try Again.' });
     } finally {
       setSendingMessage(false);
     }
   };
 
+  const handleSendPush = async () => {
+    if (pushType === 'custom' && !pushText.trim()) return;
+    setSendingPush(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/notify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: pushType,
+          ...(pushText.trim() ? { message: pushText.trim() } : {})
+        })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Push Player Alert. Please Try Again.')
+        });
+        return;
+      }
+      const d = apiData(json);
+      const count = d.in_app ?? d.sent ?? 0;
+      setPushText('');
+      setPushModal(false);
+      setToast({
+        type: 'success',
+        text: count > 0
+          ? `Player Alert Sent To ${Number(count).toLocaleString()} Player${count === 1 ? '' : 's'}.`
+          : (d.message || 'Player Alert Sent.')
+      });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('Push notify failed:', err);
+      setToast({ type: 'error', text: 'Failed To Push Player Alert. Please Try Again.' });
+    } finally {
+      setSendingPush(false);
+    }
+  };
+
   const handleHandForHand = async () => {
     const isActive = floor?.alerts?.hand_for_hand;
+    setFloorControlBusy('h4h');
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/hand-for-hand`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: !isActive })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success) setToast({ type: 'error', text: json.error || 'Failed To Toggle Hand-For-Hand.' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Toggle Hand-For-Hand.')
+        });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: !isActive ? 'Hand-For-Hand Enabled.' : 'Hand-For-Hand Ended.'
+      });
       await fetchFloor();
       broadcastChange('tournaments');
     } catch (err) {
       console.warn('H4H toggle failed:', err);
-      setError('Hand-For-Hand Toggle Failed.');
+      setToast({ type: 'error', text: 'Hand-For-Hand Toggle Failed.' });
+    } finally {
+      setFloorControlBusy(null);
+    }
+  };
+
+  const handleBreakToggle = async () => {
+    const onBreak = !!floor?.alerts?.on_break;
+    setFloorControlBusy('break');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: onBreak ? 'end_break' : 'start_break' })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Update Break State.')
+        });
+        return;
+      }
+      setToast({
+        type: 'success',
+        text: onBreak ? 'Break Ended. Clock Resumed.' : 'Break Started. Clock Paused.'
+      });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('Break toggle failed:', err);
+      setToast({ type: 'error', text: 'Failed To Update Break State.' });
+    } finally {
+      setFloorControlBusy(null);
+    }
+  };
+
+  const handleFinalTable = async () => {
+    setFloorControlBusy('final_table');
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/final-table`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ final_table_number: 1 })
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: extractErrorMessage(json?.error, 'Failed To Start Final Table.')
+        });
+        return;
+      }
+      setConfirmFinalTable(false);
+      setToast({ type: 'success', text: 'Final Table Set.' });
+      await fetchFloor();
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn('Final table failed:', err);
+      setToast({ type: 'error', text: 'Failed To Start Final Table.' });
+    } finally {
+      setFloorControlBusy(null);
     }
   };
 
@@ -473,6 +622,10 @@ export default function TDControlCenter() {
                 className={`p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753] ${alerts.hand_for_hand ? 'bg-[#EF4444]/10' : ''}`}>
                 <AlertTriangle className={`w-5 h-5 ${alerts.hand_for_hand ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`} />
               </button>
+              <button onClick={() => setPushModal(true)} title="Push Alert To Players"
+                className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
+                <Bell className="w-5 h-5 text-[#86DAFF]" />
+              </button>
               <button onClick={() => setMessageModal(true)} title="Broadcast Announcement"
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
                 <Volume2 className="w-5 h-5 text-[#BDD0E2]" />
@@ -486,7 +639,7 @@ export default function TDControlCenter() {
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
                 <Monitor className="w-5 h-5 text-[#BDD0E2]" />
               </button>
-              <button onClick={fetchFloor} className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]" aria-label="Refresh">
+              <button onClick={() => fetchFloor()} className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]" aria-label="Refresh">
                 <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
               </button>
               <PageHelp
@@ -496,6 +649,75 @@ export default function TDControlCenter() {
             </div>
           </div>
         </div>
+
+        {/* ===== ACTIVE FLOOR-WIDE ANNOUNCEMENT BANNER ===== */}
+        {clock?.clock_state?.current_message?.text && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0C55C0]/15 border border-[#00D4FF]/40 rounded-xl px-4 py-3 flex items-center gap-3">
+              <Megaphone className="w-5 h-5 text-[#00D4FF] flex-shrink-0" />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold text-[#00D4FF] uppercase tracking-wider">Floor-Wide Announcement</p>
+                <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
+              </div>
+              <button onClick={() => setMessageModal(true)}
+                className="min-h-[36px] px-3 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-bold active:bg-[#1B3753] flex-shrink-0">
+                Update
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ===== FLOOR STATUS CONTROLS (BREAK / H4H / FINAL TABLE / PUSH) ===== */}
+        {['running', 'paused', 'final_table', 'hand_for_hand'].includes(tournament.status) && (
+          <div className="px-4 pt-3">
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3">
+              <p className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-2">Floor Controls</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  onClick={handleBreakToggle}
+                  disabled={!!floorControlBusy}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.on_break
+                    ? 'bg-[#22D3EE] text-[#040D18]'
+                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
+                    }`}
+                >
+                  {floorControlBusy === 'break' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Coffee className="w-4 h-4" />}
+                  {alerts.on_break ? 'End Break' : 'Start Break'}
+                </button>
+                <button
+                  onClick={handleHandForHand}
+                  disabled={!!floorControlBusy}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-50 ${alerts.hand_for_hand
+                    ? 'bg-[#EF4444] text-white'
+                    : 'bg-[#132A42] text-[#F2F7FF] border border-[#445E77]'
+                    }`}
+                >
+                  {floorControlBusy === 'h4h' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Hand className="w-4 h-4" />}
+                  {alerts.hand_for_hand ? 'End H4H' : 'Hand-For-Hand'}
+                </button>
+                <button
+                  onClick={() => setConfirmFinalTable(true)}
+                  disabled={!!floorControlBusy || tournament.status === 'final_table' || (stats.players_remaining || 0) > 10}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 ${tournament.status === 'final_table'
+                    ? 'bg-[#0C55C0] text-white'
+                    : 'bg-[#132A42] text-[#86DAFF] border border-[#1981EC]/40'
+                    }`}
+                >
+                  {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
+                  {tournament.status === 'final_table' ? 'Final Table Live' : 'Final Table'}
+                </button>
+                <button
+                  onClick={() => setPushModal(true)}
+                  disabled={!!floorControlBusy}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#0C55C0]/30 disabled:opacity-50"
+                >
+                  <Bell className="w-4 h-4" />
+                  Push Alert
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* ===== TABLE SETUP BANNER =====
             Fewer than two commander_tables rows carrying this tournament_id
@@ -1110,9 +1332,15 @@ export default function TDControlCenter() {
         {messageModal && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
             onClick={() => setMessageModal(false)}>
-            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4"
+            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4 border border-[#445E77]"
               onClick={e => e.stopPropagation()}>
-              <h3 className="text-lg font-bold text-white">Broadcast Announcement</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-white">Broadcast Announcement</h3>
+                <button onClick={() => { setMessageModal(false); setPushModal(true); }}
+                  className="px-3 py-1.5 rounded-lg bg-[#0C55C0]/20 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5" /> Push To Players
+                </button>
+              </div>
               <textarea
                 value={messageText}
                 onChange={e => setMessageText(e.target.value)}
@@ -1122,7 +1350,7 @@ export default function TDControlCenter() {
                 autoFocus
               />
               <div className="flex gap-2 flex-wrap">
-                {['Color Up', 'Break Time', 'Registration Closing', 'Final Table', 'Dealers Stand'].map(q => (
+                {ANNOUNCEMENT_PRESETS.map(q => (
                   <button key={q} onClick={() => setMessageText(q)}
                     className="px-3 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs active:bg-[#1B3753]">
                     {q}
@@ -1139,6 +1367,88 @@ export default function TDControlCenter() {
                   className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-medium active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
                   {sendingMessage ? <Loader2 className="w-4 h-4 animate-spin" /> : <Volume2 className="w-4 h-4" />}
                   Broadcast
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== PLAYER PUSH NOTIFICATION MODAL ===== */}
+        {pushModal && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center p-4"
+            onClick={() => !sendingPush && setPushModal(false)}>
+            <div className="bg-[#0A1829] rounded-2xl w-full max-w-lg p-5 space-y-4 border border-[#445E77]"
+              onClick={e => e.stopPropagation()}>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
+                  <Bell className="w-5 h-5 text-[#86DAFF]" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-white">Push Alert To Players</h3>
+                  <p className="text-xs text-[#BDD0E2]">Sends A Push And In-App Alert To All Active And Bagged Players.</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {PUSH_ALERT_TYPES.map(pt => (
+                  <button
+                    key={pt.key}
+                    onClick={() => setPushType(pt.key)}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold text-left border ${pushType === pt.key
+                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                      }`}
+                  >
+                    {pt.label}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={pushText}
+                onChange={e => setPushText(e.target.value)}
+                placeholder={pushType === 'custom' ? 'Enter Custom Player Alert...' : 'Optional Custom Message Override...'}
+                rows={2}
+                className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-[#F2F7FF] text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC] resize-none"
+              />
+              <div className="flex gap-3">
+                <button onClick={() => setPushModal(false)} disabled={sendingPush}
+                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-base font-medium active:bg-[#1B3753] disabled:opacity-50">
+                  Cancel
+                </button>
+                <button onClick={handleSendPush}
+                  disabled={sendingPush || (pushType === 'custom' && !pushText.trim())}
+                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-base font-bold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                  {sendingPush ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  {sendingPush ? 'Sending...' : 'Send Push Alert'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== FINAL TABLE CONFIRMATION MODAL ===== */}
+        {confirmFinalTable && (
+          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+            onClick={() => !floorControlBusy && setConfirmFinalTable(false)}>
+            <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 border border-[#445E77]"
+              onClick={e => e.stopPropagation()}>
+              <div className="text-center mb-4">
+                <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 mx-auto mb-3 flex items-center justify-center">
+                  <Star className="w-6 h-6 text-[#86DAFF]" />
+                </div>
+                <h3 className="text-lg font-bold text-white">Start Final Table?</h3>
+                <p className="text-sm text-[#BDD0E2] mt-1">
+                  Combines All Remaining Players Onto Table 1 And Activates Final Table Mode.
+                </p>
+              </div>
+              <div className="flex gap-3">
+                <button onClick={() => setConfirmFinalTable(false)} disabled={!!floorControlBusy}
+                  className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] font-medium active:bg-[#1B3753] disabled:opacity-50">
+                  Cancel
+                </button>
+                <button onClick={handleFinalTable} disabled={!!floorControlBusy}
+                  className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white font-bold active:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2">
+                  {floorControlBusy === 'final_table' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Star className="w-4 h-4" />}
+                  Confirm
                 </button>
               </div>
             </div>

@@ -48,7 +48,7 @@ export default async function handler(req, res) {
 
     const venueId = typeof req.query.venue_id === 'string' ? req.query.venue_id : null;
     if (venueId !== null && !/^\d{1,12}$/.test(venueId)) {
-      return res.status(400).json({ success: false, error: { code: 'INVALID_VENUE', message: 'venue_id must be a number' } });
+      return res.status(400).json({ success: false, error: { code: 'INVALID_VENUE', message: 'Venue ID Must Be A Number' } });
     }
 
     const { data, error } = await getSupabase()
@@ -78,6 +78,6 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }

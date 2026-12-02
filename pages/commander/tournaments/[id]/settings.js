@@ -1,38 +1,99 @@
 /**
  * Tournament Settings & Structure Editor
  * /commander/tournaments/[id]/settings
- * 
- * - Edit blind structure (add/remove/reorder levels + breaks)
- * - Payout calculator (auto-compute based on entries and structure)
- * - Tournament configuration (buy-in, starting chips, late reg, rebuys)
- * - Save/load structure templates
- * - Print-ready blind structure sheet
+ *
+ * - Edit blind structure (add/remove/reorder levels + breaks + "Add Break Every N Levels")
+ * - Payout calculator (auto-compute based on entries, bounty carve-out, guarantee floor, live sum-to-100% validator)
+ * - Full tournament configuration (freeroll-safe $0 buy-in/fee, scheduled start, multi-day, clock preset, shot clock, rebuys/add-on)
+ * - Save As Venue Template / Load / Delete Venue Templates
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
-import { Save, Plus, Trash2, Clock, DollarSign, Coffee, ChevronUp, ChevronDown, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck } from 'lucide-react';
+import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../../../src/components/commander/shared/ConfirmModal';
+import { Save, Plus, Trash2, Clock, DollarSign, Coffee, ChevronUp, ChevronDown, Loader2, Settings, Check, ArrowLeft, AlertTriangle, AlertCircle, ShieldCheck, BookmarkPlus } from 'lucide-react';
 import { validateBlindStructure, normalizeStructure } from '../../../../src/lib/commander/structureValidation';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
 import { getStaffSession } from '../../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
-import { apiData } from '../../../../src/lib/commander/apiShape';
+import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string' && raw.length > 0) { try { const p = JSON.parse(raw); if (Array.isArray(p)) return p; } catch (e) { console.warn('[App] Handled exception:', e); } }
+  if (typeof raw === 'string' && raw.length > 0) {
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) return p;
+    } catch (e) {
+      console.warn('[App] Handled exception:', e);
+    }
+  }
   return [];
 };
 
+function toLocalDateTimeInput(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function hydrateTournamentNumericFields(t = {}) {
+  return {
+    buyinAmount: t.buyin_amount ?? 100,
+    buyinFee: t.buyin_fee ?? 0,
+    startingChips: t.starting_chips ?? 15000,
+    maxEntries: t.max_entries != null ? String(t.max_entries) : '',
+    guaranteedPool: t.guaranteed_pool != null ? String(t.guaranteed_pool) : '',
+    rebuyLevels: t.rebuy_end_level ?? 4,
+    rebuyCost: t.rebuy_amount ?? 100,
+    rebuyChips: t.rebuy_chips ?? 10000,
+    maxRebuys: t.max_rebuys != null ? String(t.max_rebuys) : '',
+    addonCost: t.addon_amount ?? 100,
+    addonChips: t.addon_chips ?? 15000,
+    addonAtBreak: t.addon_at_break != null ? String(t.addon_at_break) : '',
+    lateRegLevels: t.late_registration_levels ?? 6,
+  };
+}
+
+export function computeSettingsPrizePool({
+  estimatedEntries = 0,
+  buyinAmount = 0,
+  tournamentType = 'freezeout',
+  bountyAmount = 0,
+  guaranteedPool = 0,
+}) {
+  const entries = Math.max(0, Number(estimatedEntries) || 0);
+  const buyin = Math.max(0, Number(buyinAmount) || 0);
+  const bounty = ['bounty', 'pko'].includes(tournamentType)
+    ? Math.min(buyin, Math.max(0, Number(bountyAmount) || 0))
+    : 0;
+  const netBuyin = Math.max(0, buyin - bounty);
+  const collectedPool = entries * netBuyin;
+  const bountyPool = entries * bounty;
+  const guarantee = Math.max(0, Number(guaranteedPool) || 0);
+  const totalPool = Math.max(collectedPool, guarantee);
+  const overlay = Math.max(0, guarantee - collectedPool);
+  return { netBuyin, collectedPool, bountyPool, totalPool, overlay };
+}
+
+export function isPayoutSumValid(customPayouts, tournamentType = 'freezeout') {
+  if (tournamentType === 'satellite') return true;
+  if (!Array.isArray(customPayouts) || customPayouts.length === 0) return false;
+  const sum = customPayouts.reduce((s, p) => s + (Number(p?.pct ?? p?.percentage) || 0), 0);
+  return Math.abs(sum - 100) <= 0.5;
+}
+
 // ===== PRESET TEMPLATES =====
-// All templates use BB Ante (ante = Big-Blind) and 10-min breaks every ~2 hours
-// All templates support 40 levels to cover any tournament length
 const STRUCTURE_TEMPLATES = {
   turbo: {
     name: 'Turbo',
-    description: '10-min Levels, BB Ante, Fast Action (40 levels)',
+    description: '10-Min Levels, BB Ante, Fast Action (40 Levels)',
     starting_chips: 10000,
     levels: [
       { small_blind: 25, big_blind: 50, ante: 0, duration: 10 },
@@ -75,11 +136,11 @@ const STRUCTURE_TEMPLATES = {
       { small_blind: 300000, big_blind: 600000, ante: 600000, duration: 10 },
       { small_blind: 400000, big_blind: 800000, ante: 800000, duration: 10 },
       { small_blind: 500000, big_blind: 1000000, ante: 1000000, duration: 10 },
-    ]
+    ],
   },
   standard: {
     name: 'Standard',
-    description: '20-min Levels, BB Ante, Balanced Pace (40 levels)',
+    description: '20-Min Levels, BB Ante, Balanced Pace (40 Levels)',
     starting_chips: 15000,
     levels: [
       { small_blind: 25, big_blind: 50, ante: 0, duration: 20 },
@@ -123,11 +184,11 @@ const STRUCTURE_TEMPLATES = {
       { small_blind: 300000, big_blind: 600000, ante: 600000, duration: 20 },
       { small_blind: 400000, big_blind: 800000, ante: 800000, duration: 20 },
       { small_blind: 500000, big_blind: 1000000, ante: 1000000, duration: 20 },
-    ]
+    ],
   },
   deep_stack: {
     name: 'Deep Stack',
-    description: '30-min Levels, BB Ante, Lots of Play (40 levels)',
+    description: '30-Min Levels, BB Ante, Lots Of Play (40 Levels)',
     starting_chips: 25000,
     levels: [
       { small_blind: 25, big_blind: 50, ante: 0, duration: 30 },
@@ -171,8 +232,8 @@ const STRUCTURE_TEMPLATES = {
       { small_blind: 200000, big_blind: 400000, ante: 400000, duration: 30 },
       { small_blind: 250000, big_blind: 500000, ante: 500000, duration: 30 },
       { small_blind: 300000, big_blind: 600000, ante: 600000, duration: 30 },
-    ]
-  }
+    ],
+  },
 };
 
 // ===== PAYOUT STRUCTURES =====
@@ -188,8 +249,8 @@ const PAYOUT_STRUCTURES = {
       7: [35, 20, 14, 11, 8, 7, 5],
       8: [33, 19, 13, 10, 8, 7, 5.5, 4.5],
       9: [31, 18, 12.5, 10, 8, 7, 5.5, 4.5, 3.5],
-      10: [30, 17, 12, 9.5, 7.5, 6.5, 5.5, 4.5, 4, 3.5]
-    }
+      10: [30, 17, 12, 9.5, 7.5, 6.5, 5.5, 4.5, 4, 3.5],
+    },
   },
   standard: {
     name: 'Standard (Top 15%)',
@@ -202,8 +263,8 @@ const PAYOUT_STRUCTURES = {
       7: [33, 20, 14, 11, 9, 7, 6],
       8: [30, 18, 13, 10, 8.5, 7.5, 7, 6],
       9: [28, 17, 12.5, 10, 8.5, 7.5, 6.5, 5.5, 4.5],
-      10: [27, 16, 12, 9.5, 8, 7, 6, 5.5, 5, 4]
-    }
+      10: [27, 16, 12, 9.5, 8, 7, 6, 5.5, 5, 4],
+    },
   },
   flat: {
     name: 'Flat (Top 20%)',
@@ -216,31 +277,32 @@ const PAYOUT_STRUCTURES = {
       7: [30, 20, 15, 12, 10, 7.5, 5.5],
       8: [28, 19, 14, 11, 9, 8, 6, 5],
       9: [26, 18, 13, 10.5, 9, 7.5, 6.5, 5.5, 4],
-      10: [25, 17, 12.5, 10, 8.5, 7.5, 6.5, 5.5, 4.5, 3.5]
-    }
-  }
+      10: [25, 17, 12.5, 10, 8.5, 7.5, 6.5, 5.5, 4.5, 3.5],
+    },
+  },
 };
 
-function calculatePayouts(entries, buyinAmount, structure) {
-  if (!entries || !buyinAmount) return [];
-  const pool = entries * buyinAmount;
-  const places = Math.min(structure.getPlaces(entries), 10);
+function calculatePayouts(entries, pool, structure) {
+  const safeEntries = Math.max(3, Number(entries) || 3);
+  const places = Math.min(structure.getPlaces(safeEntries), 10);
   const pcts = structure.percentages[places] || structure.percentages[3];
+  const safePool = Math.max(0, Number(pool) || 0);
   return pcts.map((pct, i) => ({
     place: i + 1,
     percentage: pct,
-    amount: Math.round(pool * pct / 100)
+    amount: Math.round((safePool * pct) / 100),
   }));
 }
 
 export default function TournamentSettings() {
-
   useEffect(() => { busEmit.sessionStart('commander-tournaments-id-settings'); }, []);
   const router = useRouter();
   const { id } = router.query;
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   const [tournament, setTournament] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [activeTab, setActiveTab] = useState('structure');
@@ -249,39 +311,41 @@ export default function TournamentSettings() {
   const [name, setName] = useState('');
   const [tournamentType, setTournamentType] = useState('freezeout');
   const [buyinAmount, setBuyinAmount] = useState(100);
-  const [buyinFee, setBuyinFee] = useState(20);
+  const [buyinFee, setBuyinFee] = useState(0);
   const [startingChips, setStartingChips] = useState(15000);
   const [maxEntries, setMaxEntries] = useState('');
   const [guaranteedPool, setGuaranteedPool] = useState('');
+  const [scheduledStart, setScheduledStart] = useState('');
+  const [isMultiDay, setIsMultiDay] = useState(false);
+  const [totalDays, setTotalDays] = useState(2);
+  const [flightLabel, setFlightLabel] = useState('');
+  const [resumeTime, setResumeTime] = useState('');
   const [rebuyAllowed, setRebuyAllowed] = useState(false);
   const [rebuyLevels, setRebuyLevels] = useState(4);
   const [rebuyCost, setRebuyCost] = useState(100);
   const [rebuyChips, setRebuyChips] = useState(10000);
+  const [maxRebuys, setMaxRebuys] = useState('');
   const [addonAllowed, setAddonAllowed] = useState(false);
   const [addonCost, setAddonCost] = useState(100);
   const [addonChips, setAddonChips] = useState(15000);
+  const [addonAtBreak, setAddonAtBreak] = useState('');
   const [lateRegLevels, setLateRegLevels] = useState(6);
   const [clockColor, setClockColor] = useState('navy');
-  // The whole stored settings jsonb. Saving used to send { clock_color } only,
-  // which silently wiped every other key in the blob (payout denomination,
-  // satellite seat schedule, PKO config) on any save from this screen.
+  const [clockPresetId, setClockPresetId] = useState('');
+  const [clockPresets, setClockPresets] = useState([]);
+  const [shotClockEnabled, setShotClockEnabled] = useState(false);
   const [settingsBlob, setSettingsBlob] = useState({});
-  // Cash denomination payouts are rounded to. 1 means exact dollars.
   const [payoutDenomination, setPayoutDenomination] = useState(5);
-  // Bounty portion of the buy-in. Carved OUT of buyin_amount, never added on
-  // top (house rule: charge = buyin + fee, prize = buyin - bounty).
   const [bountyAmount, setBountyAmount] = useState('');
-  // Satellite: what one seat is worth, and how many are being played for.
-  // Blank seats means "as many as the prize pool funds".
   const [seatValue, setSeatValue] = useState('');
   const [seatsAwarded, setSeatsAwarded] = useState('');
-  // Season points board this event scores into. Empty string means "use the
-  // venue's active season", which is what awardTournamentPoints falls back to.
   const [leaderboardId, setLeaderboardId] = useState('');
   const [leaderboards, setLeaderboards] = useState([]);
 
   // Structure
   const [levels, setLevels] = useState([]);
+  const [breakEveryN, setBreakEveryN] = useState(4);
+  const [breakDurationMin, setBreakDurationMin] = useState(15);
   const [payoutStructure, setPayoutStructure] = useState('standard');
   const [estimatedEntries, setEstimatedEntries] = useState(30);
   const [customPayouts, setCustomPayouts] = useState([]);
@@ -292,105 +356,144 @@ export default function TournamentSettings() {
   const [templateName, setTemplateName] = useState('');
   const [templateBusy, setTemplateBusy] = useState(false);
 
-  // ── Blind structure validation ──
-  // Warnings do not block the save, but they have to be SEEN. This holds the
-  // signature of the warning set the TD has already acknowledged, so changing
-  // the structure re-arms the acknowledgement instead of carrying a stale one.
   const [ackedWarnings, setAckedWarnings] = useState('');
-
-  // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Fetch tournament
+  // Auth guard
   useEffect(() => {
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return;
+    }
+    try {
+      const s = JSON.parse(stored);
+      if (!s?.venue_id) {
+        router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      }
+    } catch {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
+  }, [router]);
 
-  if (!router.isReady) return; // an effect may only return a cleanup function
+  // Fetch tournament
+  const loadTournament = useCallback(async (signal) => {
+    if (!router.isReady || !id) return;
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/${id}`, signal ? { signal } : {});
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || `Could Not Load Tournament Settings (${res.status})`);
+        setLoadError(msg);
+        return;
+      }
 
-    if (!id) return;
-    const fetch_ = async () => {
-        const controller = new AbortController();
-        const { signal } = controller;
-      try {
-const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
-        if (json.success) {
-          // 2026-07-25 audit fix: API payload is { data: { tournament } }
-          const t = apiData(json).tournament;
-          setTournament(t);
-          setName(t.name || '');
-          setTournamentType(t.tournament_type || 'freezeout');
-          setBuyinAmount(t.buyin_amount || 100);
-          setBuyinFee(t.buyin_fee || 20);
-          setStartingChips(t.starting_chips || 15000);
-          setMaxEntries(t.max_entries || '');
-          setGuaranteedPool(t.guaranteed_pool || '');
-          // 2026-07-25 audit fix: read the real production columns
-          // (rebuy_amount / rebuy_end_level / addon_amount / late_registration_levels)
-          setRebuyAllowed(t.allows_rebuys || t.rebuy_allowed || false);
-          setRebuyLevels(t.rebuy_end_level || 4);
-          setRebuyCost(t.rebuy_amount || 100);
-          setRebuyChips(t.rebuy_chips || 10000);
-          setAddonAllowed(t.allows_addon || t.addon_allowed || false);
-          setAddonCost(t.addon_amount || 100);
-          setAddonChips(t.addon_chips || 15000);
-          setLateRegLevels(t.late_registration_levels || 6);
-          const blob = (t.settings && typeof t.settings === 'object') ? t.settings : {};
-          setSettingsBlob(blob);
-          setClockColor(blob.clock_color || t.clock_color || 'navy');
-          setPayoutDenomination(
-            blob.payout_denomination === undefined || blob.payout_denomination === null
-              ? 5
-              : (Number(blob.payout_denomination) || 1)
-          );
-          setBountyAmount(t.bounty_amount != null ? String(t.bounty_amount) : '');
-          setSeatValue(blob.satellite?.seat_value != null ? String(blob.satellite.seat_value) : '');
-          setSeatsAwarded(
-            blob.satellite?.seats_awarded === undefined || blob.satellite?.seats_awarded === null
-              ? ''
-              : String(blob.satellite.seats_awarded)
-          );
-          setLeaderboardId(t.leaderboard_id || '');
-          // normalizeStructure repairs legacy rows that stored { big, small }
-          // instead of { big_blind, small_blind }. Nothing in the app reads
-          // those keys, so those events showed empty blinds here and 0/0 on
-          // the clock; loading through the normaliser means the next save
-          // writes the canonical keys and the event displays correctly.
-          const storedLevels = normalizeStructure(parseBlinds(t.blind_structure));
-          setLevels(storedLevels.length > 0 ? storedLevels : STRUCTURE_TEMPLATES.standard.levels);
-          if (t.entry_count) setEstimatedEntries(t.entry_count);
-          else if (t.current_entries) setEstimatedEntries(t.current_entries);
-          // 2026-07-30: payout_structure is the canonical jsonb array of { place, pct }.
-          // Legacy rows may still hold a preset-key string (e.g. 'standard') - keep that
-          // as the generator selection. Older drafts used a `custom_payouts` field that is
-          // NOT a real column; fall back to it on read so saved payouts round-trip.
-          const savedPayouts = Array.isArray(t.payout_structure)
-            ? t.payout_structure
-            : (Array.isArray(t.custom_payouts) ? t.custom_payouts : null);
-          if (savedPayouts && savedPayouts.length > 0) {
-            setCustomPayouts(savedPayouts.map((p, i) => ({
-              place: p.place || i + 1,
-              pct: Number(p.pct != null ? p.pct : p.percentage) || 0
-            })));
-            if (typeof t.payout_structure === 'string' && t.payout_structure) setPayoutStructure(t.payout_structure);
-          } else {
-            if (typeof t.payout_structure === 'string' && t.payout_structure) setPayoutStructure(t.payout_structure);
-            const seedEntries = t.entry_count || t.current_entries || 30;
-            const seedKey = (typeof t.payout_structure === 'string' && t.payout_structure) || 'standard';
-            const seedStruct = PAYOUT_STRUCTURES[seedKey] || PAYOUT_STRUCTURES.standard;
-            setCustomPayouts(calculatePayouts(seedEntries, t.buyin_amount || 100, seedStruct).map(p => ({ place: p.place, pct: p.percentage })));
-          }
-        }
-      } catch (err) { console.warn(err); }
-      finally { setLoading(false); }
-    };
-    fetch_();
-  }, [id]);
+      const t = asObject(apiData(json).tournament);
+      if (!t.id) {
+        setLoadError('Tournament Not Found');
+        return;
+      }
+
+      setTournament(t);
+      setName(t.name || '');
+      setTournamentType(t.tournament_type || 'freezeout');
+
+      // P0-06 fix: nullish coalescing preserves $0 freerolls & $0 house fees
+      const nums = hydrateTournamentNumericFields(t);
+      setBuyinAmount(nums.buyinAmount);
+      setBuyinFee(nums.buyinFee);
+      setStartingChips(nums.startingChips);
+      setMaxEntries(nums.maxEntries);
+      setGuaranteedPool(nums.guaranteedPool);
+      setRebuyAllowed(Boolean(t.allows_rebuys || t.rebuy_allowed));
+      setRebuyLevels(nums.rebuyLevels);
+      setRebuyCost(nums.rebuyCost);
+      setRebuyChips(nums.rebuyChips);
+      setMaxRebuys(nums.maxRebuys);
+      setAddonAllowed(Boolean(t.allows_addon || t.addon_allowed));
+      setAddonCost(nums.addonCost);
+      setAddonChips(nums.addonChips);
+      setAddonAtBreak(nums.addonAtBreak);
+      setLateRegLevels(nums.lateRegLevels);
+      setScheduledStart(toLocalDateTimeInput(t.scheduled_start));
+      setIsMultiDay(Boolean(t.is_multi_day));
+      setTotalDays(t.total_days ?? 2);
+      setFlightLabel(t.flight_label || '');
+      setResumeTime(toLocalDateTimeInput(t.resume_time));
+
+      const blob = (t.settings && typeof t.settings === 'object') ? t.settings : {};
+      setSettingsBlob(blob);
+      setClockColor(blob.clock_color || t.clock_color || 'navy');
+      setClockPresetId(blob.clock_preset_id || t.clock_preset_id || '');
+      setShotClockEnabled(Boolean(blob.shot_clock_enabled));
+      setPayoutDenomination(
+        blob.payout_denomination === undefined || blob.payout_denomination === null
+          ? 5
+          : (Number(blob.payout_denomination) || 1)
+      );
+      setBountyAmount(t.bounty_amount != null ? String(t.bounty_amount) : '');
+      setSeatValue(blob.satellite?.seat_value != null ? String(blob.satellite.seat_value) : '');
+      setSeatsAwarded(
+        blob.satellite?.seats_awarded === undefined || blob.satellite?.seats_awarded === null
+          ? ''
+          : String(blob.satellite.seats_awarded)
+      );
+      setLeaderboardId(t.leaderboard_id || '');
+
+      const storedLevels = normalizeStructure(parseBlinds(t.blind_structure));
+      setLevels(storedLevels.length > 0 ? storedLevels : STRUCTURE_TEMPLATES.standard.levels);
+      const seedEntries = t.entry_count || t.current_entries || 30;
+      if (t.entry_count) setEstimatedEntries(t.entry_count);
+      else if (t.current_entries) setEstimatedEntries(t.current_entries);
+
+      const savedPayouts = Array.isArray(t.payout_structure)
+        ? t.payout_structure
+        : (Array.isArray(t.custom_payouts) ? t.custom_payouts : null);
+      if (savedPayouts && savedPayouts.length > 0) {
+        setCustomPayouts(savedPayouts.map((p, i) => ({
+          place: p.place || i + 1,
+          pct: Number(p.pct != null ? p.pct : p.percentage) || 0,
+        })));
+        if (typeof t.payout_structure === 'string' && t.payout_structure) setPayoutStructure(t.payout_structure);
+      } else {
+        if (typeof t.payout_structure === 'string' && t.payout_structure) setPayoutStructure(t.payout_structure);
+        const seedKey = (typeof t.payout_structure === 'string' && t.payout_structure) || 'standard';
+        const seedStruct = PAYOUT_STRUCTURES[seedKey] || PAYOUT_STRUCTURES.standard;
+        const poolPreview = computeSettingsPrizePool({
+          estimatedEntries: seedEntries,
+          buyinAmount: nums.buyinAmount,
+          tournamentType: t.tournament_type || 'freezeout',
+          bountyAmount: t.bounty_amount || 0,
+          guaranteedPool: t.guaranteed_pool || 0,
+        }).totalPool;
+        setCustomPayouts(calculatePayouts(seedEntries, poolPreview, seedStruct).map(p => ({ place: p.place, pct: p.percentage })));
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Connection Error Loading Tournament Settings.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [id, router.isReady]);
+
+  useEffect(() => {
+    if (!router.isReady || !id) return;
+    const controller = new AbortController();
+    loadTournament(controller.signal);
+    return () => { controller.abort(); };
+  }, [id, router.isReady, loadTournament]);
 
   // ===== LEVEL MANAGEMENT =====
   const addLevel = () => {
@@ -399,12 +502,32 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
       small_blind: Math.round((lastLevel?.small_blind || 500) * 1.5),
       big_blind: Math.round((lastLevel?.big_blind || 1000) * 1.5),
       ante: Math.round((lastLevel?.ante || 100) * 1.5),
-      duration: (lastLevel?.duration ?? lastLevel?.duration_minutes) || 20
+      duration: (lastLevel?.duration ?? lastLevel?.duration_minutes) || 20,
     }]);
   };
 
   const addBreak = () => {
     setLevels([...levels, { is_break: true, duration: 10 }]);
+  };
+
+  const addBreakEveryNLevels = () => {
+    const interval = Math.max(1, parseInt(breakEveryN, 10) || 4);
+    const dur = Math.max(1, parseInt(breakDurationMin, 10) || 15);
+    const playingOnly = levels.filter(l => !l.is_break);
+    if (playingOnly.length <= interval) {
+      setToast({ type: 'error', text: `Need More Than ${interval} Playing Levels To Insert Breaks.` });
+      return;
+    }
+    const rebuilt = [];
+    playingOnly.forEach((lvl, idx) => {
+      rebuilt.push(lvl);
+      const num = idx + 1;
+      if (num % interval === 0 && num < playingOnly.length) {
+        rebuilt.push({ is_break: true, duration: dur, label: 'Break' });
+      }
+    });
+    setLevels(rebuilt);
+    setToast({ type: 'success', text: `Inserted ${dur}-Minute Breaks After Every ${interval} Levels.` });
   };
 
   const removeLevel = (index) => {
@@ -413,7 +536,7 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
 
   const updateLevel = (index, field, value) => {
     const updated = [...levels];
-    updated[index] = { ...updated[index], [field]: parseInt(value) || 0 };
+    updated[index] = { ...updated[index], [field]: parseInt(value, 10) || 0 };
     setLevels(updated);
   };
 
@@ -432,11 +555,19 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
   };
 
   // ===== PAYOUT MANAGEMENT =====
-  // Canonical payout table is customPayouts: an array of { place, pct }.
+  const poolMetrics = computeSettingsPrizePool({
+    estimatedEntries,
+    buyinAmount,
+    tournamentType,
+    bountyAmount: bountyAmount === '' ? 0 : parseInt(bountyAmount, 10) || 0,
+    guaranteedPool: guaranteedPool === '' ? 0 : parseInt(guaranteedPool, 10) || 0,
+  });
+  const totalPool = poolMetrics.totalPool;
+
   const genPayoutsFromPreset = (key) => {
     setPayoutStructure(key);
     const struct = PAYOUT_STRUCTURES[key] || PAYOUT_STRUCTURES.standard;
-    setCustomPayouts(calculatePayouts(estimatedEntries, buyinAmount, struct).map(p => ({ place: p.place, pct: p.percentage })));
+    setCustomPayouts(calculatePayouts(estimatedEntries, totalPool, struct).map(p => ({ place: p.place, pct: p.percentage })));
   };
 
   const updatePayoutPct = (index, value) => {
@@ -453,27 +584,44 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
     setCustomPayouts(customPayouts.filter((_, i) => i !== index).map((p, i) => ({ ...p, place: i + 1 })));
   };
 
-  // ===== SEASON LEADERBOARDS (venue-scoped) =====
+  const autoBalanceFirstPlace = () => {
+    if (customPayouts.length === 0) return;
+    const otherSum = customPayouts.slice(1).reduce((s, p) => s + (Number(p.pct) || 0), 0);
+    const remainder = Math.max(0, Number((100 - otherSum).toFixed(2)));
+    const updated = [...customPayouts];
+    updated[0] = { ...updated[0], pct: remainder };
+    setCustomPayouts(updated);
+  };
+
+  // ===== SEASON LEADERBOARDS & CLOCK PRESETS (venue-scoped) =====
   useEffect(() => {
     if (!tournament?.venue_id) return;
     let cancelled = false;
     (async () => {
       try {
-        const json = await commanderFetchJSON('/api/commander/tournaments/leaderboards', {});
-        if (!cancelled && json?.success) setLeaderboards(json.data?.leaderboards || []);
-      } catch (err) { console.warn('Fetch leaderboards error:', err); }
+        const [lbJson, cpJson] = await Promise.all([
+          commanderFetchJSON('/api/commander/tournaments/leaderboards', {}).catch(() => null),
+          commanderFetchJSON('/api/commander/clock-presets', {}).catch(() => null),
+        ]);
+        if (!cancelled && lbJson?.success) setLeaderboards(asArray(apiData(lbJson).leaderboards));
+        if (!cancelled && cpJson?.success) setClockPresets(asArray(cpJson.data));
+      } catch (err) {
+        console.warn('Fetch venue lookups error:', err);
+      }
     })();
     return () => { cancelled = true; };
   }, [tournament?.venue_id]);
 
   // ===== SAVED TEMPLATES (venue-scoped) =====
-  const fetchTemplates = async () => {
+  const fetchTemplates = useCallback(async () => {
     if (!tournament?.venue_id) return;
     try {
       const json = await commanderFetchJSON(`/api/commander/tournaments/templates?venue_id=${tournament.venue_id}`);
-      if (json.success) setTemplates(json.data?.templates || []);
-    } catch (err) { console.warn(err); }
-  };
+      if (json?.success) setTemplates(asArray(apiData(json).templates));
+    } catch (err) {
+      console.warn(err);
+    }
+  }, [tournament?.venue_id]);
 
   const openTemplatePicker = () => {
     const next = !showTemplatePicker;
@@ -481,47 +629,59 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
     if (next) fetchTemplates();
   };
 
-  /**
-   * The settings jsonb to save.
-   *
-   * MERGED onto whatever is already stored, never replaced. This screen used
-   * to send { clock_color } alone, so a save from here wiped every other key
-   * in the blob. clock_state is additionally re-applied server-side by the
-   * tournament route, so a live clock is safe either way.
-   */
   const buildSettings = () => {
     const next = { ...(settingsBlob || {}), clock_color: clockColor };
+    next.clock_preset_id = clockPresetId || null;
+    next.shot_clock_enabled = Boolean(shotClockEnabled);
 
     const denom = Number(payoutDenomination) || 1;
     next.payout_denomination = denom > 1 ? denom : 1;
+
+    if (['bounty', 'pko'].includes(tournamentType) && bountyAmount !== '') {
+      next.bounty_amount = parseInt(bountyAmount, 10) || 0;
+    } else if (next.bounty_amount !== undefined) {
+      delete next.bounty_amount;
+    }
+
+    if (addonAllowed && addonAtBreak !== '') {
+      next.addon_at_break = parseInt(addonAtBreak, 10) || null;
+    } else if (next.addon_at_break !== undefined) {
+      delete next.addon_at_break;
+    }
 
     if (tournamentType === 'satellite') {
       const value = seatValue === '' ? 0 : parseInt(seatValue, 10) || 0;
       next.satellite = {
         seat_value: value,
-        // null means "award as many seats as the prize pool funds".
-        seats_awarded: seatsAwarded === '' ? null : Math.max(0, parseInt(seatsAwarded, 10) || 0)
+        seats_awarded: seatsAwarded === '' ? null : Math.max(0, parseInt(seatsAwarded, 10) || 0),
       };
     } else if (next.satellite) {
-      // Type changed away from satellite: drop the seat schedule so the payout
-      // engine cannot keep paying seats for a cash tournament.
       delete next.satellite;
     }
 
     return next;
   };
 
+  const payoutSum = customPayouts.reduce((s, p) => s + (Number(p.pct) || 0), 0);
+  const payoutSumOk = isPayoutSumValid(customPayouts, tournamentType);
+
   const saveAsTemplate = async () => {
     if (!tournament?.venue_id || !templateName.trim()) return;
-    // A broken structure saved as a template breaks every future event cloned
-    // from it, so the template path is gated the same way the save is.
     const templateCheck = validateBlindStructure(levels);
     const templateErrors = templateCheck.errors.filter(e => e.severity === 'error');
     if (templateErrors.length > 0) {
       setActiveTab('structure');
       setToast({
         type: 'error',
-        text: `Cannot Save Template: ${templateErrors.length.toLocaleString()} Blind Structure Error${templateErrors.length === 1 ? '' : 's'}.`
+        text: `Cannot Save Template: ${templateErrors.length.toLocaleString()} Blind Structure Error${templateErrors.length === 1 ? '' : 's'}.`,
+      });
+      return;
+    }
+    if (!payoutSumOk) {
+      setActiveTab('payouts');
+      setToast({
+        type: 'error',
+        text: `Cannot Save Template: Payouts Total ${payoutSum.toFixed(2)}% (Must Total 100%).`,
       });
       return;
     }
@@ -544,26 +704,63 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
           allows_rebuys: rebuyAllowed,
           rebuy_amount: rebuyCost,
           rebuy_chips: rebuyChips,
+          max_rebuys: maxRebuys !== '' ? parseInt(maxRebuys, 10) : null,
           rebuy_end_level: rebuyLevels,
           allows_addon: addonAllowed,
           addon_amount: addonCost,
           addon_chips: addonChips,
-          max_entries: maxEntries ? parseInt(maxEntries) : null,
+          max_entries: maxEntries !== '' ? parseInt(maxEntries, 10) : null,
           bounty_amount: ['bounty', 'pko'].includes(tournamentType)
             ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
             : null,
-          settings: buildSettings()
-        })
+          leaderboard_id: leaderboardId || null,
+          settings: buildSettings(),
+        }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setTemplateName('');
-        setToast({ type: 'success', text: 'Template Saved.' });
-        fetchTemplates();
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const errMsg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || `Failed To Save Template (${res.status}).`);
+        setToast({ type: 'error', text: errMsg });
+        return;
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Failed To Save Template.' }); }
-    finally { setTemplateBusy(false); }
+      setTemplateName('');
+      setToast({ type: 'success', text: 'Venue Template Saved.' });
+      fetchTemplates();
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Save Venue Template.' });
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const deleteSavedTemplate = async (tpl) => {
+    if (!tpl?.id) return;
+    const confirmed = await requestConfirm({
+      title: 'Delete Venue Template',
+      message: `Delete "${tpl.name}" From Saved Venue Templates? Existing Tournaments Will Not Be Affected.`,
+      confirmLabel: 'Delete Template',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    try {
+      const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, { method: 'DELETE' });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        const msg = typeof json?.error === 'string'
+          ? json.error
+          : (json?.error?.message || `Failed To Delete Template (${res.status}).`);
+        setToast({ type: 'error', text: msg });
+        return;
+      }
+      setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
+      setToast({ type: 'success', text: `Deleted Template "${tpl.name}".` });
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Failed To Delete Template.' });
+    }
   };
 
   const loadSavedTemplate = (tpl) => {
@@ -576,29 +773,56 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
     const tplLevels = normalizeStructure(parseBlinds(tpl.blind_structure));
     if (tplLevels.length > 0) setLevels(tplLevels);
     if (tpl.late_registration_levels != null) setLateRegLevels(tpl.late_registration_levels);
-    setRebuyAllowed(tpl.allows_rebuys || false);
+    setRebuyAllowed(Boolean(tpl.allows_rebuys));
     if (tpl.rebuy_amount != null) setRebuyCost(tpl.rebuy_amount);
     if (tpl.rebuy_chips != null) setRebuyChips(tpl.rebuy_chips);
     if (tpl.rebuy_end_level != null) setRebuyLevels(tpl.rebuy_end_level);
-    setAddonAllowed(tpl.allows_addon || false);
+    setMaxRebuys(tpl.max_rebuys != null ? String(tpl.max_rebuys) : '');
+    setAddonAllowed(Boolean(tpl.allows_addon));
     if (tpl.addon_amount != null) setAddonCost(tpl.addon_amount);
     if (tpl.addon_chips != null) setAddonChips(tpl.addon_chips);
-    if (tpl.max_entries != null) setMaxEntries(tpl.max_entries);
+    if (tpl.max_entries != null) setMaxEntries(String(tpl.max_entries));
+    if (tpl.leaderboard_id != null) setLeaderboardId(tpl.leaderboard_id || '');
+
+    // Hydrate bounty_amount + tpl.settings.* (clock_color, payout_denomination, satellite, preset, shot clock)
+    const tplSettings = (tpl.settings && typeof tpl.settings === 'object') ? tpl.settings : {};
+    const { clock_state: _dropClock, ...safeTplSettings } = tplSettings;
+    setSettingsBlob((prev) => ({ ...(prev || {}), ...safeTplSettings }));
+
+    const tplBounty = tpl.bounty_amount ?? tplSettings.bounty_amount;
+    setBountyAmount(tplBounty != null ? String(tplBounty) : '');
+
+    if (tplSettings.clock_color) setClockColor(tplSettings.clock_color);
+    if (tplSettings.clock_preset_id !== undefined) setClockPresetId(tplSettings.clock_preset_id || '');
+    if (tplSettings.shot_clock_enabled !== undefined) setShotClockEnabled(Boolean(tplSettings.shot_clock_enabled));
+    if (tplSettings.payout_denomination != null) {
+      setPayoutDenomination(Number(tplSettings.payout_denomination) || 1);
+    }
+    if (tplSettings.addon_at_break !== undefined) {
+      setAddonAtBreak(tplSettings.addon_at_break != null ? String(tplSettings.addon_at_break) : '');
+    }
+    if (tplSettings.satellite) {
+      setSeatValue(tplSettings.satellite.seat_value != null ? String(tplSettings.satellite.seat_value) : '');
+      setSeatsAwarded(tplSettings.satellite.seats_awarded != null ? String(tplSettings.satellite.seats_awarded) : '');
+    } else {
+      setSeatValue('');
+      setSeatsAwarded('');
+    }
+
     if (Array.isArray(tpl.payout_structure) && tpl.payout_structure.length > 0) {
-      setCustomPayouts(tpl.payout_structure.map((p, i) => ({ place: p.place || i + 1, pct: Number(p.pct != null ? p.pct : p.percentage) || 0 })));
+      setCustomPayouts(tpl.payout_structure.map((p, i) => ({
+        place: p.place || i + 1,
+        pct: Number(p.pct != null ? p.pct : p.percentage) || 0,
+      })));
     }
     setShowTemplatePicker(false);
     setToast({ type: 'success', text: `Loaded Template "${tpl.name}".` });
   };
 
-  // ===== BLIND STRUCTURE VALIDATION =====
-  // Same rule set the create/update APIs run, so the screen can never offer a
-  // save the server will reject, and the TD sees the problem against the level
-  // it belongs to instead of as a 400 after the fact.
+  // ===== BLIND STRUCTURE & PAYOUT VALIDATION =====
   const structureCheck = validateBlindStructure(levels);
   const structureErrorList = structureCheck.errors.filter(e => e.severity === 'error');
   const structureWarningList = structureCheck.errors.filter(e => e.severity === 'warning');
-  // Row index -> worst severity on that row, for the inline highlight.
   const rowSeverity = {};
   structureCheck.errors.forEach(e => {
     if (e.level_index == null) return;
@@ -606,18 +830,16 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
   });
   const warningSignature = structureWarningList.map(w => `${w.level_index}:${w.code}`).join('|');
   const warningsAcknowledged = structureWarningList.length === 0 || ackedWarnings === warningSignature;
-  const saveBlocked = structureErrorList.length > 0 || !warningsAcknowledged;
+  const payoutBlocked = !payoutSumOk;
+  const saveBlocked = structureErrorList.length > 0 || !warningsAcknowledged || payoutBlocked;
 
   // ===== SAVE =====
   const saveSettings = async () => {
-    // Hard stop. A structure with blinds that go down, a 0-minute level, an
-    // ante above the big blind, or a break on row one breaks the clock for the
-    // whole event, and there is no clean mid-event repair.
     if (structureErrorList.length > 0) {
       setActiveTab('structure');
       setToast({
         type: 'error',
-        text: `Cannot Save: ${structureErrorList.length.toLocaleString()} Blind Structure Error${structureErrorList.length === 1 ? '' : 's'}. Fix Them In The Blind Structure Tab.`
+        text: `Cannot Save: ${structureErrorList.length.toLocaleString()} Blind Structure Error${structureErrorList.length === 1 ? '' : 's'}. Fix Them In The Blind Structure Tab.`,
       });
       return;
     }
@@ -626,85 +848,116 @@ const json = await commanderFetchJSON(`/api/commander/tournaments/${id}`, {});
       setToast({ type: 'error', text: 'Review The Blind Structure Warnings And Acknowledge Them Before Saving.' });
       return;
     }
+    if (payoutBlocked) {
+      setActiveTab('payouts');
+      setToast({
+        type: 'error',
+        text: `Cannot Save: Payouts Total ${payoutSum.toFixed(2)}% (Must Total 100%).`,
+      });
+      return;
+    }
     setSaving(true);
-    // 2026-07-30: persist the canonical editable payout table as payout_structure
-    // (array of { place, pct }) + paying_places. `custom_payouts` is not a real column.
     const payoutPayload = customPayouts.map((p, i) => ({ place: p.place || i + 1, pct: Number(p.pct) || 0 }));
     try {
-const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
+      const payload = {
+        name,
+        tournament_type: tournamentType,
+        buyin_amount: Number(buyinAmount) || 0,
+        buyin_fee: Number(buyinFee) || 0,
+        starting_chips: Number(startingChips) || 0,
+        max_entries: maxEntries !== '' ? parseInt(maxEntries, 10) : null,
+        guaranteed_pool: guaranteedPool !== '' ? parseInt(guaranteedPool, 10) : null,
+        allows_rebuys: rebuyAllowed,
+        rebuy_end_level: rebuyLevels,
+        rebuy_amount: rebuyCost,
+        rebuy_chips: rebuyChips,
+        max_rebuys: maxRebuys !== '' ? parseInt(maxRebuys, 10) : null,
+        allows_addon: addonAllowed,
+        addon_amount: addonCost,
+        addon_chips: addonChips,
+        addon_at_break: addonAtBreak !== '' ? parseInt(addonAtBreak, 10) : null,
+        late_registration_levels: lateRegLevels,
+        is_multi_day: isMultiDay,
+        total_days: isMultiDay ? Math.max(2, parseInt(totalDays, 10) || 2) : 1,
+        flight_label: isMultiDay && flightLabel.trim() ? flightLabel.trim() : null,
+        resume_time: isMultiDay && resumeTime ? new Date(resumeTime).toISOString() : null,
+        blind_structure: levels,
+        payout_structure: payoutPayload,
+        paying_places: payoutPayload.length,
+        leaderboard_id: leaderboardId || null,
+        bounty_amount: ['bounty', 'pko'].includes(tournamentType)
+          ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
+          : null,
+        settings: buildSettings(),
+      };
+      if (scheduledStart) {
+        const parsedStart = new Date(scheduledStart);
+        if (!isNaN(parsedStart.getTime())) payload.scheduled_start = parsedStart.toISOString();
+      }
+
+      const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name, tournament_type: tournamentType,
-          buyin_amount: buyinAmount, buyin_fee: buyinFee,
-          starting_chips: startingChips,
-          max_entries: maxEntries ? parseInt(maxEntries) : null,
-          guaranteed_pool: guaranteedPool ? parseInt(guaranteedPool) : null,
-          // 2026-07-25 audit fix: PUT passes fields straight to the DB - use the
-          // real column names, not the drifted rebuy_cost/rebuy_levels/addon_cost
-          allows_rebuys: rebuyAllowed, rebuy_end_level: rebuyLevels,
-          rebuy_amount: rebuyCost, rebuy_chips: rebuyChips,
-          allows_addon: addonAllowed, addon_amount: addonCost, addon_chips: addonChips,
-          late_registration_levels: lateRegLevels,
-          blind_structure: levels,
-          payout_structure: payoutPayload,
-          paying_places: payoutPayload.length,
-          // null means "score into the venue's active season" rather than
-          // pinning this event to one board.
-          leaderboard_id: leaderboardId || null,
-          // Bounty portion of the buy-in. Only meaningful for bounty and PKO
-          // events; cleared otherwise so a type change cannot leave a stale
-          // slice being carved out of the prize pool.
-          bounty_amount: ['bounty', 'pko'].includes(tournamentType)
-            ? (bountyAmount === '' ? null : parseInt(bountyAmount, 10))
-            : null,
-          // MERGED, never replaced: the blob also carries clock_state (kept
-          // server-side) and anything a future screen adds.
-          settings: buildSettings()
-        })
+        body: JSON.stringify(payload),
       });
-      // The server runs the same structure rules. Surface ITS message rather
-      // than a generic failure, so a rejection nobody expected is readable.
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
-        const serverMsg = json?.error?.message;
+        const serverMsg = typeof json?.error === 'string' ? json.error : json?.error?.message;
         setToast({ type: 'error', text: serverMsg || `Save Failed (${res.status}). Please Try Again.` });
         return;
       }
-      setSaved(true); setTimeout(() => setSaved(false), 2000); broadcastChange('tournaments');
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Save Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setSaving(false); }
+      setSaved(true);
+      setToast({ type: 'success', text: 'Tournament Settings Saved.' });
+      setTimeout(() => setSaved(false), 2000);
+      broadcastChange('tournaments');
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Save Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  // Calculate payouts
-  const totalPool = estimatedEntries * buyinAmount;
-  // 2026-07-30: canonical editable payout table (array of { place, pct }) + live validation.
-  const payoutSum = customPayouts.reduce((s, p) => s + (Number(p.pct) || 0), 0);
-  const payoutSumOk = customPayouts.length > 0 && Math.abs(payoutSum - 100) <= 0.5;
   const payoutRows = customPayouts.map((p, i) => ({
     place: p.place || i + 1,
     pct: Number(p.pct) || 0,
-    amount: Math.round(totalPool * (Number(p.pct) || 0) / 100)
+    amount: Math.round((totalPool * (Number(p.pct) || 0)) / 100),
   }));
   const totalMinutes = levels.reduce((sum, l) => sum + (l.duration ?? l.duration_minutes ?? 0), 0);
   const totalHours = (totalMinutes / 60).toFixed(1);
   const levelCount = levels.filter(l => !l.is_break).length;
   const breakCount = levels.filter(l => l.is_break).length;
+  const hasPaidEntries = (tournament?.current_entries || 0) > 0;
+  const backHref = id ? `/commander/td/${id}` : '/commander/tournaments';
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-    </div>
-  );
+  if (loading) {
+    return (
+      <CommanderLayout title="Tournament Settings" backHref={backHref}>
+        <div className="min-h-[60vh] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+        </div>
+      </CommanderLayout>
+    );
+  }
+
+  if (loadError || !tournament) {
+    return (
+      <CommanderLayout title="Tournament Settings" backHref={backHref}>
+        <LoadError message={loadError || 'Could Not Load Tournament Settings'} onRetry={() => loadTournament()} />
+      </CommanderLayout>
+    );
+  }
 
   const TABS = [
     { key: 'structure', label: 'Blind Structure', icon: Clock },
     { key: 'config', label: 'Configuration', icon: Settings },
-    { key: 'payouts', label: 'Payouts', icon: DollarSign }
+    { key: 'payouts', label: 'Payouts', icon: DollarSign },
   ];
 
+  const payoutDiff = Number((100 - payoutSum).toFixed(2));
+
   return (
-    <>
+    <CommanderLayout title="Tournament Settings" backHref={backHref}>
       <SEOHead
         title="Commander - Settings"
         description="Club Commander Poker Room Management Tool."
@@ -716,20 +969,26 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-center justify-between gap-2 flex-shrink-0" data-page-bar="">
           <h1 className="sr-only">Tournament Settings</h1>
           <div className="flex items-center gap-3 min-w-0">
-            <button onClick={() => router.back()} aria-label="Back"
+            <button type="button" onClick={() => router.back()} aria-label="Back"
               className="w-11 h-11 flex items-center justify-center rounded-lg transition-colors flex-shrink-0" style={{ background: '#2A4560', border: '1px solid #3A5873' }}>
               <ArrowLeft className="w-5 h-5 text-white" />
             </button>
             <p className="text-xs font-semibold text-[#BDD0E2] truncate" role="status">{name}</p>
           </div>
-          <button onClick={saveSettings} disabled={saving || saveBlocked}
+          <button
+            type="button"
+            onClick={saveSettings}
+            disabled={saving || saveBlocked}
             title={saveBlocked
               ? (structureErrorList.length > 0
                 ? 'Fix The Blind Structure Errors First'
-                : 'Acknowledge The Blind Structure Warnings First')
+                : !warningsAcknowledged
+                  ? 'Acknowledge The Blind Structure Warnings First'
+                  : 'Payout Percentages Must Total 100%')
               : 'Save'}
             className={`ml-auto px-4 min-h-[44px] rounded-lg text-sm font-semibold flex items-center gap-2 ${saved ? 'bg-[#31A24C] text-white' : 'bg-[#0C55C0] text-white active:bg-[#0A4AA8]'
-              } disabled:opacity-50`}>
+              } disabled:opacity-50`}
+          >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> :
               saved ? <Check className="w-4 h-4" /> :
                 saveBlocked ? <AlertTriangle className="w-4 h-4" /> :
@@ -738,50 +997,80 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
           </button>
           <PageHelp
             title="Tournament Settings"
-            summary="Edit This Tournament In Three Tabs: Blind Structure For The Levels, Configuration For Buy In, Stacks And Format, And Payouts For The Prize Split. Save Stays Locked Until Every Blind Structure Error Is Fixed And Every Warning Acknowledged."
+            summary="Edit This Tournament In Three Tabs: Blind Structure For The Levels, Configuration For Buy-In, Stacks And Format, And Payouts For The Prize Split. Save Stays Locked Until Every Blind Structure Error Is Fixed, Every Warning Acknowledged, And Payouts Total 100%."
           />
         </div>
+
+        {/* Paid Entries Warning Banner */}
+        {hasPaidEntries && (
+          <div className="bg-[#22D3EE]/10 border-b border-[#22D3EE]/35 px-4 py-2 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+            <p className="text-xs text-[#E0F2FE]">
+              This Tournament Already Has {tournament.current_entries} Paid Entr{tournament.current_entries === 1 ? 'y' : 'ies'}. Changing Buy-In, Bounty, Or Starting Chips Affects Live Accounting.
+            </p>
+          </div>
+        )}
 
         {/* Tabs */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1">
           {TABS.map(tab => (
-            <button key={tab.key} onClick={() => setActiveTab(tab.key)}
+            <button type="button" key={tab.key} onClick={() => setActiveTab(tab.key)}
               className={`px-4 py-3 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px ${activeTab === tab.key
                 ? 'text-[#86DAFF] border-[#1981EC]'
                 : 'text-[#BDD0E2] border-transparent'
                 }`}>
               <tab.icon className="w-4 h-4" /> {tab.label}
+              {tab.key === 'payouts' && !payoutSumOk && (
+                <span className="w-2 h-2 rounded-full bg-[#EF4444]" aria-label="Payout Total Invalid" />
+              )}
             </button>
           ))}
         </div>
 
-        {/* Saved Templates toolbar */}
+        {/* Saved Venue Templates toolbar */}
         <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-2 flex items-center gap-2 flex-wrap">
-          <button onClick={openTemplatePicker}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]">
-            {showTemplatePicker ? 'Hide Templates' : 'Load Template'}
+          <button type="button" onClick={openTemplatePicker}
+            className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#132A42] border border-[#445E77] text-[#F2F7FF] active:bg-[#1B3753]">
+            {showTemplatePicker ? 'Hide Venue Templates' : 'Load Venue Template'}
           </button>
-          <div className="flex items-center gap-2 ml-auto">
+          <div className="flex items-center gap-2 ml-auto flex-wrap">
             <input type="text" value={templateName} onChange={e => setTemplateName(e.target.value)}
-              placeholder="Template Name"
-              className="px-2 py-1.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none w-40 placeholder-[#93A9C0]" />
-            <button onClick={saveAsTemplate} disabled={templateBusy || !templateName.trim()}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#0C55C0] text-white disabled:opacity-50">
-              {templateBusy ? 'Saving...' : 'Save As Template'}
+              placeholder="Venue Template Name"
+              aria-label="Venue Template Name"
+              className="px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-xs text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none w-48 placeholder-[#93A9C0]" />
+            <button type="button" onClick={saveAsTemplate} disabled={templateBusy || !templateName.trim()}
+              className="px-3 py-2 rounded-lg text-xs font-semibold bg-[#0C55C0] text-white inline-flex items-center gap-1.5 disabled:opacity-50">
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              {templateBusy ? 'Saving...' : 'Save As Venue Template'}
             </button>
           </div>
           {showTemplatePicker && (
             <div className="w-full mt-2 border-t border-[#445E77] pt-2">
               {templates.length === 0 ? (
-                <p className="text-xs text-[#9FB3C8]">No Saved Templates For This Venue Yet.</p>
+                <p className="text-xs text-[#9FB3C8]">No Saved Venue Templates Yet.</p>
               ) : (
-                <div className="flex flex-col gap-1 max-h-48 overflow-y-auto">
+                <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto">
                   {templates.map(tpl => (
-                    <button key={tpl.id} onClick={() => loadSavedTemplate(tpl)}
-                      className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0D192E] hover:bg-[#132240] text-left">
-                      <span className="text-sm text-[#F2F7FF]">{tpl.name}</span>
-                      <span className="text-[10px] text-[#9FB3C8]">{parseBlinds(tpl.blind_structure).filter(l => !l.is_break).length} Levels</span>
-                    </button>
+                    <div key={tpl.id} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-[#0D192E] border border-[#445E77]/60">
+                      <button
+                        type="button"
+                        onClick={() => loadSavedTemplate(tpl)}
+                        className="flex-1 flex items-center justify-between text-left hover:text-[#86DAFF]"
+                      >
+                        <span className="text-sm font-semibold text-[#F2F7FF]">{tpl.name}</span>
+                        <span className="text-xs text-[#9FB3C8]">
+                          ${tpl.buyin_amount ?? 0}+${tpl.buyin_fee ?? 0} · {parseBlinds(tpl.blind_structure).filter(l => !l.is_break).length} Levels
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete Template ${tpl.name}`}
+                        onClick={() => deleteSavedTemplate(tpl)}
+                        className="p-1.5 rounded-lg text-[#EF4444] hover:bg-[#EF4444]/15"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               )}
@@ -800,26 +1089,23 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               <div className="grid grid-cols-4 gap-2">
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-lg font-bold text-white">{levelCount}</p>
-                  <p className="text-[10px] text-[#BDD0E2]">Levels</p>
+                  <p className="text-xs text-[#BDD0E2]">Levels</p>
                 </div>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-lg font-bold text-white">{breakCount}</p>
-                  <p className="text-[10px] text-[#BDD0E2]">Breaks</p>
+                  <p className="text-xs text-[#BDD0E2]">Breaks</p>
                 </div>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-lg font-bold text-white">{totalMinutes}m</p>
-                  <p className="text-[10px] text-[#BDD0E2]">Total</p>
+                  <p className="text-xs text-[#BDD0E2]">Total</p>
                 </div>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-lg font-bold text-white">{totalHours}h</p>
-                  <p className="text-[10px] text-[#BDD0E2]">Hours</p>
+                  <p className="text-xs text-[#BDD0E2]">Hours</p>
                 </div>
               </div>
 
-              {/* ===== VALIDATION PANEL =====
-                  Errors block the save outright. Warnings are shown and can be
-                  acknowledged, because a turbo with 8-minute levels or a deep
-                  stack with 90-minute levels is a real structure, not a typo. */}
+              {/* Validation panel */}
               {structureErrorList.length > 0 && (
                 <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-3">
                   <div className="flex items-center gap-2 mb-2">
@@ -860,6 +1146,7 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                     ))}
                   </ul>
                   <button
+                    type="button"
                     onClick={() => setAckedWarnings(warningsAcknowledged ? '' : warningSignature)}
                     className={`w-full min-h-[44px] rounded-lg text-sm font-semibold flex items-center justify-center gap-2 ${warningsAcknowledged
                       ? 'bg-[#31A24C]/20 text-[#31A24C] border border-[#31A24C]/40'
@@ -882,30 +1169,62 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                 </div>
               )}
 
-              {/* Templates */}
-              <div>
-                <p className="text-xs text-[#BDD0E2] mb-2 uppercase tracking-wider">Load Template</p>
-                <div className="flex gap-2">
-                  {Object.entries(STRUCTURE_TEMPLATES || {}).map(([key, template]) => (
-                    <button key={key} onClick={() => loadTemplate(key)}
-                      className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-sm text-[#F2F7FF] font-medium active:bg-[#1B3753]">
-                      {template.name}
-                    </button>
-                  ))}
+              {/* Built-in Templates + Auto Break Helper */}
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs text-[#BDD0E2] mb-2 uppercase tracking-wider">Quick Structure Presets</p>
+                  <div className="flex gap-2">
+                    {Object.entries(STRUCTURE_TEMPLATES).map(([key, template]) => (
+                      <button type="button" key={key} onClick={() => loadTemplate(key)}
+                        className="flex-1 py-2.5 rounded-lg bg-[#132A42] border border-[#445E77] text-sm text-[#F2F7FF] font-medium active:bg-[#1B3753]">
+                        {template.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Add Break Every N Levels Generator */}
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 flex items-center gap-2 flex-wrap">
+                  <Coffee className="w-4 h-4 text-[#22D3EE]" />
+                  <span className="text-xs font-semibold text-[#BDD0E2]">Insert</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="60"
+                    value={breakDurationMin}
+                    onChange={(e) => setBreakDurationMin(e.target.value)}
+                    aria-label="Break Duration Minutes"
+                    className="w-14 px-2 py-1 bg-[#132A42] border border-[#5A7590] rounded text-center text-xs text-white"
+                  />
+                  <span className="text-xs text-[#BDD0E2]">Min Break Every</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="20"
+                    value={breakEveryN}
+                    onChange={(e) => setBreakEveryN(e.target.value)}
+                    aria-label="Levels Between Breaks"
+                    className="w-14 px-2 py-1 bg-[#132A42] border border-[#5A7590] rounded text-center text-xs text-white"
+                  />
+                  <span className="text-xs text-[#BDD0E2]">Levels</span>
+                  <button
+                    type="button"
+                    onClick={addBreakEveryNLevels}
+                    className="ml-auto px-3 py-1.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold"
+                  >
+                    Apply Breaks
+                  </button>
                 </div>
               </div>
 
               {/* Level Table */}
               <div className="space-y-1">
-                {/* Header */}
-                <div className="grid grid-cols-[40px_1fr_1fr_1fr_60px_40px_40px] gap-1 px-2 text-[10px] text-[#BDD0E2] uppercase tracking-wider">
+                <div className="grid grid-cols-[40px_1fr_1fr_1fr_60px_40px_40px] gap-1 px-2 text-xs text-[#BDD0E2] uppercase tracking-wider">
                   <span>#</span><span>Small</span><span>Big</span><span>Ante</span><span>Min</span><span></span><span></span>
                 </div>
 
                 {levels.map((level, i) => {
                   const levelNum = levels.slice(0, i + 1).filter(l => !l.is_break).length;
-                  // Inline highlight so the TD sees WHICH row is wrong without
-                  // matching a message list against the table by eye.
                   const sev = rowSeverity[i];
                   const rowBorder = sev === 'error'
                     ? 'border-[#EF4444]'
@@ -920,10 +1239,10 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                           onChange={e => updateLevel(i, 'duration', e.target.value)}
                           className="w-14 px-2 py-1 bg-[#132A42] rounded text-center text-sm text-white"
                         />
-                        <span className="text-[10px] text-[#22D3EE]">Min</span>
-                        <button onClick={() => moveLevel(i, -1)} className="p-1"><ChevronUp className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
-                        <button onClick={() => moveLevel(i, 1)} className="p-1"><ChevronDown className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
-                        <button onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
+                        <span className="text-xs text-[#22D3EE]">Min</span>
+                        <button type="button" aria-label="Move Break Up" onClick={() => moveLevel(i, -1)} className="p-1"><ChevronUp className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
+                        <button type="button" aria-label="Move Break Down" onClick={() => moveLevel(i, 1)} className="p-1"><ChevronDown className="w-3.5 h-3.5 text-[#BDD0E2]" /></button>
+                        <button type="button" aria-label="Remove Break" onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
                       </div>
                     );
                   }
@@ -944,10 +1263,10 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                         onChange={e => updateLevel(i, 'duration', e.target.value)}
                         className="px-2 py-1.5 bg-[#132A42] rounded text-sm text-white text-center" />
                       <div className="flex flex-col">
-                        <button onClick={() => moveLevel(i, -1)} className="p-0.5"><ChevronUp className="w-3 h-3 text-[#BDD0E2]" /></button>
-                        <button onClick={() => moveLevel(i, 1)} className="p-0.5"><ChevronDown className="w-3 h-3 text-[#BDD0E2]" /></button>
+                        <button type="button" aria-label="Move Level Up" onClick={() => moveLevel(i, -1)} className="p-0.5"><ChevronUp className="w-3 h-3 text-[#BDD0E2]" /></button>
+                        <button type="button" aria-label="Move Level Down" onClick={() => moveLevel(i, 1)} className="p-0.5"><ChevronDown className="w-3 h-3 text-[#BDD0E2]" /></button>
                       </div>
-                      <button onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
+                      <button type="button" aria-label="Remove Level" onClick={() => removeLevel(i)} className="p-1"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
                     </div>
                   );
                 })}
@@ -955,11 +1274,11 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
 
               {/* Add buttons */}
               <div className="flex gap-2">
-                <button onClick={addLevel}
+                <button type="button" onClick={addLevel}
                   className="flex-1 py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                   <Plus className="w-4 h-4" /> Add Level
                 </button>
-                <button onClick={addBreak}
+                <button type="button" onClick={addBreak}
                   className="flex-1 py-3 rounded-xl bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#22D3EE]/20">
                   <Coffee className="w-4 h-4" /> Add Break
                 </button>
@@ -970,11 +1289,18 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
           {/* ===== CONFIGURATION TAB ===== */}
           {activeTab === 'config' && (
             <div className="p-4 space-y-4">
-              {/* Tournament Name */}
-              <div>
-                <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Tournament Name</label>
-                <input type="text" value={name} onChange={e => setName(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+              {/* Tournament Name + Scheduled Start */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Tournament Name</label>
+                  <input type="text" value={name} onChange={e => setName(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                </div>
+                <div>
+                  <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Scheduled Start</label>
+                  <input type="datetime-local" value={scheduledStart} onChange={e => setScheduledStart(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
+                </div>
               </div>
 
               {/* Type */}
@@ -989,7 +1315,7 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                     { key: 'satellite', label: 'Satellite' },
                     { key: 'turbo', label: 'Turbo' },
                   ].map(type => (
-                    <button key={type.key} onClick={() => setTournamentType(type.key)}
+                    <button type="button" key={type.key} onClick={() => setTournamentType(type.key)}
                       className={`h-11 rounded-lg text-sm font-medium ${tournamentType === type.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>{type.label}</button>
                   ))}
@@ -999,7 +1325,7 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               {/* Payout Rounding */}
               <div>
                 <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Round Payouts To</label>
-                <p className="text-[10px] text-[#9FB3C8] mb-2">
+                <p className="text-xs text-[#9FB3C8] mb-2">
                   Every Place Is Floored To This Denomination And The Remainder Goes To 1st Place, So The Total Still Equals The Prize Pool
                 </p>
                 <div className="grid grid-cols-4 gap-2">
@@ -1009,7 +1335,7 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                     { value: 25, label: '$25' },
                     { value: 100, label: '$100' },
                   ].map(d => (
-                    <button key={d.value} onClick={() => setPayoutDenomination(d.value)}
+                    <button type="button" key={d.value} onClick={() => setPayoutDenomination(d.value)}
                       className={`h-11 rounded-lg text-sm font-medium ${Number(payoutDenomination) === d.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>{d.label}</button>
                   ))}
@@ -1022,13 +1348,10 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">
                     {tournamentType === 'pko' ? 'Starting Bounty' : 'Bounty Per Knockout'}
                   </label>
-                  <p className="text-[10px] text-[#9FB3C8] mb-2">
+                  <p className="text-xs text-[#9FB3C8] mb-2">
                     Taken Out Of The Buy-In, Not Added On Top. A ${Number(buyinAmount || 0).toLocaleString()} Buy-In
                     With A ${Number(bountyAmount || 0).toLocaleString()} Bounty Puts
                     ${Math.max(0, Number(buyinAmount || 0) - Number(bountyAmount || 0)).toLocaleString()} Into The Prize Pool.
-                    {tournamentType === 'pko'
-                      ? ' On A Knockout The Eliminator Takes Half In Cash And Adds Half To Their Own Bounty.'
-                      : ' Every Knockout Pays This Amount In Cash.'}
                   </p>
                   <input type="number" inputMode="numeric" value={bountyAmount}
                     onChange={e => setBountyAmount(e.target.value)}
@@ -1042,7 +1365,7 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                 <div className="space-y-3">
                   <div>
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Seat Value</label>
-                    <p className="text-[10px] text-[#9FB3C8] mb-2">
+                    <p className="text-xs text-[#9FB3C8] mb-2">
                       What One Seat Is Worth. Leave At 0 To Pay A Normal Cash Ladder Instead Of Seats.
                     </p>
                     <input type="number" inputMode="numeric" value={seatValue}
@@ -1051,9 +1374,8 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                   </div>
                   <div>
                     <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Seats Awarded</label>
-                    <p className="text-[10px] text-[#9FB3C8] mb-2">
-                      Leave Blank To Award As Many Seats As The Prize Pool Funds. Any Money Left Over Is Paid To The
-                      Next Finisher As A Cash Bubble Prize.
+                    <p className="text-xs text-[#9FB3C8] mb-2">
+                      Leave Blank To Award As Many Seats As The Prize Pool Funds. Remainder Pays As A Cash Bubble Prize.
                     </p>
                     <input type="number" inputMode="numeric" value={seatsAwarded}
                       onChange={e => setSeatsAwarded(e.target.value)} placeholder="Auto"
@@ -1062,39 +1384,67 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                 </div>
               )}
 
-              {/* Clock Color */}
-              <div>
-                <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Clock Color</label>
-                <p className="text-[10px] text-[#9FB3C8] mb-2">Assign A Unique Color To Distinguish This Tournament's Clock Display</p>
-                <div className="grid grid-cols-6 gap-2">
-                  {[
-                    { key: 'navy', label: 'Navy', from: '#2C3E6B', to: '#1E2D52' },
-                    { key: 'red', label: 'Red', from: '#6B2C2C', to: '#521E1E' },
-                    { key: 'green', label: 'Green', from: '#2C6B3E', to: '#1E522D' },
-                    { key: 'purple', label: 'Purple', from: '#17325A', to: '#10264A' },
-                    { key: 'gold', label: 'Gold', from: '#2C4A66', to: '#1E3A52' },
-                    { key: 'teal', label: 'Teal', from: '#2C5F6B', to: '#1E4852' },
-                  ].map(c => (
-                    <button key={c.key} onClick={() => setClockColor(c.key)}
-                      className={`py-3 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all ${clockColor === c.key ? 'ring-2 ring-white ring-offset-2 ring-offset-[#040D18] scale-105' : 'opacity-70 hover:opacity-100'
-                        }`}
-                      style={{ background: `linear-gradient(180deg, ${c.from}, ${c.to})`, color: '#fff' }}>
-                      {c.label}
+              {/* Clock Color + Clock Preset + Shot Clock */}
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Clock Color</label>
+                  <p className="text-xs text-[#9FB3C8] mb-2">Assign A Unique Color To Distinguish This Tournament&apos;s Clock Display</p>
+                  <div className="grid grid-cols-6 gap-2">
+                    {[
+                      { key: 'navy', label: 'Navy', from: '#2C3E6B', to: '#1E2D52' },
+                      { key: 'red', label: 'Red', from: '#6B2C2C', to: '#521E1E' },
+                      { key: 'green', label: 'Green', from: '#2C6B3E', to: '#1E522D' },
+                      { key: 'royal', label: 'Royal', from: '#17325A', to: '#10264A' },
+                      { key: 'ice', label: 'Ice', from: '#2C4A66', to: '#1E3A52' },
+                      { key: 'teal', label: 'Teal', from: '#2C5F6B', to: '#1E4852' },
+                    ].map(c => {
+                      const selected = clockColor === c.key || (c.key === 'royal' && clockColor === 'purple') || (c.key === 'ice' && clockColor === 'gold');
+                      return (
+                        <button type="button" key={c.key} onClick={() => setClockColor(c.key)}
+                          className={`py-3 rounded-lg text-xs font-bold uppercase tracking-wider transition-all ${selected ? 'ring-2 ring-white ring-offset-2 ring-offset-[#040D18] scale-105' : 'opacity-70 hover:opacity-100'
+                            }`}
+                          style={{ background: `linear-gradient(180deg, ${c.from}, ${c.to})`, color: '#FFFFFF' }}>
+                          {c.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">TV Clock Preset</label>
+                    <select value={clockPresetId} onChange={e => setClockPresetId(e.target.value)}
+                      className="w-full h-11 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none">
+                      <option value="">Default Clock Theme</option>
+                      {clockPresets.map(cp => (
+                        <option key={cp.id} value={cp.id}>{cp.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="bg-[#0A1829] rounded-xl px-4 py-2.5 border border-[#445E77] flex items-center justify-between">
+                    <div>
+                      <span className="text-sm font-medium text-white block">Shot Clock Enabled</span>
+                      <span className="text-xs text-[#9FB3C8]">30-Second Action Timer On Floor</span>
+                    </div>
+                    <button type="button" onClick={() => setShotClockEnabled(!shotClockEnabled)}
+                      aria-label="Toggle Shot Clock"
+                      className={`w-12 h-6 rounded-full transition-colors ${shotClockEnabled ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                      <div className={`w-5 h-5 rounded-full bg-white transition-transform ${shotClockEnabled ? 'translate-x-6' : 'translate-x-0.5'}`} />
                     </button>
-                  ))}
+                  </div>
                 </div>
               </div>
 
               {/* Season Leaderboard */}
               <div>
                 <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Season Leaderboard</label>
-                <p className="text-[10px] text-[#9FB3C8] mb-2">
-                  Points Are Awarded When This Tournament Is Finalized. Leave On Automatic To Score
-                  Into Whichever Season Is Active At The Time.
+                <p className="text-xs text-[#9FB3C8] mb-2">
+                  Points Are Awarded When This Tournament Is Finalized. Leave On Automatic To Score Into Whichever Season Is Active.
                 </p>
                 <select value={leaderboardId} onChange={e => setLeaderboardId(e.target.value)}
                   className="w-full h-12 px-3 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none">
-                  <option value="">Automatic (Venue's Active Season)</option>
+                  <option value="">Automatic (Venue&apos;s Active Season)</option>
                   {leaderboards.map(lb => (
                     <option key={lb.id} value={lb.id}>
                       {lb.name}{lb.is_active ? ' (Active)' : ''}
@@ -1102,22 +1452,22 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                   ))}
                 </select>
                 {leaderboards.length === 0 && (
-                  <p className="text-[10px] text-[#22D3EE] mt-1">
+                  <p className="text-xs text-[#22D3EE] mt-1">
                     No Seasons Exist Yet. Create One At Commander, Tournament Leaderboards.
                   </p>
                 )}
               </div>
 
-              {/* Buy-in */}
+              {/* Buy-in ($0 freeroll safe) */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Buy-In ($)</label>
-                  <input type="number" value={buyinAmount} onChange={e => setBuyinAmount(parseInt(e.target.value) || 0)}
+                  <input type="number" min="0" value={buyinAmount} onChange={e => setBuyinAmount(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0))}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">House Fee ($)</label>
-                  <input type="number" value={buyinFee} onChange={e => setBuyinFee(parseInt(e.target.value) || 0)}
+                  <input type="number" min="0" value={buyinFee} onChange={e => setBuyinFee(e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0))}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
               </div>
@@ -1126,12 +1476,12 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Starting Chips</label>
-                  <input type="number" value={startingChips} onChange={e => setStartingChips(parseInt(e.target.value) || 0)}
+                  <input type="number" min="0" value={startingChips} onChange={e => setStartingChips(parseInt(e.target.value, 10) || 0)}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Late Reg (Levels)</label>
-                  <input type="number" value={lateRegLevels} onChange={e => setLateRegLevels(parseInt(e.target.value) || 0)}
+                  <input type="number" min="0" value={lateRegLevels} onChange={e => setLateRegLevels(parseInt(e.target.value, 10) || 0)}
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none" />
                 </div>
               </div>
@@ -1140,43 +1490,80 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Max Entries</label>
-                  <input type="number" value={maxEntries} onChange={e => setMaxEntries(e.target.value)}
+                  <input type="number" min="0" value={maxEntries} onChange={e => setMaxEntries(e.target.value)}
                     placeholder="Unlimited"
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none placeholder-[#93A9C0]" />
                 </div>
                 <div>
                   <label className="text-xs text-[#BDD0E2] uppercase tracking-wider block mb-1">Guarantee ($)</label>
-                  <input type="number" value={guaranteedPool} onChange={e => setGuaranteedPool(e.target.value)}
+                  <input type="number" min="0" value={guaranteedPool} onChange={e => setGuaranteedPool(e.target.value)}
                     placeholder="None"
                     className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] focus:border-[#1981EC] focus:outline-none placeholder-[#93A9C0]" />
                 </div>
+              </div>
+
+              {/* Multi-Day Settings */}
+              <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium text-white">Multi-Day Event</span>
+                  <button type="button" onClick={() => setIsMultiDay(!isMultiDay)}
+                    aria-label="Toggle Multi-Day Event"
+                    className={`w-12 h-6 rounded-full transition-colors ${isMultiDay ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
+                    <div className={`w-5 h-5 rounded-full bg-white transition-transform ${isMultiDay ? 'translate-x-6' : 'translate-x-0.5'}`} />
+                  </button>
+                </div>
+                {isMultiDay && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Total Days</label>
+                      <input type="number" min="2" max="10" value={totalDays} onChange={e => setTotalDays(parseInt(e.target.value, 10) || 2)}
+                        className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Flight Label</label>
+                      <input type="text" value={flightLabel} onChange={e => setFlightLabel(e.target.value)} placeholder="Day 1A"
+                        className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Day 2 Resume Time</label>
+                      <input type="datetime-local" value={resumeTime} onChange={e => setResumeTime(e.target.value)}
+                        className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white" />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Rebuys */}
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-white">Rebuys</span>
-                  <button onClick={() => setRebuyAllowed(!rebuyAllowed)}
+                  <button type="button" onClick={() => setRebuyAllowed(!rebuyAllowed)}
+                    aria-label="Toggle Rebuys"
                     className={`w-12 h-6 rounded-full transition-colors ${rebuyAllowed ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${rebuyAllowed ? 'translate-x-6' : 'translate-x-0.5'}`} />
                   </button>
                 </div>
                 {rebuyAllowed && (
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                     <div>
-                      <label className="text-[10px] text-[#BDD0E2]">Thru Level</label>
-                      <input type="number" value={rebuyLevels} onChange={e => setRebuyLevels(parseInt(e.target.value) || 0)}
+                      <label className="text-xs text-[#BDD0E2]">Thru Level</label>
+                      <input type="number" value={rebuyLevels} onChange={e => setRebuyLevels(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
                     </div>
                     <div>
-                      <label className="text-[10px] text-[#BDD0E2]">Cost ($)</label>
-                      <input type="number" value={rebuyCost} onChange={e => setRebuyCost(parseInt(e.target.value) || 0)}
+                      <label className="text-xs text-[#BDD0E2]">Cost ($)</label>
+                      <input type="number" value={rebuyCost} onChange={e => setRebuyCost(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
                     </div>
                     <div>
-                      <label className="text-[10px] text-[#BDD0E2]">Chips</label>
-                      <input type="number" value={rebuyChips} onChange={e => setRebuyChips(parseInt(e.target.value) || 0)}
+                      <label className="text-xs text-[#BDD0E2]">Chips</label>
+                      <input type="number" value={rebuyChips} onChange={e => setRebuyChips(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2]">Max Rebuys</label>
+                      <input type="number" value={maxRebuys} onChange={e => setMaxRebuys(e.target.value)} placeholder="Unlimited"
+                        className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center placeholder-[#93A9C0]" />
                     </div>
                   </div>
                 )}
@@ -1186,22 +1573,28 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               <div className="bg-[#0A1829] rounded-xl p-4 border border-[#445E77] space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium text-white">Add-On</span>
-                  <button onClick={() => setAddonAllowed(!addonAllowed)}
+                  <button type="button" onClick={() => setAddonAllowed(!addonAllowed)}
+                    aria-label="Toggle Add-On"
                     className={`w-12 h-6 rounded-full transition-colors ${addonAllowed ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`}>
                     <div className={`w-5 h-5 rounded-full bg-white transition-transform ${addonAllowed ? 'translate-x-6' : 'translate-x-0.5'}`} />
                   </button>
                 </div>
                 {addonAllowed && (
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-2">
                     <div>
-                      <label className="text-[10px] text-[#BDD0E2]">Cost ($)</label>
-                      <input type="number" value={addonCost} onChange={e => setAddonCost(parseInt(e.target.value) || 0)}
+                      <label className="text-xs text-[#BDD0E2]">Cost ($)</label>
+                      <input type="number" value={addonCost} onChange={e => setAddonCost(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
                     </div>
                     <div>
-                      <label className="text-[10px] text-[#BDD0E2]">Chips</label>
-                      <input type="number" value={addonChips} onChange={e => setAddonChips(parseInt(e.target.value) || 0)}
+                      <label className="text-xs text-[#BDD0E2]">Chips</label>
+                      <input type="number" value={addonChips} onChange={e => setAddonChips(parseInt(e.target.value, 10) || 0)}
                         className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-[#BDD0E2]">At Break #</label>
+                      <input type="number" value={addonAtBreak} onChange={e => setAddonAtBreak(e.target.value)} placeholder="1"
+                        className="w-full px-2 py-2 bg-[#132A42] rounded-lg text-sm text-white text-center placeholder-[#93A9C0]" />
                     </div>
                   </div>
                 )}
@@ -1220,19 +1613,25 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                   <span className="text-lg font-bold text-white">{estimatedEntries}</span>
                 </div>
                 <input type="range" min="6" max="200" value={estimatedEntries}
-                  onChange={e => setEstimatedEntries(parseInt(e.target.value))}
+                  onChange={e => setEstimatedEntries(parseInt(e.target.value, 10))}
                   className="w-full accent-[#86DAFF]" />
-                <div className="flex justify-between text-[10px] text-[#BDD0E2]">
+                <div className="flex justify-between text-xs text-[#BDD0E2]">
                   <span>6</span><span>50</span><span>100</span><span>150</span><span>200</span>
                 </div>
               </div>
 
-              {/* Pool summary */}
-              <div className="grid grid-cols-3 gap-2">
+              {/* Pool summary (accounts for bounty carve-out & guarantee floor) */}
+              <div className={`grid gap-2 ${poolMetrics.bountyPool > 0 ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'}`}>
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">Prize Pool</p>
                   <p className="text-lg font-bold text-[#31A24C]">${totalPool.toLocaleString()}</p>
                 </div>
+                {poolMetrics.bountyPool > 0 && (
+                  <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
+                    <p className="text-xs text-[#BDD0E2]">Bounty Pool</p>
+                    <p className="text-lg font-bold text-[#22D3EE]">${poolMetrics.bountyPool.toLocaleString()}</p>
+                  </div>
+                )}
                 <div className="bg-[#0A1829] rounded-xl p-3 text-center border border-[#445E77]">
                   <p className="text-xs text-[#BDD0E2]">House Revenue</p>
                   <p className="text-lg font-bold text-[#86DAFF]">${(estimatedEntries * buyinFee).toLocaleString()}</p>
@@ -1247,35 +1646,51 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
               <div>
                 <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-2">Generate From Preset</p>
                 <div className="grid grid-cols-3 gap-2">
-                  {Object.entries(PAYOUT_STRUCTURES || {}).map(([key, struct]) => (
-                    <button key={key} onClick={() => genPayoutsFromPreset(key)}
+                  {Object.entries(PAYOUT_STRUCTURES).map(([key, struct]) => (
+                    <button type="button" key={key} onClick={() => genPayoutsFromPreset(key)}
                       className={`py-2.5 rounded-lg text-xs font-medium ${payoutStructure === key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
                         }`}>{struct.name.split('(')[0].trim()}</button>
                   ))}
                 </div>
-                <p className="text-[10px] text-[#9FB3C8] mt-2">Presets Seed The Table Below From Your Estimated Entries. Every Place And Percentage Stays Editable Afterwards.</p>
+                <p className="text-xs text-[#9FB3C8] mt-2">Presets Seed The Table Below From Your Estimated Entries. Every Place And Percentage Stays Editable Afterwards.</p>
               </div>
 
-              {/* Total allocation validation */}
-              <div className={`flex items-center justify-between px-4 py-2.5 rounded-lg border ${payoutSumOk
-                ? 'bg-[#31A24C]/10 border-[#31A24C]/30'
-                : 'bg-[#EF4444]/10 border-[#EF4444]/30'}`}>
-                <span className="text-xs text-[#BDD0E2] uppercase tracking-wider">Total Allocation</span>
-                <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
-                  {payoutSum.toFixed(2)}%{payoutSumOk ? '' : ', Must Total 100%'}
-                </span>
+              {/* Live Payout Sum-To-100% Validator */}
+              <div className={`flex items-center justify-between gap-3 flex-wrap px-4 py-3 rounded-xl border ${payoutSumOk
+                ? 'bg-[#31A24C]/10 border-[#31A24C]/35'
+                : 'bg-[#EF4444]/10 border-[#EF4444]/40'}`}>
+                <div>
+                  <span className="text-xs text-[#BDD0E2] uppercase tracking-wider block">Total Allocation Validator</span>
+                  <span className={`text-sm font-bold ${payoutSumOk ? 'text-[#31A24C]' : 'text-[#EF4444]'}`}>
+                    {payoutSum.toFixed(2)}%
+                    {payoutSumOk
+                      ? ' · Valid (Totals 100%)'
+                      : payoutDiff > 0
+                        ? ` · ${payoutDiff.toFixed(2)}% Remaining`
+                        : ` · ${Math.abs(payoutDiff).toFixed(2)}% Over 100%`}
+                  </span>
+                </div>
+                {!payoutSumOk && customPayouts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={autoBalanceFirstPlace}
+                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold"
+                  >
+                    Auto-Balance 1st Place
+                  </button>
+                )}
               </div>
 
               {/* Editable payout table */}
               <div className="space-y-1">
-                <div className="grid grid-cols-[52px_1fr_1fr_40px] gap-2 px-2 text-[10px] text-[#BDD0E2] uppercase tracking-wider">
+                <div className="grid grid-cols-[52px_1fr_1fr_40px] gap-2 px-2 text-xs text-[#BDD0E2] uppercase tracking-wider">
                   <span>Place</span><span>Percent</span><span className="text-right">Payout</span><span></span>
                 </div>
                 {payoutRows.map((p, i) => (
                   <div key={i}
                     className={`grid grid-cols-[52px_1fr_1fr_40px] gap-2 items-center px-2 py-1.5 rounded-lg ${p.place === 1 ? 'bg-[#22D3EE]/10 border border-[#22D3EE]/30' :
                       p.place === 2 ? 'bg-white/5 border border-white/10' :
-                        p.place === 3 ? 'bg-[#B87333]/10 border border-[#B87333]/30' :
+                        p.place === 3 ? 'bg-[#38BDF8]/10 border border-[#38BDF8]/25' :
                           'bg-[#0A1829] border border-[#445E77]'
                       }`}>
                     <span className="text-sm font-bold text-white pl-1">{p.place}</span>
@@ -1286,23 +1701,23 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
                       <span className="text-xs text-[#BDD0E2]">%</span>
                     </div>
                     <span className="text-sm font-bold text-[#31A24C] text-right">${p.amount.toLocaleString()}</span>
-                    <button onClick={() => removePayoutPlace(i)} className="p-1 justify-self-end"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
+                    <button type="button" aria-label={`Remove Place ${p.place}`} onClick={() => removePayoutPlace(i)} className="p-1 justify-self-end"><Trash2 className="w-3.5 h-3.5 text-[#EF4444]" /></button>
                   </div>
                 ))}
               </div>
 
               {/* Add place */}
-              <button onClick={addPayoutPlace}
+              <button type="button" onClick={addPayoutPlace}
                 className="w-full py-3 rounded-xl bg-[#0C55C0]/10 border border-[#1981EC]/30 text-[#86DAFF] text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0C55C0]/20">
                 <Plus className="w-4 h-4" /> Add Place
               </button>
 
               {/* Guarantee check */}
-              {guaranteedPool && totalPool < parseInt(guaranteedPool) && (
+              {poolMetrics.overlay > 0 && (
                 <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4">
                   <p className="text-sm text-[#EF4444] font-medium">
-                    Pool (${totalPool.toLocaleString()}) Is Below Guarantee (${parseInt(guaranteedPool).toLocaleString()}).
-                    House Covers ${(parseInt(guaranteedPool) - totalPool).toLocaleString()} Overlay.
+                    Collected Pool (${poolMetrics.collectedPool.toLocaleString()}) Is Below Guarantee (${parseInt(guaranteedPool, 10).toLocaleString()}).
+                    House Covers ${poolMetrics.overlay.toLocaleString()} Overlay.
                   </p>
                 </div>
               )}
@@ -1311,25 +1726,33 @@ const res = await commanderFetch(`/api/commander/tournaments/${id}`, {
         </div>
       </div>
 
-    
+      <ConfirmDialog />
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
+          maxWidth: 380,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            aria-label="Dismiss Notification"
+            onClick={() => setToast(null)}
+            style={{
+              background: 'none', border: 'none', color: '#FFFFFF',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
-    </>
+    </CommanderLayout>
   );
 }

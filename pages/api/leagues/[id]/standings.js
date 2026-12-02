@@ -28,8 +28,10 @@ export default async function handler(req, res) {
 
     const _authResult = await guardStaff(req, res);
     if (!_authResult) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET']);
       return res.status(405).json({
         success: false,
         error: { code: 'METHOD_NOT_ALLOWED', message: 'Only GET Allowed' }
@@ -101,7 +103,8 @@ export default async function handler(req, res) {
         throw error;
       }
 
-      const formattedStandings = (standings || []).map(entry => ({
+      const formattedStandings = (standings || []).map((entry, idx) => ({
+        rank: idx + 1,
         player_id: entry.player_id,
         player_name: entry.profiles?.display_name || 'Player',
         avatar_url: entry.profiles?.avatar_url,
@@ -128,6 +131,6 @@ export default async function handler(req, res) {
   } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
   }
 }
