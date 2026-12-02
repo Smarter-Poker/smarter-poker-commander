@@ -20,6 +20,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
@@ -220,6 +221,16 @@ export default function StaffActivity() {
     fetchShiftSummary(controller.signal);
     return () => controller.abort();
   }, [activeTab, venueId, fetchShiftSummary]);
+
+  useCommanderSync(
+    venueId || '',
+    () => {
+      if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
+      else if (activeTab === 'shifts') fetchShiftSummary();
+      else fetchIncidents();
+    },
+    { entities: ['tables', 'waitlist', 'cashier', 'tournaments'] }
+  );
 
   const handleAuditFilterChange = (nextFilters) => {
     setAuditFilters(nextFilters);

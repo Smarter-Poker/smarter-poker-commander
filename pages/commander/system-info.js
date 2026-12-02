@@ -16,6 +16,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { supabase } from '../../src/lib/supabase';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
@@ -188,6 +189,10 @@ export default function SystemInfoPage() {
       cleanupRealtime();
     };
   }, [staff, fetchInfo, runRealtimeProbe]);
+
+  useCommanderSync(staff?.venue_id || '', () => fetchInfo({ showRefresh: false }), {
+    entities: ['settings', 'displays', 'print_jobs'],
+  });
 
   // Optional 30s auto-refresh
   useEffect(() => {

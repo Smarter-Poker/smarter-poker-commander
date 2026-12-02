@@ -27,12 +27,13 @@ import {
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, asNumber, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { formatClientDateTime } from '../../src/hooks/useClientNow';
 
 const QUICK_MESSAGES = [
@@ -139,6 +140,7 @@ export default function CommanderAnnouncementsPage() {
   const [tvAnnouncements, setTvAnnouncements] = useState([]);
   const [playerBroadcasts, setPlayerBroadcasts] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [retryingId, setRetryingId] = useState(null);
 
   // Auto-dismiss success alert safely (AN-P0-6)
@@ -184,15 +186,21 @@ export default function CommanderAnnouncementsPage() {
       ]);
       const [tvJson, notifJson] = await Promise.all([readJson(tvRes), readJson(notifRes)]);
 
-      if (tvRes.ok && tvJson?.success) {
-        setTvAnnouncements(asArray(tvJson.data));
+      if (!tvRes.ok || tvJson?.success === false) {
+        setLoadError(apiError(tvRes, tvJson, 'Announcements'));
+      } else {
+        setLoadError(null);
+        setTvAnnouncements(asArray(tvJson?.data));
       }
       if (notifRes.ok && notifJson?.success) {
         const notifPayload = apiData(notifJson);
         setPlayerBroadcasts(asArray(notifPayload.notifications));
       }
     } catch (err) {
-      if (err?.name !== 'AbortError') console.warn('Fetch broadcast history failed:', err);
+      if (err?.name !== 'AbortError') {
+        console.warn('Fetch broadcast history failed:', err);
+        setLoadError('Could Not Load Announcements');
+      }
     } finally {
       setHistoryLoading(false);
     }
@@ -494,6 +502,9 @@ export default function CommanderAnnouncementsPage() {
               <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0" />
               <p className="text-sm text-[#EF4444] font-semibold">{error}</p>
             </div>
+          )}
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchHistory(null, false)} />
           )}
 
           {/* Unified Multi-Surface Composer */}

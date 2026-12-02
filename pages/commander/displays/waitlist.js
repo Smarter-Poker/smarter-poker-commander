@@ -112,7 +112,10 @@ export default function WaitlistDisplay() {
   useEffect(() => {
     const controller = new AbortController();
     fetchSettings(controller.signal);
-    const settingsInterval = setInterval(() => fetchSettings(controller.signal), 30000);
+    const settingsInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchSettings(controller.signal);
+    }, 30000);
     return () => { controller.abort(); clearInterval(settingsInterval); };
   }, [fetchSettings]);
 
@@ -211,7 +214,10 @@ export default function WaitlistDisplay() {
     if (!venueId) return;
     const controller = new AbortController();
     fetchData(controller.signal);
-    const interval = setInterval(() => fetchData(controller.signal), 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchData(controller.signal);
+    }, 30000);
     return () => { controller.abort(); clearInterval(interval); };
   }, [venueId, fetchData]);
 

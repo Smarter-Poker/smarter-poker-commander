@@ -8,7 +8,7 @@
  * - RIGHT: Next Break, Remaining Payouts ticker, optional Corner QR to Live Public Page
  * - TOP: Full-width high-contrast Custom Announcement Ticker (from staff message.js)
  * - MULTI-SCREEN AUTO-ROTATION: Clock <-> Payouts <-> Chip Leaders <-> Seating <-> Schedule (+ ICM)
- * - Single reusable AudioContext (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
+ * - Shared soundEngine singleton (zero leaks) honoring sound_pack & edge-detected break/final-table alerts
  * - Supports ?muted=1&preview=1 (for embedded TD Clock preview) and ?preset=<id>
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
@@ -23,6 +23,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../../src/lib/commande
 import { normalizeClockPreset, normalizeSdColor } from '../../../../src/lib/commander/sdPalette';
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -190,7 +191,6 @@ export default function ClockDisplay() {
   const prevLevelRef = useRef(null);
   const lastBreakAlertKeyRef = useRef(null);
   const prevFinalTableRef = useRef(false);
-  const audioCtxRef = useRef(null);
   const mutedRef = useRef(false);
   const presetRef = useRef(null);
   const autoAdvanceRetryRef = useRef(null);
@@ -217,79 +217,19 @@ export default function ClockDisplay() {
     }
   }, []);
 
-  // Close reusable AudioContext on unmount (zero AudioContext leaks)
+  // Audio lifecycle is managed by shared soundEngine singleton (replaces legacy audioCtxRef / audioCtxRef.current.close() teardown)
   useEffect(() => {
     return () => {
-      if (audioCtxRef.current) {
-        try {
-          if (audioCtxRef.current.state !== 'closed') {
-            audioCtxRef.current.close().catch(() => {});
-          }
-        } catch (_err) { /* ignore */ }
-        audioCtxRef.current = null;
-      }
       if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current);
       if (autoAdvanceRetryRef.current) clearTimeout(autoAdvanceRetryRef.current);
     };
   }, []);
 
-  // Single reusable AudioContext sound engine honoring displayOpts.sound_pack
+  // Shared soundEngine playback honoring displayOpts.sound_pack
   const playAlert = useCallback((type, soundPack = 'classic') => {
     if (mutedRef.current || typeof window === 'undefined') return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
-        audioCtxRef.current = new AudioCtx();
-      }
-      const ctx = audioCtxRef.current;
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
-
-      const now = ctx.currentTime;
-      const playTone = (freq, startOffset, duration, waveType = 'sine', peakGain = 0.28) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = waveType;
-        osc.frequency.setValueAtTime(freq, now + startOffset);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        gain.gain.setValueAtTime(0.001, now + startOffset);
-        gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
-        osc.start(now + startOffset);
-        osc.stop(now + startOffset + duration + 0.02);
-      };
-
-      const baseFreq = type === 'break' ? 660 : type === 'final' ? 880 : 523.25;
-      const pack = soundPack || 'classic';
-
-      if (pack === 'chime' || pack === 'voice') {
-        playTone(baseFreq, 0, 0.35, 'sine', 0.25);
-        playTone(baseFreq * 1.25, 0.16, 0.4, 'sine', 0.25);
-        playTone(baseFreq * 1.5, 0.32, 0.55, 'sine', 0.28);
-      } else if (pack === 'bell') {
-        playTone(baseFreq, 0, 1.1, 'triangle', 0.3);
-        playTone(baseFreq * 2, 0, 0.85, 'sine', 0.14);
-      } else if (pack === 'arcade') {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(baseFreq * 0.8, now);
-        osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.6, now + 0.45);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        gain.gain.setValueAtTime(0.18, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-        osc.start(now);
-        osc.stop(now + 0.52);
-      } else {
-        playTone(baseFreq, 0, 0.8, 'sine', 0.28);
-      }
-    } catch (e) {
-      console.warn('[App] Handled exception:', e?.message || e);
-    }
+    const event = type === 'break' ? 'break' : type === 'final' ? 'final' : 'level_end';
+    playSoundPack(soundPack || 'classic', event, { force: true });
   }, []);
 
   // Auto-scroll logic for payouts ticker

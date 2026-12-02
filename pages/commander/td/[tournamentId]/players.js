@@ -15,7 +15,8 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { buildActionReceiptsHtml, printHtml, printSeatChangeCards } from '../../../../src/lib/commander/receiptTemplates';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
-import { apiData, asArray } from '../../../../src/lib/commander/apiShape';
+import LoadError from '../../../../src/components/commander/shared/LoadError';
+import { apiData, asArray, apiError, readJson } from '../../../../src/lib/commander/apiShape';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
@@ -57,6 +58,7 @@ export default function TDPlayers() {
   const { tournamentId, move: moveEntryId, tab: tabParam } = router.query;
   const [floor, setFloor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -93,9 +95,12 @@ export default function TDPlayers() {
       const base = `/api/commander/tournaments/${tournamentId}/floor-view?include=tournament,stats,tables,entries,eliminated`;
       const opts = { ...(signal ? { signal } : {}) };
       const res = await commanderFetch(`${base}&entries_limit=${ENTRY_PAGE_SIZE}`, opts);
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success) return;
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setLoadError(apiError(res, json, 'Tournament Players'));
+        return;
+      }
+      setLoadError(null);
       const firstData = apiData(json);
       setFloor(firstData);
 
@@ -123,7 +128,12 @@ export default function TDPlayers() {
         });
         page = nextData.entries_page;
       }
-    } catch (err) { if (err?.name !== 'AbortError') console.warn(err); }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+        setLoadError('Could Not Load Tournament Players');
+      }
+    }
     finally { setLoading(false); }
   }, [router.isReady, tournamentId]);
 
@@ -666,6 +676,12 @@ export default function TDPlayers() {
           status={`${allPlayers.filter(p => p.status === 'active').length} Active${baggedCount > 0 ? `, ${baggedCount} Bagged` : ''}, ${allPlayers.length} Total`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         />
+
+        {loadError && (
+          <div className="px-4">
+            <LoadError message={loadError} onRetry={() => fetchFloor()} />
+          </div>
+        )}
 
         {/* Floor Advisory: Alternate Already Replaced Restored Player */}
         {replacedByAlert && (

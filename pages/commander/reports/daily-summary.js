@@ -18,6 +18,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../src/lib/commander/apiShape';
 import { addDaysToKey, formatDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
@@ -58,6 +59,7 @@ export default function DailySummaryReport() {
 
   const [date, setDate] = useState('');
   const [shift, setShift] = useState('all');
+  const [venueId, setVenueId] = useState('');
   const [venueName, setVenueName] = useState('');
   const [rawTransactions, setRawTransactions] = useState([]);
   const [dailyReport, setDailyReport] = useState(null);
@@ -70,6 +72,8 @@ export default function DailySummaryReport() {
     try {
       const s = getStaffData();
       if (s?.venue_name) setVenueName(s.venue_name);
+      const vid = s?.venue_id || getVenueId() || '';
+      if (vid) setVenueId(vid);
     } catch { /* ignore */ }
   }, []);
 
@@ -152,6 +156,10 @@ export default function DailySummaryReport() {
     fetchAll(controller.signal);
     return () => controller.abort();
   }, [fetchAll]);
+
+  useCommanderSync(venueId || '', () => fetchAll(), {
+    entities: ['tables', 'waitlist', 'cashier', 'tournaments'],
+  });
 
   const filteredTxns = useMemo(
     () => rawTransactions.filter((tx) => matchesShift(tx, shift, venueTimeZone)),

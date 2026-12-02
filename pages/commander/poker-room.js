@@ -18,11 +18,12 @@ import dynamic from 'next/dynamic';
 const SkeletonDark = dynamic(() => import('../../src/components/ui/SkeletonDark'), { ssr: false });
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
 const POKER_ROOM_STEPS = [
   { title: 'Room Open Or Closed', body: 'Managers Control Whether The Poker Room Is Open For New Signups. Manual Close Is Never Overridden Automatically.' },
@@ -66,6 +67,7 @@ export default function PokerRoomFunctions() {
   const [waitlist, setWaitlist] = useState([]);
   const [floorCalls, setFloorCalls] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [staffRole, setStaffRole] = useState('');
   const [dismissedMismatchBanner, setDismissedMismatchBanner] = useState(false);
@@ -108,8 +110,10 @@ export default function PokerRoomFunctions() {
       const vRes = await commanderFetch('/api/commander/settings', fetchOpts);
       const vJson = await vRes.json().catch(() => ({}));
       if (!vRes.ok || !vJson.success) {
+        setLoadError(apiError(vRes, vJson, 'Poker Room'));
         throw new Error(extractError(vJson, `Request Failed (${vRes.status})`));
       }
+      setLoadError(null);
 
       const settingsData = apiData(vJson);
       setRoomOpen(Boolean(settingsData.room_open));
@@ -169,6 +173,7 @@ export default function PokerRoomFunctions() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
+        setLoadError(prev => prev || 'Could Not Load Poker Room');
         setToast({ type: 'error', text: err?.message || 'Failed To Load Room Status' });
       }
     } finally {
@@ -375,6 +380,12 @@ export default function PokerRoomFunctions() {
             <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
           </button>
         </PageBar>
+
+        {loadError && (
+          <div className="px-4">
+            <LoadError message={loadError} onRetry={() => fetchData()} />
+          </div>
+        )}
 
         {/* Room Status Banner */}
         <div className="px-4 pt-4 pb-2">

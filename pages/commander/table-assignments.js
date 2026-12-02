@@ -21,7 +21,8 @@ import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: 'Inactive', icon: Power },
@@ -76,6 +77,7 @@ export default function TableAssignments() {
   const [tournaments, setTournaments] = useState([]);
   const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null); // { message, code, tournamentId }
   const [success, setSuccess] = useState(null);
 
@@ -113,8 +115,10 @@ export default function TableAssignments() {
 
       const assignJson = await assignRes.json().catch(() => ({}));
       if (!assignRes.ok || !assignJson.success) {
+        setLoadError(apiError(assignRes, assignJson, 'Table Assignments'));
         setErrorInfo(parseApiError(assignJson, `Failed To Load Tables (${assignRes.status})`));
       } else {
+        setLoadError(null);
         const payload = apiData(assignJson);
         setTables(asArray(payload.tables));
         const tList = asArray(payload.tournaments);
@@ -133,6 +137,7 @@ export default function TableAssignments() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn(err);
+        setLoadError('Could Not Load Table Assignments');
         setErrorInfo({ code: null, message: 'Failed To Load Table Data', tournamentId: null });
       }
     } finally {
@@ -374,6 +379,12 @@ export default function TableAssignments() {
             </button>
           </div>
         </PageBar>
+
+        {loadError && (
+          <div className="px-4">
+            <LoadError message={loadError} onRetry={() => fetchData()} />
+          </div>
+        )}
 
         {/* Success Banner */}
         {success && (

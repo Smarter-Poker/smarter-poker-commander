@@ -253,7 +253,10 @@ export default function CombinedDisplay() {
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(() => fetchData(controller.signal), 30000);
+    const poll = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchData(controller.signal);
+    }, 30000);
     return () => { controller.abort(); clearInterval(poll); };
   }, [fetchData]);
 

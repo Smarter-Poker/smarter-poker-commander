@@ -20,10 +20,12 @@ import { createClient } from '@supabase/supabase-js';
 import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
-import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 
 const sp = seatScale(1100);
 
@@ -103,6 +105,7 @@ export default function TabletDisplay() {
     const [venueName, setVenueName] = useState('');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [loadError, setLoadError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
     const lastFetchAt = useRef(0);
 
@@ -144,6 +147,7 @@ export default function TabletDisplay() {
             const json = await res.json().catch(() => ({}));
             if (!res.ok || !json.success) {
                 setError(extractErr(json, 'Failed To Load Table Data'));
+                setLoadError(apiError(res, json, 'Table Display'));
                 setLoading(false);
                 return;
             }
@@ -156,21 +160,28 @@ export default function TabletDisplay() {
             setWaitlistCount(Number(d.waitlist_count) || 0);
             lastFetchAt.current = Date.now();
             setError(null);
+            setLoadError(null);
         } catch (err) {
             if (err?.name !== 'AbortError') {
                 console.warn('[tablet/[tableNumber]] fetch error:', err);
                 setError('Connection Lost — Retrying...');
+                setLoadError('Could Not Load Table Display');
             }
         } finally {
             setLoading(false);
         }
     }, [router.isReady, tableNumber, venue, fallbackVenueId]);
 
+    useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games', 'dealers', 'floor_calls'] });
+
     useEffect(() => {
         if (!router.isReady || !tableNumber) return;
         const ctrl = new AbortController();
         fetchData(ctrl.signal);
-        const poll = setInterval(() => fetchData(ctrl.signal), POLL_INTERVAL);
+        const poll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchData(ctrl.signal);
+        }, POLL_INTERVAL);
         return () => {
             ctrl.abort();
             clearInterval(poll);
@@ -179,7 +190,10 @@ export default function TabletDisplay() {
 
     // 1-second local clock for drift-free countdowns
     useEffect(() => {
-        const tick = setInterval(() => setNow(Date.now()), 1000);
+        const tick = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            setNow(Date.now());
+        }, 1000);
         return () => clearInterval(tick);
     }, [setNow]);
 
@@ -281,7 +295,10 @@ export default function TabletDisplay() {
         }
         const ctrl = new AbortController();
         fetchClock(ctrl.signal);
-        const poll = setInterval(() => fetchClock(ctrl.signal), 30000);
+        const poll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchClock(ctrl.signal);
+        }, 30000);
         return () => {
             ctrl.abort();
             clearInterval(poll);
@@ -495,6 +512,11 @@ export default function TabletDisplay() {
                 )}
 
                 {/* ── Table Visual (full height) ─────────── */}
+                {loadError && !data ? (
+                    <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+                        <LoadError message={loadError} onRetry={() => { setLoading(true); fetchData(); }} />
+                    </div>
+                ) : (
                 <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 24px 48px', overflow: 'hidden' }}>
                     <div style={{ width: '100%', maxWidth: 1100, position: 'relative' }}>
                         <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '58%', overflow: 'hidden', borderRadius: 16 })}>
@@ -710,6 +732,7 @@ export default function TabletDisplay() {
                         </div>
                     </div>
                 </div>
+                )}
 
                 {/* ── Promotion / Announcement Ticker (CSS Marquee) ─────── */}
                 <div style={{

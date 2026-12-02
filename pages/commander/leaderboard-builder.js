@@ -20,9 +20,10 @@ import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAut
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
-import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { apiData, asArray, readJson, apiError } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 
 const BOARD_TYPES = [
@@ -139,6 +140,7 @@ export default function LeaderboardBuilder() {
   const [venueId, setVenueId] = useState(null);
   const [boards, setBoards] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [entries, setEntries] = useState({});
   const [toast, setToast] = useState(null);
@@ -208,16 +210,19 @@ export default function LeaderboardBuilder() {
         validSignal ? { signal: validSignal } : {}
       );
       const json = await readJson(res);
-      if (!res.ok) {
+      if (!res.ok || json?.success === false) {
+        setLoadError(apiError(res, json, 'Leaderboards'));
         flash('error', extractError(json, `Failed To Load Boards (${res.status})`));
         return;
       }
+      setLoadError(null);
       const d = apiData(json);
       const list = asArray(json?.leaderboards).length > 0 ? asArray(json?.leaderboards) : asArray(d.leaderboards);
       setBoards(list);
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[LeaderboardBuilder] Fetch boards error:', err);
+        setLoadError('Could Not Load Leaderboards');
       }
     } finally {
       setLoading(false);
@@ -668,6 +673,10 @@ export default function LeaderboardBuilder() {
               </button>
             </div>
           </PageBar>
+
+          {loadError && (
+            <LoadError message={loadError} onRetry={() => fetchBoards()} />
+          )}
 
           {/* Status Filter Pills & Search */}
           <div className="flex flex-wrap items-center gap-3">

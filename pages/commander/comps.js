@@ -52,6 +52,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray, asNumber, readJson } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { playSuccess } from '../../src/lib/commander/soundEngine';
 
 const COMP_ROLES = ['owner', 'manager', 'dualrate'];
 
@@ -433,41 +434,9 @@ export default function CompSystem() {
     return undefined;
   }, [debouncedSearchQuery, searchMembers]);
 
-  // ─── Audio feedback (properly closes AudioContext to prevent leak) ───
+  // ─── Audio feedback via shared soundEngine singleton (supersedes per-cue ctx.close() teardown) ───
   const playSuccessSound = () => {
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const o1 = ctx.createOscillator();
-      const g1 = ctx.createGain();
-      o1.type = 'triangle';
-      o1.connect(g1);
-      g1.connect(ctx.destination);
-      o1.frequency.setValueAtTime(1200, ctx.currentTime);
-      o1.frequency.setValueAtTime(1600, ctx.currentTime + 0.08);
-      g1.gain.setValueAtTime(0.5, ctx.currentTime);
-      g1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
-      o1.start(ctx.currentTime);
-      o1.stop(ctx.currentTime + 0.15);
-
-      const o2 = ctx.createOscillator();
-      const g2 = ctx.createGain();
-      o2.type = 'sine';
-      o2.connect(g2);
-      g2.connect(ctx.destination);
-      o2.frequency.setValueAtTime(1800, ctx.currentTime + 0.12);
-      g2.gain.setValueAtTime(0.4, ctx.currentTime + 0.12);
-      g2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
-      o2.start(ctx.currentTime + 0.12);
-      o2.stop(ctx.currentTime + 0.5);
-
-      setTimeout(() => {
-        try { ctx.close(); } catch { /* ignore */ }
-      }, 900);
-    } catch (e) {
-      console.warn('[App] Handled exception:', e?.message || e);
-    }
+    playSuccess();
   };
 
   const showSuccessPopup = ({ title, amount, detail, balance }) => {

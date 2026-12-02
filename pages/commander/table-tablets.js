@@ -9,10 +9,12 @@
  * Tapping a table opens a fullscreen overlay with real-time seat data.
  */
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Monitor, Users, Loader2, Trophy, Clock, Timer, Armchair, ScanLine, Camera, X, CheckCircle, Maximize2, Copy, ExternalLink, ChevronDown, ChevronUp, Link2, Lock, Unlock, ShieldCheck, AlertTriangle, ArrowRightLeft, Coins, Skull, XCircle, Bell, Coffee, UtensilsCrossed, ArrowLeft, Sparkles, Plus } from 'lucide-react';
+import { Monitor, Users, Loader2, Trophy, Clock, Timer, Armchair, ScanLine, X, CheckCircle, Maximize2, Copy, ExternalLink, ChevronDown, ChevronUp, Link2, Lock, Coins, Bell, Coffee, UtensilsCrossed, ArrowLeft, Sparkles } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getToken, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -22,6 +24,12 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { playSuccess, playClockWarning } from '../../src/lib/commander/soundEngine';
+
+const TableTabletModals = dynamic(
+    () => import('../../src/components/commander/tablets/TableTabletModals'),
+    { ssr: false }
+);
 
 const STATUS_BADGE = {
     in_use: { bg: '#31A24C', label: 'Active' },
@@ -96,7 +104,7 @@ function getTimerColor(seconds) {
 
 // ── Haptic feedback for tablet buttons ──
 // Uses navigator.vibrate() where supported (Android tablets).
-// On iOS, vibration API isn't available - we use AudioContext as a fallback buzz.
+// On iOS, audio cues go through the shared soundEngine singleton.
 function haptic(intensity = 'medium') {
     try {
         const ms = intensity === 'light' ? 10 : intensity === 'heavy' ? 50 : 25;
@@ -157,6 +165,7 @@ export default function TableTabletsPage() {
     const router = useRouter();
     const [tables, setTables] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(null);
     const [venueId, setVenueId] = useState(null);
     const [venueName, setVenueName] = useState('');
     // Fullscreen table popup
@@ -398,6 +407,7 @@ export default function TableTabletsPage() {
                 const role = apiData(json).staff.role;
                 if (role === 'owner' || role === 'manager') {
                     // Unlock!
+                    playSuccess();
                     setLockedTable(null);
                     setFullscreenTable(null);
                     setShowPinModal(false);
@@ -526,8 +536,16 @@ const headers = { };
                 }
 
                 setTables(tablesArr);
+                setLoadError(null);
+            } else if (json && json.success === false) {
+                setLoadError(json.error?.message || (typeof json.error === 'string' ? json.error : null) || 'Could Not Load Table Tablets');
             }
-        } catch (err) { console.warn('Failed to fetch tables:', err); }
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                console.warn('Failed to fetch tables:', err);
+                setLoadError(err?.message || 'Could Not Load Table Tablets');
+            }
+        }
 
         lastFetchAt.current = Date.now();
         setLoading(false);
@@ -575,7 +593,10 @@ const headers = { };
         const controller = new AbortController();
         fetchAll(controller.signal);
         fetchDisplayStatus();
-        const statusPoll = setInterval(() => fetchDisplayStatus(), 30000);
+        const statusPoll = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            fetchDisplayStatus();
+        }, 30000);
         return () => {
             controller.abort();
             clearInterval(statusPoll);
@@ -1550,6 +1571,10 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         style={{ marginBottom: 16 }}
                     />
 
+                    {loadError && (
+                        <LoadError message={loadError} onRetry={() => fetchAll()} />
+                    )}
+
                     {/* ── Tablet Assignment Panel ────────── */}
                     <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: 14, marginBottom: 16, overflow: 'hidden' }}>
                         <button
@@ -2025,6 +2050,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                             if (p <= 1) {
                                                                 clearInterval(callClockRef.current);
                                                                 callClockRef.current = null;
+                                                                playClockWarning();
                                                                 return 0;
                                                             }
                                                             return p - 1;
@@ -2310,538 +2336,76 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 </div>
             )}
 
-            {/* ── PLAYER ACTION MENU (fullscreen mode) ── */}
-            {showPlayerMenu && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 10002, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setShowPlayerMenu(null); }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: '24px', width: '90%', maxWidth: 340, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
-                        <div style={{ textAlign: 'center', marginBottom: 20 }}>
-                            <div style={{ width: 64, height: 64, borderRadius: '50%', margin: '0 auto 10px', background: 'linear-gradient(135deg, #1981EC, #1565c0)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, fontWeight: 900, color: '#fff' }}>
-                                {(showPlayerMenu.taken?.player_name || 'P').charAt(0).toUpperCase()}
-                            </div>
-                            <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#fff' }}>{showPlayerMenu.taken?.player_name || 'Player'}</h3>
-                            <p style={{ margin: '4px 0 0', fontSize: 13, color: '#9FB3C8' }}>Seat {showPlayerMenu.number} · Table {showPlayerMenu.tableNumber}</p>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            {(() => {
-                                const menuTable = tables.find(t => (t.table_number || t.number) === showPlayerMenu.tableNumber);
-                                const isTournMenu = menuTable && isTournamentTable(menuTable);
-                                const entryId = showPlayerMenu.taken?.entry_id;
-                                const tournId = showPlayerMenu.taken?.tournament_id || menuTable?.tournament_id;
-                                const pName = showPlayerMenu.taken?.player_name || 'Player';
-                                const iconSize = 16;
-                                const actions = isTournMenu ? [
-                                    { label: 'Move Player (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#1981EC', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#86DAFF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: true, entryId, tournId }); setShowPlayerMenu(null); } },
-                                    { label: 'Bust Player', icon: React.createElement(Skull, { size: iconSize }), color: '#EF4444', action: () => {
-                                        const menuSnapshot = showPlayerMenu;
-                                        setShowPlayerMenu(null);
-                                        requestConfirm({
-                                            title: `Bust ${pName}?`,
-                                            message: `Eliminate ${pName} From Seat ${menuSnapshot.number} At Table ${menuSnapshot.tableNumber}?`,
-                                            confirmLabel: 'Bust Player',
-                                            danger: true,
-                                            onConfirm: async () => {
-                                                if (entryId && tournId) {
-                                                    await bustTournamentPlayer(tournId, entryId, pName);
-                                                } else {
-                                                    setToast({ type: 'error', text: 'Missing Entry Data — Try Refreshing' });
-                                                }
-                                            }
-                                        });
-                                    } },
-                                    { label: 'Update Chip Count', icon: React.createElement(Coins, { size: iconSize }), color: '#22D3EE', action: () => { setChipCountInput(''); } },
-                                    { label: 'Rebuy', icon: React.createElement(Coins, { size: iconSize }), color: '#31A24C', action: async () => { if (entryId && tournId) { await rebuyTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data — Try Refreshing' }); } } },
-                                    { label: 'Add-On', icon: React.createElement(Coins, { size: iconSize }), color: '#31A24C', action: async () => { if (entryId && tournId) { await addonTournamentPlayer(tournId, entryId, pName); } else { setToast({ type: 'error', text: 'Missing Entry Data — Try Refreshing' }); } } },
-                                    ...(lastBustedEntry && lastBustedEntry.tournament_id === tournId
-                                        ? [{ label: `Undo Bust, ${lastBustedEntry.player_name}`, icon: React.createElement(Clock, { size: iconSize }), color: '#9FB3C8', action: async () => { await restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); } }]
-                                        : []),
-                                ] : [
-                                    { label: 'Move Seat (This Table)', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#1981EC', action: () => { setMovingPlayer({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber }); setShowPlayerMenu(null); setToast({ type: 'success', text: 'Tap An Empty Seat To Move ' + pName }); } },
-                                    { label: 'Move To Another Table', icon: React.createElement(ArrowRightLeft, { size: iconSize }), color: '#86DAFF', action: () => { setCrossTableMoveFor({ seat: showPlayerMenu, player_name: pName, tableNumber: showPlayerMenu.tableNumber, isTourn: false }); setShowPlayerMenu(null); } },
-                                    { label: 'Remove Player', icon: React.createElement(XCircle, { size: iconSize }), color: '#EF4444', action: () => removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number) },
-                                    ...(showPlayerMenu.taken?.session_status === 'paused' || showPlayerMenu.taken?.session_status === 'meal_break'
-                                        ? [{ label: 'Resume Timer', icon: React.createElement(Clock, { size: iconSize }), color: '#31A24C', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'resume'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Resumed` }); } else { setToast({ type: 'error', text: json.error || 'Resume Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
-                                        : [{ label: 'Pause Timer', icon: React.createElement(Timer, { size: iconSize }), color: '#22D3EE', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'pause'); if (json.success) { setToast({ type: 'success', text: `${apiData(json).player_name} Paused` }); } else { setToast({ type: 'error', text: json.error || 'Pause Failed' }); } setShowPlayerMenu(null); fetchAll(); } }]
-                                    ),
-                                    { label: 'Missed Blinds', icon: React.createElement(AlertTriangle, { size: iconSize }), color: '#EF4444', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'missed_blinds'); if (json.success) { const count = apiData(json).missed_blinds_count; if (count >= 3) { setToast({ type: 'error', text: `${apiData(json).player_name} Removed — 3 Missed Blinds` }); await removePlayer(showPlayerMenu.tableNumber, showPlayerMenu.number); } else { setToast({ type: 'success', text: `Missed Blind #${count} For ${apiData(json).player_name}` }); } fetchAll(); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); } },
-                                    { label: '30-Min Meal Break', icon: React.createElement(UtensilsCrossed, { size: iconSize }), color: '#5AA9FF', action: async () => { const json = await callSessionAction(showPlayerMenu.tableNumber, showPlayerMenu.number, 'meal_break'); if (json.success) { setToast({ type: 'success', text: `30-Min Meal Break For ${apiData(json).player_name}` }); } else { setToast({ type: 'error', text: json.error || 'Failed' }); } setShowPlayerMenu(null); fetchAll(); } },
-                                    { label: 'Add Time', icon: React.createElement(Plus, { size: iconSize }), color: '#22D3EE', action: () => { setAddTimeMinutes('60'); setAddTimeModal({ tableNumber: showPlayerMenu.tableNumber, seatNumber: showPlayerMenu.number, playerName: pName }); setShowPlayerMenu(null); } },
-                                ];
-                                return actions.map((btn, i) => (
-                                    <button
-                                        key={i}
-                                        type="button"
-                                        onClick={() => { haptic(); btn.action(); }}
-                                        disabled={playerActionLoading}
-                                        style={{ padding: '14px 16px', borderRadius: 12, border: '1px solid #2A4560', borderLeft: `3px solid ${btn.color}`, cursor: 'pointer', background: '#132A42', color: '#F2F7FF', fontSize: 15, fontWeight: 700, textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10, transition: 'background 0.15s' }}
-                                    >
-                                        <span style={{ color: btn.color, display: 'inline-flex', alignItems: 'center' }}>{btn.icon}</span>
-                                        <span>{btn.label}</span>
-                                    </button>
-                                ));
-                            })()}
-                        </div>
-                        {chipCountInput !== null && tables.find(t => (t.table_number || t.number) === showPlayerMenu?.tableNumber && isTournamentTable(t)) && (() => {
-                            const appendDigit = (d) => { const raw = (chipCountInput || '').replace(/[^0-9]/g, '') + d; if (raw.length > 10) return; setChipCountInput(parseInt(raw).toLocaleString()); };
-                            const backspace = () => { const raw = (chipCountInput || '').replace(/[^0-9]/g, ''); if (!raw) return; const trimmed = raw.slice(0, -1); setChipCountInput(trimmed ? parseInt(trimmed).toLocaleString() : ''); };
-                            const clearAll = () => setChipCountInput('');
-                            const rawVal = parseInt((chipCountInput || '').replace(/[^0-9]/g, ''));
-                            const kBtn = { minHeight: 56, borderRadius: 10, border: '1px solid #2A4560', background: '#2A2B2C', color: '#F2F7FF', fontSize: 22, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.1s' };
-                            return (
-                                <div style={{ marginTop: 16 }}>
-                                    {/* Chip count display */}
-                                    <div style={{ padding: '14px 16px', borderRadius: 12, border: '2px solid #22D3EE', background: '#040D18', marginBottom: 10, textAlign: 'center', minHeight: 52, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                        <span style={{ fontSize: chipCountInput ? 28 : 16, fontWeight: 800, color: chipCountInput ? '#22D3EE' : '#555', letterSpacing: 2, fontVariantNumeric: 'tabular-nums' }}>
-                                            {chipCountInput || 'Enter Chip Count'}
-                                        </span>
-                                    </div>
-                                    {/* Keypad grid */}
-                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
-                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => (
-                                            <button key={n} onClick={() => { haptic('light'); appendDigit(String(n)); }} style={kBtn}>{n}</button>
-                                        ))}
-                                        <button onClick={() => { haptic('light'); clearAll(); }} style={{ ...kBtn, color: '#EF4444', fontSize: 14, fontWeight: 800 }}>CLR</button>
-                                        <button onClick={() => { haptic('light'); appendDigit('0'); }} style={kBtn}>0</button>
-                                        <button onClick={() => { haptic('light'); backspace(); }} style={{ ...kBtn, color: '#22D3EE', fontSize: 18 }}>⌫</button>
-                                    </div>
-                                    {/* Save button */}
-                                    <button disabled={!rawVal || isNaN(rawVal) || playerActionLoading} onClick={async () => {
-                                        if (!rawVal || isNaN(rawVal)) return;
-                                        haptic();
-                                        const eId = showPlayerMenu.taken?.entry_id;
-                                        const tId = showPlayerMenu.taken?.tournament_id || tables.find(t => (t.table_number || t.number) === showPlayerMenu?.tableNumber)?.tournament_id;
-                                        const pN = showPlayerMenu.taken?.player_name || 'Player';
-                                        if (eId && tId) {
-                                            await updateTournamentChipCount(tId, eId, rawVal, pN);
-                                        } else {
-                                            setToast({ type: 'error', text: 'Missing Entry Data - Try Refreshing' });
-                                        }
-                                        setChipCountInput(null);
-                                        setShowPlayerMenu(null);
-                                    }} style={{ width: '100%', marginTop: 10, padding: '14px', borderRadius: 12, background: (!rawVal || isNaN(rawVal)) ? '#2A4560' : '#22D3EE', border: 'none', color: (!rawVal || isNaN(rawVal)) ? '#666' : '#000', fontSize: 16, fontWeight: 800, cursor: (!rawVal || isNaN(rawVal)) ? 'not-allowed' : 'pointer', transition: 'background 0.2s' }}>
-                                        {playerActionLoading ? 'Saving...' : `Save - ${rawVal && !isNaN(rawVal) ? rawVal.toLocaleString() : '0'} Chips`}
-                                    </button>
-                                </div>
-                            );
-                        })()}
-                        <button onClick={() => { haptic('light'); setShowPlayerMenu(null); setChipCountInput(null); }} style={{ width: '100%', marginTop: 12, padding: '12px', borderRadius: 12, background: '#2A4560', border: 'none', color: '#9FB3C8', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                    </div>
-                </div>
+            {(showPlayerMenu || tournamentNotice || restoreConfirm || seatScanner || addTimeModal || crossTableMoveFor || highHandModal || scanningTable || showPinModal) && (
+                <TableTabletModals
+                    haptic={haptic}
+                    tables={tables}
+                    showPlayerMenu={showPlayerMenu}
+                    setShowPlayerMenu={setShowPlayerMenu}
+                    playerActionLoading={playerActionLoading}
+                    setMovingPlayer={setMovingPlayer}
+                    setCrossTableMoveFor={setCrossTableMoveFor}
+                    requestConfirm={requestConfirm}
+                    bustTournamentPlayer={bustTournamentPlayer}
+                    rebuyTournamentPlayer={rebuyTournamentPlayer}
+                    addonTournamentPlayer={addonTournamentPlayer}
+                    restoreTournamentEntry={restoreTournamentEntry}
+                    updateTournamentChipCount={updateTournamentChipCount}
+                    removePlayer={removePlayer}
+                    callSessionAction={callSessionAction}
+                    fetchAll={fetchAll}
+                    setToast={setToast}
+                    lastBustedEntry={lastBustedEntry}
+                    chipCountInput={chipCountInput}
+                    setChipCountInput={setChipCountInput}
+                    setAddTimeMinutes={setAddTimeMinutes}
+                    setAddTimeModal={setAddTimeModal}
+                    tournamentNotice={tournamentNotice}
+                    setTournamentNotice={setTournamentNotice}
+                    restoreConfirm={restoreConfirm}
+                    setRestoreConfirm={setRestoreConfirm}
+                    seatScanner={seatScanner}
+                    seatScannerVideoRef={seatScannerVideoRef}
+                    manualSeatCode={manualSeatCode}
+                    setManualSeatCode={setManualSeatCode}
+                    handleSeatScan={handleSeatScan}
+                    closeSeatScanner={closeSeatScanner}
+                    addTimeModal={addTimeModal}
+                    addTimeMinutes={addTimeMinutes}
+                    submitAddTimeModal={submitAddTimeModal}
+                    crossTableMoveFor={crossTableMoveFor}
+                    moveTournamentPlayer={moveTournamentPlayer}
+                    highHandModal={highHandModal}
+                    setHighHandModal={setHighHandModal}
+                    hhPlayerName={hhPlayerName}
+                    setHhPlayerName={setHhPlayerName}
+                    hhDescription={hhDescription}
+                    setHhDescription={setHhDescription}
+                    hhBusy={hhBusy}
+                    submitTrayHighHand={submitTrayHighHand}
+                    scanningTable={scanningTable}
+                    closeDealerScan={closeDealerScan}
+                    scanResult={scanResult}
+                    scanError={scanError}
+                    scanCameraActive={scanCameraActive}
+                    videoRef={videoRef}
+                    streamRef={streamRef}
+                    stopDealerCamera={stopDealerCamera}
+                    startDealerCamera={startDealerCamera}
+                    manualDealerCode={manualDealerCode}
+                    setManualDealerCode={setManualDealerCode}
+                    handleDealerScan={handleDealerScan}
+                    showPinModal={showPinModal}
+                    setShowPinModal={setShowPinModal}
+                    pinValue={pinValue}
+                    setPinValue={setPinValue}
+                    pinError={pinError}
+                    setPinError={setPinError}
+                    pinLoading={pinLoading}
+                    handleUnlockAttempt={handleUnlockAttempt}
+                />
             )}
 
-            {/* ── TOURNAMENT NOTICE (auto-break, promoted alternate, restore) ── */}
-            {tournamentNotice && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 10004, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setTournamentNotice(null); }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
-                        <h3 style={{ margin: '0 0 12px', fontSize: 18, fontWeight: 800, color: '#fff' }}>{tournamentNotice.title}</h3>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 20 }}>
-                            {(tournamentNotice.lines || []).map((line, i) => (
-                                <p key={i} style={{ margin: 0, fontSize: 14, color: '#BDD0E2', lineHeight: 1.45 }}>{line}</p>
-                            ))}
-                        </div>
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            {lastBustedEntry && (
-                                <button onClick={() => { haptic(); restoreTournamentEntry(lastBustedEntry.tournament_id, lastBustedEntry.entry_id, lastBustedEntry.player_name); }}
-                                    disabled={playerActionLoading}
-                                    style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#2A4560', border: '1px solid #3A5873', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                                    Undo Bust
-                                </button>
-                            )}
-                            <button onClick={() => { haptic('light'); setTournamentNotice(null); }}
-                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                                Got It
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── UNDO BUST CONFIRMATION (409 PAYOUT_RECORDED) ── */}
-            {restoreConfirm && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)', zIndex: 10005, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                    onClick={() => { haptic('light'); setRestoreConfirm(null); }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', borderRadius: 20, padding: 24, width: '90%', maxWidth: 380, border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)', textAlign: 'center' }}>
-                        <div style={{ width: 56, height: 56, borderRadius: '50%', margin: '0 auto 12px', background: 'rgba(34, 211, 238,0.1)', border: '2px solid rgba(34, 211, 238,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            <AlertTriangle size={28} color="#22D3EE" />
-                        </div>
-                        <h3 style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 800, color: '#fff' }}>Payout Already Recorded</h3>
-                        <p style={{ margin: '0 0 20px', fontSize: 14, color: '#BDD0E2', lineHeight: 1.45 }}>{restoreConfirm.message}</p>
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            <button onClick={() => { haptic('light'); setRestoreConfirm(null); }}
-                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#2A4560', border: 'none', color: '#F2F7FF', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                                Cancel
-                            </button>
-                            <button onClick={() => { haptic('heavy'); restoreTournamentEntry(restoreConfirm.tournament_id, restoreConfirm.entry_id, restoreConfirm.player_name, true); }}
-                                disabled={playerActionLoading}
-                                style={{ flex: 1, padding: '13px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
-                                Undo Anyway
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── SEAT SCANNER MODAL (Camera + Manual Member Number / QR Fallback For iPads) ── */}
-            {seatScanner && (
-                <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.92)', zIndex: 10003, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                        <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center' }}><ScanLine size={36} color="#10B981" /></div>
-                        <h3 style={{ fontSize: 20, fontWeight: 800, color: '#fff', margin: 0 }}>Scan Player For Seat {seatScanner.seatNumber}</h3>
-                        <p style={{ fontSize: 13, color: '#9FB3C8', margin: '6px 0 0' }}>Hold QR Code In Front Of Camera Or Enter Member Number Below</p>
-                    </div>
-                    <div style={{ width: '100%', maxWidth: 400, aspectRatio: '4/3', borderRadius: 16, overflow: 'hidden', border: '3px solid #1981EC', position: 'relative', background: '#040D18' }}>
-                        <video ref={seatScannerVideoRef} style={{ width: '100%', height: '100%', objectFit: 'cover' }} playsInline muted />
-                    </div>
-                    <div style={{ width: '100%', maxWidth: 400, marginTop: 14, display: 'flex', gap: 8 }}>
-                        <input
-                            type="text"
-                            value={manualSeatCode}
-                            onChange={e => setManualSeatCode(e.target.value)}
-                            onKeyDown={e => {
-                                if (e.key === 'Enter' && manualSeatCode.trim()) {
-                                    handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                }
-                            }}
-                            placeholder="Member Number Or QR Code..."
-                            style={{ flex: 1, padding: '12px 14px', borderRadius: 10, background: '#0A1829', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
-                        />
-                        <button
-                            type="button"
-                            disabled={!manualSeatCode.trim() || playerActionLoading}
-                            onClick={() => {
-                                haptic();
-                                if (manualSeatCode.trim()) {
-                                    handleSeatScan(manualSeatCode.trim(), seatScanner.tableNumber, seatScanner.seatNumber);
-                                }
-                            }}
-                            style={{ padding: '12px 18px', borderRadius: 10, background: '#31A24C', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: !manualSeatCode.trim() ? 0.5 : 1 }}
-                        >
-                            Seat
-                        </button>
-                    </div>
-                    <button type="button" onClick={() => { haptic(); closeSeatScanner(); }} style={{ marginTop: 12, padding: '12px 44px', borderRadius: 12, background: '#EF4444', border: 'none', color: '#fff', fontSize: 15, fontWeight: 700, cursor: 'pointer' }}>Cancel</button>
-                </div>
-            )}
-
-            {/* ── INLINE ADD TIME MODAL (replaces blocking window.prompt) ── */}
-            {addTimeModal && (
-                <div onClick={() => setAddTimeModal(null)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 360, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Add Time — {addTimeModal.playerName}</h3>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                            {[30, 60, 120, 180].map(m => (
-                                <button key={m} type="button" onClick={() => setAddTimeMinutes(String(m))} style={{
-                                    padding: '12px 0', borderRadius: 10, cursor: 'pointer',
-                                    border: `1px solid ${addTimeMinutes === String(m) ? '#86DAFF' : '#445E77'}`,
-                                    background: addTimeMinutes === String(m) ? '#0C55C0' : '#132A42',
-                                    color: '#F2F7FF', fontSize: 14, fontWeight: 700
-                                }}>+{m >= 60 ? `${m / 60}h` : `${m}m`}</button>
-                            ))}
-                        </div>
-                        <input
-                            type="number"
-                            inputMode="numeric"
-                            value={addTimeMinutes}
-                            onChange={e => setAddTimeMinutes(e.target.value)}
-                            placeholder="Minutes To Add"
-                            style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 18, fontFamily: 'monospace', textAlign: 'center' }}
-                        />
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            <button type="button" onClick={() => setAddTimeModal(null)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button type="button" onClick={submitAddTimeModal} disabled={playerActionLoading} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#31A24C', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Add Time</button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── CROSS-TABLE MOVE PICKER MODAL (Cash & Tournament Balancing) ── */}
-            {crossTableMoveFor && (
-                <div onClick={() => setCrossTableMoveFor(null)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} data-scrollable="true" style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 22, width: '100%', maxWidth: 420, maxHeight: '82vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Move {crossTableMoveFor.player_name}</h3>
-                        <p style={{ margin: 0, fontSize: 13, color: '#BDD0E2' }}>Select Target Table And Open Seat</p>
-                        {tables
-                            .filter(t => t.status === 'in_use' && (crossTableMoveFor.isTourn ? (isTournamentTable(t) && t.tournament_id === crossTableMoveFor.tournId) : !isTournamentTable(t)))
-                            .map(t => {
-                                const targetNum = t.table_number || t.number;
-                                const tMax = t.max_seats || 9;
-                                const taken = new Set((t.seats || []).map(s => s.seat_number));
-                                const openSeats = Array.from({ length: tMax }, (_, i) => i + 1)
-                                    .filter(s => !taken.has(s))
-                                    .filter(s => !(targetNum === crossTableMoveFor.tableNumber && s === crossTableMoveFor.seat.number));
-                                return (
-                                    <div key={targetNum} style={{ background: '#040D18', border: '1px solid #445E77', borderRadius: 12, padding: 12 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                                            <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Table {targetNum}</span>
-                                            <span style={{ fontSize: 12, color: '#BDD0E2' }}>{openSeats.length} Open</span>
-                                        </div>
-                                        {openSeats.length === 0 ? (
-                                            <span style={{ fontSize: 12, color: '#9FB3C8' }}>No Open Seats</span>
-                                        ) : (
-                                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
-                                                {openSeats.map(s => (
-                                                    <button
-                                                        key={s}
-                                                        type="button"
-                                                        disabled={playerActionLoading}
-                                                        onClick={async () => {
-                                                            haptic();
-                                                            if (crossTableMoveFor.isTourn && crossTableMoveFor.entryId && crossTableMoveFor.tournId) {
-                                                                await moveTournamentPlayer(crossTableMoveFor.tournId, crossTableMoveFor.entryId, targetNum, s, crossTableMoveFor.player_name);
-                                                            } else {
-                                                                const json = await callSessionAction(crossTableMoveFor.tableNumber, crossTableMoveFor.seat.number, 'move', { target_table: targetNum, target_seat: s });
-                                                                if (json.success) {
-                                                                    setToast({ type: 'success', text: `${crossTableMoveFor.player_name} Moved To Table ${targetNum} Seat ${s}` });
-                                                                    fetchAll();
-                                                                } else {
-                                                                    setToast({ type: 'error', text: json.error || 'Move Failed' });
-                                                                }
-                                                            }
-                                                            setCrossTableMoveFor(null);
-                                                        }}
-                                                        style={{ padding: '10px 0', borderRadius: 8, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-                                                    >
-                                                        S{s}
-                                                    </button>
-                                                ))}
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        <button type="button" onClick={() => setCrossTableMoveFor(null)} style={{ padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                    </div>
-                </div>
-            )}
-
-            {/* ── HIGH HAND ALERT MODAL ── */}
-            {highHandModal && (
-                <div onClick={() => setHighHandModal(false)} style={{ position: 'fixed', inset: 0, zIndex: 10006, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-                    <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid rgba(34,211,238,0.5)', borderRadius: 18, padding: 24, width: '100%', maxWidth: 380, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                        <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#22D3EE', display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <Trophy size={20} /> High Hand Alert
-                        </h3>
-                        <input
-                            type="text"
-                            value={hhPlayerName}
-                            onChange={e => setHhPlayerName(e.target.value)}
-                            placeholder="Player Name"
-                            style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
-                        />
-                        <input
-                            type="text"
-                            value={hhDescription}
-                            onChange={e => setHhDescription(e.target.value)}
-                            placeholder="Hand Description (e.g. Aces Full Of Kings)"
-                            style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
-                        />
-                        <div style={{ display: 'flex', gap: 10 }}>
-                            <button type="button" onClick={() => setHighHandModal(false)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
-                            <button type="button" onClick={submitTrayHighHand} disabled={hhBusy || !hhPlayerName.trim() || !hhDescription.trim()} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: (hhBusy || !hhPlayerName.trim() || !hhDescription.trim()) ? 0.5 : 1 }}>
-                                {hhBusy ? 'Sending...' : 'Submit Alert'}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* ── DEALER SCAN-IN MODAL ── */}
-            {scanningTable && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div onClick={() => { haptic('light'); closeDealerScan(); }} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.8)' }} />
-                    <div style={{
-                        position: 'relative', background: '#0A1829', borderRadius: 16,
-                        width: '90%', maxWidth: 400, padding: 24,
-                        border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.5)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                            <div>
-                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: '#fff' }}>Dealer Scan-In</h3>
-                                <p style={{ margin: 0, fontSize: 12, color: '#BDD0E2' }}>Table {scanningTable}</p>
-                            </div>
-                            <button onClick={() => { haptic('light'); closeDealerScan(); }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4 }}>
-                                <X size={20} color="#BDD0E2" />
-                            </button>
-                        </div>
-
-                        {scanResult ? (
-                            <div style={{ textAlign: 'center', padding: '24px 0' }}>
-                                <CheckCircle size={48} color="#10B981" style={{ margin: '0 auto 12px' }} />
-                                <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>{scanResult.dealer_name}</p>
-                                <p style={{ fontSize: 13, color: '#10B981', fontWeight: 600, margin: 0 }}>
-                                    Assigned To Table {scanResult.table_number}
-                                </p>
-                            </div>
-                        ) : (
-                            <>
-                                {scanError && (
-                                    <div style={{ padding: '8px 12px', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, marginBottom: 12, fontSize: 12, color: '#EF4444' }}>
-                                        {scanError}
-                                    </div>
-                                )}
-
-                                {scanCameraActive ? (
-                                    <div style={{ textAlign: 'center' }}>
-                                        <video
-                                            ref={(el) => { videoRef.current = el; if (el && streamRef.current) el.srcObject = streamRef.current; }}
-                                            autoPlay playsInline
-                                            style={{ width: '100%', borderRadius: 12, background: '#000', marginBottom: 12 }}
-                                        />
-                                        <button onClick={() => { haptic(); stopDealerCamera(); }}
-                                            style={{ padding: '8px 20px', background: '#2A4560', color: '#F2F7FF', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600, fontSize: 13 }}>
-                                            Cancel
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div style={{ textAlign: 'center' }}>
-                                        <div style={{ width: 64, height: 64, background: 'rgba(16,185,129,0.1)', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 12px' }}>
-                                            <ScanLine size={32} color="#10B981" />
-                                        </div>
-                                        <p style={{ fontSize: 13, color: '#BDD0E2', marginBottom: 16 }}>Scan Dealer QR Code To Assign</p>
-                                        <button onClick={startDealerCamera}
-                                            style={{ padding: '10px 24px', background: '#10B981', color: '#fff', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 700, fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                            <Camera size={16} /> Open Scanner
-                                        </button>
-                                    </div>
-                                )}
-
-                                {/* Manual Employee Number / QR Fallback For iPad Safari */}
-                                <div style={{ borderTop: '1px solid #2A4560', marginTop: 16, paddingTop: 14 }}>
-                                    <p style={{ fontSize: 12, color: '#BDD0E2', margin: '0 0 8px' }}>Or Enter Employee Number / QR Code:</p>
-                                    <div style={{ display: 'flex', gap: 8 }}>
-                                        <input
-                                            type="text"
-                                            value={manualDealerCode}
-                                            onChange={e => setManualDealerCode(e.target.value)}
-                                            onKeyDown={e => { if (e.key === 'Enter' && manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
-                                            placeholder="Employee Code Or QR..."
-                                            style={{ flex: 1, padding: '10px 12px', borderRadius: 8, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 13 }}
-                                        />
-                                        <button
-                                            type="button"
-                                            disabled={!manualDealerCode.trim()}
-                                            onClick={() => { if (manualDealerCode.trim()) handleDealerScan(manualDealerCode.trim()); }}
-                                            style={{ padding: '10px 14px', borderRadius: 8, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer', opacity: !manualDealerCode.trim() ? 0.5 : 1 }}
-                                        >
-                                            Assign
-                                        </button>
-                                    </div>
-                                </div>
-                            </>
-                        )}
-                    </div>
-                </div>
-            )}
-
-            {/* ── PIN UNLOCK MODAL ── */}
-            {showPinModal && (
-                <div style={{ position: 'fixed', inset: 0, zIndex: 20000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <div onClick={() => { haptic('light'); setShowPinModal(false); }} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)' }} />
-                    <div style={{
-                        position: 'relative', background: '#0A1829', borderRadius: 20,
-                        width: '90%', maxWidth: 360, padding: 32,
-                        border: '2px solid #2A4560', boxShadow: '0 20px 60px rgba(0,0,0,0.6)' }}>
-                        {/* Header */}
-                        <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                            <div style={{
-                                width: 64, height: 64, borderRadius: '50%', margin: '0 auto 12px',
-                                background: 'rgba(239,68,68,0.1)', border: '2px solid rgba(239,68,68,0.3)',
-                                display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                <ShieldCheck size={32} color="#EF4444" />
-                            </div>
-                            <h3 style={{ margin: 0, fontSize: 20, fontWeight: 800, color: '#fff' }}>Unlock Tablet</h3>
-                            <p style={{ margin: '6px 0 0', fontSize: 13, color: '#9FB3C8' }}>
-                                Enter Manager Or Owner PIN To Unlock
-                            </p>
-                        </div>
-
-                        {/* PIN display */}
-                        <div style={{
-                            display: 'flex', justifyContent: 'center', gap: 10, marginBottom: 20 }}>
-                            {[0, 1, 2, 3].map(i => (
-                                <div key={i} style={{
-                                    width: 40, height: 48, borderRadius: 10,
-                                    background: pinValue.length > i ? '#1981EC' : '#2A4560',
-                                    border: `2px solid ${pinValue.length > i ? '#1981EC' : '#3A5873'}`,
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    transition: 'all 0.15s' }}>
-                                    {pinValue.length > i && (
-                                        <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#fff' }} />
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-
-                        {/* Error */}
-                        {pinError && (
-                            <div style={{
-                                padding: '8px 12px', marginBottom: 16, borderRadius: 10,
-                                background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
-                                color: '#EF4444', fontSize: 13, fontWeight: 600, textAlign: 'center' }}>
-                                {pinError}
-                            </div>
-                        )}
-
-                        {/* Numeric keypad */}
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, marginBottom: 16 }}>
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, null, 0, 'del'].map((key, idx) => (
-                                <button
-                                    key={idx}
-                                    onClick={() => {
-                                        haptic('light');
-                                        if (key === null) return;
-                                        if (key === 'del') { setPinValue(v => v.slice(0, -1)); setPinError(''); }
-                                        else if (pinValue.length < 4) { setPinValue(v => v + key); setPinError(''); }
-                                    }}
-                                    style={{
-                                        padding: '16px 0', borderRadius: 12,
-                                        background: key === null ? 'transparent' : key === 'del' ? '#2A4560' : '#2A4560',
-                                        border: key === null ? 'none' : '1px solid #3A5873',
-                                        color: '#F2F7FF', fontSize: key === 'del' ? 14 : 22, fontWeight: 700,
-                                        cursor: key === null ? 'default' : 'pointer',
-                                        visibility: key === null ? 'hidden' : 'visible',
-                                        transition: 'background 0.15s' }}
-                                >
-                                    {key === 'del' ? '⌫' : key}
-                                </button>
-                            ))}
-                        </div>
-
-                        {/* Submit */}
-                        <button
-                            onClick={() => { haptic('heavy'); handleUnlockAttempt(); }}
-                            disabled={pinLoading || pinValue.length !== 4}
-                            style={{
-                                width: '100%', padding: '14px', borderRadius: 12,
-                                background: pinValue.length === 4 ? '#EF4444' : '#2A4560',
-                                color: '#fff', border: 'none', fontSize: 16, fontWeight: 700,
-                                cursor: pinValue.length === 4 ? 'pointer' : 'not-allowed',
-                                opacity: pinLoading ? 0.7 : 1,
-                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                transition: 'all 0.2s' }}
-                        >
-                            {pinLoading ? (
-                                <><Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> Verifying...</>
-                            ) : (
-                                <><Unlock size={18} /> Unlock Tablet</>
-                            )}
-                        </button>
-
-                        {/* Cancel */}
-                        <button
-                            onClick={() => { setShowPinModal(false); setPinValue(''); setPinError(''); }}
-                            style={{
-                                width: '100%', padding: '10px', marginTop: 8,
-                                background: 'transparent', border: 'none', borderRadius: 8,
-                                color: '#9FB3C8', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
-                        >
-                            Cancel
-                        </button>
-                    </div>
-                </div>
-            )}
-        
       <ConfirmDialog />
     </CommanderLayout>
     );
