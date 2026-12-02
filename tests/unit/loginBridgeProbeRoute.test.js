@@ -166,3 +166,29 @@ describe('probe ticket (shared with the World Hub relay - identical file, identi
     expect(verifyProbeTicket(undefined, 'k')).toEqual({ ok: false, reason: 'malformed' });
   });
 });
+
+describe('probe heartbeat route contracts', () => {
+  it('every core room read-API heartbeat target resolves to a real GET handler under pages/api/', async () => {
+    const { readFileSync, existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(__dirname, '..', '..');
+    const probeSrc = readFileSync(join(root, 'src/lib/probe/loginBridgeProbe.mjs'), 'utf8');
+    const block = probeSrc.match(/const heartbeatTargets = \[([\s\S]*?)\];/);
+    expect(block, 'heartbeatTargets must be declared in loginBridgeProbe.mjs').toBeTruthy();
+
+    const urls = [...block[1].matchAll(/url:\s*`\$\{CMD\}\/api\/commander\/([^`?]+)/g)].map((m) => m[1]);
+    expect(urls.length).toBeGreaterThanOrEqual(6);
+
+    for (const rawPath of urls) {
+      const normalized = rawPath.replace(/\$\{venueId\}/g, '[venueId]');
+      const candidates = [
+        join(root, 'pages/api', `${normalized}.js`),
+        join(root, 'pages/api', normalized, 'index.js'),
+      ];
+      const file = candidates.find((p) => existsSync(p));
+      expect(file, `heartbeat route /api/commander/${rawPath} must map to a real pages/api file`).toBeTruthy();
+      const src = readFileSync(file, 'utf8');
+      expect(src, `heartbeat route ${file} must handle GET (never 405)`).toMatch(/req\.method\s*===\s*'GET'|req\.method\s*!==\s*'GET'/);
+    }
+  });
+});

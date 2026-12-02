@@ -371,7 +371,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     const heartbeatStarted = Date.now();
     const heartbeatTargets = [
       { label: 'tables', url: `${CMD}/api/commander/tables/venue/${venueId}` },
-      { label: 'games', url: `${CMD}/api/commander/games?venue_id=${venueId}` },
+      { label: 'games', url: `${CMD}/api/commander/games/venue/${venueId}` },
       { label: 'waitlist', url: `${CMD}/api/commander/waitlist?venue_id=${venueId}` },
       { label: 'tournaments', url: `${CMD}/api/commander/tournaments?venue_id=${venueId}` },
       { label: 'members', url: `${CMD}/api/commander/members?venue_id=${venueId}&limit=1` },

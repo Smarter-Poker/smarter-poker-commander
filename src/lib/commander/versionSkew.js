@@ -2,65 +2,30 @@
  * Client-side version-skew & stale-chunk recovery for Club Commander floor
  * tablets, kiosks, and TV displays (2026-12-02).
  *
- * Uses the exact same contract as `@smarter-poker/commander-shared/lib/commander/versionSkew`
- * (PR #103) so once upstream merges and syncs, this module re-exports upstream directly.
+ * Pure helpers are owned upstream in `@smarter-poker/commander-shared/lib/commander/versionSkew`
+ * (PR #103) and re-exported here; this module adds the browser `useEffect` listener.
  */
-export const VERSION_HEADER = 'x-commander-version';
-export const RELOAD_COOLDOWN_MS = 60_000;
-export const RELOAD_STORAGE_KEY = 'commander_skew_reload_at';
+import {
+  VERSION_HEADER,
+  RELOAD_COOLDOWN_MS,
+  RELOAD_STORAGE_KEY,
+  isChunkLoadError,
+  isVersionSkewed,
+  canAttemptSkewReload,
+  triggerSafeReload,
+  extractResponseVersion,
+} from '@smarter-poker/commander-shared/lib/commander/versionSkew';
 
-export function isChunkLoadError(err) {
-  if (!err) return false;
-  const name = typeof err === 'object' ? String(err.name || '') : '';
-  const msg = typeof err === 'string' ? err : String(err.message || err.reason?.message || err.reason || '');
-  return (
-    name === 'ChunkLoadError' ||
-    /Loading chunk [\w-]+ failed/i.test(msg) ||
-    /Loading CSS chunk [\w-]+ failed/i.test(msg) ||
-    /Failed to fetch dynamically imported module/i.test(msg) ||
-    /Importing a module script failed/i.test(msg)
-  );
-}
-
-export function isVersionSkewed(currentVersion, observedVersion) {
-  const cur = String(currentVersion || '').trim();
-  const obs = String(observedVersion || '').trim();
-  if (!cur || !obs || cur === 'local' || cur === 'dev' || obs === 'local' || obs === 'dev') {
-    return false;
-  }
-  return cur !== obs;
-}
-
-export function canAttemptSkewReload(storage, nowMs = Date.now(), cooldownMs = RELOAD_COOLDOWN_MS) {
-  if (!storage || typeof storage.getItem !== 'function') return false;
-  try {
-    const raw = storage.getItem(RELOAD_STORAGE_KEY);
-    if (!raw) return true;
-    const prev = Number(raw);
-    if (!Number.isFinite(prev)) return true;
-    return nowMs - prev >= cooldownMs;
-  } catch {
-    return false;
-  }
-}
-
-export function triggerSafeReload(storage, reloadFn, nowMs = Date.now(), cooldownMs = RELOAD_COOLDOWN_MS) {
-  if (!canAttemptSkewReload(storage, nowMs, cooldownMs)) {
-    return { reloaded: false, reason: 'cooldown' };
-  }
-  try {
-    storage.setItem(RELOAD_STORAGE_KEY, String(nowMs));
-  } catch {
-    return { reloaded: false, reason: 'storage_unavailable' };
-  }
-  if (typeof reloadFn === 'function') reloadFn();
-  return { reloaded: true, reason: 'reloaded' };
-}
-
-export function extractResponseVersion(response) {
-  const raw = response?.headers?.get?.(VERSION_HEADER);
-  return raw ? String(raw).trim() || null : null;
-}
+export {
+  VERSION_HEADER,
+  RELOAD_COOLDOWN_MS,
+  RELOAD_STORAGE_KEY,
+  isChunkLoadError,
+  isVersionSkewed,
+  canAttemptSkewReload,
+  triggerSafeReload,
+  extractResponseVersion,
+};
 
 /**
  * Install global chunk-error + periodic visibility version-skew recovery in the browser.
