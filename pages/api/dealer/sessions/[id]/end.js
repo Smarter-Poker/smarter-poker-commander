@@ -112,11 +112,12 @@ export default async function handler(req, res) {
       let compEarned = 0;
       if (session.member_id && session.venue_id) {
         try {
-          const { data: venueSettings } = await getSupabase()
+          const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
             .select('auto_comp_rate')
             .eq('venue_id', session.venue_id)
             .maybeSingle();
+          if (venueSettingsErr) console.error('[dealer/sessions/end] venue settings lookup failed:', venueSettingsErr.message || venueSettingsErr);
 
           const rate = parseFloat(venueSettings?.auto_comp_rate || 0);
           if (rate > 0) {

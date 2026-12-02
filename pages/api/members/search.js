@@ -202,12 +202,13 @@ export default async function handler(req, res) {
     } else {
       // No search query - show recent members alongside staff
       try {
-        const { data: recentMembers } = await getSupabase()
+        const { data: recentMembers, error: recentMembersErr } = await getSupabase()
           .from('commander_members')
           .select(MEMBER_SEARCH_SELECT)
           .eq('venue_id', venueFilter)
           .order('last_visit', { ascending: false, nullsFirst: false })
           .limit(Math.max(limitNum - results.length, 5));
+        if (recentMembersErr) console.error('[members/search] recentMembers lookup failed:', recentMembersErr.message || recentMembersErr);
         if (recentMembers) {
           const existingIds = new Set(results.map((r) => String(r.id)));
           const existingUserIds = new Set(results.filter((r) => r.user_id).map((r) => String(r.user_id)));

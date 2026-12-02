@@ -153,11 +153,12 @@ export default async function handler(req, res) {
     }
 
     // Determine venue prefix for auto-generated member numbers
-    const { data: venue } = await getSupabase()
+    const { data: venue, error: venueErr } = await getSupabase()
       .from('poker_venues')
       .select('name')
       .eq('id', venueId)
       .maybeSingle();
+    if (venueErr) console.error('[members/import] venue lookup failed:', venueErr.message || venueErr);
 
     const prefix = (venue?.name || 'CLUB')
       .replace(/[^A-Za-z]/g, '')

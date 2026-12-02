@@ -75,13 +75,14 @@ export default async function handler(req, res) {
 
       if (game.host_id !== user.id) {
         // Also check if user is a player with transactions
-        const { data: playerTxn } = await getSupabase()
+        const { data: playerTxn, error: playerTxnErr } = await getSupabase()
           .from('commander_escrow_transactions')
           .select('id')
           .eq('home_game_id', home_game_id)
           .eq('player_id', user.id)
           .limit(1)
           .maybeSingle();
+        if (playerTxnErr) throw playerTxnErr;
 
         if (!playerTxn) {
           return res.status(403).json({
@@ -113,11 +114,12 @@ export default async function handler(req, res) {
       const playerIds = [...new Set((data || []).map(t => t.player_id).filter(Boolean))];
       let profileMap = {};
       if (playerIds.length > 0) {
-        const { data: profiles } = await getSupabase()
+        const { data: profiles, error: profilesErr } = await getSupabase()
           .from('profiles')
           .select('id, display_name, avatar_url')
           .in('id', playerIds)
           .limit(500);
+        if (profilesErr) console.error('[escrow] profiles lookup failed:', profilesErr.message || profilesErr);
         (profiles || []).forEach(p => { profileMap[p.id] = p; });
       }
 

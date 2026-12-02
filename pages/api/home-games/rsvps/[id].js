@@ -398,13 +398,15 @@ export default async function handler(req, res) {
 async function callerIsGroupStaff(supabase, user_id, group_id) {
   if (!user_id || !group_id) return false;
   try {
-    const { data: member } = await supabase
+    const { data: member, error: memberErr } = await supabase
       .from('commander_home_members')
       .select('role, status')
       .eq('group_id', group_id)
       .eq('user_id', user_id)
       .maybeSingle();
-    if (member && member.status === 'approved' && ['owner', 'admin'].includes(member.role)) {
+    if (memberErr) {
+      console.error('[home-games/rsvps/[id]] staff member lookup error:', memberErr.message || memberErr);
+    } else if (member && member.status === 'approved' && ['owner', 'admin'].includes(member.role)) {
       return true;
     }
   } catch (_) { console.warn('[App] Handled exception:', _?.message || _); }
@@ -412,12 +414,16 @@ async function callerIsGroupStaff(supabase, user_id, group_id) {
   // brand-new-group case where the auto_add_group_owner trigger may have
   // raced or been skipped.
   try {
-    const { data: group } = await supabase
+    const { data: group, error: groupErr } = await supabase
       .from('commander_home_groups')
       .select('owner_id')
       .eq('id', group_id)
       .maybeSingle();
-    if (group && group.owner_id === user_id) return true;
+    if (groupErr) {
+      console.error('[home-games/rsvps/[id]] group owner lookup error:', groupErr.message || groupErr);
+    } else if (group && group.owner_id === user_id) {
+      return true;
+    }
   } catch (_) { console.warn('[App] Handled exception:', _?.message || _); }
   return false;
 }
@@ -453,7 +459,7 @@ async function dispatchRequesterNotification(supabase, ctx) {
   // ── Dedup window ──────────────────────────────────────────────────────────
   const fourHoursAgo = new Date(Date.now() - 4 * 60 * 60 * 1000).toISOString();
   try {
-    const { data: recent } = await supabase
+    const { data: recent, error: recentErr } = await supabase
       .from('notifications')
       .select('id')
       .eq('user_id', requester_user_id)
@@ -461,7 +467,11 @@ async function dispatchRequesterNotification(supabase, ctx) {
       .gte('created_at', fourHoursAgo)
       .filter('metadata->>rsvp_id', 'eq', String(rsvp.id))
       .limit(1);
-    if (recent && recent.length > 0) return;
+    if (recentErr) {
+      console.error('[rsvps/[id]] dedup query error (proceeding):', recentErr.message || recentErr);
+    } else if (recent && recent.length > 0) {
+      return;
+    }
   } catch (dedupErr) {
     console.warn('[rsvps/[id]] dedup check failed (proceeding):', dedupErr?.message || dedupErr);
   }

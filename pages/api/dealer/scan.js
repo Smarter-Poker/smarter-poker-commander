@@ -115,12 +115,13 @@ export default async function handler(req, res) {
         new Date(member.membership_expires) < new Date();
 
       // Check if already seated at another table (include paused & meal_break)
-      const { data: existingSessions } = await getSupabase()
+      const { data: existingSessions, error: sessErr } = await getSupabase()
         .from('commander_table_sessions')
         .select('table_number, seat_number, status')
         .eq('member_id', member.id)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
+      if (sessErr) throw sessErr;
 
       const alreadySeated = existingSessions?.[0] || null;
 

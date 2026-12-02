@@ -70,11 +70,15 @@ export default async function handler(req, res) {
       if (groupIds.length > 0) {
         // 2026-07-25 audit fix: real column is group_status (aliased to status);
         // prefer_same_table/accept_split do not exist on this table.
-        const { data: groups } = await getSupabase()
+        const { data: groups, error: groupsErr } = await getSupabase()
           .from('commander_waitlist_groups')
           .select('id, game_type, stakes, status:group_status, created_at, venue_id, leader_id')
           .in('id', groupIds)
-              .limit(100);
+          .limit(100);
+        if (groupsErr) {
+          console.error('[squads/my] groups lookup error:', groupsErr.message || groupsErr);
+          throw groupsErr;
+        }
 
         // 2026-07-29 wiring fix: commander_waitlist_groups has no FK to
         // poker_venues or profiles, so the venue and leader cannot be
@@ -85,17 +89,23 @@ export default async function handler(req, res) {
         const venuesMap = {};
         const leadersMap = {};
         if (venueIds.length > 0) {
-          const { data: venues } = await getSupabase()
+          const { data: venues, error: venuesErr } = await getSupabase()
             .from('poker_venues')
             .select('id, name, city, state')
             .in('id', venueIds);
+          if (venuesErr) {
+            console.error('[squads/my] venues lookup error:', venuesErr.message || venuesErr);
+          }
           (venues || []).forEach(v => { venuesMap[v.id] = v; });
         }
         if (leaderIds.length > 0) {
-          const { data: leaders } = await getSupabase()
+          const { data: leaders, error: leadersErr } = await getSupabase()
             .from('profiles')
             .select('id, display_name, avatar_url')
             .in('id', leaderIds);
+          if (leadersErr) {
+            console.error('[squads/my] leaders lookup error:', leadersErr.message || leadersErr);
+          }
           (leaders || []).forEach(l => { leadersMap[l.id] = l; });
         }
         (groups || []).forEach(g => {

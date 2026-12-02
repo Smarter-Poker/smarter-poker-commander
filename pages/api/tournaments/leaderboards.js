@@ -130,11 +130,12 @@ async function listLeaderboards(req, res, staff) {
         }
 
         // One query for every board's points instead of one per board.
-        const { data: allPoints } = await getSupabase()
+        const { data: allPoints, error: pointsErr } = await getSupabase()
             .from('commander_tournament_points')
             .select('leaderboard_id, player_id, player_name, points, entry_points, finish_position')
             .in('leaderboard_id', boards.map(b => b.id))
             .limit(5000);
+        if (pointsErr) throw pointsErr;
 
         const byBoard = {};
         (allPoints || []).forEach(p => {

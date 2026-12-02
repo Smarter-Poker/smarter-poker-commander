@@ -67,12 +67,17 @@ async function listAnnouncements(req, res, groupId) {
     }
 
     // Check membership
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role, status')
       .eq('group_id', groupId)
       .eq('user_id', user.id)
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/announcements] membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ error: 'Failed To Verify Group Membership' });
+    }
 
     if (!membership || membership.status !== 'approved') {
       return res.status(403).json({ error: 'You Are Not A Member Of This Group' });
@@ -127,13 +132,18 @@ async function createAnnouncement(req, res, groupId) {
     }
 
     // Check if user is admin
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role')
       .eq('group_id', groupId)
       .eq('user_id', user.id)
       .eq('status', 'approved')
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/announcements] admin check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ error: 'Failed To Verify Group Membership' });
+    }
 
     if (!membership || (membership.role !== 'owner' && membership.role !== 'admin')) {
       return res.status(403).json({ error: 'Only Admins Can Create Announcements' });
@@ -209,7 +219,11 @@ async function sendPushNotifications(groupId, announcement, targetAll, targetMem
           .limit(100);
     }
 
-    const { data: members } = await memberQuery;
+    const { data: members, error: membersErr } = await memberQuery;
+    if (membersErr) {
+      console.error('[home-games/announcements] push members lookup error:', membersErr.message || membersErr);
+      return;
+    }
 
     if (!members || members.length === 0) return;
 
@@ -221,13 +235,17 @@ async function sendPushNotifications(groupId, announcement, targetAll, targetMem
     if (notifyUserIds.length === 0) return;
 
     // Get push subscriptions for these users
-    const { data: subscriptions } = await getSupabase()
+    const { data: subscriptions, error: subsErr } = await getSupabase()
       .from('commander_push_subscriptions')
       .select('user_id, device_token, device_type')
       .in('user_id', notifyUserIds)
       .eq('group_id', groupId)
       .eq('is_active', true)
-          .limit(100);
+      .limit(100);
+    if (subsErr) {
+      console.error('[home-games/announcements] push subscriptions lookup error:', subsErr.message || subsErr);
+      return;
+    }
 
     if (!subscriptions || subscriptions.length === 0) return;
 

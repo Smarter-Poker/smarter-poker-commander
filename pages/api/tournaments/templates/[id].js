@@ -151,14 +151,20 @@ async function updateTemplate(req, res, id, staff) {
             }
             updates.buyin_fee = f;
         }
+        let bountyValue;
+        let hasBountyUpdate = false;
         if (updates.bounty_amount !== undefined && updates.bounty_amount !== null && updates.bounty_amount !== '') {
             const b = Number(updates.bounty_amount);
             if (!Number.isFinite(b) || b < 0) {
                 return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Bounty Amount Must Be Zero Or Greater' } });
             }
-            updates.bounty_amount = b;
-        } else if (updates.bounty_amount === '') {
-            updates.bounty_amount = null;
+            bountyValue = b;
+            hasBountyUpdate = true;
+            delete updates.bounty_amount;
+        } else if (updates.bounty_amount === '' || updates.bounty_amount === null) {
+            bountyValue = null;
+            hasBountyUpdate = true;
+            delete updates.bounty_amount;
         }
         if (updates.blind_structure !== undefined && updates.blind_structure !== null) {
             const blindErr = structureRejection(updates.blind_structure);
@@ -174,9 +180,18 @@ async function updateTemplate(req, res, id, staff) {
             updates.settings = cleanSettings;
         }
 
+        // commander_tournament_templates stores bounty_amount inside the settings JSONB column.
+        if (hasBountyUpdate) {
+            updates.settings = {
+                ...((template.settings && typeof template.settings === 'object') ? template.settings : {}),
+                ...((updates.settings && typeof updates.settings === 'object') ? updates.settings : {}),
+                bounty_amount: bountyValue,
+            };
+        }
+
         updates.updated_at = new Date().toISOString();
 
-        let { data, error } = await getSupabase()
+        const { data, error } = await getSupabase()
             .from('commander_tournament_templates')
             .update(updates)
             .eq('id', id)
@@ -184,25 +199,6 @@ async function updateTemplate(req, res, id, staff) {
             .eq('venue_id', template.venue_id)
             .select()
             .maybeSingle();
-
-        if (error && 'bounty_amount' in updates && isMissingBountyColumnError(error)) {
-            const { bounty_amount, ...fallbackUpdates } = updates;
-            const mergedSettings = {
-                ...((template.settings && typeof template.settings === 'object') ? template.settings : {}),
-                ...((fallbackUpdates.settings && typeof fallbackUpdates.settings === 'object') ? fallbackUpdates.settings : {}),
-                bounty_amount,
-            };
-            fallbackUpdates.settings = mergedSettings;
-            const retry = await getSupabase()
-                .from('commander_tournament_templates')
-                .update(fallbackUpdates)
-                .eq('id', id)
-                .eq('venue_id', template.venue_id)
-                .select()
-                .maybeSingle();
-            data = retry.data;
-            error = retry.error;
-        }
 
         if (error) throw error;
         return res.status(200).json({ success: true, data: { template: hydrateTemplate(data) } });

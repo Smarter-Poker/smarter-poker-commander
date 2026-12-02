@@ -146,11 +146,14 @@ async function discoverGroups(req, res, options) {
 
   // Add user's membership status if logged in
   if (userId && groups?.length > 0) {
-    const { data: memberships } = await getSupabase()
+    const { data: memberships, error: membershipsErr } = await getSupabase()
       .from('commander_home_members')
       .select('group_id, status')
       .eq('user_id', userId)
       .in('group_id', groups.map(g => g.id));
+    if (membershipsErr) {
+      console.error('[home-games/discover] memberships lookup error:', membershipsErr.message || membershipsErr);
+    }
 
     const membershipMap = {};
     memberships?.forEach(m => {

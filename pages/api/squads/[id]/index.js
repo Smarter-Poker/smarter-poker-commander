@@ -69,19 +69,26 @@ async function handleGet(req, res, id) {
     }
 
     // Members (the nested profiles embed off members is valid: player_id -> profiles FK)
-    const { data: members } = await getSupabase()
+    const { data: members, error: membersErr } = await getSupabase()
       .from('commander_waitlist_group_members')
       .select('id, player_id, joined_at, profiles (id, display_name, avatar_url)')
       .eq('group_id', id);
+    if (membersErr) {
+      console.error('[squads/[id]] members lookup error:', membersErr.message || membersErr);
+      throw membersErr;
+    }
     squad.commander_waitlist_group_members = members || [];
 
     // Venue
     if (squad.venue_id) {
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('id, name, city, state')
         .eq('id', squad.venue_id)
         .maybeSingle();
+      if (venueErr) {
+        console.error('[squads/[id]] venue lookup error:', venueErr.message || venueErr);
+      }
       squad.poker_venues = venue || null;
     } else {
       squad.poker_venues = null;
@@ -103,11 +110,19 @@ async function handleGet(req, res, id) {
 async function handleDelete(req, res, id, user) {
   try {
     // Check if player is the leader
-    const { data: squad } = await getSupabase()
+    const { data: squad, error: squadErr } = await getSupabase()
       .from('commander_waitlist_groups')
       .select('leader_id')
       .eq('id', id)
       .maybeSingle();
+
+    if (squadErr) {
+      console.error('[squads/[id]] delete lookup error:', squadErr.message || squadErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Load Squad' }
+      });
+    }
 
     if (!squad) {
       return res.status(404).json({

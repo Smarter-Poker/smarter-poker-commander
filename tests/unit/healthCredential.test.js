@@ -30,7 +30,8 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
 }));
 
 function mockRes() {
-  const res = { statusCode: null, body: null };
+  const res = { statusCode: null, body: null, headers: {} };
+  res.setHeader = vi.fn((k, v) => { res.headers[String(k).toLowerCase()] = v; return res; });
   res.status = vi.fn((c) => { res.statusCode = c; return res; });
   res.json = vi.fn((b) => { res.body = b; return res; });
   return res;
@@ -106,6 +107,20 @@ describe('/api/health service-role verification', () => {
     await (await freshHandler())({ method: 'GET' }, res);
     expect(res.body.auth.supabase_service_role_valid).toBe(false);
     expect(res.statusCode).toBe(200);
+  });
+
+  it('reports boolean presence for supabase_jwt_secret and supabase_url and stamps x-request-id + x-commander-version', async () => {
+    process.env.SUPABASE_JWT_SECRET = 'jwt-secret-must-never-leak';
+    process.env.VERCEL_GIT_COMMIT_SHA = 'abcdef1234567890';
+    const res = mockRes();
+    await (await freshHandler())({ method: 'GET', headers: { 'x-request-id': 'req-trace-123' } }, res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.auth.supabase_jwt_secret).toBe(true);
+    expect(res.body.auth.supabase_url).toBe(true);
+    expect(res.body.request_id).toBe('req-trace-123');
+    expect(res.headers['x-request-id']).toBe('req-trace-123');
+    expect(res.headers['x-commander-version']).toBe('abcdef12');
+    expect(JSON.stringify(res.body)).not.toContain('jwt-secret-must-never-leak');
   });
 });
 

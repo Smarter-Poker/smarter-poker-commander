@@ -42,32 +42,35 @@ export default async function handler(req, res) {
           }
 
           // Look up dealer by QR code
-          const { data: staffList } = await getSupabase()
+          const { data: staffList, error: staffListErr } = await getSupabase()
               .from('commander_staff')
               .select('id, display_name, role, venue_id')
               .eq('qr_code', qr_code)
               .eq('venue_id', venue_id)
               .eq('is_active', true)
               .limit(1);
+          if (staffListErr) throw staffListErr;
 
           let staff = staffList?.[0];
 
           // Fallback: check commander_members QR code
           if (!staff) {
-              const { data: memberList } = await getSupabase()
+              const { data: memberList, error: memberListErr } = await getSupabase()
                   .from('commander_members')
                   .select('id')
                   .eq('qr_code', qr_code)
                   .eq('venue_id', venue_id)
                   .limit(1);
+              if (memberListErr) throw memberListErr;
 
               if (memberList?.[0]) {
-                  const { data: linkedStaff } = await getSupabase()
+                  const { data: linkedStaff, error: linkedStaffErr } = await getSupabase()
                       .from('commander_staff')
                       .select('id, display_name, role, venue_id')
                       .eq('member_id', memberList[0].id)
                       .eq('is_active', true)
                       .limit(1);
+                  if (linkedStaffErr) throw linkedStaffErr;
                   staff = linkedStaff?.[0];
               }
           }
@@ -92,12 +95,13 @@ export default async function handler(req, res) {
               gameQuery = gameQuery.eq('id', game_id);
           } else if (table_number) {
               // commander_games has no table_number - resolve it to a table_id
-              const { data: tableRow } = await getSupabase()
+              const { data: tableRow, error: tableRowErr } = await getSupabase()
                   .from('commander_tables')
                   .select('id')
                   .eq('venue_id', venue_id)
                   .eq('table_number', parseInt(table_number))
                   .maybeSingle();
+              if (tableRowErr) throw tableRowErr;
               if (!tableRow) {
                   return res.status(404).json({ success: false, error: 'Table Not Found At This Venue' });
               }
@@ -106,7 +110,8 @@ export default async function handler(req, res) {
               return res.status(400).json({ success: false, error: 'table_number or game_id required' });
           }
 
-          const { data: games } = await gameQuery.limit(1);
+          const { data: games, error: gamesErr } = await gameQuery.limit(1);
+          if (gamesErr) throw gamesErr;
           const game = games?.[0];
 
           if (!game) {
@@ -124,11 +129,12 @@ export default async function handler(req, res) {
           // Resolve table number for the response from the game's table_id
           let resolvedTableNumber = table_number ? parseInt(table_number) : null;
           if (resolvedTableNumber == null && game.table_id) {
-              const { data: gameTable } = await getSupabase()
+              const { data: gameTable, error: gameTableErr } = await getSupabase()
                   .from('commander_tables')
                   .select('table_number')
                   .eq('id', game.table_id)
                   .maybeSingle();
+              if (gameTableErr) console.error('[tables/dealer-scan] table number lookup failed:', gameTableErr.message || gameTableErr);
               resolvedTableNumber = gameTable?.table_number ?? null;
           }
 

@@ -106,21 +106,23 @@ async function handleAuditLogs(req, res, venueId) {
   const profileMap = {};
 
   if (staffIds.length > 0) {
-    const { data: staffRows } = await getSupabase()
+    const { data: staffRows, error: staffRowsErr } = await getSupabase()
       .from('commander_staff')
       .select('id, display_name, role')
       .eq('venue_id', venueId)
       .in('id', staffIds);
+    if (staffRowsErr) console.error('[reports/audit-logs] staff enrichment lookup failed:', staffRowsErr.message || staffRowsErr);
     (staffRows || []).forEach((s) => {
       staffMap[String(s.id)] = s;
     });
   }
 
   if (actorUserIds.length > 0) {
-    const { data: profiles } = await getSupabase()
+    const { data: profiles, error: profilesErr } = await getSupabase()
       .from('profiles')
       .select('id, display_name, full_name')
       .in('id', actorUserIds);
+    if (profilesErr) console.error('[reports/audit-logs] profiles enrichment lookup failed:', profilesErr.message || profilesErr);
     (profiles || []).forEach((p) => {
       profileMap[String(p.id)] = p.display_name || p.full_name || '';
     });

@@ -44,8 +44,15 @@ export const MODES = {
 const modes = (process.env.RESILIENCE_MODES || Object.keys(MODES).join(',')).split(',');
 
 const registry = readFileSync(`${ROOT}/src/components/commander/shared/pageHeaders.js`, 'utf8');
-const routes = [...registry.matchAll(/^ {2}'(\/commander\/[^']+)': \{/gm)].map((m) => m[1]).filter((r) => !ONLY || ONLY.test(r));
-if (routes.length < 80 && !ONLY) throw new Error(`registry parsed ${routes.length} routes`);
+const parsedRoutes = [...registry.matchAll(/^ {2}'(\/commander\/[^']+)': \{/gm)].map((m) => m[1]).filter((r) => !ONLY || ONLY.test(r));
+if (parsedRoutes.length < 80 && !ONLY) throw new Error(`registry parsed ${parsedRoutes.length} routes`);
+// Optional fail-fast ordering: test changed/priority routes first so PR CI fails
+// in <60s instead of waiting for all 85+ pages when a modified page crashes.
+const PRIORITY_RE = process.env.RESILIENCE_PRIORITY_ROUTES ? new RegExp(process.env.RESILIENCE_PRIORITY_ROUTES) : null;
+const routes = PRIORITY_RE
+  ? [...parsedRoutes.filter((r) => PRIORITY_RE.test(r)), ...parsedRoutes.filter((r) => !PRIORITY_RE.test(r))]
+  : parsedRoutes;
+const FAIL_FAST = process.env.RESILIENCE_FAIL_FAST === '1';
 
 const concrete = (route) => route.replace('[tournamentId]', 't1').replace('[id]', 'probe-id');
 
@@ -107,6 +114,7 @@ async function main() {
     const queue = [...routes];
     const worker = async () => {
       while (queue.length) {
+        if (FAIL_FAST && failures.length > 0) break;
         const route = queue.shift();
         const res = await visit(ctx, route, mode);
         runs += 1;
@@ -115,6 +123,7 @@ async function main() {
     };
     await Promise.all(Array.from({ length: Number(process.env.RESILIENCE_CONCURRENCY || 3) }, worker));
     await ctx.close();
+    if (FAIL_FAST && failures.length > 0) break;
   }
   await browser.close();
   for (const f of failures) {

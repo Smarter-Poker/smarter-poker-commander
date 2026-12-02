@@ -160,7 +160,7 @@ export default async function handler(req, res) {
           // drift as above - real columns are total_visits / last_visit /
           // total_hours_played.
           try {
-              const { data: members } = await getSupabase()
+              const { data: members, error: membersErr } = await getSupabase()
                   .from('commander_members')
                   .select('id, first_name, last_name, member_number, photo_url, total_visits, total_hours_played, last_visit, membership_tier, created_at')
                   .eq('venue_id', venue_id)
@@ -168,6 +168,7 @@ export default async function handler(req, res) {
                   .gt('total_visits', 0)
                   .order('total_visits', { ascending: false })
                   .limit(Math.min(parseInt(limit) || 50, 500));
+              if (membersErr) throw membersErr;
 
               const ranked = (members || []).map((m, i) => {
                   const recordedHours = parseFloat(m.total_hours_played) || 0;

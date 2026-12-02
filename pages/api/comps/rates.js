@@ -102,13 +102,14 @@ async function listRates(req, res, staff) {
       : req.query.venue_id;
 
     if (!venue_id) {
-      const { data: defaultRates } = await getSupabase()
+      const { data: defaultRates, error: defaultRatesErr } = await getSupabase()
         .from('commander_comp_rates')
         .select('comp_value')
         .eq('is_default', true)
         .eq('is_active', true)
         .eq('rate_type', 'hourly')
         .limit(1);
+      if (defaultRatesErr) throw defaultRatesErr;
 
       const ratePerHour = defaultRates?.[0]?.comp_value || 1;
       return res.status(200).json({

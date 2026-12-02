@@ -1,79 +1,14 @@
 {
   "$comment": "Every vendor/commander-shared/src file allowed to differ from Smarter-Poker/commander-shared main. Read scripts/check-vendor-upstream-sync.mjs. This list may only SHRINK: removing an entry means the file is identical again. Adding one is a reviewed decision - say why and which direction the fix goes.",
   "allowed": {
-    "components/commander/promotions/PromotionCard.jsx": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
     "components/commander/shared/CommanderLayout.jsx": {
       "kind": "differs",
       "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
       "since": "2026-09-04"
     },
-    "components/seo/SEOHead.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "engine/EventBus.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "index.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/apiRateLimit.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/authUtils.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/broadcastSync.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/commander/auth.js": {
-      "kind": "differs",
-      "reason": "vendor: dedicated signing-secret chain, TTLs, owner renew. Direction: VENDOR -> upstream.",
-      "since": "2026-09-04"
-    },
-    "lib/commander/useCommanderSync.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
     "lib/gates/premiumFeatureGate.js": {
       "kind": "differs",
       "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/home-games/messenger.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/home-games/rpcBridge.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "lib/serverAuth.js": {
-      "kind": "differs",
-      "reason": "vendor carries the 2026-09-01 ES256/JWKS fix; upstream still HS256. Direction: VENDOR -> upstream.",
-      "since": "2026-09-04"
-    },
-    "lib/supabase.js": {
-      "kind": "differs",
-      "reason": "vendor: single-instance guard + publishable key. Direction: VENDOR -> upstream.",
       "since": "2026-09-04"
     },
     "lib/supabaseKeys.js": {
@@ -99,11 +34,6 @@
     "components/club-buttons/index.js": {
       "kind": "upstream-only",
       "reason": "upstream-only: #ClubButtons surface (hub). Direction: UPSTREAM -> vendor together with CommanderLayout.",
-      "since": "2026-09-04"
-    },
-    "lib/gates/vipCache.js": {
-      "kind": "upstream-only",
-      "reason": "upstream-only (hub VIP cache). Direction: UPSTREAM -> vendor if Commander ever needs it; otherwise leave.",
       "since": "2026-09-04"
     }
   }

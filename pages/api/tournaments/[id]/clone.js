@@ -102,11 +102,19 @@ export default async function handler(req, res) {
     const intervalDays = Math.min(31, Math.max(1, Number(req.body?.interval_days) || 7));
     const start = targetDates[0];
 
-    const { data: source } = await getSupabase()
+    const { data: source, error: sourceErr } = await getSupabase()
       .from('commander_tournaments')
       .select('*')
       .eq('id', sourceId)
       .maybeSingle();
+
+    if (sourceErr) {
+      console.error('[clone] Source tournament lookup error:', sourceErr.message || sourceErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!source) {
       return res.status(404).json({

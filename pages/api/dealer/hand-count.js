@@ -81,11 +81,15 @@ export default async function handler(req, res) {
 
               if (upErr) {
                   // Fallback: read-then-write (acceptable for low-concurrency dealer tablet)
-                  const { data: current } = await getSupabase()
+                  const { data: current, error: curErr } = await getSupabase()
                       .from('commander_tables')
                       .select('hands_dealt')
                       .eq('id', table.id)
                       .maybeSingle();
+                  if (curErr) {
+                      console.error('[dealer/hand-count] hands_dealt lookup failed:', curErr.message || curErr);
+                      return res.status(500).json({ success: false, error: 'Failed To Update Hand Count' });
+                  }
 
                   newCount = (current?.hands_dealt || 0) + 1;
                   const { error: fallbackErr } = await getSupabase()
@@ -99,7 +103,7 @@ export default async function handler(req, res) {
 
               // Also increment the active dealer rotation (non-blocking, no query-builder .catch())
               try {
-                  const { data: rotation } = await getSupabase()
+                  const { data: rotation, error: rotErr } = await getSupabase()
                       .from('commander_dealer_rotations')
                       .select('id, hands_dealt')
                       .eq('venue_id', staff.venue_id)
@@ -108,6 +112,7 @@ export default async function handler(req, res) {
                       .order('started_at', { ascending: false })
                       .limit(1)
                       .maybeSingle();
+                  if (rotErr) console.error('[dealer/hand-count] rotation lookup failed:', rotErr.message || rotErr);
                   if (rotation) {
                       const { error: rotUpErr } = await getSupabase()
                           .from('commander_dealer_rotations')

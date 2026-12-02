@@ -395,13 +395,15 @@ async function handlePost(req, res, staff) {
     // Updated player totals for this session - EXCLUDE voided and table-chip rows
     let playerTotals = null;
     if (session_id) {
-      const { data: txns } = await getSupabase()
+      const { data: txns, error: txnsErr } = await getSupabase()
         .from('commander_cash_transactions')
         .select('type, amount, voided_at, notes')
         .eq('session_id', session_id)
         .eq('venue_id', venue_id);
 
-      if (txns) {
+      if (txnsErr) {
+        console.error('[cashier] Session totals lookup error:', txnsErr.message || txnsErr);
+      } else if (txns) {
         const active = txns.map(normalizeRow).filter(t => !t.voided_at && t.type !== 'void');
         const ins = roundMoney(
           active

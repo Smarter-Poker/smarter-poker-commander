@@ -66,10 +66,13 @@ export default async function handler(req, res) {
     const leagues = (data || []).filter((l) => leagueInVenue(l, venueId));
 
     const counted = await Promise.all(leagues.map(async (league) => {
-      const { count } = await getSupabase()
+      const { count, error: countErr } = await getSupabase()
         .from('commander_league_standings')
         .select('id', { count: 'exact', head: true })
         .eq('league_id', league.id);
+      if (countErr) {
+        console.error('[leagues/active] player count error:', countErr.message || countErr);
+      }
       return { ...league, player_count: count || 0 };
     }));
 

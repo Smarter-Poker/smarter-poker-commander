@@ -151,20 +151,22 @@ async function awardComp(req, res, terminalStaff) {
 
     // Look up member in commander_members first, then fallback to commander_staff match
     let member = null;
-    const { data: directMember } = await getSupabase()
+    const { data: directMember, error: directMemberErr } = await getSupabase()
       .from('commander_members')
       .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes')
       .eq('id', member_id)
       .maybeSingle();
+    if (directMemberErr) throw directMemberErr;
 
     if (directMember) {
       member = directMember;
     } else {
-      const { data: staffMember } = await getSupabase()
+      const { data: staffMember, error: staffMemberErr } = await getSupabase()
         .from('commander_staff')
         .select('id, venue_id, display_name, user_id, role')
         .eq('id', member_id)
         .maybeSingle();
+      if (staffMemberErr) throw staffMemberErr;
 
       if (staffMember) {
         const nameParts = (staffMember.display_name || '').trim().split(/\s+/);
@@ -177,16 +179,18 @@ async function awardComp(req, res, terminalStaff) {
             .eq('venue_id', staffRecord.venue_id)
             .ilike('first_name', sfFirst);
           if (sfLast) matchQuery = matchQuery.ilike('last_name', sfLast);
-          const { data: existingMember } = await matchQuery.maybeSingle();
+          const { data: existingMember, error: existingMemberErr } = await matchQuery.maybeSingle();
+          if (existingMemberErr) throw existingMemberErr;
           if (existingMember) {
             member = existingMember;
           } else {
-            const { data: broaderMatch } = await getSupabase()
+            const { data: broaderMatch, error: broaderMatchErr } = await getSupabase()
               .from('commander_members')
               .select('id, venue_id, first_name, last_name, comp_balance, comp_lifetime_earned, comp_lifetime_redeemed, membership_status, membership_expires, membership_tier, time_balance_minutes')
               .eq('venue_id', staffRecord.venue_id)
               .or(`first_name.ilike.%${sfFirst}%,last_name.ilike.%${sfLast || sfFirst}%`)
               .limit(5);
+            if (broaderMatchErr) throw broaderMatchErr;
 
             const realMatch = (broaderMatch || []).find(m => {
               const fMatch = (m.first_name || '').toLowerCase().includes(sfFirst.toLowerCase())
@@ -303,11 +307,12 @@ async function awardComp(req, res, terminalStaff) {
     if (isFreeTimeComp) {
       let dollarValue = (amount !== null && amount !== undefined && amount !== '') ? Number(amount) : NaN;
       if (!Number.isFinite(dollarValue) || dollarValue < 0) {
-        const { data: venueSettings } = await getSupabase()
+        const { data: venueSettings, error: venueSettingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('time_billing_rate')
           .eq('venue_id', member.venue_id)
           .maybeSingle();
+        if (venueSettingsErr) console.error('[comps/balances] venueSettings lookup failed:', venueSettingsErr.message || venueSettingsErr);
         const hourlyRate = Number(venueSettings?.time_billing_rate) || 0;
         dollarValue = Math.round(((parsedTimeMinutes / 60) * hourlyRate) * 100) / 100;
       }
@@ -655,10 +660,11 @@ async function getBalances(req, res) {
       const totalBalance = balances?.reduce((sum, b) => sum + parseFloat(b.current_balance || 0), 0) || 0;
       const totalLifetime = balances?.reduce((sum, b) => sum + parseFloat(b.lifetime_earned || 0), 0) || 0;
 
-      const { data: sessions } = await getSupabase()
+      const { data: sessions, error: sessionsErr } = await getSupabase()
         .from('commander_player_sessions')
         .select('total_time_minutes')
         .eq('player_id', userId);
+      if (sessionsErr) console.error('[comps/balances] sessions lookup failed:', sessionsErr.message || sessionsErr);
 
       const totalHours = sessions?.reduce((sum, s) => sum + ((s.total_time_minutes || 0) / 60), 0) || 0;
 
@@ -678,7 +684,7 @@ async function getBalances(req, res) {
     if (verifiedStaff && String(verifiedStaff.venue_id) === String(venue_id)) {
       isVenueStaff = true;
     } else if (userId) {
-      const { data: staffRow } = await getSupabase()
+      const { data: staffRow, error: staffRowErr } = await getSupabase()
         .from('commander_staff')
         .select('id, role')
         .eq('venue_id', venue_id)
@@ -686,6 +692,7 @@ async function getBalances(req, res) {
         .eq('is_active', true)
         .limit(1)
         .maybeSingle();
+      if (staffRowErr) throw staffRowErr;
       if (staffRow) isVenueStaff = true;
     }
 
@@ -707,10 +714,11 @@ async function getBalances(req, res) {
       const { data, error, count } = await query;
       if (error) throw error;
 
-      const { data: totals } = await getSupabase()
+      const { data: totals, error: totalsErr } = await getSupabase()
         .from('commander_comp_balances')
         .select('current_balance, lifetime_earned, lifetime_redeemed')
         .eq('venue_id', venue_id);
+      if (totalsErr) throw totalsErr;
 
       const summary = (totals || []).reduce((acc, b) => ({
         total_outstanding: acc.total_outstanding + parseFloat(b.current_balance || 0),
@@ -785,7 +793,7 @@ async function voidComp(req, res, terminalStaff) {
     if (logErr || !logEntry) return res.status(404).json({ success: false, error: 'Comp Log Entry Not Found' });
     if (logEntry.type === 'void') return res.status(400).json({ success: false, error: 'This Is Already A Void Entry' });
 
-    const { data: existingVoid } = await getSupabase()
+    const { data: existingVoid, error: existingVoidErr } = await getSupabase()
       .from('commander_member_comp_log')
       .select('id')
       .eq('venue_id', logEntry.venue_id)
@@ -793,6 +801,7 @@ async function voidComp(req, res, terminalStaff) {
       .eq('type', 'void')
       .like('notes', `VOID-REF:${comp_log_id} |%`)
       .maybeSingle();
+    if (existingVoidErr) throw existingVoidErr;
 
     if (existingVoid) return res.status(400).json({ success: false, error: 'This Comp Has Already Been Voided' });
 

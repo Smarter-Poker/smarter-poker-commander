@@ -432,11 +432,18 @@ async function payEntry(req, res, { tournament, entry }, staff) {
     // WINNER's row and success, because the money moved exactly once, which is
     // the whole point of the key.
     if (isUniqueViolation(insertErr)) {
-      const { data: winner } = await getSupabase()
+      const { data: winner, error: winnerErr } = await getSupabase()
         .from('commander_cash_transactions')
         .select('id, amount, payment_method, created_at')
         .eq('idempotency_key', idempotencyKey)
         .maybeSingle();
+      if (winnerErr) {
+        console.error('[tournament pay] Idempotency winner lookup error:', winnerErr.message || winnerErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Database Error' }
+        });
+      }
       if (winner) {
         transaction = winner;
         replayed = true;

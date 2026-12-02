@@ -129,21 +129,29 @@ function redactName(name) {
 
 async function getWaitlistContent(venueId) {
   // Get active games with waitlists
-  const { data: games } = await getSupabase()
+  const { data: games, error: gamesErr } = await getSupabase()
     .from('commander_games')
     .select('id, game_type, stakes, current_players, max_players, status')
     .eq('venue_id', venueId)
     .in('status', ['waiting', 'running'])
     .order('game_type')
-        .limit(100)
+    .limit(100);
+  if (gamesErr) {
+    console.error('[displays/content] games query error:', gamesErr.message || gamesErr);
+    throw gamesErr;
+  }
 
   // Get waitlist entries grouped by game
-  const { data: waitlist } = await getSupabase()
+  const { data: waitlist, error: waitlistErr } = await getSupabase()
     .from('commander_waitlist')
     .select('id, game_type, stakes, player_name, position, status, estimated_wait_minutes, created_at')
     .eq('venue_id', venueId)
     .eq('status', 'waiting')
-    .order('position')
+    .order('position');
+  if (waitlistErr) {
+    console.error('[displays/content] waitlist query error:', waitlistErr.message || waitlistErr);
+    throw waitlistErr;
+  }
 
   // Group waitlist by game type + stakes
   const waitlistByGame = {};
@@ -169,7 +177,7 @@ async function getWaitlistContent(venueId) {
 
 async function getClockContent(venueId) {
   // Get running tournament
-  const { data: tournament } = await getSupabase()
+  const { data: tournament, error: tournamentErr } = await getSupabase()
     .from('commander_tournaments')
     .select('*')
     .eq('venue_id', venueId)
@@ -177,6 +185,10 @@ async function getClockContent(venueId) {
     .order('actual_start', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (tournamentErr) {
+    console.error('[displays/content] tournament query error:', tournamentErr.message || tournamentErr);
+    throw tournamentErr;
+  }
 
   if (!tournament) {
     return { active: false };
@@ -199,7 +211,7 @@ async function getClockContent(venueId) {
 async function getPromotionsContent(venueId) {
   const now = new Date().toISOString();
 
-  const { data: promotions } = await getSupabase()
+  const { data: promotions, error: promosErr } = await getSupabase()
     .from('commander_promotions')
     .select('id, name, description, promotion_type, prize_type, prize_amount:prize_value, starts_at:start_date, ends_at:end_date')
     .eq('venue_id', venueId)
@@ -207,14 +219,22 @@ async function getPromotionsContent(venueId) {
     .or(`start_date.is.null,start_date.lte.${now}`)
     .or(`end_date.is.null,end_date.gte.${now}`)
     .limit(5);
+  if (promosErr) {
+    console.error('[displays/content] promotions query error:', promosErr.message || promosErr);
+    throw promosErr;
+  }
 
   // Get progressive jackpots. Live schema (information_schema verified):
   // commander_progressive_jackpots has no min_qualifying_hand column.
-  const { data: jackpots } = await getSupabase()
+  const { data: jackpots, error: jackpotsErr } = await getSupabase()
     .from('commander_progressive_jackpots')
     .select('id, name, current_amount, seed_amount')
     .eq('venue_id', venueId)
     .eq('status', 'active');
+  if (jackpotsErr) {
+    console.error('[displays/content] jackpots query error:', jackpotsErr.message || jackpotsErr);
+    throw jackpotsErr;
+  }
 
   return {
     promotions: promotions || [],
@@ -277,7 +297,7 @@ function sumPrizePool(prizes) {
 
 async function getLeaderboardContent(venueId) {
   // Get active leaderboard using real schema columns (status, prizes - NOT is_active, prize_pool)
-  const { data: leaderboard } = await getSupabase()
+  const { data: leaderboard, error: lbErr } = await getSupabase()
     .from('commander_leaderboards')
     .select('id, name, period_type, leaderboard_type, prizes, start_date, end_date, status')
     .eq('venue_id', venueId)
@@ -285,13 +305,17 @@ async function getLeaderboardContent(venueId) {
     .order('start_date', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (lbErr) {
+    console.error('[displays/content] leaderboard query error:', lbErr.message || lbErr);
+    throw lbErr;
+  }
 
   if (!leaderboard) {
     return { active: false };
   }
 
   // Get top entries using real schema columns (score, points_earned - NOT points)
-  const { data: entries } = await getSupabase()
+  const { data: entries, error: entriesErr } = await getSupabase()
     .from('commander_leaderboard_entries')
     .select(`
       id,
@@ -310,16 +334,23 @@ async function getLeaderboardContent(venueId) {
     .eq('leaderboard_id', leaderboard.id)
     .order('score', { ascending: false })
     .limit(10);
+  if (entriesErr) {
+    console.error('[displays/content] leaderboard entries query error:', entriesErr.message || entriesErr);
+    throw entriesErr;
+  }
 
   const rawEntries = Array.isArray(entries) ? entries : [];
   const playerIds = rawEntries.map(e => e.player_id).filter(Boolean);
   const memberMap = {};
   if (playerIds.length > 0) {
-    const { data: members } = await getSupabase()
+    const { data: members, error: membersErr } = await getSupabase()
       .from('commander_members')
       .select('id, first_name, last_name, photo_url')
       .in('id', playerIds)
       .limit(100);
+    if (membersErr) {
+      console.error('[displays/content] leaderboard members lookup error:', membersErr.message || membersErr);
+    }
     (members || []).forEach(m => { memberMap[m.id] = m; });
   }
 

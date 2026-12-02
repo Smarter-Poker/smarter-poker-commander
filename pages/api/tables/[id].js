@@ -116,13 +116,14 @@ async function handleGet(req, res, tableId) {
     // Attach occupied commander_table_seats rows for parity with GET /api/tables
     let seats = [];
     try {
-      const { data: tableSeats } = await getSupabase()
+      const { data: tableSeats, error: tableSeatsErr } = await getSupabase()
         .from('commander_table_seats')
         .select('table_number, seat_number, status, player_name, member_id, seated_at')
         .eq('venue_id', table.venue_id)
         .eq('table_number', table.table_number)
         .eq('status', 'occupied')
         .limit(50);
+      if (tableSeatsErr) console.error('[tables/id] tableSeats lookup failed:', tableSeatsErr.message || tableSeatsErr);
       if (Array.isArray(tableSeats)) seats = tableSeats;
     } catch { /* non-critical */ }
 
@@ -203,7 +204,7 @@ async function handlePatch(req, res, tableId) {
     const newMode = updates.mode || updates.table_purpose;
     if (newMode) {
       // Fetch the table's current mode and check for active games
-      const { data: tableWithGames } = await getSupabase()
+      const { data: tableWithGames, error: modeCheckErr } = await getSupabase()
         .from('commander_tables')
         .select(`
           mode, table_purpose,
@@ -211,6 +212,13 @@ async function handlePatch(req, res, tableId) {
         `)
         .eq('id', tableId)
         .maybeSingle();
+      if (modeCheckErr) {
+        console.error('[tables/id] mode conflict check failed:', modeCheckErr.message || modeCheckErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Active Games On Table' }
+        });
+      }
 
       if (tableWithGames) {
         const currentMode = tableWithGames.mode || tableWithGames.table_purpose || 'cash';

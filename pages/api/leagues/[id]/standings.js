@@ -51,11 +51,19 @@ export default async function handler(req, res) {
         : null;
 
       if (staffVenueId !== null) {
-        const { data: league } = await getSupabase()
+        const { data: league, error: leagueErr } = await getSupabase()
           .from('commander_leagues')
           .select('id, venue_id, venues')
           .eq('id', id)
           .maybeSingle();
+
+        if (leagueErr) {
+          console.error('[leagues/standings] league lookup error:', leagueErr.message || leagueErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'SERVER_ERROR', message: 'Failed To Verify League Scope' }
+          });
+        }
 
         if (!league) {
           return res.status(404).json({

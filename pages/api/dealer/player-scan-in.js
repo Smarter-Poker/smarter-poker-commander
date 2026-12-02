@@ -111,11 +111,12 @@ export default async function handler(req, res) {
           if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
 
           let venueType = 'texas'; // default
-          const { data: settings } = await getSupabase()
+          const { data: settings, error: settingsErr } = await getSupabase()
               .from('commander_venue_settings')
               .select('venue_type, time_billing_rate')
               .eq('venue_id', resolvedVenueId)
               .maybeSingle();
+          if (settingsErr) throw settingsErr;
 
           if (settings?.venue_type) {
               venueType = settings.venue_type;
@@ -161,12 +162,16 @@ export default async function handler(req, res) {
 
           // ── 4. Check if already seated ──
           try {
-              const { data: existing } = await getSupabase()
+              const { data: existing, error: existingErr } = await getSupabase()
                   .from('commander_table_sessions')
                   .select('id, table_number, seat_number')
                   .eq('member_id', member.id)
                   .in('status', ['active', 'paused', 'meal_break'])
                   .limit(1);
+              if (existingErr) {
+                  console.error('[dealer/player-scan-in] existing session check failed:', existingErr.message || existingErr);
+                  return res.status(500).json({ success: false, error: 'Failed To Check Existing Session' });
+              }
 
               if (existing?.length > 0) {
                   return res.status(400).json({

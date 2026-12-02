@@ -184,11 +184,12 @@ async function handlePost(req, res, gameId) {
           });
         }
         visited.add(String(currentId));
-        const { data: nextGame } = await getSupabase()
+        const { data: nextGame, error: nextGameErr } = await getSupabase()
           .from('commander_games')
           .select('parent_game_id')
           .eq('id', currentId)
           .maybeSingle();
+        if (nextGameErr) throw nextGameErr;
         currentId = nextGame?.parent_game_id || null;
         depth++;
       }
@@ -291,12 +292,13 @@ async function handleDelete(req, res, gameId) {
 
     // Re-stitch any downstream child games that pointed to this unlinked table
     try {
-      const { data: children } = await getSupabase()
+      const { data: children, error: childrenErr } = await getSupabase()
         .from('commander_games')
         .select('id')
         .eq('venue_id', game.venue_id)
         .eq('parent_game_id', gameId)
         .in('status', ['waiting', 'running']);
+      if (childrenErr) console.error('[games/must-move] child games lookup failed:', childrenErr.message || childrenErr);
 
       if (children && children.length > 0) {
         const nextParent = game.parent_game_id || null;

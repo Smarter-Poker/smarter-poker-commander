@@ -116,13 +116,17 @@ export default async function handler(req, res) {
 
       // 2026-07-25 audit fix: addon_cost/addon_level are not real columns -
       // use addon_amount; starting_chips is referenced in the fallback below.
-      const { data: tournament } = await getSupabase()
+      const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
         // addon_at_break/blind_structure/current_level feed the advisory
         // window check below. They never block the sale.
         .select('id, venue_id, allows_addon, addon_amount, addon_chips, starting_chips, addon_at_break, blind_structure, current_level')
         .eq('id', tournamentId)
         .maybeSingle();
+      if (tournamentErr) {
+        console.error('[addon] Tournament lookup error:', tournamentErr.message || tournamentErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
       if (!tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
       
       // Venue scope: a valid session for one room must never reach
@@ -134,12 +138,16 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'ADDONS_NOT_ALLOWED', message: 'Add-Ons Not Allowed In This Tournament' } });
       }
 
-      const { data: entry } = await getSupabase()
+      const { data: entry, error: entryErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('*')
         .eq('id', entryId)
         .eq('tournament_id', tournamentId)
         .maybeSingle();
+      if (entryErr) {
+        console.error('[addon] Entry lookup error:', entryErr.message || entryErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
       // Only a player in a chair can take an add-on: add-ons are sold at the

@@ -70,12 +70,17 @@ export default async function handler(req, res) {
         const { notify_posts = true, notify_events = true, notify_promotions = true, notify_tournaments = true } = req.body || {};
 
         // Check if already following
-        const { data: existing } = await getSupabase()
+        const { data: existing, error: existingErr } = await getSupabase()
           .from('commander_venue_followers')
           .select('id')
           .eq('venue_id', id)
           .eq('user_id', user.id)
           .maybeSingle();
+
+        if (existingErr) {
+          console.error('[venues/[id]/follow] existing follow check error:', existingErr.message || existingErr);
+          throw existingErr;
+        }
 
         if (existing) {
           return res.status(200).json({

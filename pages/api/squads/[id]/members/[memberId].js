@@ -25,11 +25,16 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       // Only squad owner can remove members
-      const { data: squad } = await getSupabase()
+      const { data: squad, error: squadErr } = await getSupabase()
         .from('commander_waitlist_groups')
         .select('leader_id')
         .eq('id', id)
         .maybeSingle();
+
+      if (squadErr) {
+        console.error('[squads/members/[memberId]] squad lookup error:', squadErr.message || squadErr);
+        return res.status(500).json({ success: false, error: 'Failed To Verify Squad Leadership' });
+      }
 
       if (!squad || squad.leader_id !== _u.id) {
         return res.status(403).json({ success: false, error: 'Only Squad Leader Can Remove Members' });

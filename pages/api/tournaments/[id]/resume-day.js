@@ -419,11 +419,14 @@ export default async function handler(req, res) {
     let venueCity = null;
     let venueState = null;
     if (tournament.venue_id) {
-      const { data: venueRow } = await getSupabase()
+      const { data: venueRow, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name, logo_url, city, state')
         .eq('id', tournament.venue_id)
         .maybeSingle();
+      if (venueErr) {
+        console.error('[resume-day] Venue lookup error:', venueErr.message || venueErr);
+      }
       venueName = venueRow?.name || '';
       venueLogoUrl = venueRow?.logo_url || null;
       venueCity = venueRow?.city || null;

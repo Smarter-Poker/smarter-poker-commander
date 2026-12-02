@@ -90,10 +90,13 @@ async function handleLookup(req, res, code) {
       });
     }
 
-    const { count: memberCount } = await getSupabase()
+    const { count: memberCount, error: countErr } = await getSupabase()
       .from('commander_waitlist_group_members')
       .select('id', { count: 'exact', head: true })
       .eq('group_id', squad.id);
+    if (countErr) {
+      console.error('[squads/join/[code]] member count error:', countErr.message || countErr);
+    }
 
     return res.status(200).json({
       success: true,

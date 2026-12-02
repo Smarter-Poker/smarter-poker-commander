@@ -83,13 +83,14 @@ export default async function handler(req, res) {
       // Validate game type against built-in standard poker list OR venue's configured commander_game_types
       let isValidGameType = VALID_GAME_TYPES.includes(normalizedGameType);
       if (!isValidGameType) {
-        const { data: customType } = await getSupabase()
+        const { data: customType, error: customTypeErr } = await getSupabase()
           .from('commander_game_types')
           .select('id, short_code')
           .eq('venue_id', effectiveVenueId)
           .ilike('short_code', normalizedGameType)
           .limit(1)
           .maybeSingle();
+        if (customTypeErr) throw customTypeErr;
         if (customType) isValidGameType = true;
       }
 
@@ -129,12 +130,13 @@ export default async function handler(req, res) {
       // Verify parent_game_id belongs to this venue when must-move linking is requested
       let resolvedParentGameId = null;
       if (is_must_move && parent_game_id) {
-        const { data: parentGame } = await getSupabase()
+        const { data: parentGame, error: parentGameErr } = await getSupabase()
           .from('commander_games')
           .select('id, venue_id, status')
           .eq('id', parent_game_id)
           .eq('venue_id', effectiveVenueId)
           .maybeSingle();
+        if (parentGameErr) throw parentGameErr;
 
         if (!parentGame) {
           return res.status(404).json({

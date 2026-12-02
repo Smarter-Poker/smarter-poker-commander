@@ -243,27 +243,35 @@ export default async function handler(req, res) {
               const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '';
 
               // Check if member already exists for this player+venue
-              const { data: existingMember } = await getSupabase()
+              const { data: existingMember, error: existingMemberErr } = await getSupabase()
                   .from('commander_members')
                   .select('id')
                   .eq('venue_id', venue_id)
                   .eq('email', user.email)
                   .maybeSingle();
 
-              if (!existingMember) {
+              if (existingMemberErr) {
+                  console.error('[waitlist/public-join] existingMember lookup failed:', existingMemberErr.message || existingMemberErr);
+              } else if (!existingMember) {
                   // Also try phone match
                   let memberByPhone = null;
+                  let phoneLookupFailed = false;
                   if (playerPhone) {
-                      const { data: mByPhone } = await getSupabase()
+                      const { data: mByPhone, error: mByPhoneErr } = await getSupabase()
                           .from('commander_members')
                           .select('id')
                           .eq('venue_id', venue_id)
                           .eq('phone', playerPhone)
                           .maybeSingle();
-                      memberByPhone = mByPhone;
+                      if (mByPhoneErr) {
+                          console.error('[waitlist/public-join] member phone lookup failed:', mByPhoneErr.message || mByPhoneErr);
+                          phoneLookupFailed = true;
+                      } else {
+                          memberByPhone = mByPhone;
+                      }
                   }
 
-                  if (!memberByPhone) {
+                  if (!phoneLookupFailed && !memberByPhone) {
                       // Create new member record
                       const memberNum = `WEB-${Date.now().toString(36).toUpperCase().slice(-5)}`;
                       await getSupabase().from('commander_members').insert({
@@ -277,7 +285,7 @@ export default async function handler(req, res) {
                           member_type: 'player',
                           notes: 'Auto-registered via web waitlist sign-up'
                       });
-                  } else {
+                  } else if (memberByPhone) {
                       // Update existing member's name if missing
                       await getSupabase().from('commander_members')
                           .update({ first_name: firstName, last_name: lastName })

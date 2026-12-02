@@ -65,12 +65,13 @@ export default async function handler(req, res) {
           // Get dealer member details scoped to venue if available
           let dealerDetails = null;
           if (rotation.dealer_id) {
-              const { data: dealerRow } = await getSupabase()
+              const { data: dealerRow, error: dealerErr } = await getSupabase()
                   .from('commander_dealers')
                   .select('id, name, employee_id, skill_level')
                   .eq('id', rotation.dealer_id)
                   .eq('venue_id', venue_id)
                   .maybeSingle();
+              if (dealerErr) console.error('[dealer/current] dealer lookup failed:', dealerErr.message || dealerErr);
               dealerDetails = dealerRow;
           }
 

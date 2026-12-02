@@ -136,11 +136,12 @@ async function handlePost(req, res, staff, user) {
       player_name = null;
 
       // Validate the venue exists
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('id')
         .eq('id', venue_id)
         .maybeSingle();
+      if (venueErr) throw venueErr;
       if (!venue) {
         return res.status(404).json({
           success: false,
@@ -158,13 +159,14 @@ async function handlePost(req, res, staff, user) {
 
     // Check if player already has an active session at this venue
     if (player_id) {
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existingErr } = await getSupabase()
         .from('commander_player_sessions')
         .select('id')
         .eq('venue_id', venue_id)
         .eq('player_id', player_id)
         .eq('status', 'active')
         .maybeSingle();
+      if (existingErr) throw existingErr;
 
       if (existing) {
         return res.status(400).json({

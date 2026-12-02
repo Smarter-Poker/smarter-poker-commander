@@ -89,20 +89,22 @@ export default async function handler(req, res) {
       // Get table info
       let tableInfo = null;
       if (activeSeat.commander_games.table_id) {
-        const { data: table } = await getSupabase()
+        const { data: table, error: tableErr } = await getSupabase()
           .from('commander_tables')
           .select('id, table_number, table_name')
           .eq('id', activeSeat.commander_games.table_id)
           .maybeSingle();
+        if (tableErr) console.error('[sessions/current] table lookup failed:', tableErr.message || tableErr);
         tableInfo = table;
       }
 
       // Get venue info
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('id, name')
         .eq('id', activeSeat.commander_games.venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[sessions/current] venue lookup failed:', venueErr.message || venueErr);
 
       // Format response
       const formattedSession = {

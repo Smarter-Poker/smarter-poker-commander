@@ -103,12 +103,17 @@ describe('/api/internal/login-bridge-probe', () => {
   });
 
   it('runs the probe with the project credentials and returns 200 on success', async () => {
+    probeResult.current.check_latencies_ms = { commander_auth_verify: 42 };
     const res = mockRes();
-    await handler(req('Bearer top-secret'), res);
+    const r = req('Bearer top-secret');
+    r.headers['x-request-id'] = 'probe-req-42';
+    await handler(r, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ ok: true, passed: 1, failed: 0 });
-    expect(probeResult.opts).toMatchObject({ email: 'probe@example.com', password: 'pw' });
+    expect(res.body).toMatchObject({ ok: true, passed: 1, failed: 0, request_id: 'probe-req-42', check_latencies_ms: { commander_auth_verify: 42 } });
+    expect(probeResult.opts).toMatchObject({ email: 'probe@example.com', password: 'pw', requestId: 'probe-req-42' });
     expect(res.headers['Cache-Control']).toBe('no-store');
+    expect(res.headers['x-request-id']).toBe('probe-req-42');
+    expect(res.headers['x-commander-version']).toBeTruthy();
     expect(JSON.stringify(res.body)).not.toContain('pw');
     // The hub's cron watchdogs read cron_execution_log; this run is visible there.
     expect(db.inserts).toHaveLength(1);
@@ -127,19 +132,20 @@ describe('/api/internal/login-bridge-probe', () => {
   it('returns 500 with the failing rows and records failure in the existing health log', async () => {
     probeResult.current = {
       ok: false,
-      results: [{ leg: 'signed-in', name: 'grant', ok: false, detail: 'status=400', warnOnly: false }],
-      failures: [{ leg: 'signed-in', name: 'grant', ok: false, detail: 'status=400', warnOnly: false }],
-      warnings: [], markdown: '## 1 FAILED',
+      results: [{ leg: 'signed-in', name: 'grant', ok: false, detail: 'status=400', warnOnly: false, code: 'commander_auth_verify' }],
+      failures: [{ leg: 'signed-in', name: 'grant', ok: false, detail: 'status=400', warnOnly: false, code: 'commander_auth_verify' }],
+      warnings: [], check_latencies_ms: { commander_auth_verify: 55 }, markdown: '## 1 FAILED',
     };
     const res = mockRes();
     await handler(req('Bearer top-secret'), res);
     expect(res.statusCode).toBe(500);
     expect(res.body.failed_checks).toEqual(['grant (status=400)']);
+    expect(res.body.failure_codes).toEqual(['commander_auth_verify']);
     const rawJson = JSON.stringify(res.body);
     expect(rawJson.indexOf('failed_checks')).toBeGreaterThan(-1);
     expect(rawJson.indexOf('failed_checks')).toBeLessThan(40);
     expect(rawJson.slice(0, 120)).toContain('grant (status=400)');
-    expect(res.body.failures).toEqual([{ leg: 'signed-in', name: 'grant', detail: 'status=400' }]);
+    expect(res.body.failures).toEqual([{ leg: 'signed-in', name: 'grant', detail: 'status=400', code: 'commander_auth_verify' }]);
     expect(res.body.signed_in_leg).toBe(true);
     expect(db.inserts[0].row).toMatchObject({ job_name: '/commander/internal/login-bridge-probe', status: 'error' });
     expect(db.inserts[0].row.error).toMatch(/grant - status=400/);
@@ -158,5 +164,31 @@ describe('probe ticket (shared with the World Hub relay - identical file, identi
     expect(verifyProbeTicket(t, 'not-k', 1700000000000)).toEqual({ ok: false, reason: 'bad_signature' });
     expect(verifyProbeTicket(t, '', 1700000000000)).toEqual({ ok: false, reason: 'no_secret' });
     expect(verifyProbeTicket(undefined, 'k')).toEqual({ ok: false, reason: 'malformed' });
+  });
+});
+
+describe('probe heartbeat route contracts', () => {
+  it('every core room read-API heartbeat target resolves to a real GET handler under pages/api/', async () => {
+    const { readFileSync, existsSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(__dirname, '..', '..');
+    const probeSrc = readFileSync(join(root, 'src/lib/probe/loginBridgeProbe.mjs'), 'utf8');
+    const block = probeSrc.match(/const heartbeatTargets = \[([\s\S]*?)\];/);
+    expect(block, 'heartbeatTargets must be declared in loginBridgeProbe.mjs').toBeTruthy();
+
+    const urls = [...block[1].matchAll(/url:\s*`\$\{CMD\}\/api\/commander\/([^`?]+)/g)].map((m) => m[1]);
+    expect(urls.length).toBeGreaterThanOrEqual(6);
+
+    for (const rawPath of urls) {
+      const normalized = rawPath.replace(/\$\{venueId\}/g, '[venueId]');
+      const candidates = [
+        join(root, 'pages/api', `${normalized}.js`),
+        join(root, 'pages/api', normalized, 'index.js'),
+      ];
+      const file = candidates.find((p) => existsSync(p));
+      expect(file, `heartbeat route /api/commander/${rawPath} must map to a real pages/api file`).toBeTruthy();
+      const src = readFileSync(file, 'utf8');
+      expect(src, `heartbeat route ${file} must handle GET (never 405)`).toMatch(/req\.method\s*===\s*'GET'|req\.method\s*!==\s*'GET'/);
+    }
   });
 });

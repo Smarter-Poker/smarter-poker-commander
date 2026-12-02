@@ -80,12 +80,16 @@ function sanitizeCustomPerks(val) {
 async function fetchActiveMemberCounts(venueId) {
   const counts = {};
   try {
-    const { data: rows } = await getSupabase()
+    const { data: rows, error: rowsErr } = await getSupabase()
       .from('commander_members')
       .select('membership_tier')
       .eq('venue_id', venueId)
       .eq('membership_status', 'active')
       .limit(10000);
+    if (rowsErr) {
+      console.error('[membership-plans] Active member counts error:', rowsErr.message || rowsErr);
+      return counts;
+    }
     if (Array.isArray(rows)) {
       for (const r of rows) {
         const tier = String(r.membership_tier || '').toLowerCase();
@@ -245,12 +249,17 @@ export default async function handler(req, res) {
       }
 
       // Check duplicate tier at this venue
-      const { data: dup } = await getSupabase()
+      const { data: dup, error: dupErr } = await getSupabase()
         .from('commander_membership_plans')
         .select('id')
         .eq('venue_id', venue_id)
         .eq('tier', rawTier)
         .maybeSingle();
+
+      if (dupErr) {
+        console.error('[membership-plans] Duplicate tier check error:', dupErr.message || dupErr);
+        return res.status(500).json({ success: false, error: 'Database Error' });
+      }
 
       if (dup) {
         return res.status(409).json({ success: false, error: 'A Plan With That Tier Already Exists' });

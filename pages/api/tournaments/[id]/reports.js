@@ -64,13 +64,18 @@ export default async function handler(req, res) {
  */
 async function registrationReport(req, res, tournamentId, staff) {
     try {
-        const { data: tournament } = await getSupabase()
+        const { data: tournament, error: tournamentErr } = await getSupabase()
             .from('commander_tournaments')
             // tournament_type, bounty_amount and settings are needed for the
             // bounty slice that is held out of the prize pool.
             .select('name, venue_id, tournament_type, buyin_amount, buyin_fee, bounty_amount, rebuy_amount, addon_amount, guaranteed_pool, actual_prizepool, settings, scheduled_start')
             .eq('id', tournamentId)
             .maybeSingle();
+
+        if (tournamentErr) {
+            console.error('[reports] Registration report tournament lookup error:', tournamentErr.message || tournamentErr);
+            return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+        }
 
         if (!tournament) {
             return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
@@ -221,11 +226,16 @@ async function registrationReport(req, res, tournamentId, staff) {
  */
 async function cashierReport(req, res, tournamentId, staff) {
     try {
-        const { data: tournament } = await getSupabase()
+        const { data: tournament, error: tournamentErr } = await getSupabase()
             .from('commander_tournaments')
             .select('name, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start')
             .eq('id', tournamentId)
             .maybeSingle();
+
+        if (tournamentErr) {
+            console.error('[reports] Cashier report tournament lookup error:', tournamentErr.message || tournamentErr);
+            return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+        }
 
         if (!tournament) {
             return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
@@ -286,10 +296,13 @@ async function cashierReport(req, res, tournamentId, staff) {
         // Resolve cashier display names
         const cashierIds = Object.values(byCashier).map(c => c.cashier_staff_id).filter(Boolean);
         if (cashierIds.length > 0) {
-            const { data: staffRows } = await getSupabase()
+            const { data: staffRows, error: staffRowsErr } = await getSupabase()
                 .from('commander_staff')
                 .select('id, display_name')
                 .in('id', cashierIds);
+            if (staffRowsErr) {
+                console.error('[reports] Cashier staff names lookup error:', staffRowsErr.message || staffRowsErr);
+            }
             for (const s of (staffRows || [])) {
                 if (byCashier[s.id] && s.display_name) {
                     byCashier[s.id].cashier_name = s.display_name;
@@ -335,11 +348,16 @@ async function activityReport(req, res, tournamentId, staff) {
         // This report read the entry list directly, with no tournament row and
         // therefore no way to tell whose event it was. The load exists solely
         // so the venue can be checked before any player name is returned.
-        const { data: tournament } = await getSupabase()
+        const { data: tournament, error: tournamentErr } = await getSupabase()
             .from('commander_tournaments')
             .select('id, venue_id')
             .eq('id', tournamentId)
             .maybeSingle();
+
+        if (tournamentErr) {
+            console.error('[reports] Activity report tournament lookup error:', tournamentErr.message || tournamentErr);
+            return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+        }
 
         if (!tournament) {
             return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });

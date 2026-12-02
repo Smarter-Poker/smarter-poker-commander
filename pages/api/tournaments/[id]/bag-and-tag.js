@@ -343,11 +343,14 @@ export default async function handler(req, res) {
     if (tournament.venue_id) {
       // poker_venues, not `venues`: commander_tournaments.venue_id is an
       // INTEGER FK to poker_venues.
-      const { data: venueRow } = await getSupabase()
+      const { data: venueRow, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name, logo_url, city, state')
         .eq('id', tournament.venue_id)
         .maybeSingle();
+      if (venueErr) {
+        console.error('[bag-and-tag] Venue lookup error:', venueErr.message || venueErr);
+      }
       venueName = venueRow?.name || '';
       venueLogoUrl = venueRow?.logo_url || null;
       venueCity = venueRow?.city || null;

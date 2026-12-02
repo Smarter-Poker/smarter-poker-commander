@@ -241,14 +241,16 @@ async function createGroup(req, res) {
     // insert here with category='home-game' that silently failed due to
     // the page_type NOT NULL constraint - that has been removed.
     try {
-      const { data: socialPage } = await getSupabase()
+      const { data: socialPage, error: socialPageErr } = await getSupabase()
         .from('social_pages')
         .select('id, slug, name, description, avatar_url, cover_url, location_city, location_state, metadata')
         .eq('linked_entity_type', 'home_group')
         .eq('linked_entity_id', String(group.id))
         .maybeSingle();
 
-      if (socialPage) {
+      if (socialPageErr) {
+        console.error('[home-games/groups] social page lookup error:', socialPageErr.message || socialPageErr);
+      } else if (socialPage) {
         responseGroup.social_page = socialPage;
       }
     } catch (fetchSocialPageErr) {

@@ -672,35 +672,9 @@ async function handlePost(req, res, staff) {
     updated_by: staffId,
   };
 
-  const extendedUpsert = { ...baseUpsert };
-  if (existingSettings && Object.prototype.hasOwnProperty.call(existingSettings, 'room_status')) {
-    extendedUpsert.room_status = 'open';
-  }
-  if (existingSettings && Object.prototype.hasOwnProperty.call(existingSettings, 'last_open_day')) {
-    extendedUpsert.last_open_day = openDayRecord;
-  }
-  if (existingSettings && Object.prototype.hasOwnProperty.call(existingSettings, 'settings')) {
-    const prevSettingsJson =
-      existingSettings.settings && typeof existingSettings.settings === 'object'
-        ? { ...existingSettings.settings }
-        : {};
-    extendedUpsert.settings = {
-      ...prevSettingsJson,
-      room_status: 'open',
-      last_open_day: openDayRecord,
-    };
-  }
-
-  let { error: upsertErr } = await supabase
+  const { error: upsertErr } = await supabase
     .from('commander_venue_settings')
-    .upsert(extendedUpsert, { onConflict: 'venue_id' });
-
-  if (upsertErr && isMissingColumnError(upsertErr)) {
-    const fallbackRes = await supabase
-      .from('commander_venue_settings')
-      .upsert(baseUpsert, { onConflict: 'venue_id' });
-    upsertErr = fallbackRes.error;
-  }
+    .upsert(baseUpsert, { onConflict: 'venue_id' });
 
   if (upsertErr) {
     console.warn('[open-day] settings upsert error:', upsertErr.message || upsertErr);

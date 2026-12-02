@@ -51,11 +51,15 @@ export default async function handler(req, res) {
     try {
       // Staff is already validated by guardWriteStaff at the handler level
 
-      const { data: tournament } = await getSupabase()
+      const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id')
         .eq('id', tournamentId)
         .maybeSingle();
+      if (tournamentErr) {
+        console.error('[seat] Tournament lookup error:', tournamentErr.message || tournamentErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
       if (!tournament) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
       
       // Venue scope: a valid session for one room must never reach
@@ -74,12 +78,16 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'A Whole-Number table_number And seat_number (1 To 12) Are Required' } });
       }
 
-      const { data: entry } = await getSupabase()
+      const { data: entry, error: entryErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('*')
         .eq('id', entryId)
         .eq('tournament_id', tournamentId)
         .maybeSingle();
+      if (entryErr) {
+        console.error('[seat] Entry lookup error:', entryErr.message || entryErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
       if (!entry) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Entry Not Found' } });
 
       // Only live entries hold seats. Without this an eliminated or cancelled
