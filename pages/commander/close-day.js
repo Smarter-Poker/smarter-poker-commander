@@ -9,6 +9,7 @@
  * 4. Confirmed daily lock, printable Z-Report, and 14-day close history
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -41,6 +42,11 @@ import {
 } from '../../src/components/commander/cashier/CageComplianceDrawer';
 
 export { evaluateBlindCageCount };
+
+const AnomalyRadarPanel = dynamic(
+  () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
+  { ssr: false }
+);
 
 const CLOSE_DAY_STEPS = [
   {
@@ -141,6 +147,7 @@ export default function CloseDay() {
   const [closeHistory, setCloseHistory] = useState([]);
   const [lastClose, setLastClose] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [showPreCloseRadar, setShowPreCloseRadar] = useState(false);
   const [showReopenModal, setShowReopenModal] = useState(false);
   const [reopenPin, setReopenPin] = useState('');
   const [reopenError, setReopenError] = useState('');
@@ -1442,6 +1449,39 @@ export default function CloseDay() {
               >
                 <ChevronLeft className="w-4 h-4" /> Back To Z-Report
               </button>
+
+              {/* Collapsible Pre-Close Anomaly Check (Lazy) */}
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowPreCloseRadar((v) => !v)}
+                  aria-expanded={showPreCloseRadar}
+                  className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-[#132A42]/50 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+                    <span className="text-sm font-bold text-white">Pre-Close Anomaly Check</span>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold">
+                      Floor &amp; Cage Radar
+                    </span>
+                  </div>
+                  {showPreCloseRadar ? (
+                    <ChevronUp className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+                  )}
+                </button>
+                {showPreCloseRadar && venueId && (
+                  <div className="p-3 border-t border-[#445E77]">
+                    <AnomalyRadarPanel
+                      venueId={venueId}
+                      range="today"
+                      compact
+                      title="Pre-Close Anomaly Check"
+                    />
+                  </div>
+                )}
+              </div>
 
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 text-center space-y-4">
                 <h2 className="text-xl font-bold text-white">

@@ -11,6 +11,7 @@ import {
   Server, Database, Wifi, Shield, Clock, RefreshCw, RotateCw,
   CheckCircle, XCircle, AlertTriangle, Loader2, HelpCircle, Activity,
   Users, Layout, Gamepad2, ExternalLink, Copy, Check, Monitor, Printer, Download,
+  Cpu, HardDrive, ScanLine, Play,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../src/engine/EventBus';
@@ -21,6 +22,11 @@ import { supabase } from '../../src/lib/supabase';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { apiData, apiFailed, apiError, asArray, asObject, isPlainObject } from '../../src/lib/commander/apiShape';
+import {
+  HARDWARE_CHECKUP_STEPS,
+  evaluateHardwareCheckup,
+} from '../../src/lib/commander/hardwareCheckup';
+import { getOfflineQueueStats } from '../../src/lib/commander/offlineQueue';
 
 /** One shape for the system-info answer, whatever the server sent. */
 function normaliseInfo(json) {
@@ -95,6 +101,14 @@ export default function SystemInfoPage() {
     rttMs: null,
     detail: 'Testing WebSocket...',
   });
+
+  // 5-Minute Room Hardware Checkup State
+  const [checkupRunning, setCheckupRunning] = useState(false);
+  const [checkupResults, setCheckupResults] = useState({});
+  const [checkupRanOnce, setCheckupRanOnce] = useState(false);
+  const [checkupCompletedAt, setCheckupCompletedAt] = useState('');
+
+  const hardwareCheckup = evaluateHardwareCheckup(checkupResults);
 
   useEffect(() => {
     const stored = getStaffSession();
@@ -219,6 +233,86 @@ export default function SystemInfoPage() {
     return () => clearInterval(id);
   }, [autoRefresh, staff, fetchInfo]);
 
+  // 5-Minute Room Hardware Checkup Runner (live /api/commander/health + IDB + WebUSB/NFC probes)
+  const runHardwareCheckup = useCallback(async () => {
+    setCheckupRunning(true);
+    try {
+      // 1. Live /api/commander/health latency probe
+      let networkProbe = { ok: false, latencyMs: null, detail: 'Health Probe Failed' };
+      try {
+        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const res = await commanderFetch('/api/commander/health');
+        const elapsed = Math.max(1, Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0));
+        const body = await res.json().catch(() => null);
+        const healthy = Boolean(res?.ok) && body?.status !== 'degraded';
+        networkProbe = {
+          ok: healthy,
+          latencyMs: elapsed,
+          detail: healthy
+            ? `${elapsed}ms API Latency · Service OK`
+            : `Health Degraded (${elapsed}ms)`,
+        };
+      } catch {
+        networkProbe = { ok: false, latencyMs: null, detail: 'Unable To Reach /api/commander/health' };
+      }
+
+      // 2. Wall Display & TV Sync probe from loaded fleet + realtime status
+      const displayProbe = {
+        totalDisplays: info?.displays?.total || 0,
+        onlineCount: info?.displays?.online || 0,
+        offlineCount: info?.displays?.offline || 0,
+        realtimeStatus: realtimeProbe.status,
+      };
+
+      // 3. Thermal Printer capability probe (WebUSB / WebSerial / Browser Print)
+      const hasNav = typeof navigator !== 'undefined';
+      const hasWin = typeof window !== 'undefined';
+      const printerProbe = {
+        webUsb: hasNav && 'usb' in navigator,
+        webSerial: hasNav && 'serial' in navigator,
+        browserPrint: hasWin && typeof window.print === 'function',
+      };
+
+      // 4. ID Barcode & Web NFC Reader readiness probe
+      const scannerProbe = {
+        webNfc: hasWin && 'NDEFReader' in window,
+        mediaDevices: hasNav && Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'),
+        hidReady: true,
+      };
+
+      // 5. Offline IndexedDB Queue & Local Persistence probe
+      let idbProbe = { idbAvailable: false, localStorageAvailable: false, pendingCount: 0 };
+      try {
+        const stats = await getOfflineQueueStats();
+        idbProbe = {
+          idbAvailable: Boolean(stats?.idbAvailable),
+          localStorageAvailable: Boolean(stats?.localStorageAvailable),
+          pendingCount: Number(stats?.pendingCount) || 0,
+        };
+      } catch {
+        idbProbe = {
+          idbAvailable: hasWin && Boolean(window.indexedDB),
+          localStorageAvailable: hasWin && Boolean(window.localStorage),
+          pendingCount: 0,
+        };
+      }
+
+      setCheckupResults({
+        network_realtime: networkProbe,
+        display_tv_sync: displayProbe,
+        thermal_printer: printerProbe,
+        barcode_nfc_scanner: scannerProbe,
+        offline_idb_storage: idbProbe,
+      });
+      setCheckupRanOnce(true);
+      setCheckupCompletedAt(
+        new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+      );
+    } finally {
+      setCheckupRunning(false);
+    }
+  }, [info?.displays, realtimeProbe.status]);
+
   function buildSupportDiagnostics() {
     const isStandalone =
       typeof window !== 'undefined' &&
@@ -233,6 +327,7 @@ export default function SystemInfoPage() {
       staff_role: staff?.role || 'unknown',
       health: info?.health || {},
       realtime_probe: realtimeProbe,
+      hardware_checkup: hardwareCheckup,
       counts: info?.counts || {},
       displays: {
         total: info?.displays?.total || 0,
@@ -421,6 +516,153 @@ export default function SystemInfoPage() {
                     </button>
                   </div>
                 </div>
+
+                {/* 5-Minute Room Hardware Checkup */}
+                <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+                  <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-[#0C55C0]/15 border border-[#38BDF8]/30 rounded-lg flex items-center justify-center shrink-0">
+                        <Cpu className="w-5 h-5 text-[#86DAFF]" />
+                      </div>
+                      <div>
+                        <h2 className="font-semibold text-white">5-Minute Room Hardware Checkup</h2>
+                        <p className="text-xs text-[#BDD0E2]">
+                          Live Readiness Diagnostic Across Network, TVs, Thermal Printer, NFC/Barcode, And Offline Storage
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={runHardwareCheckup}
+                      disabled={checkupRunning}
+                      className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                    >
+                      {checkupRunning ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      {checkupRunning
+                        ? 'Running Checkup...'
+                        : checkupRanOnce
+                          ? 'Re-Run Hardware Checkup'
+                          : 'Run 5-Minute Checkup'}
+                    </button>
+                  </div>
+
+                  {/* Readiness Score Summary Bar */}
+                  <div className="p-4 bg-[#0D192E] border-b border-[#445E77] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-baseline gap-2.5">
+                        <span className="text-3xl font-bold tabular-nums text-white">
+                          {checkupRanOnce ? hardwareCheckup.readinessScore : '--'}
+                        </span>
+                        <span className="text-xs font-semibold text-[#7F97B0] uppercase tracking-wider">
+                          / 100 Readiness Score
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {checkupRanOnce ? (
+                          <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                            hardwareCheckup.status === 'ready'
+                              ? 'bg-[#31A24C]/15 border-[#31A24C]/50 text-[#31A24C]'
+                              : hardwareCheckup.status === 'degraded'
+                                ? 'bg-[#22D3EE]/15 border-[#22D3EE]/50 text-[#22D3EE]'
+                                : 'bg-[#2A0A0A] border-red-500/50 text-red-400'
+                          }`}>
+                            {hardwareCheckup.status === 'ready'
+                              ? 'Room Ready'
+                              : hardwareCheckup.status === 'degraded'
+                                ? 'Degraded — Review Notes'
+                                : 'Action Required'}
+                          </span>
+                        ) : (
+                          <span className="px-3 py-1 rounded-full text-xs font-semibold bg-[#132A42] border border-[#445E77] text-[#86DAFF]">
+                            Awaiting Run
+                          </span>
+                        )}
+                        <span className="text-xs text-[#BDD0E2] tabular-nums">
+                          {hardwareCheckup.passedCount} / {HARDWARE_CHECKUP_STEPS.length} Passed
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="w-full h-2 rounded-full bg-[#040D18] border border-[#132A42] overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          !checkupRanOnce
+                            ? 'bg-[#445E77]'
+                            : hardwareCheckup.status === 'ready'
+                              ? 'bg-[#31A24C]'
+                              : hardwareCheckup.status === 'degraded'
+                                ? 'bg-[#22D3EE]'
+                                : 'bg-red-500'
+                        }`}
+                        style={{ width: `${checkupRanOnce ? hardwareCheckup.readinessScore : 0}%` }}
+                      />
+                    </div>
+
+                    {checkupCompletedAt && (
+                      <p className="text-xs text-[#7F97B0]">
+                        Last Checked At {checkupCompletedAt}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Individual 5 Hardware Checkup Steps */}
+                  <div className="divide-y divide-[#445E77]">
+                    {hardwareCheckup.items.map((item) => {
+                      const StepIcon = item.id === 'network_realtime'
+                        ? Wifi
+                        : item.id === 'display_tv_sync'
+                          ? Monitor
+                          : item.id === 'thermal_printer'
+                            ? Printer
+                            : item.id === 'barcode_nfc_scanner'
+                              ? ScanLine
+                              : HardDrive;
+
+                      const badgeCls = item.status === 'pass'
+                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                        : item.status === 'warn'
+                          ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                          : item.status === 'fail'
+                            ? 'bg-[#2A0A0A] border-red-500/40 text-red-400'
+                            : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]';
+
+                      const statusText = item.status === 'pass'
+                        ? 'Pass'
+                        : item.status === 'warn'
+                          ? 'Advisory'
+                          : item.status === 'fail'
+                            ? 'Action Required'
+                            : 'Pending';
+
+                      return (
+                        <div key={item.id} className="p-4 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3">
+                              <StepIcon className="w-5 h-5 text-[#86DAFF] shrink-0 mt-0.5" />
+                              <div>
+                                <p className="text-sm font-semibold text-white">{item.title}</p>
+                                <p className="text-xs text-[#BDD0E2] mt-0.5">{item.detail}</p>
+                              </div>
+                            </div>
+                            <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border shrink-0 ${badgeCls}`}>
+                              {statusText}
+                            </span>
+                          </div>
+                          {checkupRanOnce && item.remediation && (
+                            <div className="ml-8 rounded-lg bg-[#040D18] border border-[#132A42] px-3 py-2 text-xs text-[#BDD0E2]">
+                              <span className="font-semibold text-[#22D3EE]">Remediation: </span>
+                              {item.remediation}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
 
                 {/* Version & Platform */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">

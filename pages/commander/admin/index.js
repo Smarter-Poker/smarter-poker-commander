@@ -12,13 +12,14 @@
  *    loading/error guard in VenueSettingsModal, and real-time useCommanderSync.
  */
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { useRouter } from 'next/router';
 import {
   Building2, Settings, Download, Shield, Key, X, Plus, Trash2, Copy,
   Eye, EyeOff, Loader2, Check, Lock, Users, Target, ArrowRightLeft, RefreshCw,
-  Activity, ShieldCheck,
+  Activity, ShieldCheck, Layers, ShieldAlert,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import MultiVenueDashboard from '../../../src/components/commander/admin/MultiVenueDashboard';
@@ -33,6 +34,15 @@ import { mintStaffSession, currentAccessToken } from '../../../src/lib/commander
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, asObject } from '../../../src/lib/commander/apiShape';
 import { escapeCsvCell as csvCell } from '../../../src/lib/commander/reportExport';
+
+const EnterpriseGroupDashboardPanel = dynamic(
+  () => import('../../../src/components/commander/admin/EnterpriseGroupDashboardPanel'),
+  { ssr: false }
+);
+const AnomalyRadarPanel = dynamic(
+  () => import('../../../src/components/commander/reports/AnomalyRadarPanel'),
+  { ssr: false }
+);
 
 const API_KEY_PERMISSIONS = [
   { id: 'waitlist:read', label: 'Waitlist Read' },
@@ -592,6 +602,8 @@ function VenueSettingsModal({ isOpen, onClose, venue, onSave, onSuccess }) {
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: Building2 },
+  { id: 'enterprise', label: 'Enterprise Command', icon: Layers },
+  { id: 'anomaly', label: 'Anomaly Radar', icon: ShieldAlert },
   { id: 'exports', label: 'Data Exports', icon: Download },
   { id: 'audit', label: 'Audit Logs', icon: Shield },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -1143,6 +1155,47 @@ export default function AdminDashboard() {
                     isLoading={isLoading}
                     onVenueSelect={handleVenueSelect}
                     onViewDetails={(venue) => setDetailVenue(venue)}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'enterprise' && (
+                <EnterpriseGroupDashboardPanel
+                  switchingVenue={switchingVenue}
+                  onSwitchVenue={handleSwitchActiveVenue}
+                  onViewDetails={(prop) => {
+                    const match = venues.find((v) => String(v.id) === String(prop.venue_id));
+                    if (match) setDetailVenue(match);
+                  }}
+                />
+              )}
+
+              {activeTab === 'anomaly' && (
+                <div className="space-y-4">
+                  {venues.length > 1 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0A1829] border border-[#445E77] p-4">
+                      <div>
+                        <p className="text-sm font-semibold text-[#F2F7FF]">Active Property Scope</p>
+                        <p className="text-xs text-[#BDD0E2]">Select A Property To Inspect Floor And Cage Anomalies</p>
+                      </div>
+                      <select
+                        value={selectedVenue?.id || activeStaffVenueId || venues[0]?.id || ''}
+                        onChange={(e) => {
+                          const match = venues.find((v) => String(v.id) === e.target.value);
+                          setSelectedVenue(match || null);
+                        }}
+                        aria-label="Select Property For Anomaly Radar"
+                        className="cmd-input text-sm"
+                      >
+                        {venues.map((v) => (
+                          <option key={v.id} value={v.id}>{v.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <AnomalyRadarPanel
+                    venueId={selectedVenue?.id || activeStaffVenueId || venues[0]?.id || null}
+                    defaultExpanded={true}
                   />
                 </div>
               )}

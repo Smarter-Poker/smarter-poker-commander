@@ -45,6 +45,11 @@ const OpenRoomWizardModal = dynamic(
   { ssr: false }
 );
 
+const AnomalyRadarPanel = dynamic(
+  () => import('../../src/components/commander/reports/AnomalyRadarPanel'),
+  { ssr: false }
+);
+
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function isValidPinStaffSession(sessionData) {
@@ -241,6 +246,7 @@ export default function CommanderDashboard() {
   const [searchQuery, setSearchQuery] = useState('');
   const [tileBadges, setTileBadges] = useState({});
   const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
+  const [showAnomalyRadar, setShowAnomalyRadar] = useState(false);
 
   // Old ?card=<id> links (and bookmarks) land on that section.
   useEffect(() => {
@@ -443,9 +449,18 @@ export default function CommanderDashboard() {
           </div>
         ) : null}
 
-        {/* Compact Morning Pre-Flight Action Trigger */}
+        {/* Compact Morning Pre-Flight & Anomaly Radar Action Triggers */}
         {staff.venue_id && canOpenRoom && (
           <div className="cmd-ops-bar">
+            <button
+              type="button"
+              className="sd-button cmd-open-wizard-btn"
+              aria-expanded={showAnomalyRadar}
+              onClick={() => setShowAnomalyRadar((v) => !v)}
+            >
+              <ShieldAlert size={14} aria-hidden="true" />
+              <span>Anomaly Radar</span>
+            </button>
             <button
               type="button"
               className="sd-button cmd-open-wizard-btn"
@@ -454,6 +469,13 @@ export default function CommanderDashboard() {
               <Sparkles size={14} aria-hidden="true" />
               <span>Open Room Wizard</span>
             </button>
+          </div>
+        )}
+
+        {/* Lazy-loaded AI Floor & Cage Anomaly Radar */}
+        {staff.venue_id && showAnomalyRadar && (
+          <div style={{ margin: '0 0 14px' }}>
+            <AnomalyRadarPanel venueId={staff.venue_id} compact />
           </div>
         )}
 

@@ -11,6 +11,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
+import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import {
   VENUE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
@@ -82,6 +83,7 @@ const EXTENDED_CONFIG_KEYS = [
   'game_rate_overrides',
   'show_vibe_badges',
   'dual_custody_threshold',
+  'dual_approval_thresholds',
   'player_boxes',
   'jackpot_pools',
   'eod_digest_recipients',
@@ -153,6 +155,27 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.dual_approval_thresholds !== undefined && updates.dual_approval_thresholds !== null) {
+    if (typeof updates.dual_approval_thresholds !== 'object' || Array.isArray(updates.dual_approval_thresholds)) {
+      return 'Dual Approval Thresholds Must Be An Object';
+    }
+    const allowedThresholdKeys = [
+      'cage_fill_usd',
+      'payout_usd',
+      'comp_award_usd',
+      'void_adjustment_usd',
+      'variance_tolerance_usd',
+    ];
+    for (const tk of allowedThresholdKeys) {
+      const rawVal = updates.dual_approval_thresholds[tk];
+      if (rawVal === undefined || rawVal === null || rawVal === '') continue;
+      const numVal = Number(rawVal);
+      if (!Number.isFinite(numVal) || numVal < 0 || numVal > 1000000) {
+        return 'Dual Approval Threshold Values Must Be Between 0 And 1000000';
+      }
+    }
+  }
+
   if (updates.venue_profile?.timezone) {
     if (!isValidTimeZone(updates.venue_profile.timezone)) {
       return 'Invalid IANA Timezone Identifier';
@@ -200,6 +223,7 @@ function hydrateExtendedSettings(row) {
     dual_custody_threshold: Number.isFinite(Number(ext.dual_custody_threshold))
       ? Number(ext.dual_custody_threshold)
       : 500,
+    dual_approval_thresholds: normalizeDualApprovalThresholds(ext.dual_approval_thresholds),
     player_boxes: Array.isArray(ext.player_boxes) ? ext.player_boxes : [],
     jackpot_pools: ext.jackpot_pools && typeof ext.jackpot_pools === 'object' ? ext.jackpot_pools : null,
     eod_digest_recipients: Array.isArray(ext.eod_digest_recipients) ? ext.eod_digest_recipients : [],
@@ -379,6 +403,10 @@ export default async function handler(req, res) {
             if (extKey === 'kiosk_exit_pin' && updates[extKey] === '') continue;
             if (extKey === 'dual_custody_threshold' && updates[extKey] !== null) {
               nextTcConfig[extKey] = Number(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'dual_approval_thresholds' && updates[extKey] !== null) {
+              nextTcConfig[extKey] = normalizeDualApprovalThresholds(updates[extKey]);
               continue;
             }
             nextTcConfig[extKey] = updates[extKey];

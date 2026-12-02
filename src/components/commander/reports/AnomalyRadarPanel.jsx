@@ -1,0 +1,379 @@
+/**
+ * AI Floor & Cage Anomaly Radar Panel
+ *
+ * #SMARTERDESIGN collapsible live risk radar displaying:
+ *  - Risk Score Gauge (0-100) and Risk Level Badge
+ *  - Severity Filter Pills (All, Critical, Warning)
+ *  - Actionable Anomaly Cards with Recommended Action callouts
+ *  - 1-Click Live Refresh
+ */
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  ShieldAlert,
+  ShieldCheck,
+  AlertTriangle,
+  RefreshCw,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Activity,
+} from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } from '../../../lib/commander/apiShape';
+
+const CATEGORY_LABELS = {
+  repeated_voids: 'Repeated Voids',
+  unusual_comp_spike: 'Comp Spike',
+  cash_variance_pattern: 'Cash Variance',
+  off_hours_cage_activity: 'Off-Hours Cage',
+  rapid_high_value_adjustments: 'Rapid Adjustments',
+};
+
+const RISK_LEVEL_LABELS = {
+  low: 'Low Risk',
+  elevated: 'Elevated Risk',
+  high: 'High Risk',
+  critical: 'Critical Risk',
+};
+
+function formatDetectedTimestamp(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(d);
+  } catch {
+    return '';
+  }
+}
+
+function resolveRiskVisuals(level) {
+  switch (level) {
+    case 'critical':
+      return {
+        accent: '#FCA5A5',
+        border: '#DC2626',
+        badgeBg: '#2A0A0A',
+        barColor: '#DC2626',
+      };
+    case 'high':
+      return {
+        accent: '#22D3EE',
+        border: '#22D3EE',
+        badgeBg: '#0D192E',
+        barColor: '#22D3EE',
+      };
+    case 'elevated':
+      return {
+        accent: '#86DAFF',
+        border: '#1981EC',
+        badgeBg: '#0D192E',
+        barColor: '#1981EC',
+      };
+    default:
+      return {
+        accent: '#31A24C',
+        border: '#31A24C',
+        badgeBg: '#0A1829',
+        barColor: '#31A24C',
+      };
+  }
+}
+
+export default function AnomalyRadarPanel({
+  venueId = null,
+  range = 'week',
+  compact = false,
+  title = 'Floor & Cage Anomaly Radar',
+  defaultExpanded = true,
+  onLoaded = null,
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [severityFilter, setSeverityFilter] = useState('all'); // all | critical | warning
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [radar, setRadar] = useState(null);
+
+  const fetchRadar = useCallback(async (signal) => {
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const params = new URLSearchParams({ range: range || 'week' });
+      if (venueId) params.set('venue_id', String(venueId));
+      const res = await commanderFetch(
+        `/api/commander/reports/anomaly-radar?${params.toString()}`,
+        signal ? { signal } : {}
+      );
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setErrorMsg(apiError(res, json, 'Anomaly Radar'));
+        setRadar(null);
+        return;
+      }
+      const payload = asObject(apiData(json));
+      setRadar(payload);
+      if (typeof onLoaded === 'function') {
+        onLoaded(payload);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setErrorMsg('Unable To Load Anomaly Radar');
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [venueId, range, onLoaded]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchRadar(controller.signal);
+    return () => controller.abort();
+  }, [fetchRadar]);
+
+  const riskScore = Math.max(0, Math.min(100, asNumber(radar?.risk_score, 0)));
+  const riskLevel = String(radar?.risk_level || 'low').toLowerCase();
+  const riskLabel = RISK_LEVEL_LABELS[riskLevel] || 'Low Risk';
+  const visuals = resolveRiskVisuals(riskLevel);
+
+  const allAnomalies = useMemo(() => asArray(radar?.anomalies), [radar]);
+  const criticalCount = useMemo(
+    () => allAnomalies.filter((a) => a.severity === 'critical').length,
+    [allAnomalies]
+  );
+  const warningCount = useMemo(
+    () => allAnomalies.filter((a) => a.severity === 'warning').length,
+    [allAnomalies]
+  );
+
+  const filteredAnomalies = useMemo(() => {
+    if (severityFilter === 'all') return allAnomalies;
+    return allAnomalies.filter((a) => a.severity === severityFilter);
+  }, [allAnomalies, severityFilter]);
+
+  const evaluated = asObject(radar?.evaluated_counts);
+
+  return (
+    <section
+      aria-label={title}
+      className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden text-[#F2F7FF]"
+    >
+      {/* Header Bar */}
+      <div className={`flex flex-wrap items-center justify-between gap-2 ${compact ? 'px-3.5 py-2.5' : 'px-4 py-3.5'} bg-[#0D192E] border-b border-[#445E77]`}>
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          className="flex items-center gap-2.5 text-left min-w-0 flex-1"
+          aria-expanded={expanded}
+        >
+          <span
+            className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border"
+            style={{
+              backgroundColor: visuals.badgeBg,
+              borderColor: visuals.border,
+              color: visuals.accent,
+            }}
+          >
+            {riskScore === 0 ? (
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+            )}
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="text-sm font-bold text-[#FFFFFF] truncate">{title}</h3>
+              {!loading && !errorMsg && (
+                <span
+                  className="text-xs font-bold px-2 py-0.5 rounded-full border"
+                  style={{
+                    backgroundColor: visuals.badgeBg,
+                    borderColor: visuals.border,
+                    color: visuals.accent,
+                  }}
+                >
+                  {riskLabel} ({riskScore}/100)
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#BDD0E2] mt-0.5">
+              {loading
+                ? 'Scanning Floor & Cage Telemetry...'
+                : errorMsg
+                  ? errorMsg
+                  : `${allAnomalies.length} Active Alert${allAnomalies.length === 1 ? '' : 's'} Across ${asNumber(evaluated.cash_transactions, 0)} Cage & ${asNumber(evaluated.audit_logs, 0)} Audit Events`}
+            </p>
+          </div>
+        </button>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => fetchRadar()}
+            disabled={loading}
+            aria-label="Refresh Anomaly Radar"
+            className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] hover:bg-[#0C55C0] text-[#F2F7FF] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#86DAFF] ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            aria-label={expanded ? 'Collapse Anomaly Radar' : 'Expand Anomaly Radar'}
+            className="w-9 h-9 rounded-lg bg-[#132A42] border border-[#445E77] flex items-center justify-center text-[#BDD0E2] hover:text-[#FFFFFF]"
+          >
+            {expanded ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Expandable Body */}
+      {expanded && (
+        <div className={`${compact ? 'p-3.5 space-y-3' : 'p-4 space-y-4'}`}>
+          {loading ? (
+            <div className="py-8 flex flex-col items-center justify-center gap-2 text-[#BDD0E2]">
+              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+              <span className="text-xs font-semibold">Evaluating Floor &amp; Cage Signals...</span>
+            </div>
+          ) : errorMsg ? (
+            <div className="p-3.5 rounded-lg bg-[#2A0A0A] border border-[#DC2626] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#FCA5A5]">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>{errorMsg}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => fetchRadar()}
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-xs font-bold text-[#FFFFFF] hover:bg-[#0C55C0]"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Risk Score Gauge + Severity Filters */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#040D18] border border-[#445E77]">
+                <div className="flex-1 min-w-[200px] space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[#BDD0E2] inline-flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                      Live Risk Score
+                    </span>
+                    <span className="font-bold" style={{ color: visuals.accent }}>
+                      {riskScore} / 100
+                    </span>
+                  </div>
+                  <div
+                    className="w-full h-2.5 rounded-full bg-[#132A42] overflow-hidden"
+                    role="progressbar"
+                    aria-valuenow={riskScore}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Operational Risk Score"
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.max(riskScore > 0 ? 6 : 0, riskScore)}%`,
+                        backgroundColor: visuals.barColor,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* Severity Filter Pills */}
+                <div className="flex items-center gap-1.5 flex-wrap" role="group" aria-label="Filter By Severity">
+                  {[
+                    { key: 'all', label: `All (${allAnomalies.length})` },
+                    { key: 'critical', label: `Critical (${criticalCount})` },
+                    { key: 'warning', label: `Warning (${warningCount})` },
+                  ].map((pill) => {
+                    const active = severityFilter === pill.key;
+                    return (
+                      <button
+                        key={pill.key}
+                        type="button"
+                        onClick={() => setSeverityFilter(pill.key)}
+                        aria-pressed={active}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                          active
+                            ? 'bg-[#0C55C0] border-[#1981EC] text-[#FFFFFF]'
+                            : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:text-[#FFFFFF]'
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Anomaly Cards */}
+              {filteredAnomalies.length === 0 ? (
+                <div className="p-4 rounded-lg bg-[#040D18] border border-[#31A24C]/40 flex items-center gap-3">
+                  <ShieldCheck className="w-5 h-5 text-[#31A24C] shrink-0" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-bold text-[#FFFFFF]">No Operational Anomalies Detected</p>
+                    <p className="text-xs text-[#BDD0E2] mt-0.5">
+                      {severityFilter === 'all'
+                        ? 'Floor And Cage Activity Is Within Configured Compliance Thresholds.'
+                        : 'No Alerts Match The Selected Severity Filter.'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredAnomalies.map((item) => {
+                    const isCritical = item.severity === 'critical';
+                    const catLabel = CATEGORY_LABELS[item.category] || 'Operational Alert';
+                    const timeStr = formatDetectedTimestamp(item.detected_at);
+                    return (
+                      <article
+                        key={item.id || `${item.category}-${item.detected_at}`}
+                        className="p-3.5 rounded-lg bg-[#040D18] border space-y-2"
+                        style={{ borderColor: isCritical ? '#DC2626' : '#22D3EE' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className="text-xs font-bold px-2 py-0.5 rounded-full uppercase"
+                              style={{
+                                backgroundColor: isCritical ? '#2A0A0A' : '#132A42',
+                                color: isCritical ? '#FCA5A5' : '#22D3EE',
+                              }}
+                            >
+                              {isCritical ? 'Critical' : item.severity === 'warning' ? 'Warning' : 'Info'}
+                            </span>
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF]">
+                              {catLabel}
+                            </span>
+                            <h4 className="text-sm font-bold text-[#FFFFFF]">{item.title}</h4>
+                          </div>
+                          {timeStr && (
+                            <span className="text-xs text-[#7F97B0] font-mono">{timeStr}</span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#BDD0E2] leading-relaxed">{item.detail}</p>
+                        {item.recommended_action && (
+                          <div className="px-3 py-2 rounded-lg bg-[#0D192E] border border-[#445E77] text-xs">
+                            <span className="font-bold text-[#86DAFF]">Recommended Action: </span>
+                            <span className="text-[#F2F7FF]">{item.recommended_action}</span>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

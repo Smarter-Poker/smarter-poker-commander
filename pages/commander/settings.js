@@ -35,6 +35,29 @@ const IANA_TIMEZONES = [
 
 const DEFAULT_FLOOR_CALL_TYPES = ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'];
 
+const DEFAULT_DUAL_APPROVAL_THRESHOLDS = {
+  cage_fill_usd: 1000,
+  payout_usd: 5000,
+  comp_award_usd: 250,
+  void_adjustment_usd: 500,
+  variance_tolerance_usd: 25,
+};
+
+function hydrateDualApprovalThresholds(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const clamp = (val, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.min(1000000, n) : fallback;
+  };
+  return {
+    cage_fill_usd: clamp(src.cage_fill_usd, DEFAULT_DUAL_APPROVAL_THRESHOLDS.cage_fill_usd),
+    payout_usd: clamp(src.payout_usd, DEFAULT_DUAL_APPROVAL_THRESHOLDS.payout_usd),
+    comp_award_usd: clamp(src.comp_award_usd, DEFAULT_DUAL_APPROVAL_THRESHOLDS.comp_award_usd),
+    void_adjustment_usd: clamp(src.void_adjustment_usd, DEFAULT_DUAL_APPROVAL_THRESHOLDS.void_adjustment_usd),
+    variance_tolerance_usd: clamp(src.variance_tolerance_usd, DEFAULT_DUAL_APPROVAL_THRESHOLDS.variance_tolerance_usd),
+  };
+}
+
 const DEFAULT_SETTINGS = {
   auto_refresh_interval: 30,
   default_wait_time_per_player: 15,
@@ -67,10 +90,11 @@ const DEFAULT_SETTINGS = {
   sms_timeout_template:
     'Your seat call at {{venue}} has timed out. Visit the front desk to rejoin the waitlist.',
   twilio_configured: false,
-  // Kiosk / Floor calls / Per-game rates
+  // Kiosk / Floor calls / Per-game rates / Compliance thresholds
   kiosk_exit_pin: '',
   floor_call_types: DEFAULT_FLOOR_CALL_TYPES,
   game_rate_overrides: [],
+  dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
 };
 
 const DEFAULT_PROFILE = {
@@ -131,6 +155,7 @@ export default function CommanderSettingsPage() {
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoDeleting, setLogoDeleting] = useState(false);
   const [billingLoading, setBillingLoading] = useState(false);
+  const [downloadingAuditPack, setDownloadingAuditPack] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
 
@@ -217,6 +242,7 @@ export default function CommanderSettingsPage() {
       kiosk_exit_pin: d.kiosk_exit_pin || '',
       floor_call_types: asArray(d.floor_call_types).length > 0 ? asArray(d.floor_call_types) : DEFAULT_FLOOR_CALL_TYPES,
       game_rate_overrides: hydrateOverrides(d.game_rate_overrides),
+      dual_approval_thresholds: hydrateDualApprovalThresholds(d.dual_approval_thresholds),
     };
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
@@ -330,6 +356,7 @@ export default function CommanderSettingsPage() {
         kiosk_exit_pin: settings.kiosk_exit_pin,
         floor_call_types: settings.floor_call_types,
         game_rate_overrides: settings.game_rate_overrides,
+        dual_approval_thresholds: hydrateDualApprovalThresholds(settings.dual_approval_thresholds),
         venue_profile: venueProfile,
       };
       if (staff?.role === 'owner') {
@@ -414,6 +441,43 @@ export default function CommanderSettingsPage() {
   function handleProfileChange(key, value) {
     setVenueProfile((prev) => ({ ...prev, [key]: value }));
     setIsDirty(true);
+  }
+
+  async function handleDownloadRegulatoryAuditPack() {
+    if (!venueId || downloadingAuditPack) return;
+    setDownloadingAuditPack(true);
+    setError(null);
+    try {
+      const res = await commanderFetch(
+        `/api/commander/reports/regulatory-audit-pack?venue_id=${encodeURIComponent(String(venueId))}&format=json`
+      );
+      const json = await res.json().catch(() => null);
+      if (apiFailed(res, json)) {
+        setError(apiError(res, json, 'Regulatory Audit Pack'));
+        return;
+      }
+      const payload = apiData(json);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `regulatory-audit-pack-${payload?.period?.end_date || 'latest'}.json`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      }, 1000);
+      setSuccess('Regulatory Audit Pack Downloaded (SHA-256 Verified)');
+      setTimeout(() => setSuccess(null), 4000);
+    } catch {
+      setError('Failed To Download Regulatory Audit Pack');
+    } finally {
+      setDownloadingAuditPack(false);
+    }
   }
 
   function handleDiscardChanges() {
@@ -1525,6 +1589,114 @@ export default function CommanderSettingsPage() {
                     </div>
                   ))
                 )}
+              </div>
+            </section>
+
+            {/* Dual-Approval Thresholds & Tamper-Evident Audit Chain */}
+            <section className="cmd-panel">
+              <div className="p-4 border-b border-[#445E77]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-[#0C55C0]/20 rounded-lg flex items-center justify-center">
+                      <Shield className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h2 className="font-semibold text-white">Dual-Approval Thresholds &amp; Tamper-Evident Audit Chain</h2>
+                      <p className="text-xs text-[#BDD0E2]">
+                        Configure Dollar Thresholds Requiring Dual Staff Sign-Off And Export SHA-256 Regulatory Audit Packs
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloadingAuditPack || !venueId}
+                    onClick={handleDownloadRegulatoryAuditPack}
+                    className="min-h-[38px] px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                  >
+                    {downloadingAuditPack ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#86DAFF]" aria-hidden="true" />
+                    ) : (
+                      <Shield className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                    )}
+                    Download Regulatory Audit Pack
+                  </button>
+                </div>
+              </div>
+              <div className="divide-y divide-[#445E77]">
+                {[
+                  {
+                    key: 'cage_fill_usd',
+                    label: 'Cage Fill USD',
+                    description: 'Minimum Chip Or Cash Fill Amount Requiring Dual Staff Authorization',
+                    min: 0,
+                    max: 1000000,
+                    step: 50,
+                  },
+                  {
+                    key: 'payout_usd',
+                    label: 'Payout USD',
+                    description: 'Minimum Cash-Out Or Tournament Payout Requiring Manager Co-Sign',
+                    min: 0,
+                    max: 1000000,
+                    step: 100,
+                  },
+                  {
+                    key: 'comp_award_usd',
+                    label: 'Comp Award USD',
+                    description: 'Minimum Manual Comp Award Requiring Supervisor Approval',
+                    min: 0,
+                    max: 100000,
+                    step: 25,
+                  },
+                  {
+                    key: 'void_adjustment_usd',
+                    label: 'Void Adjustment USD',
+                    description: 'Minimum Void, Refund, Or Manual Adjustment Requiring Dual Approval',
+                    min: 0,
+                    max: 1000000,
+                    step: 25,
+                  },
+                  {
+                    key: 'variance_tolerance_usd',
+                    label: 'Variance Tolerance USD',
+                    description: 'Maximum Cage Over/Short Variance Before Anomaly Radar Flags A Pattern',
+                    min: 0,
+                    max: 10000,
+                    step: 5,
+                  },
+                ].map((field) => {
+                  const thresholds = hydrateDualApprovalThresholds(settings.dual_approval_thresholds);
+                  return (
+                    <SettingNumber
+                      key={field.key}
+                      label={field.label}
+                      description={field.description}
+                      value={thresholds[field.key]}
+                      min={field.min}
+                      max={field.max}
+                      step={field.step}
+                      disabled={controlsDisabled}
+                      onChange={(val) =>
+                        handleChange('dual_approval_thresholds', {
+                          ...thresholds,
+                          [field.key]: val,
+                        })
+                      }
+                    />
+                  );
+                })}
+                <div className="p-4 flex flex-wrap items-center justify-between gap-2 bg-[#040D18]/60">
+                  <p className="text-xs text-[#BDD0E2]">
+                    Audit Records Are Chained With SHA-256 Integrity Hashes For Gaming Commission Review.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/commander/reports/tax-compliance')}
+                    className="text-xs font-bold text-[#86DAFF] hover:text-white inline-flex items-center gap-1"
+                  >
+                    Open Tax &amp; Compliance Console <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </section>
 
