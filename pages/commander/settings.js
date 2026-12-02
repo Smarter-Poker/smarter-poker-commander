@@ -82,7 +82,7 @@ const DEFAULT_PROFILE = {
   phone: '',
   website: '',
   timezone: 'America/Chicago',
-  hours_of_operation: '',
+  hours: '',
 };
 
 function safeWriteSecurityGate(enabled) {
@@ -220,6 +220,7 @@ export default function CommanderSettingsPage() {
     };
 
     const vp = isPlainObject(d.venue_profile) ? d.venue_profile : {};
+    const rawHours = vp.hours ?? vp.hours_weekday ?? vp.hours_of_operation ?? '';
     const nextProfile = {
       name: vp.name || '',
       address: vp.address || '',
@@ -229,9 +230,9 @@ export default function CommanderSettingsPage() {
       phone: vp.phone || '',
       website: vp.website || '',
       timezone: vp.timezone || 'America/Chicago',
-      hours_of_operation: typeof vp.hours_of_operation === 'string'
-        ? vp.hours_of_operation
-        : (vp.hours_of_operation ? JSON.stringify(vp.hours_of_operation) : ''),
+      hours: typeof rawHours === 'string'
+        ? rawHours
+        : (rawHours ? JSON.stringify(rawHours) : ''),
     };
 
     setSettings(nextSettings);
@@ -825,8 +826,8 @@ export default function CommanderSettingsPage() {
                   <label className="block text-xs text-[#BDD0E2] mb-1">Operating Hours</label>
                   <input
                     type="text"
-                    value={venueProfile.hours_of_operation}
-                    onChange={(e) => handleProfileChange('hours_of_operation', e.target.value)}
+                    value={venueProfile.hours}
+                    onChange={(e) => handleProfileChange('hours', e.target.value)}
                     disabled={controlsDisabled}
                     placeholder="Daily 10:00 AM - 4:00 AM"
                     className="cmd-input w-full text-sm disabled:opacity-50"
