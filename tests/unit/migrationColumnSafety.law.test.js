@@ -13,6 +13,11 @@ import {
   checkMigrationSqlSafety,
 } from '../../scripts/ci/check-migration-column-safety.mjs';
 import { checkFreshness } from '../../scripts/ci/check-schema-manifest-freshness.mjs';
+import {
+  parsePublicTables,
+  parsePublicFunctions,
+  buildSchemaManifest,
+} from '../../scripts/generate-commander-schema-manifest.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 
@@ -93,5 +98,61 @@ describe('Expand-and-contract migration column-safety law', () => {
       '-- column-drop-verified-unused: poker_venues.legacy_col\nALTER TABLE poker_venues DROP COLUMN legacy_col;'
     );
     expect(ops).toEqual([]);
+  });
+
+  it('generate-commander-schema-manifest.mjs preserves schemaVersion 2 and extracts RPC signatures from Functions:', () => {
+    const sampleTs = [
+      'export type Database = {',
+      '  public: {',
+      '    Tables: {',
+      '      poker_venues: {',
+      '        Row: {',
+      '          id: number',
+      '          name: string',
+      '        }',
+      '      }',
+      '    }',
+      '    Functions: {',
+      '      add_player_to_waitlist: {',
+      '        Args: {',
+      '          p_venue_id: number',
+      '          p_player_name: string',
+      '        }',
+      '        Returns: string',
+      '      }',
+      '      get_room_summary: {',
+      '        Args: Record<PropertyKey, never>',
+      '        Returns: Json',
+      '      }',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n');
+
+    const tables = parsePublicTables(sampleTs);
+    expect(tables.poker_venues).toEqual({ id: 'number', name: 'string' });
+
+    const funcs = parsePublicFunctions(sampleTs);
+    expect(funcs.add_player_to_waitlist).toEqual({ params: ['p_player_name', 'p_venue_id'] });
+    expect(funcs.get_room_summary).toEqual({ params: [] });
+
+    const manifest = buildSchemaManifest({
+      schemaTs: sampleTs,
+      referencedTables: new Set(['poker_venues']),
+      referencedRpcs: new Set(['add_player_to_waitlist', 'get_room_summary']),
+      existingManifest: { rpcs: { legacy_verified_rpc: { params: ['p_id'] } } },
+      generatedAt: '2026-12-02',
+    });
+    expect(manifest.schemaVersion).toBe(2);
+    expect(manifest.tableCount).toBe(1);
+    expect(manifest.rpcCount).toBe(3);
+    expect(manifest.rpcs.add_player_to_waitlist).toEqual({ params: ['p_player_name', 'p_venue_id'] });
+    expect(manifest.rpcs.legacy_verified_rpc).toEqual({ params: ['p_id'] });
+  });
+
+  it('CI workflow wires PR-changed routes into RESILIENCE_PRIORITY_ROUTES for check-api-resilience.mjs', () => {
+    const ciYml = readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+    expect(ciYml).toContain('RESILIENCE_PRIORITY_ROUTES=');
+    expect(ciYml).toContain('node scripts/check-api-resilience.mjs');
   });
 });

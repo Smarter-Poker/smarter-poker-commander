@@ -139,11 +139,15 @@ describe('/api/internal/login-bridge-probe', () => {
     const res = mockRes();
     await handler(req('Bearer top-secret'), res);
     expect(res.statusCode).toBe(500);
+    expect(res.body.failure_code).toBe('commander_auth_verify');
     expect(res.body.failed_checks).toEqual(['grant (status=400)']);
     expect(res.body.failure_codes).toEqual(['commander_auth_verify']);
     const rawJson = JSON.stringify(res.body);
-    expect(rawJson.indexOf('failed_checks')).toBeGreaterThan(-1);
-    expect(rawJson.indexOf('failed_checks')).toBeLessThan(40);
+    // OpenClaw truncates alert snippets to ~120 chars; BOTH failure_code and
+    // failed_checks MUST appear in the first 120 bytes with failure_code first.
+    expect(rawJson.indexOf('"failure_code"')).toBeGreaterThan(-1);
+    expect(rawJson.indexOf('"failed_checks"')).toBeGreaterThan(rawJson.indexOf('"failure_code"'));
+    expect(rawJson.slice(0, 120)).toContain('"failure_code":"commander_auth_verify"');
     expect(rawJson.slice(0, 120)).toContain('grant (status=400)');
     expect(res.body.failures).toEqual([{ leg: 'signed-in', name: 'grant', detail: 'status=400', code: 'commander_auth_verify' }]);
     expect(res.body.signed_in_leg).toBe(true);
@@ -190,5 +194,14 @@ describe('probe heartbeat route contracts', () => {
       const src = readFileSync(file, 'utf8');
       expect(src, `heartbeat route ${file} must handle GET (never 405)`).toMatch(/req\.method\s*===\s*'GET'|req\.method\s*!==\s*'GET'/);
     }
+  });
+
+  it('asserts x-commander-version header parity on /api/health and renders check latencies in markdown', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const root = join(__dirname, '..', '..');
+    const probeSrc = readFileSync(join(root, 'src/lib/probe/loginBridgeProbe.mjs'), 'utf8');
+    expect(probeSrc).toContain("health.headers.get('x-commander-version')");
+    expect(probeSrc).toContain('Latencies (ms):');
   });
 });

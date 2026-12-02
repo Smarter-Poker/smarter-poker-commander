@@ -143,11 +143,13 @@ export default async function handler(req, res) {
       startedAt, ok: false, summary: { ...summary, failed_checks: failedChecks, failure_codes: failureCodes },
       error: report.failures.map((r) => `${r.leg} :: ${r.name} - ${r.detail}`).join('; ').slice(0, 500),
     });
-    // Put failed_checks right after ok/failed so OpenClaw's ~120-char alert snippet
-    // immediately names the failing check(s) on the first line.
+    // Put failure_code + failed_checks right after ok/failed so OpenClaw's
+    // ~120-char alert snippet carries both the canonical failure signature and
+    // the failing check name(s) on the first line.
     return res.status(500).json({
       ok: false,
       failed: summary.failed,
+      ...(failureCodes.length ? { failure_code: failureCodes[0] } : {}),
       failed_checks: failedChecks,
       ...(failureCodes.length ? { failure_codes: failureCodes } : {}),
       passed: summary.passed,

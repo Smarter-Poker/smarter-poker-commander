@@ -166,7 +166,18 @@ jobs:
         run: |
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || true)"
           if [ -z "$CHROME_PATH" ]; then echo "::error::no Chrome on the runner for the API resilience check"; exit 1; fi
-          CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
+          PRIORITY_ROUTES=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            PRIORITY_ROUTES="$(git diff --name-only "origin/${{ github.base_ref || 'main' }}...HEAD" -- pages/commander \
+              | grep -E '\.(js|jsx)$' \
+              | sed -E 's|^pages||; s|/index\.(js|jsx)$||; s|\.(js|jsx)$||' \
+              | grep -v '\[' \
+              | paste -sd ',' - || true)"
+          fi
+          if [ -n "$PRIORITY_ROUTES" ]; then
+            echo "Prioritizing PR-changed Commander routes first: $PRIORITY_ROUTES"
+          fi
+          RESILIENCE_PRIORITY_ROUTES="$PRIORITY_ROUTES" CHROME_PATH="$CHROME_PATH" node scripts/check-api-resilience.mjs
 
   # Auto-file (or refresh) a GitHub Issue when CI fails on main — ported from
   # World Hub's Build Safety Gate. Private-repo Actions results are otherwise

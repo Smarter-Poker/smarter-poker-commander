@@ -128,8 +128,17 @@ test('cross-origin API calls use the /api/commander prefix', () => {
   // next.config.js rewrites /api/commander/:path* -> /api/:path* on this origin,
   // and the World Hub's vercel.json forwards the same prefix. A bare /api/* path
   // 404s whenever Commander is reached through smarter.poker — which is how
-  // `Switch Account` silently vanished for multi-club owners on the main domain.
+  // `Switch Account` silently vanished for multi-club owners on the main domain,
+  // and how bare `/api/health` hit World Hub's SHA and caused a reload loop.
   assert.doesNotMatch(LAYOUT, /commanderFetch\('\/api\/my-commander-accounts'\)/,
     'use /api/commander/my-commander-accounts');
   assert.match(LAYOUT, /commanderFetch\('\/api\/commander\/my-commander-accounts'\)/);
+
+  const VERSION_SKEW = stripComments(read('src/lib/commander/versionSkew.js'));
+  assert.doesNotMatch(VERSION_SKEW, /fetch\(\s*['"`]\/api\/health['"`]/,
+    'versionSkew.js must never fetch bare /api/health — on smarter.poker/commander/* it hits World Hub /api/health and triggers a 60s reload loop');
+  assert.match(VERSION_SKEW, /COMMANDER_HEALTH_PATH/,
+    'versionSkew.js must fetch COMMANDER_HEALTH_PATH (/api/commander/health)');
+  assert.match(VERSION_SKEW, /extractVerifiedHealthVersion/,
+    'versionSkew.js must verify body.service === smarter-poker-commander before comparing SHAs');
 });

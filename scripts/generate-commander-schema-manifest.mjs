@@ -7,18 +7,22 @@
  * Usage:
  *   node scripts/generate-commander-schema-manifest.mjs /path/to/public-schema.ts
  *
- * Only tables actually referenced via `.from('<table>')` across `pages/` and `src/`
- * (plus core Commander/Venue tables) are emitted so the manifest stays compact,
- * deterministic, and easy to review in diffs.
+ * Emits schemaVersion 2 with BOTH:
+ *   - `tables`: every table referenced via `.from('<table>')` across `pages/` and `src/`
+ *     (plus core Commander/Venue tables).
+ *   - `rpcs`: every PostgreSQL RPC referenced via `.rpc('<fn>')` parsed from the
+ *     `Functions:` block of `public-schema.ts`, preserving existing verified RPC
+ *     signatures from the prior manifest when regenerating from a tables-only dump.
  */
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
 
 function walkSource(dir, out = []) {
+  if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.next') continue;
     const full = join(dir, entry.name);
@@ -28,7 +32,7 @@ function walkSource(dir, out = []) {
   return out;
 }
 
-function parsePublicTables(schemaTs) {
+export function parsePublicTables(schemaTs) {
   const lines = schemaTs.split('\n');
   let inTables = false;
   let currentTable = null;
@@ -68,7 +72,71 @@ function parsePublicTables(schemaTs) {
   return tables;
 }
 
-function collectReferencedTables() {
+/**
+ * Parse `Functions:` block from Supabase `gen types typescript` output.
+ * Supports single-overload `{ Args: { ... }; Returns: ... }` and multi-overload
+ * arrays `[ { Args: ... }, { Args: ... } ]`, unioning all allowed arg names.
+ */
+export function parsePublicFunctions(schemaTs) {
+  const lines = schemaTs.split('\n');
+  let inFunctions = false;
+  let currentFn = null;
+  let inArgs = false;
+  const rpcs = {};
+
+  for (const line of lines) {
+    if (/^\s{4}Functions:\s*\{/.test(line)) {
+      inFunctions = true;
+      continue;
+    }
+    if (inFunctions && /^\s{4}\}/.test(line)) break;
+    if (!inFunctions) continue;
+
+    const fnMatch = line.match(/^\s{6}([a-zA-Z0-9_]+):\s*[\[{]/);
+    if (fnMatch) {
+      currentFn = fnMatch[1];
+      if (!rpcs[currentFn]) rpcs[currentFn] = new Set();
+      inArgs = false;
+      continue;
+    }
+    if (!currentFn) continue;
+
+    if (/^\s{6}[\]}],?$/.test(line)) {
+      currentFn = null;
+      inArgs = false;
+      continue;
+    }
+
+    if (/^\s+Args:\s*Record<PropertyKey,\s*never>/.test(line) || /^\s+Args:\s*\{\s*\}/.test(line)) {
+      inArgs = false;
+      continue;
+    }
+
+    if (/^\s+Args:\s*\{/.test(line)) {
+      inArgs = true;
+      continue;
+    }
+
+    if (inArgs) {
+      if (/^\s+\}/.test(line)) {
+        inArgs = false;
+        continue;
+      }
+      const argMatch = line.match(/^\s+([a-zA-Z0-9_]+)\??:\s*(.+)$/);
+      if (argMatch) {
+        rpcs[currentFn].add(argMatch[1]);
+      }
+    }
+  }
+
+  const normalized = {};
+  for (const fnName of Object.keys(rpcs).sort()) {
+    normalized[fnName] = { params: [...rpcs[fnName]].sort() };
+  }
+  return normalized;
+}
+
+export function collectReferencedTables(rootDir = ROOT) {
   const referenced = new Set([
     'poker_venues',
     'commander_venue_settings',
@@ -94,7 +162,7 @@ function collectReferencedTables() {
     'commander_system_log',
   ]);
 
-  const files = [...walkSource(join(ROOT, 'pages')), ...walkSource(join(ROOT, 'src'))];
+  const files = [...walkSource(join(rootDir, 'pages')), ...walkSource(join(rootDir, 'src'))];
   for (const f of files) {
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(/\.from\(\s*['"]([a-zA-Z0-9_]+)['"]\s*\)/g)) {
@@ -107,34 +175,82 @@ function collectReferencedTables() {
   return referenced;
 }
 
-const inputPath = process.argv[2];
-if (!inputPath) {
-  console.error('Usage: node scripts/generate-commander-schema-manifest.mjs <path-to-public-schema.ts>');
-  process.exit(1);
-}
-
-const allTables = parsePublicTables(readFileSync(inputPath, 'utf8'));
-const referenced = collectReferencedTables();
-const manifestTables = {};
-
-for (const table of [...referenced].sort()) {
-  if (!allTables[table]) continue;
-  const cols = {};
-  for (const col of Object.keys(allTables[table]).sort()) {
-    cols[col] = allTables[table][col];
+export function collectReferencedRpcs(rootDir = ROOT) {
+  const referenced = new Set();
+  const files = [...walkSource(join(rootDir, 'pages')), ...walkSource(join(rootDir, 'src'))];
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/\.rpc\(\s*['"]([a-zA-Z0-9_]+)['"]/g)) {
+      referenced.add(m[1]);
+    }
   }
-  manifestTables[table] = cols;
+  return referenced;
 }
 
-const manifest = {
-  schemaVersion: 1,
-  projectRef: 'kuklfnapbkmacvwxktbh',
-  source: 'supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public',
-  generatedAt: new Date().toISOString().slice(0, 10),
-  tableCount: Object.keys(manifestTables).length,
-  tables: manifestTables,
-};
+export function buildSchemaManifest({
+  schemaTs,
+  referencedTables,
+  referencedRpcs,
+  existingManifest = null,
+  generatedAt = new Date().toISOString().slice(0, 10),
+}) {
+  const allTables = parsePublicTables(schemaTs);
+  const allFunctions = parsePublicFunctions(schemaTs);
 
-const outPath = join(ROOT, 'scripts/ci/commander-schema-manifest.json');
-writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-console.log(`Wrote ${manifest.tableCount} tables to ${outPath}`);
+  const manifestTables = {};
+  for (const table of [...referencedTables].sort()) {
+    if (!allTables[table]) continue;
+    const cols = {};
+    for (const col of Object.keys(allTables[table]).sort()) {
+      cols[col] = allTables[table][col];
+    }
+    manifestTables[table] = cols;
+  }
+
+  const manifestRpcs = {};
+  const existingRpcs = existingManifest?.rpcs || {};
+  const rpcNames = new Set([...referencedRpcs, ...Object.keys(existingRpcs)]);
+  for (const fnName of [...rpcNames].sort()) {
+    if (allFunctions[fnName]) {
+      manifestRpcs[fnName] = allFunctions[fnName];
+    } else if (existingRpcs[fnName]) {
+      // Preserve previously verified RPC metadata if regenerating from a dump
+      // that omitted or filtered `Functions:`.
+      manifestRpcs[fnName] = existingRpcs[fnName];
+    }
+  }
+
+  return {
+    schemaVersion: 2,
+    projectRef: 'kuklfnapbkmacvwxktbh',
+    source: 'supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public',
+    generatedAt,
+    tableCount: Object.keys(manifestTables).length,
+    rpcCount: Object.keys(manifestRpcs).length,
+    tables: manifestTables,
+    rpcs: manifestRpcs,
+  };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const inputPath = process.argv[2];
+  if (!inputPath) {
+    console.error('Usage: node scripts/generate-commander-schema-manifest.mjs <path-to-public-schema.ts>');
+    process.exit(1);
+  }
+
+  const outPath = join(ROOT, 'scripts/ci/commander-schema-manifest.json');
+  const existingManifest = existsSync(outPath)
+    ? JSON.parse(readFileSync(outPath, 'utf8'))
+    : null;
+
+  const manifest = buildSchemaManifest({
+    schemaTs: readFileSync(inputPath, 'utf8'),
+    referencedTables: collectReferencedTables(ROOT),
+    referencedRpcs: collectReferencedRpcs(ROOT),
+    existingManifest,
+  });
+
+  writeFileSync(outPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  console.log(`Wrote ${manifest.tableCount} tables and ${manifest.rpcCount} RPCs to ${outPath}`);
+}

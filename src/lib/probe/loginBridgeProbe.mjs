@@ -220,6 +220,14 @@ export async function runLoginBridgeProbe(opts = {}) {
     //    a page rather than a log nobody reads.
     const health = await http(`${CMD}/api/health`);
     record(leg, '/api/health responds 200', health.status === 200, `status=${health.status}`, { code: 'commander_health', durationMs: health.durationMs });
+    const healthHeaderVersion = health.headers.get('x-commander-version');
+    record(
+      leg,
+      '/api/health exposes x-commander-version matching body.version',
+      Boolean(healthHeaderVersion) && healthHeaderVersion === health.json?.version,
+      `header=${healthHeaderVersion || 'missing'} body=${health.json?.version || 'missing'}`,
+      { code: 'commander_health', durationMs: health.durationMs }
+    );
     if (health.json?.auth) {
       // A CI `next start` has no production secrets: these are warnings there.
       record(leg, 'signing secret configured', health.json.auth.staff_session_secret === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
@@ -433,6 +441,10 @@ export async function runLoginBridgeProbe(opts = {}) {
       '|---|---|---|---|',
       ...results.map((r) => `| ${r.leg} | ${r.name} | ${r.ok ? 'PASS' : r.warnOnly ? 'WARN' : '**FAIL**'} | ${String(r.detail).replace(/\|/g, '\\|')} |`),
     ];
+    const latencyEntries = Object.entries(checkLatenciesMs).sort(([a], [b]) => a.localeCompare(b));
+    if (latencyEntries.length > 0) {
+      lines.push('', `Latencies (ms): ${latencyEntries.map(([k, v]) => `${k}=${v}ms`).join(', ')}`);
+    }
     return lines.join('\n');
   }
 
