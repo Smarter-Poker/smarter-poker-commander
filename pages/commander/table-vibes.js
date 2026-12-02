@@ -14,12 +14,13 @@ import {
   Spade, Download, ExternalLink, Tv, RefreshCw, Star
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
+import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, apiError, apiFailed, asArray, asNumber } from '../../src/lib/commander/apiShape';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 
 const VIBE_STYLES = {
@@ -47,8 +48,6 @@ const VIBE_STEPS = [
   },
 ];
 
-const VIBE_TV_STORAGE_KEY = 'commander_show_vibe_badges';
-
 export default function TableVibes() {
   useEffect(() => { busEmit.sessionStart('commander-table-vibes'); }, []);
   const router = useRouter();
@@ -60,6 +59,7 @@ export default function TableVibes() {
   const [loadError, setLoadError] = useState('');
   const [days, setDays] = useState(30);
   const [publishToTv, setPublishToTv] = useState(false);
+  const [savingTvFlag, setSavingTvFlag] = useState(false);
   const [toast, setToast] = useState(null);
 
   useEffect(() => {
@@ -86,10 +86,24 @@ export default function TableVibes() {
       router.push('/commander/login').catch(e => console.warn('[table-vibes]', e?.message || e));
       return;
     }
-    try {
-      setPublishToTv(localStorage.getItem(VIBE_TV_STORAGE_KEY) === '1');
-    } catch { /* ignore */ }
   }, [router]);
+
+  // Load persisted room-wide TV vibe badge flag from /api/commander/settings
+  useEffect(() => {
+    if (!staff?.venue_id) return undefined;
+    const controller = new AbortController();
+    commanderFetchJSON(`/api/commander/settings?venue_id=${staff.venue_id}`, { signal: controller.signal })
+      .then((json) => {
+        if (json?.success) {
+          const sd = apiData(json);
+          if (typeof sd.show_vibe_badges === 'boolean') {
+            setPublishToTv(sd.show_vibe_badges);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [staff?.venue_id]);
 
   // Memoized fetch with strict null guard & AbortSignal forwarding
   const fetchVibes = useCallback(async (signal) => {
@@ -154,41 +168,56 @@ export default function TableVibes() {
     };
   }, [vibes]);
 
-  const togglePublishToTv = () => {
+  const togglePublishToTv = async () => {
+    if (!staff?.venue_id || savingTvFlag) return;
     const next = !publishToTv;
-    setPublishToTv(next);
+    setSavingTvFlag(true);
     try {
-      localStorage.setItem(VIBE_TV_STORAGE_KEY, next ? '1' : '0');
-    } catch { /* ignore */ }
-    setToast({
-      type: 'success',
-      text: next
-        ? 'Table Vibe Badges Published To Room TV Displays'
-        : 'Table Vibe Badges Hidden From Room TV Displays',
-    });
+      const res = await commanderFetch('/api/commander/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: staff.venue_id,
+          show_vibe_badges: next,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({
+          type: 'error',
+          text: json?.error?.message || json?.error || 'Could Not Save Room TV Vibe Setting',
+        });
+        return;
+      }
+      setPublishToTv(next);
+      broadcastChange(staff.venue_id, 'settings');
+      setToast({
+        type: 'success',
+        text: next
+          ? 'Table Vibe Badges Published To Room TV Displays'
+          : 'Table Vibe Badges Hidden From Room TV Displays',
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Saving Room TV Vibe Setting' });
+    } finally {
+      setSavingTvFlag(false);
+    }
   };
 
   const handleExportCsv = () => {
     if (vibes.length === 0) return;
-    const header = ['Table Number', 'Vibe', 'Ratings', 'Avg Action', 'Avg Friendliness', 'Avg Pace'];
-    const rows = vibes.map(v => [
-      v.table_number,
-      `"${String(v.vibe || 'Standard Game').replace(/"/g, '""')}"`,
-      asNumber(v.rating_count, 0),
-      asNumber(v.avg_action, 0),
-      asNumber(v.avg_friendliness, 0),
-      asNumber(v.avg_pace, 0),
-    ].join(','));
-    const csv = [header.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `table-vibes-${days}d.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadCsv({
+      filename: `table-vibes-${days}d.csv`,
+      headers: ['Table Number', 'Vibe', 'Ratings', 'Avg Action', 'Avg Friendliness', 'Avg Pace'],
+      rows: vibes.map(v => [
+        v.table_number,
+        String(v.vibe || 'Standard Game'),
+        asNumber(v.rating_count, 0),
+        asNumber(v.avg_action, 0),
+        asNumber(v.avg_friendliness, 0),
+        asNumber(v.avg_pace, 0),
+      ]),
+    });
     setToast({ type: 'success', text: `Exported ${vibes.length} Table Vibe Rows` });
   };
 
@@ -236,7 +265,11 @@ export default function TableVibes() {
 
         <div className="max-w-3xl mx-auto px-4 py-4 space-y-4">
           {toast && (
-            <div className="rounded-xl px-4 py-3 text-sm font-semibold bg-[#31A24C]/15 border border-[#31A24C]/40 text-[#31A24C]">
+            <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
+              toast.type === 'error'
+                ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                : 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+            }`}>
               {toast.text}
             </div>
           )}

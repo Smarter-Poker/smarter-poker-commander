@@ -58,15 +58,20 @@ export async function middleware(req: NextRequest) {
   if (!session) {
     // Redirect HTML routes to PIN entry; return 401 for API routes
     if (path.startsWith('/api/')) {
-      return new NextResponse(JSON.stringify({ error: 'Admin PIN required' }), {
+      return new NextResponse(JSON.stringify({ error: 'Admin PIN Required' }), {
         status: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Cache-Control': 'private, no-store',
+        },
       });
     }
     const redirectUrl = req.nextUrl.clone();
     redirectUrl.pathname = '/commander/admin/pin-entry';
     redirectUrl.searchParams.set('next', path);
-    return NextResponse.redirect(redirectUrl);
+    const redirectResponse = NextResponse.redirect(redirectUrl);
+    redirectResponse.headers.set('Cache-Control', 'private, no-store');
+    return redirectResponse;
   }
 
   return NextResponse.next();

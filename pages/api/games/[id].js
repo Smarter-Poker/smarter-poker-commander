@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -18,6 +19,76 @@ function getSupabase() {
 }
 
 const VALID_STATUSES = ['waiting', 'running', 'breaking', 'closed'];
+
+/**
+ * Synchronously tear down all seat, table-seat, session, and table state when a cash game closes.
+ * Eliminates 4-table split-brain (commander_seats / commander_table_seats / commander_table_sessions / commander_tables).
+ */
+async function teardownClosedGame(game, closedAtIso) {
+  const { error: seatsErr } = await getSupabase()
+    .from('commander_seats')
+    .update({
+      status: 'empty',
+      player_id: null,
+      player_name: null,
+      buyin_amount: null,
+      seated_at: null,
+    })
+    .eq('game_id', game.id);
+  if (seatsErr) {
+    console.warn('Commander game close commander_seats teardown warning:', seatsErr?.message || seatsErr);
+  }
+
+  if (game.table_id) {
+    const { data: tblRow, error: tblLookupErr } = await getSupabase()
+      .from('commander_tables')
+      .select('id, table_number')
+      .eq('id', game.table_id)
+      .eq('venue_id', game.venue_id)
+      .maybeSingle();
+    if (tblLookupErr) {
+      console.warn('Commander game close table lookup warning:', tblLookupErr?.message || tblLookupErr);
+    }
+
+    const tableNumber = tblRow?.table_number ?? null;
+    if (tableNumber !== null) {
+      const { error: tsErr } = await getSupabase()
+        .from('commander_table_seats')
+        .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+        .eq('venue_id', game.venue_id)
+        .eq('table_number', tableNumber);
+      if (tsErr) {
+        console.warn('Commander game close commander_table_seats teardown warning:', tsErr?.message || tsErr);
+      }
+
+      const { error: sessErr } = await getSupabase()
+        .from('commander_table_sessions')
+        .update({ status: 'ended', ended_at: closedAtIso })
+        .eq('venue_id', game.venue_id)
+        .eq('table_number', tableNumber)
+        .in('status', ['active', 'paused', 'meal_break']);
+      if (sessErr) {
+        console.warn('Commander game close commander_table_sessions teardown warning:', sessErr?.message || sessErr);
+      }
+    }
+
+    const { error: tblErr } = await getSupabase()
+      .from('commander_tables')
+      .update({
+        status: 'available',
+        current_game_id: null,
+        mode: 'inactive',
+        table_purpose: null,
+        game_type: null,
+        stakes: null,
+      })
+      .eq('id', game.table_id)
+      .eq('venue_id', game.venue_id);
+    if (tblErr) {
+      console.warn('Commander game close commander_tables release warning:', tblErr?.message || tblErr);
+    }
+  }
+}
 
 export default async function handler(req, res) {
   try {
@@ -96,12 +167,7 @@ async function handleGet(req, res, gameId) {
       });
     }
 
-    if (staff.venue_id != null && String(staff.venue_id) !== String(game.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
-      });
-    }
+    if (denyCrossVenue(res, staff, game, 'Game')) return;
 
     return res.status(200).json({
       success: true,
@@ -141,12 +207,7 @@ async function handlePatch(req, res, gameId) {
       });
     }
 
-    if (authResult.staff?.venue_id != null && String(authResult.staff.venue_id) !== String(existingGame.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
-      });
-    }
+    if (denyCrossVenue(res, authResult.staff, existingGame, 'Game')) return;
 
     if (existingGame.status === 'closed') {
       return res.status(400).json({
@@ -156,6 +217,7 @@ async function handlePatch(req, res, gameId) {
     }
 
     const updates = {};
+    const closedAtIso = new Date().toISOString();
 
     if (status !== undefined) {
       if (!VALID_STATUSES.includes(status)) {
@@ -170,15 +232,16 @@ async function handlePatch(req, res, gameId) {
       updates.status = status;
 
       if (status === 'running' && existingGame.status === 'waiting') {
-        updates.started_at = new Date().toISOString();
+        updates.started_at = closedAtIso;
       }
 
       if (status === 'closed') {
-        updates.closed_at = new Date().toISOString();
+        updates.closed_at = closedAtIso;
+        updates.current_players = 0;
       }
     }
 
-    if (current_players !== undefined) {
+    if (current_players !== undefined && status !== 'closed') {
       updates.current_players = current_players;
     }
 
@@ -207,6 +270,10 @@ async function handlePatch(req, res, gameId) {
         success: false,
         error: { code: 'DATABASE_ERROR', message: 'Failed To Update Game' },
       });
+    }
+
+    if (status === 'closed') {
+      await teardownClosedGame(existingGame, closedAtIso);
     }
 
     return res.status(200).json({
@@ -245,18 +312,15 @@ async function handleDelete(req, res, gameId) {
       });
     }
 
-    if (authResult.staff?.venue_id != null && String(authResult.staff.venue_id) !== String(game.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
-      });
-    }
+    if (denyCrossVenue(res, authResult.staff, game, 'Game')) return;
 
+    const closedAtIso = new Date().toISOString();
     const { error: updateError } = await getSupabase()
       .from('commander_games')
       .update({
         status: 'closed',
-        closed_at: new Date().toISOString(),
+        closed_at: closedAtIso,
+        current_players: 0,
       })
       .eq('id', gameId)
       .eq('venue_id', game.venue_id);
@@ -269,20 +333,7 @@ async function handleDelete(req, res, gameId) {
       });
     }
 
-    if (game.table_id) {
-      await getSupabase()
-        .from('commander_tables')
-        .update({
-          status: 'available',
-          current_game_id: null,
-          mode: 'inactive',
-          table_purpose: null,
-          game_type: null,
-          stakes: null,
-        })
-        .eq('id', game.table_id)
-        .eq('venue_id', game.venue_id);
-    }
+    await teardownClosedGame(game, closedAtIso);
 
     return res.status(200).json({
       success: true,

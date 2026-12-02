@@ -86,8 +86,9 @@ async function handleAuditLogs(req, res, venueId) {
   if (search && String(search).trim()) {
     const term = escapeIlike(search);
     if (term) {
+      // Search only real text columns on commander_audit_logs (target_name/actor_name do not exist)
       query = query.or(
-        `action.ilike.%${term}%,action_category.ilike.%${term}%,target_type.ilike.%${term}%,target_name.ilike.%${term}%`
+        `action.ilike.%${term}%,action_category.ilike.%${term}%,target_type.ilike.%${term}%,actor_type.ilike.%${term}%`
       );
     }
   }
@@ -179,30 +180,36 @@ async function handleShiftSummary(req, res, venueId) {
       .order('display_name'),
     getSupabase()
       .from('commander_time_clock')
-      .select('id, staff_id, clock_in, clock_out, total_hours')
+      .select('id, staff_id, clock_in, clock_out, hours_worked')
       .eq('venue_id', venueId)
       .gte('clock_in', startIso)
-      .lt('clock_in', endIso),
+      .lt('clock_in', endIso)
+      .limit(5000),
     getSupabase()
       .from('commander_cash_transactions')
       .select('id, type, amount, processed_by, voided_by, voided_at, created_at')
       .eq('venue_id', venueId)
       .gte('created_at', startIso)
-      .lt('created_at', endIso),
+      .lt('created_at', endIso)
+      .limit(5000),
     getSupabase()
       .from('commander_incidents')
       .select('id, incident_status, reported_by, resolved_by, created_at')
       .eq('venue_id', venueId)
       .gte('created_at', startIso)
-      .lt('created_at', endIso),
+      .lt('created_at', endIso)
+      .limit(5000),
   ]);
 
   if (staffRes.error) throw staffRes.error;
+  if (clockRes.error) throw clockRes.error;
+  if (cashRes.error) throw cashRes.error;
+  if (incidentsRes.error) throw incidentsRes.error;
 
   const staffList = staffRes.data || [];
-  const clockEntries = (!clockRes.error && Array.isArray(clockRes.data)) ? clockRes.data : [];
-  const cashTxns = (!cashRes.error && Array.isArray(cashRes.data)) ? cashRes.data : [];
-  const incidents = (!incidentsRes.error && Array.isArray(incidentsRes.data)) ? incidentsRes.data : [];
+  const clockEntries = Array.isArray(clockRes.data) ? clockRes.data : [];
+  const cashTxns = Array.isArray(cashRes.data) ? cashRes.data : [];
+  const incidents = Array.isArray(incidentsRes.data) ? incidentsRes.data : [];
 
   const byStaffId = new Map();
   const idLookup = new Map();
@@ -233,7 +240,7 @@ async function handleShiftSummary(req, res, venueId) {
     const rec = byStaffId.get(String(c.staff_id));
     if (!rec) return;
     rec.shifts_count++;
-    let hrs = parseFloat(c.total_hours);
+    let hrs = parseFloat(c.hours_worked);
     if (!Number.isFinite(hrs) && c.clock_in) {
       const sMs = new Date(c.clock_in).getTime();
       const eMs = c.clock_out ? new Date(c.clock_out).getTime() : nowMs;

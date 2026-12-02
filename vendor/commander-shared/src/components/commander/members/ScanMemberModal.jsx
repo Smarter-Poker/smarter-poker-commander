@@ -37,6 +37,39 @@ function extractError(json, fallback) {
     return fallback;
 }
 
+/**
+ * Extract normalized scan token from raw QR code, /check-in/<code> URL, or member number.
+ */
+export function normalizeScanCode(rawInput) {
+    if (rawInput == null) return '';
+    const val = String(rawInput).trim();
+    if (!val) return '';
+
+    const checkInMatch = val.match(/\/check-in\/([^/?#]+)/i);
+    if (checkInMatch && checkInMatch[1]) {
+        try {
+            return decodeURIComponent(checkInMatch[1]).trim();
+        } catch {
+            return checkInMatch[1].trim();
+        }
+    }
+
+    if (/^https?:\/\//i.test(val)) {
+        try {
+            const parsed = new URL(val);
+            const qCode =
+                parsed.searchParams.get('code') ||
+                parsed.searchParams.get('qr_code') ||
+                parsed.searchParams.get('member_number');
+            if (qCode) return qCode.trim();
+        } catch {
+            // Fall through to raw value
+        }
+    }
+
+    return val;
+}
+
 export default function ScanMemberModal({
     isOpen,
     onClose,
@@ -44,8 +77,10 @@ export default function ScanMemberModal({
     onMemberFound,
     onCheckIn,
     onAddToWaitlist,
+    onWaitlist,
     onViewProfile,
     onOpenCashier,
+    onCashier,
     onAddComp,
 }) {
     const [scanning, setScanning] = useState(false);
@@ -66,8 +101,8 @@ export default function ScanMemberModal({
     }, []);
 
     const lookupMember = useCallback(async (qrCode) => {
-        const trimmed = String(qrCode || '').trim();
-        if (!trimmed) {
+        const normalized = normalizeScanCode(qrCode);
+        if (!normalized) {
             setError('Enter A QR Code');
             return;
         }
@@ -75,9 +110,16 @@ export default function ScanMemberModal({
         setError('');
         setActionNotice('');
         try {
+            // Always perform lookup without recording a visit here; visit count is
+            // incremented once when staff explicitly clicks Check In (either via
+            // parent onCheckIn or the modal's /api/commander/members/checkin call).
             const res = await commanderFetch('/api/commander/members/scan', {
                 method: 'POST',
-                body: JSON.stringify({ qr_code: trimmed, venue_id: venueId }),
+                body: JSON.stringify({
+                    qr_code: normalized,
+                    venue_id: venueId,
+                    record_visit: false,
+                }),
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data?.success) {
@@ -102,8 +144,17 @@ export default function ScanMemberModal({
         try {
             if ('BarcodeDetector' in window) {
                 const barcodes = await new BarcodeDetector({ formats: ['qr_code'] }).detect(videoRef.current);
-                if (barcodes.length > 0 && barcodes[0].rawValue.startsWith('CMD-')) {
-                    stopScanning(); await lookupMember(barcodes[0].rawValue); return;
+                if (barcodes.length > 0 && barcodes[0]?.rawValue) {
+                    const raw = String(barcodes[0].rawValue).trim();
+                    const normalized = normalizeScanCode(raw);
+                    const isRecognizedCard =
+                        /^CMD-/i.test(normalized) ||
+                        /\/check-in\/[^/?#]+/i.test(raw);
+                    if (normalized && isRecognizedCard) {
+                        stopScanning();
+                        await lookupMember(normalized);
+                        return;
+                    }
                 }
             }
         } catch (e) { console.warn('[App] Handled exception:', e); }
@@ -142,12 +193,12 @@ export default function ScanMemberModal({
         if (!member || actionBusy) return;
         setError('');
         setActionNotice('');
-        if (onCheckIn) {
-            await onCheckIn(member);
-            return;
-        }
         setActionBusy(true);
         try {
+            if (onCheckIn) {
+                await onCheckIn(member);
+                return;
+            }
             const res = await commanderFetch('/api/commander/members/checkin', {
                 method: 'POST',
                 body: JSON.stringify({ member_id: member.id, venue_id: venueId || member.venue_id }),
@@ -168,8 +219,9 @@ export default function ScanMemberModal({
 
     const handleAddToWaitlist = () => {
         if (!member) return;
-        if (onAddToWaitlist) {
-            onAddToWaitlist(member);
+        const waitlistHandler = onAddToWaitlist || onWaitlist;
+        if (waitlistHandler) {
+            waitlistHandler(member);
             return;
         }
         const name = getMemberFullName(member);
@@ -193,7 +245,7 @@ export default function ScanMemberModal({
 
     const handleOpenCashier = () => {
         if (!member) return;
-        const handler = onOpenCashier || onAddComp;
+        const handler = onOpenCashier || onCashier || onAddComp;
         if (handler) {
             handler(member);
             return;

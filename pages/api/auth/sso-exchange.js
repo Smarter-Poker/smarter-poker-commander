@@ -4,16 +4,24 @@
  * Commander-side SSO token exchange.
  *
  * Receives the one-time raw token + user ID from /auth/sso, verifies it
- * against the hashed record in Supabase, marks it consumed, then returns
- * the user's Supabase access + refresh tokens so the page can call
- * supabase.auth.setSession().
+ * against the hashed record in Supabase, atomically consumes it once
+ * (`.eq('used', false)`), then generates a magic-link OTP token for the
+ * user's verified email so the page can complete sign-in.
  *
- * This runs on commander.smarter.poker. It uses the service role key to
- * bypass RLS on sso_bridge_tokens and to generate a magic-link token for
- * the user.
+ * Security hardening (Round 2A):
+ *  - Sets `Cache-Control: private, no-store`
+ *  - Applies `applyRateLimit(req, res, LIMITS.auth)`
+ *  - Validates UUID format for `uid` and 64-hex format for `token`
+ *  - Looks up user email via `getUserById(uid)` BEFORE calling `generateLink`
+ *    (eliminates the guaranteed-failing `generateLink({ email: uid })` call)
+ *  - Atomically consumes token with `.eq('used', false)` + returned-row check
+ *    to close the concurrent TOCTOU replay race
  */
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Module-level admin client (server-only, never sent to browser)
 let _adminClient = null;
@@ -28,18 +36,23 @@ function getAdminClient() {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  if (!applyRateLimit(req, res, LIMITS.auth)) return;
+
   if (req.method !== 'POST') {
+    res.setHeader('Allow', ['POST']);
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
   const { token, uid } = req.body || {};
 
   if (!token || !uid || typeof token !== 'string' || typeof uid !== 'string') {
-    return res.status(400).json({ error: 'Missing Or Invalid Token/Uid' });
+    return res.status(400).json({ error: 'Missing Or Invalid Token Or User ID' });
   }
 
-  // Sanity check token length (64 hex chars = 32 bytes)
-  if (!/^[0-9a-f]{64}$/.test(token)) {
+  // Sanity check token (64 hex chars = 32 bytes) and uid (UUID)
+  if (!/^[0-9a-f]{64}$/.test(token) || !UUID_RE.test(uid)) {
     return res.status(400).json({ error: 'Invalid Token Format' });
   }
 
@@ -60,84 +73,75 @@ export default async function handler(req, res) {
       return res.status(401).json({ error: 'Invalid Or Expired SSO Token' });
     }
 
-    // Reject if already used (replay protection)
     if (row.used) {
-      return res.status(401).json({ error: 'SSO token already used' });
+      return res.status(401).json({ error: 'SSO Token Already Used' });
     }
 
-    // Reject if expired
-    if (new Date(row.expires_at) < new Date()) {
-      return res.status(401).json({ error: 'SSO token has expired - please sign in again' });
+    if (new Date(row.expires_at).getTime() < Date.now()) {
+      return res.status(401).json({ error: 'SSO Token Expired. Please Sign In Again.' });
     }
 
-    // Reject if uid doesn't match (prevents token-uid substitution attacks)
-    if (row.user_id !== uid) {
-      return res.status(401).json({ error: 'Token/User Mismatch' });
+    if (String(row.user_id) !== String(uid)) {
+      return res.status(401).json({ error: 'Token User Mismatch' });
     }
 
-    // Mark token as used immediately (consumed-once, prevents replay in race)
-    await admin
+    // Look up user email BEFORE consuming the token or calling generateLink
+    const { data: userData, error: userErr } = await admin.auth.admin.getUserById(uid);
+    const email = userData?.user?.email;
+    if (userErr || !email) {
+      return res.status(500).json({ error: 'Could Not Retrieve User Data' });
+    }
+
+    // Atomically mark token as used (single-use conditional update closes TOCTOU race)
+    const { data: claimed, error: claimError } = await admin
       .from('sso_bridge_tokens')
       .update({ used: true })
-      .eq('id', row.id);
+      .eq('id', row.id)
+      .eq('used', false)
+      .select('id')
+      .maybeSingle();
 
-    // Clean up expired tokens opportunistically (keeps table small)
+    if (claimError) {
+      console.warn('[sso-exchange] atomic claim error:', claimError.message);
+      return res.status(500).json({ error: 'Could Not Consume SSO Token' });
+    }
+    if (!claimed) {
+      return res.status(401).json({ error: 'SSO Token Already Used' });
+    }
+
+    // Clean up expired tokens opportunistically (fire-and-forget)
     admin
       .from('sso_bridge_tokens')
       .delete()
       .lt('expires_at', new Date().toISOString())
-      .then(() => {}) // fire-and-forget
+      .then(() => {})
       .catch(() => {});
 
-    // Generate a sign-in link for the user (admin API - bypasses password)
-    // generateLink returns a magic link; we extract the tokens from it.
+    // Generate magic-link OTP session using the verified user email (single GoTrue call)
     const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
       type: 'magiclink',
-      email: uid, // generateLink needs email, not UUID - fetch it first
+      email,
     });
 
-    // generateLink requires email; fetch user email from auth.users
     if (linkError || !linkData) {
-      // Fallback: use the Supabase admin.getUserById + custom token approach
-      const { data: userData, error: userErr } = await admin.auth.admin.getUserById(uid);
-      if (userErr || !userData?.user) {
-        return res.status(500).json({ error: 'Could Not Retrieve User Data' });
-      }
-
-      const email = userData.user.email;
-      const { data: link2, error: link2Err } = await admin.auth.admin.generateLink({
-        type: 'magiclink',
-        email,
-      });
-
-      if (link2Err || !link2) {
-        return res.status(500).json({ error: 'Could Not Generate Session Token' });
-      }
-
-      // Extract hashed_token and type from the link
-      const url = new URL(link2.properties?.action_link || '');
-      const hashed_token = url.searchParams.get('token');
-      const tokenType = url.searchParams.get('type');
-
-      if (!hashed_token) {
-        return res.status(500).json({ error: 'Could Not Extract Token From Magic Link' });
-      }
-
-      // Return hashed_token + type for the client to call verifyOtp
-      return res.status(200).json({
-        method: 'otp',
-        email,
-        token: hashed_token,
-        type: tokenType || 'magiclink',
-      });
+      console.warn('[sso-exchange] generateLink failed:', linkError?.message);
+      return res.status(500).json({ error: 'Could Not Generate Session Token' });
     }
 
-    const url = new URL(linkData.properties?.action_link || '');
-    const hashed_token = url.searchParams.get('token');
-    const tokenType = url.searchParams.get('type');
-    const email = linkData.user?.email;
+    let hashed_token = null;
+    let tokenType = 'magiclink';
+    try {
+      const actionLink = linkData.properties?.action_link;
+      if (actionLink) {
+        const parsed = new URL(actionLink);
+        hashed_token = parsed.searchParams.get('token');
+        tokenType = parsed.searchParams.get('type') || 'magiclink';
+      }
+    } catch {
+      hashed_token = null;
+    }
 
-    if (!hashed_token || !email) {
+    if (!hashed_token) {
       return res.status(500).json({ error: 'Could Not Extract Token From Magic Link' });
     }
 
@@ -145,10 +149,10 @@ export default async function handler(req, res) {
       method: 'otp',
       email,
       token: hashed_token,
-      type: tokenType || 'magiclink',
+      type: tokenType,
     });
   } catch (err) {
-    console.error('[sso-exchange] Unexpected error:', err);
+    console.error('[sso-exchange] Unexpected error:', err?.message || err);
     return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

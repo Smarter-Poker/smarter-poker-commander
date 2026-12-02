@@ -40,33 +40,65 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const { qr_code, table_number } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { qr_code } = body;
 
-    if (!qr_code) {
-      return res.status(400).json({ success: false, error: 'qr_code is required' });
+    if (!qr_code || typeof qr_code !== 'string') {
+      return res.status(400).json({ success: false, error: 'QR Code Is Required' });
     }
 
     try {
-      // Look up member by QR code
-      // QR format: CMD-XXXX-XXXXXXXX or a check-in URL containing the code
-      let lookupCode = qr_code;
+      // Look up member by QR code, member_number, or phone (strictly scoped to staff venue)
+      let lookupCode = qr_code.trim();
 
       // If it's a URL, extract the code portion
-      if (qr_code.includes('/check-in/')) {
-        const parts = qr_code.split('/');
-        lookupCode = parts[parts.length - 1];
+      if (lookupCode.includes('/check-in/')) {
+        const parts = lookupCode.split('/');
+        lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
       }
 
-      const { data: members, error: memberError } = await getSupabase()
-        .from('commander_members')
-        .select('*')
-        .eq('venue_id', _staff.venue_id)
-        .or(`qr_code.eq.${lookupCode},member_number.eq.${lookupCode}`)
-        .limit(1);
+      if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
+        return res.status(400).json({ success: false, error: 'Invalid QR Code Format' });
+      }
 
-      if (memberError) throw memberError;
+      // Parameterized sequential equality lookups (ZERO .or() template interpolation)
+      let member = null;
+      {
+        const { data: byQr, error: qrErr } = await getSupabase()
+          .from('commander_members')
+          .select('*')
+          .eq('venue_id', _staff.venue_id)
+          .eq('qr_code', lookupCode)
+          .limit(1);
+        if (qrErr) throw qrErr;
+        member = byQr?.[0] || null;
+      }
 
-      const member = members?.[0];
+      if (!member) {
+        const { data: byNumber, error: numErr } = await getSupabase()
+          .from('commander_members')
+          .select('*')
+          .eq('venue_id', _staff.venue_id)
+          .eq('member_number', lookupCode)
+          .limit(1);
+        if (numErr) throw numErr;
+        member = byNumber?.[0] || null;
+      }
+
+      if (!member) {
+        const digits = lookupCode.replace(/\D/g, '');
+        if (digits.length >= 10 && digits.length <= 15) {
+          const { data: byPhone, error: phoneErr } = await getSupabase()
+            .from('commander_members')
+            .select('*')
+            .eq('venue_id', _staff.venue_id)
+            .eq('phone', digits)
+            .limit(1);
+          if (phoneErr) throw phoneErr;
+          member = byPhone?.[0] || null;
+        }
+      }
+
       if (!member) {
         return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
       }
@@ -116,8 +148,8 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
-      console.warn('Dealer scan error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      console.warn('Dealer scan error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Failed To Scan Member Card' });
     }
 
   } catch (err) {

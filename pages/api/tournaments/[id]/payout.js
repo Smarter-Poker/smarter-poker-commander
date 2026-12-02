@@ -542,11 +542,14 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
     if (denyCrossVenue(res, staff, tournament)) return;
 
     // Get all entries for prize pool calculation
-    const { data: entries } = await getSupabase()
+    const { data: entries, error: entriesErr } = await getSupabase()
       .from('commander_tournament_entries')
       .select('*, profiles(display_name, avatar_url)')
       .eq('tournament_id', tournamentId)
-      .not('status', 'eq', 'cancelled');
+      .not('status', 'eq', 'cancelled')
+      .limit(5000);
+
+    if (entriesErr) throw entriesErr;
 
     const totalEntries = (entries || []).length;
     const totalRebuys = (entries || []).reduce((sum, e) => sum + (e.rebuy_count || 0), 0);
@@ -667,7 +670,7 @@ async function handleGetPayouts(req, res, tournamentId, staff) {
       .eq('tournament_id', tournamentId)
       .not('payout_amount', 'is', null)
       .order('finish_position', { ascending: true })
-          .limit(100);
+      .limit(5000);
 
     if (error) throw error;
 
@@ -1160,6 +1163,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       : payouts.filter(p => !p?.is_projected);
     const payoutsTotal = persistedPayouts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
+    let poolErr = null;
     if (explicitClear || results.length > 0) {
       const poolPatch = (!dealOnly && payoutsTotal > 0)
         ? { actual_prizepool: payoutsTotal, final_payouts: persistedPayouts }
@@ -1167,10 +1171,11 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
 
       // The result of this write used to be discarded entirely: a rejected
       // update left the entries paid and the tournament's pool stale, silently.
-      const { error: poolErr } = await getSupabase()
+      const poolRes = await getSupabase()
         .from('commander_tournaments')
         .update(poolPatch)
         .eq('id', tournamentId);
+      poolErr = poolRes?.error || null;
 
       if (poolErr) {
         console.error('[payout] failed to record final payouts', {
@@ -1194,14 +1199,16 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         rounding_remainder: roundingRemainder,
         rounding_adjustments: roundingAdjustments,
         w2g_events: w2gEvents,
-        message: skipped.length > 0
-          ? `${results.length.toLocaleString()} Payout${results.length === 1 ? '' : 's'} Saved. ${skipped.length.toLocaleString()} Could Not Be Written.`
-          : (explicitClear
-            ? 'Saved Deal Cleared.'
-            : (dealOnly
-              ? 'Deal Recorded. Play Continues And Finishing Order Is Still Assigned On Elimination.'
-              : 'Final Payouts Saved.')),
-        pool_recorded: !dealOnly && payoutsTotal > 0
+        message: poolErr
+          ? 'Payout Rows Saved, But Updating The Tournament Prize Pool Summary Failed.'
+          : (skipped.length > 0
+            ? `${results.length.toLocaleString()} Payout${results.length === 1 ? '' : 's'} Saved. ${skipped.length.toLocaleString()} Could Not Be Written.`
+            : (explicitClear
+              ? 'Saved Deal Cleared.'
+              : (dealOnly
+                ? 'Deal Recorded. Play Continues And Finishing Order Is Still Assigned On Elimination.'
+                : 'Final Payouts Saved.'))),
+        pool_recorded: !dealOnly && payoutsTotal > 0 && !poolErr
       }
     });
   } catch (error) {

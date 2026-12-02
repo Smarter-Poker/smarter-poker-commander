@@ -6,16 +6,39 @@
  * DELETE /api/commander/tournaments/[id]/entries - Unregister player
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-// 2026-07-25 audit fix: POST supports player self-registration (Bearer JWT) in
-// addition to staff sessions; GET redacts PII for non-staff callers.
-import { guardStaff, verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
+// 2026-07-25 audit fix: POST and DELETE support both staff sessions (PIN & owner)
+// and authenticated players (self-registration / self-unregister); GET redacts PII
+// for non-staff callers and enforces denyCrossVenue for staff callers.
+import { verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { claimOpenSeat, promoteNextAlternate } from '../../../../src/lib/commander/tournamentSeating';
 import { seatConflictResponse, isUniqueViolation, conflictError } from '../../../../src/lib/commander/dbErrors';
-import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+
+function publicAlias(name) {
+  const n = (name || '').trim();
+  if (!n) return 'Player';
+  const parts = n.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0];
+  const lastInitial = parts[parts.length - 1][0];
+  return `${parts[0]} ${lastInitial.toUpperCase()}.`;
+}
+
+// Display play-level number (1-indexed, skipping interleaved is_break rows)
+function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
+  const rows = parseBlindStructure(blindStructure);
+  const idx = Number(currentLevelIdx) || 0;
+  if (rows.length === 0) return idx + 1;
+  let playLevel = 0;
+  for (let i = 0; i <= idx && i < rows.length; i++) {
+    if (!rows[i]?.is_break) playLevel += 1;
+  }
+  return playLevel;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -41,6 +64,8 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
+    res.setHeader('Cache-Control', 'private, no-store');
+
     const { id: tournamentId } = req.query;
 
     if (!tournamentId) {
@@ -52,10 +77,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
-      // 2026-07-25 audit fix: staff session OR Bearer user (self-registration only).
+      // 2026-07-25 audit fix: staff session OR authenticated user (self-registration only).
       // Identity is derived from the verified session, never from the request body.
       const sessionResult = await verifyStaffSession(req);
-      if (!sessionResult.error) {
+      if (!sessionResult.error && sessionResult.staff) {
         return registerPlayer(req, res, tournamentId, { staff: sessionResult.staff });
       }
       const user = await getUser(req, res);
@@ -76,9 +101,20 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      // 2026-07-25 audit fix: preserve prior write guard for DELETE
-      const _g = await guardStaff(req, res); if (!_g) return;
-      return unregisterPlayer(req, res, tournamentId);
+      // Support BOTH signed staff sessions (PIN terminal & owner login) AND
+      // authenticated players self-unregistering their own entry.
+      const sessionResult = await verifyStaffSession(req);
+      if (!sessionResult.error && sessionResult.staff) {
+        return unregisterPlayer(req, res, tournamentId, { staff: sessionResult.staff });
+      }
+      const user = await getUser(req, res);
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' }
+        });
+      }
+      return unregisterPlayer(req, res, tournamentId, { user });
     }
 
     res.setHeader('Allow', ['GET', 'POST', 'DELETE']);
@@ -95,6 +131,24 @@ async function listEntries(req, res, tournamentId) {
   try {
     const { status, check_my_entry } = req.query;
 
+    const { data: tournament, error: tErr } = await getSupabase()
+      .from('commander_tournaments')
+      .select('id, venue_id')
+      .eq('id', tournamentId)
+      .maybeSingle();
+
+    if (tErr) throw tErr;
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
+    }
+
+    // Fail-closed venue check for staff callers: Venue A staff cannot read Venue B's entries.
+    const staffResult = await verifyStaffSession(req);
+    const isStaff = !staffResult.error && Boolean(staffResult.staff);
+    if (isStaff) {
+      if (denyCrossVenue(res, staffResult.staff, tournament)) return;
+    }
+
     let query = getSupabase()
       .from('commander_tournament_entries')
       .select(`
@@ -103,31 +157,45 @@ async function listEntries(req, res, tournamentId) {
       `)
       .eq('tournament_id', tournamentId)
       .order('registered_at', { ascending: true })
+      .limit(5000);
 
     // 2026-08-20 fix: callers pass ?status=all to mean "no status filter"
-    // (pages/commander/reports/tournament-results.js does exactly this). That
-    // was being applied literally as status = 'all', which matches nothing, so
-    // the Tournament Results report expanded to an empty finishing order on
-    // every completed event.
     if (status && status !== 'all') {
-      query = query.eq('status', status)
+      query = query.eq('status', status);
     }
 
     const { data, error } = await query;
 
     if (error) throw error;
 
-    // 2026-07-25 audit fix: redact player_phone unless caller has a valid staff session
-    const staffResult = await verifyStaffSession(req);
-    const isStaff = !staffResult.error;
     let entries = data || [];
     if (!isStaff) {
-      entries = entries.map(({ player_phone, ...rest }) => rest);
+      // Public/unauthenticated allowlist: strip player_phone, player_id,
+      // cashier_staff_id, payment_method, total_invested, notes, metadata.
+      entries = entries.map(e => {
+        const prof = e.profiles || {};
+        const alias = prof.display_name || publicAlias(e.player_name);
+        return {
+          id: e.id,
+          tournament_id: e.tournament_id,
+          alias,
+          player_name: alias,
+          avatar_url: prof.avatar_url || null,
+          status: e.status,
+          table_number: e.table_number ?? null,
+          seat_number: e.seat_number ?? null,
+          current_chips: e.current_chips ?? 0,
+          rebuy_count: e.rebuy_count ?? 0,
+          addon_taken: Boolean(e.addon_taken),
+          finish_position: e.finish_position ?? null,
+          payout_amount: e.payout_amount ?? null,
+        };
+      });
     }
 
     const payload = { entries };
 
-    // 2026-07-25 audit fix: ?check_my_entry=true returns the Bearer user's own entry
+    // 2026-07-25 audit fix: ?check_my_entry=true returns the authenticated user's own entry
     if (check_my_entry === 'true') {
       payload.my_entry = null;
       const user = await getUser(req, res);
@@ -138,6 +206,7 @@ async function listEntries(req, res, tournamentId) {
           .eq('tournament_id', tournamentId)
           .eq('player_id', user.id)
           .neq('status', 'cancelled')
+          .order('registered_at', { ascending: false, nullsFirst: false })
           .limit(1)
           .maybeSingle();
         payload.my_entry = myEntry || null;
@@ -194,10 +263,10 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
       return res.status(400).json({ success: false, error: { code: 'REGISTRATION_CLOSED', message: 'Registration Is Closed For This Tournament' } });
     }
 
-    // Check late registration
-    // 2026-07-25 audit fix: current_level is 0-indexed, compare level number (current_level + 1)
+    // Check late registration using display play-level number (skipping is_break rows)
     if (tournament.status === 'running' && tournament.late_registration_levels != null) {
-      if ((tournament.current_level + 1) > tournament.late_registration_levels) {
+      const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
+      if (playLevel > Number(tournament.late_registration_levels)) {
         return res.status(400).json({ success: false, error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Period Has Ended' } });
       }
     }
@@ -394,22 +463,9 @@ async function registerPlayer(req, res, tournamentId, auth = {}) {
   }
 }
 
-async function unregisterPlayer(req, res, tournamentId) {
+async function unregisterPlayer(req, res, tournamentId, auth = {}) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' } });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Invalid Token' } });
-    }
-
-    const { entry_id } = req.body;
+    const entry_id = req.body?.entry_id || req.query?.entry_id;
 
     if (!entry_id) {
       return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Entry ID Required' } });
@@ -428,42 +484,38 @@ async function unregisterPlayer(req, res, tournamentId) {
     }
 
     const tournament = entry.commander_tournaments;
-
-    // Only allow unregister before tournament starts.
-    // 'registration' is the real constraint value and was missing here, so a
-    // player trying to unregister from an event whose registration was OPEN
-    // fell through to the staff-only branch below and was refused. Same class
-    // of bug as register.js:223 and entries.js:184, both already corrected.
-    // 'registering' is kept as a tolerated alias for older callers.
-    if (!['scheduled', 'registration', 'registering'].includes(tournament.status)) {
-      // Check if staff
-      const { data: staff } = await getSupabase()
-        .from('commander_staff')
-        .select('id')
-        .eq('venue_id', tournament.venue_id)
-        .eq('user_id', user.id)
-        .eq('is_active', true)
-        .maybeSingle();
-
-      if (!staff) {
-        return res.status(400).json({ success: false, error: { code: 'TOURNAMENT_STARTED', message: 'Cannot Unregister After Tournament Has Started' } });
-      }
+    if (!tournament) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });
     }
 
-    // Check if own entry or staff
-    const isOwnEntry = entry.player_id === user.id;
-    if (!isOwnEntry) {
-      const { data: staff } = await getSupabase()
+    let isAuthorizedStaff = false;
+    if (auth.staff) {
+      // PIN terminal or owner staff session: fail-closed venue scope
+      if (denyCrossVenue(res, auth.staff, tournament)) return;
+      isAuthorizedStaff = true;
+    } else if (auth.user) {
+      // Authenticated player (or JWT-only staff): check if active staff at this venue (user_id OR linked_user_id)
+      const { data: staffRow } = await getSupabase()
         .from('commander_staff')
         .select('id')
         .eq('venue_id', tournament.venue_id)
-        .eq('user_id', user.id)
+        .or(`linked_user_id.eq.${auth.user.id},user_id.eq.${auth.user.id}`)
         .eq('is_active', true)
+        .limit(1)
         .maybeSingle();
 
-      if (!staff) {
-        return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access Denied' } });
+      isAuthorizedStaff = Boolean(staffRow);
+
+      if (!isAuthorizedStaff) {
+        if (!entry.player_id || String(entry.player_id) !== String(auth.user.id)) {
+          return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'Access Denied' } });
+        }
+        if (!['scheduled', 'registration', 'registering'].includes(tournament.status)) {
+          return res.status(400).json({ success: false, error: { code: 'TOURNAMENT_STARTED', message: 'Cannot Unregister After Tournament Has Started' } });
+        }
       }
+    } else {
+      return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authentication Required' } });
     }
 
     // 2026-08-20: soft cancel instead of hard delete. A deleted row orphaned

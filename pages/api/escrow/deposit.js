@@ -1,64 +1,68 @@
 /**
  * Escrow Deposit API
  * POST /api/commander/escrow/deposit - Create escrow deposit for home game
+ *
+ * Security & Financial Hardening (Round 2A):
+ *  - Uses `guardUser` (player home-game escrow, not venue staff session)
+ *  - Strictly rejects non-positive, NaN, or non-finite deposit amounts even
+ *    when `game.buyin_min` is null
+ *  - Checks `{ error }` on every Supabase query
+ *  - Applies `LIMITS.financial` rate limit and sets `Cache-Control: private, no-store`
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
-
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' },
       });
     }
 
+    if (!applyRateLimit(req, res, LIMITS.financial)) return;
+
+    const user = await guardUser(req, res);
+    if (!user) return;
+
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-        });
-      }
+      const { home_game_id, amount, payment_method, payment_reference } = req.body || {};
 
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
-        });
-      }
-
-      const { home_game_id, amount, payment_method, payment_reference } = req.body;
-
-      if (!home_game_id || !amount) {
+      if (!home_game_id) {
         return res.status(400).json({
           success: false,
-          error: { code: 'MISSING_FIELDS', message: 'home_game_id and amount required' }
+          error: { code: 'MISSING_FIELDS', message: 'Home Game ID And Amount Required' },
+        });
+      }
+
+      const parsedAmount = typeof amount === 'number' ? amount : Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_AMOUNT', message: 'Deposit Amount Must Be Greater Than Zero' },
+        });
+      }
+      const normalizedAmount = Math.round(parsedAmount * 100) / 100;
+      if (normalizedAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_AMOUNT', message: 'Deposit Amount Must Be Greater Than Zero' },
         });
       }
 
@@ -69,37 +73,38 @@ export default async function handler(req, res) {
         .eq('id', home_game_id)
         .maybeSingle();
 
-      if (gameError || !game) {
+      if (gameError) throw gameError;
+      if (!game) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'Home Game Not Found' }
+          error: { code: 'NOT_FOUND', message: 'Home Game Not Found' },
         });
       }
 
       if (game.status === 'cancelled' || game.status === 'completed') {
         return res.status(400).json({
           success: false,
-          error: { code: 'GAME_CLOSED', message: 'This Game Is No Longer Accepting Deposits' }
+          error: { code: 'GAME_CLOSED', message: 'This Game Is No Longer Accepting Deposits' },
         });
       }
 
-      // Validate amount
-      if (game.buyin_min && amount < game.buyin_min) {
+      // Validate amount against game limits
+      if (game.buyin_min != null && normalizedAmount < Number(game.buyin_min)) {
         return res.status(400).json({
           success: false,
-          error: { code: 'AMOUNT_TOO_LOW', message: `Minimum Buy-In Is $${game.buyin_min}` }
+          error: { code: 'AMOUNT_TOO_LOW', message: `Minimum Buy-In Is $${game.buyin_min}` },
         });
       }
 
-      if (game.buyin_max && amount > game.buyin_max) {
+      if (game.buyin_max != null && normalizedAmount > Number(game.buyin_max)) {
         return res.status(400).json({
           success: false,
-          error: { code: 'AMOUNT_TOO_HIGH', message: `Maximum Buy-In Is $${game.buyin_max}` }
+          error: { code: 'AMOUNT_TOO_HIGH', message: `Maximum Buy-In Is $${game.buyin_max}` },
         });
       }
 
       // Check for existing pending deposit
-      const { data: existing } = await getSupabase()
+      const { data: existing, error: existingError } = await getSupabase()
         .from('commander_escrow_transactions')
         .select('id')
         .eq('home_game_id', home_game_id)
@@ -107,23 +112,25 @@ export default async function handler(req, res) {
         .eq('status', 'pending')
         .maybeSingle();
 
+      if (existingError) throw existingError;
+
       if (existing) {
         return res.status(400).json({
           success: false,
-          error: { code: 'EXISTING_DEPOSIT', message: 'You Already Have A Pending Deposit For This Game' }
+          error: { code: 'EXISTING_DEPOSIT', message: 'You Already Have A Pending Deposit For This Game' },
         });
       }
 
-      // Create escrow transaction
+      // Create escrow transaction with authoritative normalized amount
       const { data: escrow, error } = await getSupabase()
         .from('commander_escrow_transactions')
         .insert({
           home_game_id,
           player_id: user.id,
-          amount,
+          amount: normalizedAmount,
           status: 'pending',
           payment_method: payment_method || 'pending',
-          payment_reference
+          payment_reference: payment_reference || null,
         })
         .select()
         .maybeSingle();
@@ -132,19 +139,18 @@ export default async function handler(req, res) {
 
       return res.status(201).json({
         success: true,
-        data: { escrow }
+        data: { escrow },
       });
     } catch (error) {
-      console.warn('Escrow deposit error:', error);
+      console.warn('Escrow deposit error:', error?.message || error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Create Deposit' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Create Deposit' },
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error]', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

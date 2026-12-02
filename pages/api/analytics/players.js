@@ -66,23 +66,31 @@ export default async function handler(req, res) {
       const sortField = validSortFields.includes(sort_by) ? sort_by : 'total_hours';
       query = query.order(sortField, { ascending: sort_order === 'asc' });
 
-      query = query.range(offset, offset + limit - 1);
+      const searchLower = search && String(search).trim() ? String(search).trim().toLowerCase() : '';
 
-      const { data, error, count } = await query;
-      if (error) throw error;
+      let filteredData = [];
+      let total = 0;
 
-      let filteredData = Array.isArray(data) ? data : [];
-      if (search && String(search).trim()) {
-        const searchLower = String(search).trim().toLowerCase();
-        filteredData = filteredData.filter(p =>
+      if (searchLower) {
+        // Filter across full venue roster BEFORE paginating so matches beyond page 1 are never missed
+        const { data, error } = await query.limit(5000);
+        if (error) throw error;
+        const matched = (Array.isArray(data) ? data : []).filter((p) =>
           p.profiles?.display_name?.toLowerCase().includes(searchLower) ||
           p.profiles?.email?.toLowerCase().includes(searchLower)
         );
+        total = matched.length;
+        filteredData = matched.slice(offset, offset + limit);
+      } else {
+        const { data, error, count } = await query.range(offset, offset + limit - 1);
+        if (error) throw error;
+        filteredData = Array.isArray(data) ? data : [];
+        total = count ?? filteredData.length;
       }
 
       const payload = {
         players: filteredData,
-        total: count ?? filteredData.length,
+        total,
         limit,
         offset,
       };

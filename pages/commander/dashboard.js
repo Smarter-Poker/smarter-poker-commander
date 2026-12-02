@@ -40,6 +40,25 @@ const DashboardPulseBar = dynamic(
   { ssr: false }
 );
 
+const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+export function isValidPinStaffSession(sessionData) {
+  if (!sessionData || typeof sessionData !== 'object') return false;
+  const hasSignedStaffId = Boolean(
+    sessionData.id &&
+    sessionData.sig &&
+    sessionData.venue_id !== undefined &&
+    sessionData.venue_id !== null &&
+    sessionData.venue_id !== ''
+  );
+  if (!hasSignedStaffId) return false;
+  if (sessionData.session_ts) {
+    const ageMs = Date.now() - Number(sessionData.session_ts);
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > PIN_SESSION_TTL_MS) return false;
+  }
+  return sessionData.auth_type === 'pin' || sessionData.pin_verified === true || !sessionData.user_id;
+}
+
 function stripQuery(href) {
   return String(href || '').split('?')[0];
 }
@@ -253,35 +272,41 @@ export default function CommanderDashboard() {
         if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
+      let parsedStaff = null;
       try {
         const data = JSON.parse(stored);
-        if (!data.id && !data.user_id) {
+        if (!data || (!data.id && !data.user_id)) {
           if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
           return;
         }
+        parsedStaff = data;
         setStaff(data);
       } catch {
         if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
 
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) {
-          const { data: { session: refreshed } } = await supabase.auth.refreshSession();
-          if (!refreshed) {
-            localStorage.removeItem('commander_venue');
-            localStorage.removeItem('commander_subscription');
-            const remembered = localStorage.getItem('commander_remember');
-            if (!remembered) {
-              localStorage.removeItem('commander_staff');
-              if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-            } else {
-              if (router.asPath !== '/commander/login') router.push('/commander/login?expired=1').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      // Signed PIN-only floor terminal sessions authenticate via HMAC x-staff-session
+      // without a Supabase Auth JWT; do not wipe them when getSession() returns null.
+      if (!isValidPinStaffSession(parsedStaff)) {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          if (!session) {
+            const { data: { session: refreshed } } = await supabase.auth.refreshSession();
+            if (!refreshed) {
+              localStorage.removeItem('commander_venue');
+              localStorage.removeItem('commander_subscription');
+              const remembered = localStorage.getItem('commander_remember');
+              if (!remembered) {
+                localStorage.removeItem('commander_staff');
+                if (router.asPath !== '/commander/login') router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+              } else {
+                if (router.asPath !== '/commander/login') router.push('/commander/login?expired=1').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+              }
             }
           }
-        }
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+        } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      }
 
       try {
         const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');

@@ -23,24 +23,74 @@
 import { getToken, getStaffSession } from './clientAuth';
 import { refreshStaffSession } from './staffSession';
 
+function isNonJsonBody(body) {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) return true;
+  if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) return true;
+  if (typeof Blob !== 'undefined' && body instanceof Blob) return true;
+  if (typeof ArrayBuffer !== 'undefined' && (body instanceof ArrayBuffer || ArrayBuffer.isView(body))) return true;
+  if (typeof ReadableStream !== 'undefined' && body instanceof ReadableStream) return true;
+  return false;
+}
+
+function collectCallerHeaders(rawHeaders, headerMap) {
+  if (!rawHeaders) return;
+  if (typeof Headers !== 'undefined' && rawHeaders instanceof Headers) {
+    rawHeaders.forEach((value, key) => {
+      headerMap.set(key.toLowerCase(), { name: key, value });
+    });
+    return;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const entry of rawHeaders) {
+      if (Array.isArray(entry) && entry.length >= 2 && entry[0] != null) {
+        const key = String(entry[0]);
+        headerMap.set(key.toLowerCase(), { name: key, value: entry[1] });
+      }
+    }
+    return;
+  }
+  if (typeof rawHeaders === 'object') {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined) {
+        headerMap.set(key.toLowerCase(), { name: key, value });
+      }
+    }
+  }
+}
+
 function buildHeaders(opts) {
   const token = getToken();
   const staffSession = getStaffSession();
+  const headerMap = new Map();
 
-  const mergedHeaders = {
-    'x-staff-session': staffSession,
-    ...opts.headers,
-  };
-
-  // Only add Authorization if we actually have a token (PIN staff won't)
-  if (token) {
-    mergedHeaders['Authorization'] = mergedHeaders['Authorization'] || `Bearer ${token}`;
+  if (staffSession) {
+    headerMap.set('x-staff-session', { name: 'x-staff-session', value: staffSession });
   }
 
-  // Auto-add Content-Type for mutation methods with body
+  // Caller headers take precedence, matched case-insensitively to avoid duplicates
+  collectCallerHeaders(opts.headers, headerMap);
+
+  // Only add Authorization if we actually have a token and caller didn't supply one
+  if (token && !headerMap.has('authorization')) {
+    headerMap.set('authorization', { name: 'Authorization', value: `Bearer ${token}` });
+  }
+
+  // Auto-add Content-Type: application/json for mutation methods (including DELETE)
+  // when a JSON-like body is present, NEVER overriding FormData/binary bodies
   const method = (opts.method || 'GET').toUpperCase();
-  if (['POST', 'PUT', 'PATCH'].includes(method) && opts.body && !mergedHeaders['Content-Type']) {
-    mergedHeaders['Content-Type'] = 'application/json';
+  const hasBody = opts.body !== undefined && opts.body !== null && opts.body !== '';
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
+    hasBody &&
+    !isNonJsonBody(opts.body) &&
+    !headerMap.has('content-type')
+  ) {
+    headerMap.set('content-type', { name: 'Content-Type', value: 'application/json' });
+  }
+
+  const mergedHeaders = {};
+  for (const { name, value } of headerMap.values()) {
+    mergedHeaders[name] = value;
   }
   return mergedHeaders;
 }
@@ -124,7 +174,15 @@ export async function commanderFetchJSON(url, opts = {}) {
   const res = await commanderFetch(url, opts);
   if (!res.ok) {
     let errorMsg = `Request Failed (${res.status})`;
-    try { const body = await res.json(); errorMsg = body?.error?.message || body?.error || errorMsg; } catch (e) { console.warn('[App] Handled exception:', e); }
+    try {
+      const body = await res.json();
+      const extracted =
+        (typeof body?.error === 'string' && body.error.trim()) ||
+        (typeof body?.error?.message === 'string' && body.error.message.trim()) ||
+        (typeof body?.message === 'string' && body.message.trim()) ||
+        '';
+      if (extracted) errorMsg = extracted;
+    } catch (e) { console.warn('[App] Handled exception:', e); }
     throw new Error(errorMsg);
   }
   return res.json();

@@ -130,18 +130,40 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
         return;
       }
 
-      storeCommanderSession({
+      const pinStaffSession = {
+        ...payload.staff,
+        auth_type: 'pin',
+        pin_verified: true,
+      };
+      const resolvedVenue = payload.venue && typeof payload.venue === 'object'
+        ? payload.venue
+        : { id: payload.staff.venue_id, name: venueName || 'My Venue' };
+      const savedSession = storeCommanderSession({
         subscription: {
           venue_id: payload.staff.venue_id,
           status: 'active',
-          venue: { id: payload.staff.venue_id, name: venueName || 'My Venue' },
+          tier: payload.tier || 'club',
+          venue: resolvedVenue,
         },
-        staff_session: payload.staff,
+        staff_session: pinStaffSession,
         user: {
           id: payload.staff.user_id || payload.staff.id,
           user_metadata: { full_name: payload.staff.display_name || payload.staff.role },
         },
       });
+      try {
+        localStorage.setItem(
+          'commander_staff',
+          JSON.stringify({
+            ...savedSession,
+            auth_type: 'pin',
+            pin_verified: true,
+            permissions: payload.permissions || payload.staff.permissions || {},
+          })
+        );
+      } catch {
+        // Ignore unavailable storage
+      }
       window.location.href = '/commander/dashboard';
     } catch (err) {
       setPinError(err?.message || 'Network Error Verifying PIN.');

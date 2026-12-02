@@ -233,6 +233,10 @@ export default function MembershipPlansPage() {
 
   const buildPlanPayload = (form) => {
     const field = getPriceField(form.interval);
+    const parsedCompMult = parseFloat(form.comp_multiplier);
+    const parsedSeatDisc = parseFloat(form.seat_fee_discount_pct);
+    const parsedTourneyDisc = parseFloat(form.tournament_discount_pct);
+    const parsedGuestPasses = parseInt(form.guest_passes_per_month || '0', 10);
     return {
       name: form.name.trim(),
       description: form.description.trim(),
@@ -241,10 +245,10 @@ export default function MembershipPlansPage() {
       price_weekly: field === 'price_weekly' ? parseFloat(form.price) : null,
       price_monthly: field === 'price_monthly' ? parseFloat(form.price) : null,
       price_yearly: field === 'price_yearly' ? parseFloat(form.price) : null,
-      comp_multiplier: parseFloat(form.comp_multiplier) || 1.0,
-      seat_fee_discount_pct: parseFloat(form.seat_fee_discount_pct) || 0,
-      tournament_discount_pct: parseFloat(form.tournament_discount_pct) || 0,
-      guest_passes_per_month: parseInt(form.guest_passes_per_month || '0', 10) || 0,
+      comp_multiplier: Number.isFinite(parsedCompMult) ? parsedCompMult : 1.0,
+      seat_fee_discount_pct: Number.isFinite(parsedSeatDisc) ? parsedSeatDisc : 0,
+      tournament_discount_pct: Number.isFinite(parsedTourneyDisc) ? parsedTourneyDisc : 0,
+      guest_passes_per_month: Number.isFinite(parsedGuestPasses) ? parsedGuestPasses : 0,
       max_members: form.max_members === '' ? null : parseInt(form.max_members, 10),
       priority_waitlist: Boolean(form.priority_waitlist),
       reserved_seating: Boolean(form.reserved_seating),

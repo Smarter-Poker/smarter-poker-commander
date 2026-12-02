@@ -18,6 +18,7 @@ import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth'
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 const DOWN_DURATION_MIN = 30;
@@ -88,6 +89,7 @@ export default function DealerRotationDisplay() {
   const [fetchError, setFetchError] = useState('');
   const [now, setNow] = useClientNow();
   const wakeLockRef = useRef(null);
+  useDisplayHeartbeat({ venueId, currentScreen: 'dealers' });
 
   useEffect(() => {
     try {
@@ -104,11 +106,10 @@ export default function DealerRotationDisplay() {
     }
     const opts = signal ? { signal } : {};
     try {
-      const [dealerRes, rotRes, tableRes, schedRes] = await Promise.all([
+      const [dealerRes, rotRes, tableRes] = await Promise.all([
         commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, opts).catch(() => null),
         commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, opts).catch(() => null),
         commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).catch(() => null),
-        commanderFetch(`/api/commander/dealers/schedule?venue_id=${venueId}&active_only=true`, opts).catch(() => null),
       ]);
 
       let anyOk = false;
@@ -130,12 +131,16 @@ export default function DealerRotationDisplay() {
           activeRots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(rotJson.data);
           anyOk = true;
         }
-      } else if (schedRes?.ok) {
-        const schedJson = await schedRes.json().catch(() => null);
-        if (schedJson?.success) {
-          const d = apiData(schedJson);
-          activeRots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(schedJson.data);
-          anyOk = true;
+      } else {
+        // Fallback to schedule endpoint only when /rotations fails
+        const schedRes = await commanderFetch(`/api/commander/dealers/schedule?venue_id=${venueId}&active_only=true`, opts).catch(() => null);
+        if (schedRes?.ok) {
+          const schedJson = await schedRes.json().catch(() => null);
+          if (schedJson?.success) {
+            const d = apiData(schedJson);
+            activeRots = asArray(d.rotations).length > 0 ? asArray(d.rotations) : asArray(schedJson.data);
+            anyOk = true;
+          }
         }
       }
       setRotations(activeRots);

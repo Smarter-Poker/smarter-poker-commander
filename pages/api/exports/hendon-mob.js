@@ -16,6 +16,7 @@ import { withRateLimit } from '../../../src/lib/commander/rateLimit';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { escapeCsvCell as escapeCSV } from '../../../src/lib/commander/reportExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -170,8 +171,8 @@ export function buildHendonMobCSV(tournament, entries = []) {
   lines.push(`Rebuys,${totalRebuys}`);
   lines.push(`Add-ons,${totalAddons}`);
   lines.push(`Prize Pool,${prizePool}`);
-  lines.push(`Game Type,${(tournament.tournament_type || 'freezeout').toUpperCase()}`);
-  lines.push(`Tournament Type,${tournament.tournament_type || 'freezeout'}`);
+  lines.push(`Game Type,${escapeCSV(String(tournament.tournament_type || 'freezeout').toUpperCase())}`);
+  lines.push(`Tournament Type,${escapeCSV(tournament.tournament_type || 'freezeout')}`);
   lines.push('');
 
   lines.push('[RESULTS]');
@@ -279,17 +280,6 @@ export function buildHendonMobJSON(tournament, entries = []) {
       total_prize_money: sortedEntries.reduce((sum, e) => sum + (e.payout_amount || 0), 0),
     },
   };
-}
-
-function escapeCSV(value) {
-  if (value === null || value === undefined) return '';
-  const str = String(value);
-  let safe = str;
-  if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
-  if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
 }
 
 /** The event's date at the venue, YYYY-MM-DD (not UTC). */

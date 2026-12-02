@@ -23,6 +23,7 @@ import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 
 const HAND_RANKS = [
   'Royal Flush', 'Straight Flush', 'Four of a Kind', 'Full House',
@@ -695,40 +696,50 @@ export default function HighHands() {
     const awardAmount = activePrizePool > 0 ? activePrizePool : Number(currentHigh.prize_amount || 0);
     const ok = await requestConfirm({
       title: 'Close Period And Award Winner',
-      message: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'} And Reset Rollover Pool?`,
+      message: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'} And Reset Interval?`,
       confirmLabel: 'Award Winner',
     });
     if (!ok) return;
 
     setPeriodBusy(true);
     try {
-      const awardRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}/awards`, {
-        method: 'POST',
+      // Mark currentHigh paid atomically AND log the single linked award in commander_promotion_awards
+      // (prevents duplicate award rows when Close Period & Mark Paid are used).
+      const payRes = await commanderFetch(`/api/commander/high-hands/${currentHigh.id}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          player_id: currentHigh.player_id || null,
-          player_name: currentHigh.player_name || currentHigh.profiles?.display_name || 'High Hand Winner',
-          prize_value: awardAmount,
-          prize_description: currentHigh.hand_description || currentHigh.notes || 'High Hand Period Winner',
-          auto_approve: true,
-          notes: `High Hand Period Award (Hand ID ${currentHigh.id})`,
+          action: 'pay',
+          prize_amount: awardAmount > 0 ? awardAmount : undefined,
+          promotion_id: activePromo.id,
         }),
       });
-      const awardJson = await readJson(awardRes);
-      if (!awardRes.ok) {
-        setMessage({ type: 'error', text: extractError(awardJson, `Award Failed (${awardRes.status})`) });
+      const payJson = await readJson(payRes);
+      if (!payRes.ok) {
+        setMessage({ type: 'error', text: extractError(payJson, `Award Failed (${payRes.status})`) });
         return;
       }
 
-      // Reset rollover to 0 on active promotion
-      if (currentRollover > 0) {
-        await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: new Date().toISOString() },
-          }),
-        });
+      // Unconditionally stamp last_period_closed_at + reset rollover to 0 so Interval N+1 starts clean
+      const closedAt = new Date().toISOString();
+      const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...promoSettings,
+            current_rollover: 0,
+            last_period_closed_at: closedAt,
+            period_started_at: closedAt,
+          },
+        }),
+      });
+      if (!promoRes.ok) {
+        const pJson = await readJson(promoRes);
+        setMessage({ type: 'error', text: extractError(pJson, 'Winner Paid, But Failed To Reset Period Cutoff') });
+        broadcastChange('settings');
+        fetchData();
+        return;
       }
 
       setMessage({ type: 'success', text: `Period Closed! Awarded $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Winner'}.` });
@@ -808,11 +819,12 @@ export default function HighHands() {
     );
   }, [filteredHands, activeDateKey, selectedDate, venueTimeZone]);
 
-  // CSV Export for payout reconciliation
+  // CSV Export for payout reconciliation (formula-injection safe via reportExport.downloadCsv)
   const exportCsv = () => {
-    const rows = [
-      ['Date', 'Player', 'Hand', 'Rank', 'Hole Cards', 'Board Cards', 'Table', 'Prize', 'Verified', 'Paid', 'W-2G'],
-      ...filteredHands.map(h => [
+    downloadCsv({
+      filename: `high-hands-${activeDateKey || 'all'}.csv`,
+      headers: ['Date', 'Player', 'Hand', 'Rank', 'Hole Cards', 'Board Cards', 'Table', 'Prize', 'Verified', 'Paid', 'W-2G'],
+      rows: filteredHands.map(h => [
         h.created_at ? businessDateKey(new Date(h.created_at), venueTimeZone) : '',
         h.player_name || h.profiles?.display_name || 'Unknown',
         h.hand_description || h.notes || '',
@@ -825,15 +837,7 @@ export default function HighHands() {
         h.is_paid ? 'Yes' : 'No',
         Number(h.prize_amount || 0) >= W2G_THRESHOLD ? 'Required' : 'No',
       ]),
-    ];
-    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `high-hands-${activeDateKey || 'all'}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    });
   };
 
   const renderHandRow = (h, showDate = false) => {

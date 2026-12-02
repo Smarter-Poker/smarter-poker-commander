@@ -9,6 +9,7 @@ import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { comparableHandScore, stripPaidTag } from '../../../../src/lib/commander/handScore';
 
 let _supabase = null;
 function getSupabase() {
@@ -230,7 +231,7 @@ async function getHighHandContent(venueId) {
   // hand_description or hand_cards column. The old field names are preserved
   // for renderers via PostgREST aliases (hand_description:hand_rank,
   // hand_cards:cards).
-  const { data: highHands } = await getSupabase()
+  const { data: highHands, error: hhError } = await getSupabase()
     .from('commander_high_hands')
     .select('id, player_name, hand_rank, notes, cards, board_cards, table_number, prize_amount, verified_at, created_at')
     .eq('venue_id', venueId)
@@ -239,15 +240,18 @@ async function getHighHandContent(venueId) {
     .order('created_at', { ascending: false })
     .limit(50);
 
-  // hand_rank is TEXT holding a numeric rank score, so sort numerically in JS
+  if (hhError) throw hhError;
+
+  // Sort by single-source comparableHandScore so 7-digit Full Houses never beat Quads/Royal Flushes
   const sortedHands = [...(highHands || [])].sort(
-    (a, b) => (Number(b.hand_rank) || 0) - (Number(a.hand_rank) || 0)
+    (a, b) => comparableHandScore(b.hand_rank) - comparableHandScore(a.hand_rank)
   );
 
-  // 2026-07-25 audit fix: redact player names for public display
+  // 2026-07-25 audit fix: redact player names for public display and strip internal [PAID] tags
   const redactedHands = sortedHands.slice(0, 10).map(h => ({
     ...h,
-    hand_description: h.notes || h.hand_rank || '',
+    notes: stripPaidTag(h.notes || ''),
+    hand_description: stripPaidTag(h.notes || '') || h.hand_rank || '',
     hand_cards: h.cards || null,
     player_name: redactName(h.player_name)
   }));

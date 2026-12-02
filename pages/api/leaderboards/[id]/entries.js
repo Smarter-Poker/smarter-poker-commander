@@ -7,10 +7,12 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { comparableHandScore } from '../../../../src/lib/commander/handScore';
 
 let _supabase = null;
 function getSupabase() {
@@ -39,15 +41,22 @@ function normalizeGameName(raw) {
 }
 
 function sessionDurationMinutes(row) {
+  const pausedMinutes = Math.max(0, Number(row.total_paused_minutes || 0));
   const direct = Number(row.duration_minutes ?? row.total_time_minutes);
-  if (Number.isFinite(direct) && direct > 0) return direct;
+  if (Number.isFinite(direct) && direct > 0) {
+    return Math.max(0, direct - pausedMinutes);
+  }
   if (row.started_at && row.ended_at) {
     const diffMs = new Date(row.ended_at).getTime() - new Date(row.started_at).getTime();
-    if (Number.isFinite(diffMs) && diffMs > 0) return diffMs / 60000;
+    if (Number.isFinite(diffMs) && diffMs > 0) {
+      return Math.max(0, (diffMs / 60000) - pausedMinutes);
+    }
   }
   if (row.check_in_at && row.check_out_at) {
     const diffMs = new Date(row.check_out_at).getTime() - new Date(row.check_in_at).getTime();
-    if (Number.isFinite(diffMs) && diffMs > 0) return diffMs / 60000;
+    if (Number.isFinite(diffMs) && diffMs > 0) {
+      return Math.max(0, (diffMs / 60000) - pausedMinutes);
+    }
   }
   return 0;
 }
@@ -91,17 +100,14 @@ export default async function handler(req, res) {
 
 async function listEntries(req, res, leaderboardId, staff) {
   try {
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null) {
-      const { data: board } = await getSupabase()
-        .from('commander_leaderboards')
-        .select('id, venue_id')
-        .eq('id', leaderboardId)
-        .maybeSingle();
-      if (!board) return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
-      if (String(board.venue_id) !== String(staff.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-      }
-    }
+    const { data: board, error: boardErr } = await getSupabase()
+      .from('commander_leaderboards')
+      .select('id, venue_id')
+      .eq('id', leaderboardId)
+      .maybeSingle();
+    if (boardErr) throw boardErr;
+    if (!board) return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
+    if (denyCrossVenue(res, staff, board, 'Leaderboard')) return;
 
     const { data: entries, error } = await getSupabase()
       .from('commander_leaderboard_entries')
@@ -151,20 +157,18 @@ async function listEntries(req, res, leaderboardId, staff) {
 
 async function addOrUpdateEntry(req, res, leaderboardId, staff) {
   try {
-    const { data: leaderboard } = await getSupabase()
+    const { data: leaderboard, error: lbErr } = await getSupabase()
       .from('commander_leaderboards')
       .select('id, venue_id, leaderboard_type, status, start_date, end_date, min_hours, min_sessions, eligible_games, settings')
       .eq('id', leaderboardId)
       .maybeSingle();
 
+    if (lbErr) throw lbErr;
     if (!leaderboard) {
       return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
     }
 
-    // LB-P0-7: String-normalized venue ownership check (works for PIN staff + owners)
-    if (!staff || staff === true || String(staff.venue_id) !== String(leaderboard.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
-    }
+    if (denyCrossVenue(res, staff, leaderboard, 'Leaderboard')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const { action = 'update' } = body;
@@ -200,6 +204,11 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
 
     if (action === 'calculate') {
       return calculateAllEntries(req, res, leaderboard);
+    }
+
+    // Manual score adjustments & direct entry upserts require Owner/Manager role
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Modify Leaderboard Scores' });
     }
 
     if (action === 'adjust') {
@@ -291,18 +300,21 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
 
 async function deleteEntry(req, res, leaderboardId, staff) {
   try {
-    const { data: leaderboard } = await getSupabase()
+    const { data: leaderboard, error: lbErr } = await getSupabase()
       .from('commander_leaderboards')
       .select('id, venue_id, status')
       .eq('id', leaderboardId)
       .maybeSingle();
 
+    if (lbErr) throw lbErr;
     if (!leaderboard) {
       return res.status(404).json({ success: false, error: 'Leaderboard Not Found' });
     }
 
-    if (!staff || staff === true || String(staff.venue_id) !== String(leaderboard.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+    if (denyCrossVenue(res, staff, leaderboard, 'Leaderboard')) return;
+
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({ success: false, error: 'Owner Or Manager Role Required To Remove Leaderboard Entries' });
     }
 
     if (leaderboard.status === 'completed') {
@@ -397,7 +409,7 @@ async function calculateAllEntries(req, res, leaderboard) {
         const p = ensurePlayer(h.player_id);
         p.qualifying_events += 1;
         p.points_earned += Number(h.prize_amount || 0) > 0 ? Number(h.prize_amount) : 100;
-        const rankNum = Number(h.hand_rank) || 0;
+        const rankNum = comparableHandScore(h.hand_rank);
         if (rankNum > p.best_rank) p.best_rank = rankNum;
       });
     } else if (type === 'tournament_points') {
@@ -432,30 +444,67 @@ async function calculateAllEntries(req, res, leaderboard) {
       }
     } else {
       // hours_played / sessions (or default session-backed boards):
-      // Query real commander_table_sessions AND commander_player_sessions (no .limit(100)!)
-      let tableSessQuery = getSupabase()
-        .from('commander_table_sessions')
-        .select('member_id, duration_minutes, started_at, ended_at, status, game_type')
-        .eq('venue_id', leaderboard.venue_id)
-        .in('status', ['completed', 'ended', 'closed']);
-      if (periodStart) tableSessQuery = tableSessQuery.gte('started_at', periodStart);
-      if (periodEnd) tableSessQuery = tableSessQuery.lt('started_at', periodEnd);
+      // Query real commander_table_sessions columns (NO nonexistent game_type column!)
+      // Paginate beyond PostgREST's 1,000-row default cap and surface errors.
+      const PAGE_SIZE = 1000;
+      const tableSessions = [];
+      for (let offset = 0; offset < 20000; offset += PAGE_SIZE) {
+        let tableSessQuery = getSupabase()
+          .from('commander_table_sessions')
+          .select('member_id, table_number, duration_minutes, started_at, ended_at, paused_at, total_paused_minutes, status')
+          .eq('venue_id', leaderboard.venue_id)
+          .in('status', ['completed', 'ended', 'closed'])
+          .range(offset, offset + PAGE_SIZE - 1);
+        if (periodStart) tableSessQuery = tableSessQuery.gte('started_at', periodStart);
+        if (periodEnd) tableSessQuery = tableSessQuery.lt('started_at', periodEnd);
 
-      const { data: tableSessions } = await tableSessQuery;
+        const { data: pageRows, error: tsErr } = await tableSessQuery;
+        if (tsErr) throw tsErr;
+        if (!pageRows || pageRows.length === 0) break;
+        tableSessions.push(...pageRows);
+        if (pageRows.length < PAGE_SIZE) break;
+      }
 
-      let playerSessQuery = getSupabase()
-        .from('commander_player_sessions')
-        .select('player_id, total_time_minutes, check_in_at, check_out_at, status, game_type')
-        .eq('venue_id', leaderboard.venue_id)
-        .eq('status', 'completed');
-      if (periodStart) playerSessQuery = playerSessQuery.gte('check_in_at', periodStart);
-      if (periodEnd) playerSessQuery = playerSessQuery.lt('check_in_at', periodEnd);
+      // If eligible_games filter is set, map venue table_number -> game_type from commander_tables
+      const tableGameTypeMap = {};
+      if (eligibleGames.length > 0) {
+        const { data: venueTables, error: vtErr } = await getSupabase()
+          .from('commander_tables')
+          .select('table_number, game_type')
+          .eq('venue_id', leaderboard.venue_id);
+        if (vtErr) throw vtErr;
+        (venueTables || []).forEach(t => {
+          if (t.table_number != null && t.game_type) {
+            tableGameTypeMap[t.table_number] = t.game_type;
+          }
+        });
+      }
 
-      const { data: playerSessions } = await playerSessQuery;
+      const playerSessions = [];
+      for (let offset = 0; offset < 20000; offset += PAGE_SIZE) {
+        let playerSessQuery = getSupabase()
+          .from('commander_player_sessions')
+          .select('player_id, total_time_minutes, check_in_at, check_out_at, status, game_type')
+          .eq('venue_id', leaderboard.venue_id)
+          .eq('status', 'completed')
+          .range(offset, offset + PAGE_SIZE - 1);
+        if (periodStart) playerSessQuery = playerSessQuery.gte('check_in_at', periodStart);
+        if (periodEnd) playerSessQuery = playerSessQuery.lt('check_in_at', periodEnd);
 
-      const matchesGame = (row) => {
+        const { data: pageRows, error: psErr } = await playerSessQuery;
+        if (psErr) {
+          // commander_player_sessions is optional in some deployments
+          if (psErr.code === '42P01' || psErr.code === 'PGRST205') break;
+          throw psErr;
+        }
+        if (!pageRows || pageRows.length === 0) break;
+        playerSessions.push(...pageRows);
+        if (pageRows.length < PAGE_SIZE) break;
+      }
+
+      const matchesGame = (row, fallbackGameType = '') => {
         if (eligibleGames.length === 0) return true;
-        const g = normalizeGameName(row.game_type);
+        const g = normalizeGameName(row.game_type || fallbackGameType);
         if (!g) return true;
         return eligibleGames.some(eg => g.includes(eg) || eg.includes(g));
       };
@@ -463,15 +512,16 @@ async function calculateAllEntries(req, res, leaderboard) {
       // Prefer commander_table_sessions rows; merge commander_player_sessions for any
       // player not already represented by table sessions to avoid double counting.
       const tablePlayersSeen = new Set();
-      (tableSessions || []).forEach(s => {
-        if (!s.member_id || !matchesGame(s)) return;
+      tableSessions.forEach(s => {
+        const inferredGame = s.table_number != null ? tableGameTypeMap[s.table_number] : '';
+        if (!s.member_id || !matchesGame(s, inferredGame)) return;
         tablePlayersSeen.add(String(s.member_id));
         const p = ensurePlayer(s.member_id);
         p.hours_played += sessionDurationMinutes(s) / 60;
         p.sessions_count += 1;
       });
 
-      (playerSessions || []).forEach(s => {
+      playerSessions.forEach(s => {
         if (!s.player_id || !matchesGame(s)) return;
         if (tablePlayersSeen.has(String(s.player_id))) return;
         const p = ensurePlayer(s.player_id);

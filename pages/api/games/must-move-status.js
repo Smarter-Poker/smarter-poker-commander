@@ -312,11 +312,33 @@ async function handlePost(req, res, staff) {
         });
       }
 
-      const { data: scopedGames } = await getSupabase()
+      if (String(new_main_game_id) === String(old_main_game_id)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'ALREADY_MAIN', message: 'Selected Table Is Already The Main Game' }
+        });
+      }
+
+      if (staff.venue_id === undefined || staff.venue_id === null) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+        });
+      }
+
+      const { data: scopedGames, error: scopeErr } = await getSupabase()
         .from('commander_games')
         .select('id, venue_id')
         .eq('venue_id', staff.venue_id)
         .in('id', [new_main_game_id, old_main_game_id]);
+
+      if (scopeErr) {
+        console.warn('Must-move promote_main lookup error:', scopeErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Games' }
+        });
+      }
 
       if ((scopedGames || []).length !== 2) {
         return res.status(403).json({
@@ -325,16 +347,52 @@ async function handlePost(req, res, staff) {
         });
       }
 
-      // Unlink new main, then link old main -> new main, and re-point any feeders pointing to old_main
-      await getSupabase()
+      // 1. Unlink new main
+      const { error: newMainErr } = await getSupabase()
         .from('commander_games')
         .update({ is_must_move: false, parent_game_id: null })
-        .eq('id', new_main_game_id);
+        .eq('id', new_main_game_id)
+        .eq('venue_id', staff.venue_id);
 
-      await getSupabase()
+      if (newMainErr) {
+        console.warn('Must-move promote_main newMain update error:', newMainErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Promote New Main Table' }
+        });
+      }
+
+      // 2. Link old main -> new main
+      const { error: oldMainErr } = await getSupabase()
         .from('commander_games')
         .update({ is_must_move: true, parent_game_id: new_main_game_id })
-        .eq('id', old_main_game_id);
+        .eq('id', old_main_game_id)
+        .eq('venue_id', staff.venue_id);
+
+      if (oldMainErr) {
+        console.warn('Must-move promote_main oldMain update error:', oldMainErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Link Previous Main Table As Feeder' }
+        });
+      }
+
+      // 3. Re-point all sibling feeders that previously fed old_main_game_id -> new_main_game_id
+      const { error: repointErr } = await getSupabase()
+        .from('commander_games')
+        .update({ parent_game_id: new_main_game_id })
+        .eq('venue_id', staff.venue_id)
+        .eq('parent_game_id', old_main_game_id)
+        .neq('id', new_main_game_id)
+        .in('status', ['waiting', 'running']);
+
+      if (repointErr) {
+        console.warn('Must-move promote_main feeder repoint error:', repointErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Re-Point Feeder Tables To New Main' }
+        });
+      }
 
       return res.status(200).json({
         success: true,
@@ -530,8 +588,8 @@ async function handlePost(req, res, staff) {
       });
     }
 
-    // 2. Vacate source seat in commander_seats (preserve slot as 'empty' rather than deleting row)
-    await getSupabase()
+    // 2. Vacate source seat in commander_seats (check error & roll back target if vacate fails so player is never duplicated!)
+    const { error: vacateError } = await getSupabase()
       .from('commander_seats')
       .update({
         status: 'empty',
@@ -542,52 +600,73 @@ async function handlePost(req, res, staff) {
       })
       .eq('id', playerToMove.id);
 
-    // 3. Sync commander_table_seats (vacate source, occupy target)
-    try {
-      if (fromTable !== null) {
-        await getSupabase()
-          .from('commander_table_seats')
-          .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
-          .eq('venue_id', staff.venue_id)
-          .eq('table_number', fromTable)
-          .eq('seat_number', playerToMove.seat_number);
-      }
-
-      await getSupabase()
-        .from('commander_table_seats')
-        .upsert({
-          venue_id: staff.venue_id,
-          table_number: toTable,
-          seat_number: openSeat,
-          status: 'occupied',
-          player_name: playerToMove.player_name || 'Player',
-          seated_at: now
-        }, { onConflict: 'venue_id,table_number,seat_number' });
-    } catch (tsErr) {
-      console.warn('Must-move commander_table_seats sync warning:', tsErr);
+    if (vacateError) {
+      console.warn('Must-move vacate error, rolling back target seat:', vacateError);
+      const { error: rbTargetErr } = await getSupabase()
+        .from('commander_seats')
+        .update({
+          status: 'empty',
+          player_id: null,
+          player_name: null,
+          buyin_amount: null,
+          seated_at: null
+        })
+        .eq('game_id', actualTargetId)
+        .eq('seat_number', openSeat);
+      if (rbTargetErr) console.warn('Must-move rollback target seat error:', rbTargetErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SEAT_VACATE_FAILED', message: 'Failed To Vacate Source Seat During Move' }
+      });
     }
 
-    // 4. Migrate any active commander_table_sessions row so player's timer moves with them
-    try {
-      if (fromTable !== null) {
-        await getSupabase()
-          .from('commander_table_sessions')
-          .update({
-            table_number: toTable,
-            seat_number: openSeat,
-            updated_at: now
-          })
-          .eq('venue_id', staff.venue_id)
-          .eq('table_number', fromTable)
-          .eq('seat_number', playerToMove.seat_number)
-          .in('status', ['active', 'paused', 'meal_break']);
+    // 3. Sync commander_table_seats (vacate source, occupy target) — explicitly inspect { error }
+    if (fromTable !== null) {
+      const { error: tsVacateErr } = await getSupabase()
+        .from('commander_table_seats')
+        .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+        .eq('venue_id', staff.venue_id)
+        .eq('table_number', fromTable)
+        .eq('seat_number', playerToMove.seat_number);
+      if (tsVacateErr) {
+        console.warn('Must-move commander_table_seats vacate warning:', tsVacateErr?.message || tsVacateErr);
       }
-    } catch (sessErr) {
-      console.warn('Must-move session migration warning:', sessErr);
+    }
+
+    const { error: tsUpsertErr } = await getSupabase()
+      .from('commander_table_seats')
+      .upsert({
+        venue_id: staff.venue_id,
+        table_number: toTable,
+        seat_number: openSeat,
+        status: 'occupied',
+        player_name: playerToMove.player_name || 'Player',
+        seated_at: now
+      }, { onConflict: 'venue_id,table_number,seat_number' });
+    if (tsUpsertErr) {
+      console.warn('Must-move commander_table_seats upsert warning:', tsUpsertErr?.message || tsUpsertErr);
+    }
+
+    // 4. Migrate any active/paused/meal_break commander_table_sessions row so player's timer moves with them
+    if (fromTable !== null) {
+      const { error: sessErr } = await getSupabase()
+        .from('commander_table_sessions')
+        .update({
+          table_number: toTable,
+          seat_number: openSeat,
+          updated_at: now
+        })
+        .eq('venue_id', staff.venue_id)
+        .eq('table_number', fromTable)
+        .eq('seat_number', playerToMove.seat_number)
+        .in('status', ['active', 'paused', 'meal_break']);
+      if (sessErr) {
+        console.warn('Must-move session migration warning:', sessErr?.message || sessErr);
+      }
     }
 
     // 5. Recompute actual player counts for both games
-    const [{ count: sourceCount }, { count: targetCount }] = await Promise.all([
+    const [{ count: sourceCount, error: srcCountErr }, { count: targetCount, error: tgtCountErr }] = await Promise.all([
       getSupabase()
         .from('commander_seats')
         .select('id', { count: 'exact', head: true })
@@ -599,6 +678,8 @@ async function handlePost(req, res, staff) {
         .eq('game_id', actualTargetId)
         .eq('status', 'occupied')
     ]);
+    if (srcCountErr) console.warn('Must-move source count warning:', srcCountErr?.message || srcCountErr);
+    if (tgtCountErr) console.warn('Must-move target count warning:', tgtCountErr?.message || tgtCountErr);
 
     const nextSourceCount = typeof sourceCount === 'number' ? sourceCount : Math.max(0, (mmGame.current_players || 1) - 1);
     const nextTargetCount = typeof targetCount === 'number' ? targetCount : (targetGame.current_players || 0) + 1;
@@ -609,7 +690,7 @@ async function handlePost(req, res, staff) {
       targetGameUpdate.started_at = now;
     }
 
-    await Promise.all([
+    const [{ error: srcGameUpdErr }, { error: tgtGameUpdErr }] = await Promise.all([
       getSupabase()
         .from('commander_games')
         .update({ current_players: nextSourceCount })
@@ -619,6 +700,8 @@ async function handlePost(req, res, staff) {
         .update(targetGameUpdate)
         .eq('id', actualTargetId)
     ]);
+    if (srcGameUpdErr) console.warn('Must-move source game update warning:', srcGameUpdErr?.message || srcGameUpdErr);
+    if (tgtGameUpdErr) console.warn('Must-move target game update warning:', tgtGameUpdErr?.message || tgtGameUpdErr);
 
     // Audit log (non-blocking)
     try {

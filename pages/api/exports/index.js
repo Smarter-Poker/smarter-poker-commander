@@ -13,6 +13,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -207,13 +208,20 @@ async function createExport(req, res, staff) {
 
     const safeJob = decorateExportRow(updatedJob || exportJob);
 
+    if (safeJob.status === 'failed') {
+      return res.status(500).json({
+        success: false,
+        data: { export: safeJob },
+        export: safeJob,
+        error: 'Export Processing Failed',
+      });
+    }
+
     return res.status(201).json({
       success: true,
       data: { export: safeJob },
       export: safeJob,
-      message: safeJob.status === 'failed'
-        ? (safeJob.error_message || 'Export Processing Failed')
-        : 'Export Job Created',
+      message: 'Export Job Created',
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -398,19 +406,9 @@ export function convertToCSV(data) {
 
   const flatData = data.map(row => flattenObject(row));
   const allKeys = [...new Set(flatData.flatMap(row => Object.keys(row || {})))];
-  const header = allKeys.join(',');
+  const header = allKeys.map(escapeCsvCell).join(',');
 
-  const rows = flatData.map(row => allKeys.map(key => {
-    const value = row[key];
-    if (value === null || value === undefined) return '';
-    const str = typeof value === 'string' ? value : String(value);
-    let safe = str;
-    if (/^[=+\-@\t\r]/.test(safe)) safe = `'${safe}`;
-    if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe !== str) {
-      return `"${safe.replace(/"/g, '""')}"`;
-    }
-    return safe;
-  }).join(','));
+  const rows = flatData.map(row => allKeys.map(key => escapeCsvCell(row[key])).join(','));
 
   return [header, ...rows].join('\n');
 }

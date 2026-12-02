@@ -29,6 +29,24 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/lib/commander/apiShape';
+import { formatDateKey } from '../../../src/lib/commander/businessDate';
+
+function formatSafeDate(raw) {
+  if (!raw) return '--';
+  const key = String(raw).trim().slice(0, 10);
+  const formatted = formatDateKey(key);
+  if (formatted) return formatted;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? '--' : d.toLocaleDateString();
+}
+
+function buildPinOverrideHeaders(verifiedStaff) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (verifiedStaff && typeof verifiedStaff === 'object' && verifiedStaff.sig) {
+    headers['x-staff-override'] = JSON.stringify(verifiedStaff);
+  }
+  return headers;
+}
 
 const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
 
@@ -349,12 +367,10 @@ export default function MemberProfile() {
       async (verifiedStaff) => {
         const res = await commanderFetch(`/api/commander/members/${id}`, {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildPinOverrideHeaders(verifiedStaff),
           body: JSON.stringify({
             time_balance_delta: minutes,
-            last_edited_by: verifiedStaff.display_name || 'Staff',
-            last_edited_by_staff_id: verifiedStaff.id || null,
-            last_edited_at: new Date().toISOString(),
+            override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
           }),
         });
         const json = await readJson(res);
@@ -386,12 +402,10 @@ export default function MemberProfile() {
           async (verifiedStaff) => {
             const res = await commanderFetch(`/api/commander/members/${id}`, {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
+              headers: buildPinOverrideHeaders(verifiedStaff),
               body: JSON.stringify({
                 membership_status: newStatus,
-                last_edited_by: verifiedStaff.display_name || 'Staff',
-                last_edited_by_staff_id: verifiedStaff.id || null,
-                last_edited_at: new Date().toISOString(),
+                override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
               }),
             });
             const json = await readJson(res);
@@ -418,12 +432,10 @@ export default function MemberProfile() {
         try {
           const res = await commanderFetch(`/api/commander/members/${id}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: buildPinOverrideHeaders(verifiedStaff),
             body: JSON.stringify({
               notes: notesDraft,
-              last_edited_by: verifiedStaff.display_name || 'Staff',
-              last_edited_by_staff_id: verifiedStaff.id || null,
-              last_edited_at: new Date().toISOString(),
+              override_staff_session: verifiedStaff?.sig ? verifiedStaff : undefined,
             }),
           });
           const json = await readJson(res);
@@ -440,15 +452,23 @@ export default function MemberProfile() {
     );
   };
 
-  // Safe card print handler (pop-up check + HTML escaping + real qr_code)
+  // Safe card print handler (pop-up check + HTML escaping + real qr_code || member_number, never UUID)
   const handlePrintCard = () => {
     if (!member) return;
+    const qrToken = (typeof member.qr_code === 'string' && member.qr_code.trim())
+      ? member.qr_code.trim()
+      : ((typeof member.member_number === 'string' && member.member_number.trim())
+        ? member.member_number.trim()
+        : '');
+    if (!qrToken) {
+      setToast({ type: 'error', text: 'Member Has No QR Code Or Member Number Assigned' });
+      return;
+    }
     const printWindow = window.open('', '_blank', 'width=420,height=300');
     if (!printWindow) {
       setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Card.' });
       return;
     }
-    const qrToken = member.qr_code || member.member_number || member.id;
     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`;
     const safeName = escapeHtml(`${member.first_name || ''} ${member.last_name || ''}`.trim());
     const safeNumber = escapeHtml(member.member_number || '');
@@ -510,7 +530,11 @@ export default function MemberProfile() {
   const statusColor = m ? (STATUS_COLORS[m.membership_status] || '#BDD0E2') : '#BDD0E2';
   const timeHours = m ? Math.floor((m.time_balance_minutes || 0) / 60) : 0;
   const timeMin = m ? (m.time_balance_minutes || 0) % 60 : 0;
-  const qrToken = m ? (m.qr_code || m.member_number || m.id) : '';
+  const qrToken = m
+    ? ((typeof m.qr_code === 'string' && m.qr_code.trim())
+      ? m.qr_code.trim()
+      : ((typeof m.member_number === 'string' && m.member_number.trim()) ? m.member_number.trim() : ''))
+    : '';
   const qrCodeUrl = qrToken
     ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`
     : '';
@@ -667,7 +691,7 @@ export default function MemberProfile() {
                       {m.email && <p className="text-sm text-[#BDD0E2] truncate">{m.email}</p>}
                       {m.date_of_birth && (
                         <p className="text-xs text-[#BDD0E2] mt-1">
-                          DOB: {new Date(`${m.date_of_birth}T00:00:00`).toLocaleDateString()}
+                          DOB: {formatSafeDate(m.date_of_birth)}
                         </p>
                       )}
                     </div>
@@ -821,7 +845,7 @@ export default function MemberProfile() {
                     <InfoRow label="ID Type" value={(m.id_type || 'N/A').replace(/_/g, ' ')} />
                     {m.id_number && <InfoRow label="ID Number" value={m.id_number} />}
                     {m.id_state && <InfoRow label="ID State" value={m.id_state} />}
-                    {m.id_expiry && <InfoRow label="ID Expiry" value={new Date(`${m.id_expiry}T00:00:00`).toLocaleDateString()} />}
+                    {m.id_expiry && <InfoRow label="ID Expiry" value={formatSafeDate(m.id_expiry)} />}
                     {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
                     {m.last_edited_by && (
                       <InfoRow

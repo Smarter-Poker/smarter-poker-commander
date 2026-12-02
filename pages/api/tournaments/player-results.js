@@ -21,6 +21,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -41,6 +42,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);
@@ -64,11 +67,8 @@ export default async function handler(req, res) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Member Not Found' } });
     }
 
-    // A staff session may only read members of its own venue.
-    if (staff.venue_id != null && member.venue_id != null &&
-        Number(staff.venue_id) !== Number(member.venue_id)) {
-      return res.status(403).json({ success: false, error: { code: 'WRONG_VENUE', message: 'Member Belongs To A Different Venue' } });
-    }
+    // A staff session may only read members of its own venue (fail closed).
+    if (denyCrossVenue(res, staff, member, 'Member')) return;
 
     const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim();
     if (!fullName) {

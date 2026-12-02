@@ -7,11 +7,15 @@ import { titleCase } from '../../../lib/commander/formatters';
 
 function parseTransferOrigin(notes) {
   if (!notes || typeof notes !== 'string') return { origin: null, cleanNote: '' };
-  const match = notes.match(/\[TC:([^\]]+)\]/i);
-  const origin = match ? match[1].trim() : null;
+  const tcMatch = notes.match(/\[TC:([^\]]+)\]/i);
+  const legacyMatch = !tcMatch ? notes.match(/Table\s+Change\s+From\s+Table\s+(\d+)\s+Seat\s+(\d+)/i) : null;
+  const origin = tcMatch
+    ? tcMatch[1].trim()
+    : (legacyMatch ? `T${legacyMatch[1]} S${legacyMatch[2]}` : null);
   const cleanNote = notes
     .replace(/\[SOURCE:[^\]]+\]/gi, '')
     .replace(/\[TC:[^\]]+\]/gi, '')
+    .replace(/Table\s+Change\s+From\s+Table\s+\d+\s+Seat\s+\d+/gi, '')
     .trim();
   return { origin, cleanNote };
 }

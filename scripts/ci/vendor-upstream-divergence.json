@@ -1,16 +1,6 @@
 {
   "$comment": "Every vendor/commander-shared/src file allowed to differ from Smarter-Poker/commander-shared main. Read scripts/check-vendor-upstream-sync.mjs. This list may only SHRINK: removing an entry means the file is identical again. Adding one is a reviewed decision - say why and which direction the fix goes.",
   "allowed": {
-    "components/commander/members/MemberCard.jsx": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "components/commander/modals/CreateTournamentModal.jsx": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
     "components/commander/modals/EliminatePlayerModal.jsx": {
       "kind": "differs",
       "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
@@ -34,11 +24,6 @@
     "components/commander/shared/CommanderLayout.jsx": {
       "kind": "differs",
       "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
-      "since": "2026-09-04"
-    },
-    "components/commander/shared/ConfirmModal.jsx": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
       "since": "2026-09-04"
     },
     "components/commander/shared/ConnectionPill.jsx": {
@@ -119,11 +104,6 @@
     "lib/commander/auth.js": {
       "kind": "differs",
       "reason": "vendor: dedicated signing-secret chain, TTLs, owner renew. Direction: VENDOR -> upstream.",
-      "since": "2026-09-04"
-    },
-    "lib/commander/clientAuth.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
       "since": "2026-09-04"
     },
     "lib/commander/colorUtils.js": {

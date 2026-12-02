@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -46,12 +47,22 @@ export default async function handler(req, res) {
     }
 
     // Venue ownership: staff may only print cards for their own venue.
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(member.venue_id) !== String(_authResult.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    if (denyCrossVenue(res, _authResult, member, 'Member')) {
+      return;
     }
 
-    const qrValue = member.qr_code || member.member_number || member.id;
+    // Strictly encode qr_code or member_number — NEVER fall back to raw member.id UUID
+    const qrValue = (typeof member.qr_code === 'string' && member.qr_code.trim())
+      ? member.qr_code.trim()
+      : ((typeof member.member_number === 'string' && member.member_number.trim())
+        ? member.member_number.trim()
+        : null);
+    if (!qrValue) {
+      return res.status(400).json({
+        success: false,
+        error: 'Member Has No QR Code Or Member Number Assigned',
+      });
+    }
     const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
 
     return res.status(200).json({

@@ -10,8 +10,13 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+
+const MIN_PURCHASE_MINUTES = 15;
+const MAX_PURCHASE_MINUTES = 720;
+const MAX_PAYMENT_AMOUNT = 10000;
 
 let _supabase = null;
 function getSupabase() {
@@ -35,13 +40,6 @@ export default async function handler(req, res) {
     }
 
     // Staff auth: kiosk devices must present an HMAC-signed staff session.
-    // 2026-07-28 audit fix: this route used to JSON.parse the raw x-staff-session
-    // header and look the staff row up by sessionData.id with no signature check,
-    // no TTL and no venue scoping - anyone who learned a staff UUID could grant
-    // any member any number of prepaid minutes at any venue. guardStaff routes
-    // through verifyStaffSession, which checks the HMAC and enforces the session
-    // TTL, and it emits the 401 itself (same shape as the other money routes,
-    // e.g. pages/api/dealer/sessions/[id]/add-time.js).
     const _staff = await guardStaff(req, res);
     if (!_staff) return;
 
@@ -51,11 +49,41 @@ export default async function handler(req, res) {
     const rl = checkMemoryRateLimit(`kiosk:${ip}`, 10, 60000);
     if (!rl.allowed) { return res.status(429).json({ success: false, error: 'Too Many Requests' }); }
 
-    const { member_id, minutes, amount, payment_method } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const {
+      member_id,
+      minutes,
+      amount,
+      payment_method,
+      staff_pin,
+      use_member_credit,
+      idempotency_key
+    } = body;
 
-    if (!member_id || !minutes || minutes <= 0) {
-      return res.status(400).json({ success: false, error: 'member_id and minutes are required' });
+    // Strict positive integer minutes validation (15..720) — rejects 0.5, negative, or unbounded values
+    const rawMinutes = typeof minutes === 'string' && !/^\d+$/.test(minutes.trim())
+      ? NaN
+      : Number(minutes);
+    if (!member_id || !Number.isInteger(rawMinutes) || rawMinutes < MIN_PURCHASE_MINUTES || rawMinutes > MAX_PURCHASE_MINUTES) {
+      return res.status(400).json({
+        success: false,
+        error: `Member ID And Whole Minutes Between ${MIN_PURCHASE_MINUTES} And ${MAX_PURCHASE_MINUTES} Are Required`
+      });
     }
+    const purchasedMinutes = rawMinutes;
+
+    const idempotencyKey = typeof idempotency_key === 'string' && idempotency_key.trim()
+      ? idempotency_key.trim().slice(0, 200)
+      : null;
+
+    if (!idempotencyKey) {
+      return res.status(400).json({
+        success: false,
+        error: 'Idempotency Key Is Required'
+      });
+    }
+
+    const isCreditTransfer = use_member_credit === true || payment_method === 'member_credit';
 
     try {
       // Get current member
@@ -65,14 +93,13 @@ export default async function handler(req, res) {
         .eq('id', member_id)
         .maybeSingle();
 
-      if (fetchError || !member) {
+      if (fetchError) throw fetchError;
+      if (!member) {
         return res.status(404).json({ success: false, error: 'Member Not Found' });
       }
 
-      // Venue scoping: a kiosk may only sell time to members of its own venue.
-      if (_staff.venue_id && String(member.venue_id) !== String(_staff.venue_id)) {
-        return res.status(403).json({ success: false, error: 'Cannot Buy Time For A Member At Another Venue' });
-      }
+      // Fail-closed venue scoping: a kiosk may only sell time to members of its own venue.
+      if (denyCrossVenue(res, _staff, member, 'Member')) return;
 
       const memberStatus = String(member.membership_status || '').toLowerCase();
       if (memberStatus === 'banned' || memberStatus === 'suspended') {
@@ -82,44 +109,126 @@ export default async function handler(req, res) {
         });
       }
 
-      const purchasedMinutes = parseInt(minutes);
       const currentBalance = member.time_balance_minutes || 0;
 
-      // Is the buyer currently seated (including paused/meal_break)? Decide before writing
-      // anything, because a seated purchase is a transfer onto the table clock.
-      const { data: activeSession } = await getSupabase()
+      // Is the buyer currently seated (including paused/meal_break)?
+      const { data: activeSession, error: sessErr } = await getSupabase()
         .from('commander_table_sessions')
         .select('id, time_added_minutes')
+        .eq('venue_id', member.venue_id)
         .eq('member_id', member_id)
         .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
 
+      if (sessErr) throw sessErr;
       const isSeated = activeSession?.length > 0;
 
-      // 2026-07-28 audit fix (1): the purchased minutes used to be added to the
-      // member's time_balance_minutes AND to the active session's
-      // time_added_minutes, with neither deducted. A seated player who bought 60
-      // minutes got 60 minutes of table time AND kept 60 minutes of credit, so
-      // the room gave the time away on every kiosk purchase made by a seated
-      // player. The prepaid model is a strict transfer, exactly as
-      // pages/api/dealer/sessions/[id]/add-time.js implements it: put the minutes
-      // on the session clock, then leave the balance alone.
-      //
-      // 2026-07-28 audit fix (2): both writes were read-modify-write - select the
-      // value, add in JS, write the sum back - so two concurrent kiosk purchases
-      // both read the old value and the second write erased the first. Cash was
-      // taken twice and one lot of minutes was credited. The purchase-log insert
-      // was also a separate statement, so a crash between the two left cash
-      // collected with no ledger row.
-      //
-      // commander_txn_member_time_purchase does all of it in one transaction:
-      // the ledger row first, then the atomic
-      // `col = col + delta` against either the session clock or the member
-      // balance. idempotency_key is optional; on a resubmission the ORIGINAL
-      // purchase row is returned with success and no minutes are granted twice.
-      const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
-        ? req.body.idempotency_key.trim().slice(0, 200)
-        : null;
+      // Mode 1: Transfer already-paid member time credit onto their active seat (zero free time minted)
+      if (isCreditTransfer) {
+        if (!isSeated) {
+          return res.status(400).json({
+            success: false,
+            error: 'Member Must Be Seated To Transfer Prepaid Card Time'
+          });
+        }
+        if (currentBalance < purchasedMinutes) {
+          return res.status(400).json({
+            success: false,
+            error: 'Insufficient Prepaid Time Balance On Member Card'
+          });
+        }
+
+        const { error: deductError } = await getSupabase()
+          .rpc('commander_adjust_member_balances', {
+            p_member_id: member.id,
+            p_comp_delta: 0,
+            p_time_delta: -purchasedMinutes,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0
+          });
+
+        if (deductError) {
+          if (deductError.code === 'P0001') {
+            return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance On Member Card' });
+          }
+          throw deductError;
+        }
+
+        const { error: addErr } = await getSupabase()
+          .rpc('commander_adjust_session_added_minutes', {
+            p_session_id: activeSession[0].id,
+            p_delta: purchasedMinutes
+          });
+
+        if (addErr) {
+          // Roll back the deducted balance if the session credit failed
+          await getSupabase().rpc('commander_adjust_member_balances', {
+            p_member_id: member.id,
+            p_comp_delta: 0,
+            p_time_delta: purchasedMinutes,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0
+          });
+          throw addErr;
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            member_id,
+            minutes_added: purchasedMinutes,
+            previous_balance: currentBalance,
+            new_balance: Math.max(0, currentBalance - purchasedMinutes),
+            added_to_active_session: true,
+            purchase_logged: true,
+            replayed: false
+          }
+        });
+      }
+
+      // Mode 2: Paid Kiosk Purchase — requires positive payment amount AND verified Staff PIN approval
+      const parsedAmount = Number(amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > MAX_PAYMENT_AMOUNT) {
+        return res.status(400).json({
+          success: false,
+          error: 'Positive Payment Amount Is Required'
+        });
+      }
+
+      const cleanPin = typeof staff_pin === 'string' ? staff_pin.trim() : '';
+      if (!/^\d{4,8}$/.test(cleanPin)) {
+        return res.status(403).json({
+          success: false,
+          error: 'Cashier Or Staff PIN Approval Is Required For Kiosk Time Purchases'
+        });
+      }
+
+      const { data: verifiedStaffId, error: pinRpcErr } = await getSupabase()
+        .rpc('fn_verify_staff_pin', { p_venue_id: String(member.venue_id), p_pin: cleanPin });
+
+      if (pinRpcErr) throw pinRpcErr;
+      if (!verifiedStaffId) {
+        return res.status(403).json({
+          success: false,
+          error: 'Invalid Staff Approval PIN'
+        });
+      }
+
+      const { data: approvingStaff, error: staffLookupErr } = await getSupabase()
+        .from('commander_staff')
+        .select('id, venue_id, is_active')
+        .eq('id', verifiedStaffId)
+        .eq('venue_id', member.venue_id)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (staffLookupErr) throw staffLookupErr;
+      if (!approvingStaff) {
+        return res.status(403).json({
+          success: false,
+          error: 'Invalid Staff Approval PIN'
+        });
+      }
 
       const { data: result, error: purchaseError } = await getSupabase()
         .rpc('commander_txn_member_time_purchase', {
@@ -127,14 +236,13 @@ export default async function handler(req, res) {
           p_minutes: purchasedMinutes,
           p_session_id: isSeated ? activeSession[0].id : null,
           p_venue_id: member.venue_id,
-          p_amount_paid: amount ? parseFloat(amount) : null,
+          p_amount_paid: parsedAmount,
           p_payment_method: payment_method || 'kiosk',
-          p_purchased_by: 'kiosk_self_service',
+          p_purchased_by: `kiosk_staff:${approvingStaff.id}`,
           p_idempotency_key: idempotencyKey
         });
 
       if (purchaseError) {
-        // Cash may already have been collected at the kiosk, so make this loud.
         console.error('[kiosk/buy-time] FAILED to apply time purchase - no minutes granted and no ledger row written:', {
           member_id,
           venue_id: member.venue_id,
@@ -149,14 +257,12 @@ export default async function handler(req, res) {
 
       const newBalance = result?.new_balance ?? currentBalance;
 
-      // Response shape unchanged. purchase_logged is now always true on the
-      // success path: the ledger insert happens inside the same transaction as
-      // the balance change, so if it had failed we would not be here.
       return res.status(200).json({
         success: true,
         data: {
           member_id,
           minutes_added: purchasedMinutes,
+          amount_paid: parsedAmount,
           previous_balance: result?.previous_balance ?? currentBalance,
           new_balance: newBalance,
           added_to_active_session: result?.added_to_active_session ?? isSeated,
@@ -165,8 +271,8 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
-      console.warn('Kiosk buy time error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      console.warn('Kiosk buy time error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Failed To Complete Time Purchase' });
     }
 
   } catch (err) {

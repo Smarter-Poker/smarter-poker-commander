@@ -26,6 +26,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
@@ -302,11 +303,10 @@ export default function FloorCalls() {
     if (actionLoadingId) return false;
     setActionLoadingId(id);
     try {
-      const respondedBy = staff?.id || staff?.user_id || '';
       const res = await commanderFetch('/api/commander/floor-calls', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status, responded_by: respondedBy, resolution }),
+        body: JSON.stringify({ id, status, resolution }),
       });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
@@ -402,27 +402,20 @@ export default function FloorCalls() {
 
   const exportHistoryCsv = () => {
     if (resolved.length === 0) return;
-    const header = ['Table', 'Reason', 'Priority', 'Status', 'Responder', 'Response Seconds', 'Resolution', 'Created At'];
-    const lines = [
-      header.join(','),
-      ...resolved.map(c => [
+    downloadCsv({
+      filename: 'floor-calls-history.csv',
+      headers: ['Table', 'Reason', 'Priority', 'Status', 'Responder', 'Response Seconds', 'Resolution', 'Created At'],
+      rows: resolved.map(c => [
         c.table_number ?? '',
         (REASON_CONFIG[c.reason] || REASON_CONFIG.other).label,
         c.priority || 'normal',
         c.status || 'resolved',
         getResponderDisplay(c) || 'Unassigned',
         responseSeconds(c),
-        `"${String(c.resolution || '').replace(/"/g, '""')}"`,
+        c.resolution || '',
         c.created_at || '',
-      ].join(',')),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `floor-calls-history.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+      ]),
+    });
   };
 
   /* ─── Derived Data ─────────────────────────────────────────── */
@@ -435,8 +428,10 @@ export default function FloorCalls() {
 
   const pendingCount = calls.filter(c => c.status === 'pending').length;
   const urgentCount = calls.filter(c => c.priority === 'urgent' && c.status === 'pending').length;
-  const avgResponse = resolved.length > 0
-    ? Math.round(resolved.reduce((s, c) => s + responseSeconds(c), 0) / resolved.length)
+  // Exclude cancelled calls from Avg Response so 0-second cancellations never deflate KPIs
+  const resolvedOnly = resolved.filter(c => c && c.status !== 'cancelled');
+  const avgResponse = resolvedOnly.length > 0
+    ? Math.round(resolvedOnly.reduce((s, c) => s + responseSeconds(c), 0) / resolvedOnly.length)
     : 0;
 
   const sortedTables = [...tables]

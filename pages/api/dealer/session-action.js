@@ -9,6 +9,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -40,103 +41,92 @@ export default async function handler(req, res) {
       const staff = await guardStaff(req, res);
       if (!staff) return;
 
-      const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = body;
       const action = rawAction === 'missed_blind' ? 'missed_blinds' : rawAction === 'move_seat' ? 'move' : rawAction;
 
       if (!table_number && action !== 'tournament_chip_update') {
-          return res.status(400).json({ success: false, error: 'table_number required' });
+          return res.status(400).json({ success: false, error: 'Table Number Is Required' });
       }
       if (!action) {
-          return res.status(400).json({ success: false, error: 'action required' });
+          return res.status(400).json({ success: false, error: 'Action Is Required' });
       }
 
-      // 2026-07-28 audit fix (revised): venue_id is OPTIONAL, deliberately.
-      //
-      // Making it mandatory would buy no security here: this route is
-      // unauthenticated, so an attacker just supplies whatever venue_id they like
-      // and reaches any venue either way. The real defect is the ACCIDENTAL case -
-      // table_number/seat_number are not globally unique, so two clubs both have a
-      // table 1 seat 1 and an unscoped match silently acts on whichever session the
-      // planner returned first.
-      //
-      // So: scope by venue when we are given one, and otherwise require the
-      // table+seat pair to resolve to exactly ONE session - refusing with 409 if it
-      // genuinely collides across venues. That fails loudly in exactly the case that
-      // used to be silently wrong, and breaks no caller. (An earlier revision today
-      // made this a hard 400 and broke three callers that never sent venue_id.)
-      const venueId = Number(venue_id);
-      const hasVenueId = Number.isInteger(venueId) && venueId >= 1;
+      // Fail-closed tenant isolation: if caller passed venue_id it MUST match staff.venue_id;
+      // otherwise always scope every lookup/mutation strictly to staff.venue_id.
+      const resolvedVenueId = venue_id !== undefined && venue_id !== null && venue_id !== ''
+          ? venue_id
+          : staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Session Action')) return;
 
-      // ── Tournament chip update - bypasses session lookup ──
+      // ── Tournament chip update - unconditionally verifies tournament venue ownership ──
       if (action === 'tournament_chip_update') {
-          const { tournament_id, entry_id, chip_count } = req.body;
-          if (!tournament_id || !entry_id || (chip_count === undefined && chip_count !== 0)) {
-              return res.status(400).json({ success: false, error: 'tournament_id, entry_id, and chip_count required' });
+          const { tournament_id, entry_id, chip_count } = body;
+          const parsedChips = Number(chip_count);
+          if (!tournament_id || !entry_id || chip_count === undefined || chip_count === null
+              || !Number.isInteger(parsedChips) || parsedChips < 0) {
+              return res.status(400).json({ success: false, error: 'Tournament ID, Entry ID, And Valid Non-Negative Chip Count Are Required' });
           }
           try {
-              // 2026-07-28 audit fix: this branch skips the session lookup, so it
-              // previously wrote chip counts for ANY entry_id + tournament_id with no
-              // venue check at all. commander_tournament_entries has no venue_id of
-              // its own; ownership resolves through commander_tournaments.
-              //
-              // No ambiguity guard is needed when venue_id is absent: tournament_id
-              // and entry_id are UUIDs, so they already identify exactly one row
-              // globally - unlike table_number/seat_number, which collide across
-              // venues. We only assert ownership when a venue was actually supplied.
-              if (hasVenueId) {
-                  const { data: tourney, error: tErr } = await getSupabase()
-                      .from('commander_tournaments')
-                      .select('id')
-                      .eq('id', tournament_id)
-                      .eq('venue_id', venueId)
-                      .maybeSingle();
-                  if (tErr) throw tErr;
-                  if (!tourney) {
-                      return res.status(404).json({ success: false, error: 'Tournament Not Found' });
-                  }
+              const { data: tourney, error: tErr } = await getSupabase()
+                  .from('commander_tournaments')
+                  .select('id, venue_id')
+                  .eq('id', tournament_id)
+                  .maybeSingle();
+              if (tErr) throw tErr;
+              if (!tourney) {
+                  return res.status(404).json({ success: false, error: 'Tournament Not Found' });
               }
+              if (denyCrossVenue(res, staff, tourney, 'Tournament')) return;
 
               const { data: entry, error: eErr } = await getSupabase()
                   .from('commander_tournament_entries')
-                  .update({ current_chips: parseInt(chip_count) })
+                  .update({ current_chips: parsedChips })
                   .eq('id', entry_id)
                   .eq('tournament_id', tournament_id)
                   .select('id, player_name, current_chips')
                   .maybeSingle();
               if (eErr) throw eErr;
-              return res.status(200).json({ success: true, data: { action: 'tournament_chip_update', player_name: entry.player_name, entry_id: entry.id, chip_count: entry.current_chips } });
+              if (!entry) {
+                  return res.status(404).json({ success: false, error: 'Tournament Entry Not Found' });
+              }
+              return res.status(200).json({
+                  success: true,
+                  data: {
+                      action: 'tournament_chip_update',
+                      player_name: entry.player_name,
+                      entry_id: entry.id,
+                      chip_count: entry.current_chips
+                  }
+              });
           } catch (err) {
-              console.warn('Tournament chip update error:', err);
-              return res.status(500).json({ success: false, error: err.message });
+              console.warn('Tournament chip update error:', err?.message || err);
+              return res.status(500).json({ success: false, error: 'Failed To Update Tournament Chips' });
           }
       }
 
       if (!seat_number) {
-          return res.status(400).json({ success: false, error: 'seat_number required' });
+          return res.status(400).json({ success: false, error: 'Seat Number Is Required' });
+      }
+
+      const tableNum = parseInt(table_number, 10);
+      const seatNum = parseInt(seat_number, 10);
+      if (!Number.isInteger(tableNum) || tableNum < 1 || !Number.isInteger(seatNum) || seatNum < 1) {
+          return res.status(400).json({ success: false, error: 'Valid Table Number And Seat Number Are Required' });
       }
 
       try {
-          // Find the active session
-          let sessionQuery = getSupabase()
+          // Find the active session strictly scoped to staff.venue_id
+          const { data: sessions, error: fetchError } = await getSupabase()
               .from('commander_table_sessions')
               .select('*')
-              .eq('table_number', parseInt(table_number))
-              .eq('seat_number', parseInt(seat_number))
-              .in('status', ['active', 'paused', 'meal_break']);
-
-          if (hasVenueId) sessionQuery = sessionQuery.eq('venue_id', venueId);
-
-          // Fetch 2, not 1, so a genuine cross-venue collision is detectable.
-          const { data: sessions, error: fetchError } = await sessionQuery.limit(2);
+              .eq('venue_id', resolvedVenueId)
+              .eq('table_number', tableNum)
+              .eq('seat_number', seatNum)
+              .in('status', ['active', 'paused', 'meal_break'])
+              .limit(1);
 
           if (fetchError) throw fetchError;
-
-          if (!hasVenueId && sessions?.length > 1) {
-              return res.status(409).json({
-                  success: false,
-                  error: 'table_number/seat_number matches sessions at more than one venue - supply venue_id to disambiguate'
-              });
-          }
 
           const session = sessions?.[0];
 
@@ -144,20 +134,24 @@ export default async function handler(req, res) {
               return res.status(404).json({ success: false, error: 'No Active Session At This Seat' });
           }
 
+          if (denyCrossVenue(res, staff, session, 'Table Session')) return;
+
           // TOURNAMENT GUARD: Block timer-based actions for tournament sessions
           // Move is still allowed - dealers need to move tournament players between tables
           if (['pause', 'resume', 'meal_break', 'missed_blinds', 'add_time'].includes(action)) {
-              const { data: tableRow } = await getSupabase()
+              const { data: tableRow, error: tableErr } = await getSupabase()
                   .from('commander_tables')
-                  .select('mode')
-                  .eq('table_number', parseInt(table_number))
+                  .select('mode, table_purpose')
+                  .eq('table_number', tableNum)
                   .eq('venue_id', session.venue_id)
                   .maybeSingle();
 
-              if (tableRow?.mode === 'tournament') {
+              if (tableErr) throw tableErr;
+
+              if (tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament') {
                   return res.status(400).json({
                       success: false,
-                      error: 'Timer actions are not available for tournament sessions - tournaments have no individual timers'
+                      error: 'Timer Actions Are Not Available For Tournament Sessions'
                   });
               }
           }
@@ -255,22 +249,69 @@ export default async function handler(req, res) {
                   });
               }
 
-              /* --- ADD TIME (buy more banked minutes) --- */
+              /* --- ADD TIME (atomic RPC + member prepaid deduction + ledger log) --- */
               case 'add_time': {
-                  const addMinutes = parseInt(req.body.minutes, 10);
-                  if (!Number.isInteger(addMinutes) || addMinutes <= 0) {
-                      return res.status(400).json({ success: false, error: 'minutes must be a positive integer' });
+                  const rawMinutes = Number(body.minutes);
+                  if (!Number.isInteger(rawMinutes) || rawMinutes < 1 || rawMinutes > 720) {
+                      return res.status(400).json({ success: false, error: 'Minutes Must Be A Positive Integer Between 1 And 720' });
                   }
-                  const { data: updated, error } = await getSupabase()
-                      .from('commander_table_sessions')
-                      .update({ time_added_minutes: (session.time_added_minutes || 0) + addMinutes, updated_at: new Date().toISOString() })
-                      .eq('id', session.id)
-                      .select('id, player_name, time_added_minutes')
-                      .maybeSingle();
-                  if (error) throw error;
+                  const addMinutes = rawMinutes;
+
+                  // Atomic session clock increment (never read-modify-write)
+                  const { data: newAddedMinutes, error: rpcErr } = await getSupabase()
+                      .rpc('commander_adjust_session_added_minutes', {
+                          p_session_id: session.id,
+                          p_delta: addMinutes
+                      });
+                  if (rpcErr) throw rpcErr;
+
+                  // Deduct from member's prepaid balance if available; otherwise record cash_at_table
+                  let paymentMethod = 'cash_at_table';
+                  if (session.member_id) {
+                      const { error: deductError } = await getSupabase()
+                          .rpc('commander_adjust_member_balances', {
+                              p_member_id: session.member_id,
+                              p_comp_delta: 0,
+                              p_time_delta: -addMinutes,
+                              p_earned_delta: 0,
+                              p_redeemed_delta: 0
+                          });
+
+                      if (!deductError) {
+                          paymentMethod = 'from_balance';
+                      } else if (deductError.code !== 'P0001' && deductError.code !== 'P0002') {
+                          throw deductError;
+                      }
+
+                      const { error: purchaseLogError } = await getSupabase()
+                          .from('commander_time_purchases')
+                          .insert({
+                              venue_id: session.venue_id,
+                              member_id: session.member_id,
+                              minutes_purchased: addMinutes,
+                              payment_method: paymentMethod,
+                              purchased_by: 'dealer'
+                          });
+                      if (purchaseLogError) {
+                          console.error('[dealer/session-action] FAILED to record time purchase ledger row:', {
+                              session_id: session.id,
+                              member_id: session.member_id,
+                              minutes_purchased: addMinutes,
+                              error: purchaseLogError.message || purchaseLogError
+                          });
+                      }
+                  }
+
                   return res.status(200).json({
                       success: true,
-                      data: { action: 'add_time', player_name: updated?.player_name || session.player_name, session_id: session.id, minutes_added: addMinutes, time_added_minutes: updated?.time_added_minutes }
+                      data: {
+                          action: 'add_time',
+                          player_name: session.player_name,
+                          session_id: session.id,
+                          minutes_added: addMinutes,
+                          time_added_minutes: newAddedMinutes,
+                          payment_method: paymentMethod
+                      }
                   });
               }
 
@@ -281,7 +322,7 @@ export default async function handler(req, res) {
                   }
 
                   const targetSeatNum = parseInt(target_seat, 10);
-                  const fromTableNum = parseInt(table_number, 10);
+                  const fromTableNum = tableNum;
                   const targetTableNum = target_table ? parseInt(target_table, 10) : fromTableNum;
 
                   if (!Number.isInteger(targetSeatNum) || targetSeatNum < 1) {
@@ -289,6 +330,21 @@ export default async function handler(req, res) {
                   }
                   if (!Number.isInteger(targetTableNum) || targetTableNum < 1) {
                       return res.status(400).json({ success: false, error: 'Valid Target Table Is Required' });
+                  }
+
+                  // Verify target table belongs to this venue and target seat is in bounds
+                  const { data: destTable, error: destTableErr } = await getSupabase()
+                      .from('commander_tables')
+                      .select('id, venue_id, max_seats')
+                      .eq('venue_id', session.venue_id)
+                      .eq('table_number', targetTableNum)
+                      .maybeSingle();
+                  if (destTableErr) throw destTableErr;
+                  if (!destTable) {
+                      return res.status(404).json({ success: false, error: 'Target Table Not Found At This Venue' });
+                  }
+                  if (destTable.max_seats && targetSeatNum > destTable.max_seats) {
+                      return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${destTable.max_seats}` });
                   }
 
                   // Check target seat is empty at targetTableNum scoped to session.venue_id.
@@ -360,8 +416,8 @@ export default async function handler(req, res) {
                   return res.status(400).json({ success: false, error: `Unknown Action: ${action}` });
           }
       } catch (err) {
-          console.warn('Session action error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          console.warn('Session action error:', err?.message || err);
+          return res.status(500).json({ success: false, error: 'Failed To Execute Session Action' });
       }
 
   } catch (err) {

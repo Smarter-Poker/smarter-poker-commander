@@ -211,7 +211,8 @@ export default function GameTypesPage() {
       setToast({ type: 'error', text: 'Max Buy-In Must Be At Least Min Buy-In' });
       return;
     }
-    if (form.max_players < 2 || form.max_players > 10) {
+    const maxPlayersVal = Number(form.max_players);
+    if (form.max_players === '' || !Number.isInteger(maxPlayersVal) || maxPlayersVal < 2 || maxPlayersVal > 10) {
       setToast({ type: 'error', text: 'Max Seats Must Be Between 2 And 10' });
       return;
     }
@@ -227,6 +228,7 @@ export default function GameTypesPage() {
         : '/api/commander/game-types';
       const payload = {
         ...form,
+        max_players: maxPlayersVal,
         name: cleanName,
         short_code: cleanCode,
         stakes: cleanStakes,
@@ -529,7 +531,17 @@ export default function GameTypesPage() {
                       min={2}
                       max={10}
                       value={form.max_players}
-                      onChange={e => setForm(p => ({ ...p, max_players: parseInt(e.target.value, 10) || 9 }))}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        if (raw === '') {
+                          setForm(p => ({ ...p, max_players: '' }));
+                          return;
+                        }
+                        const parsed = parseInt(raw, 10);
+                        if (!Number.isNaN(parsed)) {
+                          setForm(p => ({ ...p, max_players: parsed }));
+                        }
+                      }}
                       className="w-full mt-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
                     />
                   </div>

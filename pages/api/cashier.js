@@ -5,7 +5,7 @@
  * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../src/lib/commander/auth';
+import * as commanderAuth from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { normalizeCashTxPaymentMethod } from '../../src/lib/commander/paymentMethods';
 import { logAction } from '../../src/lib/commander/audit';
@@ -13,6 +13,29 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+
+const { guardStaff } = commanderAuth;
+
+async function resolveVerifiedActor(req, terminalStaff) {
+  const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) {
+    return { staff: terminalStaff, overrideUsed: false };
+  }
+  if (typeof commanderAuth.verifyStaffSession !== 'function') {
+    return { error: { status: 403, message: 'Staff Override Verification Unavailable' } };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (terminalStaff && terminalStaff !== true
+      && terminalStaff.venue_id !== undefined && terminalStaff.venue_id !== null
+      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -188,40 +211,46 @@ async function handleGet(req, res, staff) {
 
     const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 
+    // Fetch full matching window (up to 5000 rows) BEFORE applying page limit so
+    // daily drawer reconciliation summary and chip_fill/table_credit type filters are never truncated.
     let query = getSupabase()
       .from('commander_cash_transactions')
       .select('*')
       .eq('venue_id', venue_id)
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .limit(5000);
 
     if (table_number) query = query.eq('table_number', parseInt(table_number, 10));
     if (session_id) query = query.eq('session_id', session_id);
-    if (type && type !== 'chip_fill' && type !== 'table_credit') {
+    if (type && type !== 'chip_fill' && type !== 'table_credit' && type !== 'cash_out' && type !== 'add_on') {
       query = query.eq('type', type);
     }
     if (player_name) query = query.eq('player_name', player_name);
     if (date) {
       // `date` is a venue business day: local midnight to local midnight.
       const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const day = businessDayRange(
-        isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone),
-        timeZone
-      );
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
+      const day = dayKey ? businessDayRange(dayKey, timeZone) : null;
       if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
     }
 
     const { data, error } = await query;
     if (error) throw error;
 
-    let transactions = (data || []).map(normalizeRow);
+    let allTransactions = (data || []).map(normalizeRow);
     if (type) {
-      transactions = transactions.filter(t => t.type === type);
+      allTransactions = allTransactions.filter(t => t.type === type);
     }
 
-    const summary = buildDailySummary(transactions);
+    const summary = buildDailySummary(allTransactions);
+    const transactions = allTransactions.slice(0, limit);
 
-    return res.status(200).json({ success: true, data: transactions, summary });
+    return res.status(200).json({
+      success: true,
+      data: transactions,
+      total_count: allTransactions.length,
+      summary,
+    });
   } catch (err) {
     console.warn('Cashier GET error:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -241,8 +270,13 @@ async function handlePost(req, res, staff) {
       chip_count,
       payment_method,
       notes: rawNotes,
-      pin_verified_by,
     } = req.body || {};
+
+    const resolvedActor = await resolveVerifiedActor(req, staff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const actorStaff = resolvedActor.staff;
 
     const venue_id = rawVenueId || staff.venue_id;
     const isTableChipOp = type === 'chip_fill' || type === 'table_credit';
@@ -309,7 +343,7 @@ async function handlePost(req, res, staff) {
         ? roundMoney(parseFloat(chip_count) || parsedAmount)
         : roundMoney(parsedAmount),
       payment_method: normalizedMethod,
-      processed_by: pin_verified_by || staff.id,
+      processed_by: actorStaff.id,
       notes,
     };
 
@@ -346,7 +380,7 @@ async function handlePost(req, res, staff) {
     // Audit log
     await logAction({ action: `cashier_${type}`, category: 'cashier' }, {
       venueId: venue_id,
-      staffId: pin_verified_by || staff.id,
+      staffId: actorStaff.id,
       targetId: saved.id,
       targetType: 'commander_cash_transactions',
       targetName: player_name,
@@ -411,6 +445,12 @@ async function handlePatch(req, res, staff) {
     // Fail-closed venue scope check BEFORE revealing void status
     if (denyCrossVenue(res, staff, existing, 'Transaction')) return;
 
+    const resolvedActor = await resolveVerifiedActor(req, staff);
+    if (resolvedActor.error) {
+      return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+    }
+    const actorStaff = resolvedActor.staff;
+
     if (existing.type === 'void') {
       return res.status(400).json({ success: false, error: 'Cannot Void A Void Audit Record' });
     }
@@ -424,7 +464,7 @@ async function handlePatch(req, res, staff) {
       .from('commander_cash_transactions')
       .update({
         voided_at: new Date().toISOString(),
-        voided_by: staff.id,
+        voided_by: actorStaff.id,
         void_reason: void_reason || 'Voided By Staff',
       })
       .eq('id', transaction_id)
@@ -440,7 +480,7 @@ async function handlePatch(req, res, staff) {
 
     await logAction({ action: 'cashier_void', category: 'cashier' }, {
       venueId: existing.venue_id,
-      staffId: staff.id,
+      staffId: actorStaff.id,
       targetId: transaction_id,
       targetType: 'commander_cash_transactions',
       metadata: { reason: void_reason || 'Voided By Staff' },

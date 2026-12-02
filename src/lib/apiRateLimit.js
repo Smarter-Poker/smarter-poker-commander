@@ -1,85 +1,57 @@
 /**
- * apiRateLimit.js - Commander-local override (2026-07-26 audit follow-up).
+ * apiRateLimit.js - Commander-local override (2026-07-26 + Round 2A hardening).
  *
- * This file previously re-exported the shared package verbatim. It now owns a
- * corrected implementation, following the same local-override pattern already
- * used by src/lib/commander/auth.js. Every API route already imports this
- * local path, so no call sites change.
- *
- * THE BUG THIS FIXES
- * ------------------
- * The shared implementation derived rate-limit identity from
- * `authorization.slice(7, 39)` - "the first 32 characters of the JWT". Every
- * Supabase HS256 token begins with the SAME base64url-encoded header
- * (eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9), so those 32 characters are a
- * constant. Every authenticated user therefore shared ONE bucket per endpoint:
- * a single busy client could 429 an entire venue, and an abusive client was
- * only ever limited jointly with everyone else.
- *
- * Identity is now the JWT `sub` claim (the Supabase user id), falling back to a
- * hash of the whole token if the payload cannot be decoded, then to IP.
- *
- * Public API (rateLimit, applyRateLimit, LIMITS) is unchanged.
- *
- * 2026-07-28 audit fix: the staff-session branch of getIdentifier trusted the
- * raw x-staff-session JSON. On an unauthenticated route nothing validates that
- * header, so an attacker could send a fresh {"id":"<random>"} on every request
- * and mint a brand-new bucket each time - unlimited requests. The signature is
- * now verified before the session is allowed to name its own bucket.
+ * Security hardening (Round 2A):
+ *  1. NEVER decodes or trusts unverified JWT `sub` claims from raw
+ *     `Authorization: Bearer` headers. Instead, hashes the full token with
+ *     SHA-256 for per-token isolation AND enforces a secondary per-IP anti-spray
+ *     ceiling so an attacker cannot mint unlimited fresh buckets with random
+ *     forged Bearer tokens from a single IP.
+ *  2. Verified `x-staff-session` terminals (HMAC verified via signStaffSession)
+ *     still get their own isolated per-terminal bucket so busy floor tablets
+ *     sharing a venue NAT IP do not starve each other.
+ *  3. Caps the in-memory `store` Map at MAX_STORE_ENTRIES with expired-entry
+ *     sweeping + O(1) LRU eviction to eliminate unbounded memory growth / OOM.
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
 
+const MAX_STORE_ENTRIES = 10_000;
 const store = new Map();
+
+function sweepExpired(now) {
+  for (const [key, entry] of store.entries()) {
+    if (now > entry.reset) store.delete(key);
+  }
+}
+
+function setBoundedEntry(key, entry, now) {
+  // Refresh LRU insertion order when updating an existing key.
+  if (store.has(key)) {
+    store.delete(key);
+  } else if (store.size >= MAX_STORE_ENTRIES) {
+    sweepExpired(now);
+    // If still at/over capacity after pruning expired entries, evict oldest (LRU).
+    while (store.size >= MAX_STORE_ENTRIES) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+    }
+  }
+  store.set(key, entry);
+}
 
 // Clean up expired entries every 5 min
 if (typeof setInterval !== 'undefined') {
   const interval = setInterval(() => {
-    const now = Date.now();
-    for (const [key, entry] of store.entries()) {
-      if (now > entry.reset) store.delete(key);
-    }
+    sweepExpired(Date.now());
   }, 5 * 60 * 1000);
   if (interval.unref) interval.unref();
 }
 
-/** Decode a base64url segment to a UTF-8 string in both Node and edge runtimes. */
-function decodeSegment(seg) {
-  const padded = seg.replace(/-/g, '+').replace(/_/g, '/');
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(padded, 'base64').toString('utf8');
-  }
-  if (typeof atob === 'function') {
-    return decodeURIComponent(
-      atob(padded)
-        .split('')
-        .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
-        .join('')
-    );
-  }
-  return '';
-}
-
-/** Pull the `sub` (user id) claim out of a JWT without verifying it. */
-function subjectFromJwt(token) {
-  try {
-    const parts = token.split('.');
-    if (parts.length < 2) return null;
-    const payload = JSON.parse(decodeSegment(parts[1]));
-    const sub = payload && payload.sub;
-    return typeof sub === 'string' && sub.length > 0 ? sub : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Stable non-cryptographic fallback so distinct tokens still get distinct buckets. */
-function hashToken(token) {
-  let h = 5381;
-  for (let i = 0; i < token.length; i++) {
-    h = ((h << 5) + h + token.charCodeAt(i)) | 0;
-  }
-  return (h >>> 0).toString(36);
+/** Cryptographic SHA-256 fingerprint of a bearer token (never parses JWT payload). */
+function hashTokenSha256(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 24);
 }
 
 /**
@@ -105,35 +77,48 @@ function staffSessionIsAuthentic(parsed) {
   }
 }
 
+function getClientIp(req) {
+  const forwarded = req.headers?.['x-forwarded-for'];
+  if (forwarded) return String(forwarded).split(',')[0].trim() || 'unknown';
+  return req.socket?.remoteAddress || 'unknown';
+}
+
 function getIdentifier(req) {
-  const auth = req.headers?.authorization;
-  if (auth?.startsWith('Bearer ')) {
-    const token = auth.slice(7).trim();
+  const auth = req.headers?.authorization || req.headers?.Authorization;
+  if (typeof auth === 'string' && /^Bearer\s+/i.test(auth)) {
+    const token = auth.replace(/^Bearer\s+/i, '').trim();
     if (token) {
-      const sub = subjectFromJwt(token);
-      return 'u:' + (sub || 'h' + hashToken(token));
+      return { id: 't:' + hashTokenSha256(token), verified: false, hasBearer: true };
     }
   }
-  // Staff terminals authenticate by signed session rather than JWT; key them
-  // on the staff row so one terminal cannot starve the rest of the venue.
-  // 2026-07-28 audit fix: ONLY a session whose HMAC actually verifies may name
-  // its own bucket. Forged, unsigned and tampered sessions fall through to the
-  // IP key below, so they all share one bucket instead of minting new ones.
+
+  // Staff terminals authenticate by HMAC-signed session; key them on the staff
+  // row so one terminal cannot starve the rest of the venue. Forged, unsigned,
+  // or tampered sessions fall through to the IP bucket below.
   const staffSession = req.headers?.['x-staff-session'];
   if (staffSession) {
     try {
       const parsed = JSON.parse(staffSession);
       if (staffSessionIsAuthentic(parsed)) {
         const staffKey = parsed.id || parsed.user_id;
-        if (staffKey) return 's:' + staffKey;
+        if (staffKey) return { id: 's:' + staffKey, verified: true, hasBearer: false };
       }
     } catch {
       /* fall through to IP */
     }
   }
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const ip = forwarded ? forwarded.split(',')[0].trim() : (req.socket?.remoteAddress || 'unknown');
-  return 'ip:' + ip;
+
+  return { id: 'ip:' + getClientIp(req), verified: false, hasBearer: false };
+}
+
+function incrementBucket(key, windowMs, now) {
+  let entry = store.get(key);
+  if (!entry || now > entry.reset) {
+    entry = { count: 0, reset: now + windowMs };
+  }
+  entry.count += 1;
+  setBoundedEntry(key, entry, now);
+  return entry;
 }
 
 /**
@@ -146,31 +131,43 @@ function getIdentifier(req) {
  * @returns {{ ok: boolean, remaining: number, reset: number, retryAfter?: number }}
  */
 export function rateLimit(req, { max = 60, windowMs = 60_000, scope = '' } = {}) {
-  const id = getIdentifier(req);
+  const { id, hasBearer } = getIdentifier(req);
   const endpoint = (req.url?.split('?')[0] || '') + scope;
-  const key = `${id}::${endpoint}`;
   const now = Date.now();
 
-  let entry = store.get(key);
-  if (!entry || now > entry.reset) {
-    entry = { count: 0, reset: now + windowMs };
+  const primaryKey = `${id}::${endpoint}`;
+  const entry = incrementBucket(primaryKey, windowMs, now);
+
+  let ok = entry.count <= max;
+  let effectiveReset = entry.reset;
+  let remaining = Math.max(0, max - entry.count);
+
+  // Secondary per-IP anti-spray ceiling when keyed on an unverified Bearer token
+  // with a real client IP: prevents an attacker from bypassing rate limits by
+  // sending random forged Authorization headers from one IP.
+  if (hasBearer) {
+    const ip = getClientIp(req);
+    if (ip && ip !== 'unknown') {
+      const ipMax = Math.max(max * 4, max + 10);
+      const ipKey = `ip-guard:${ip}::${endpoint}`;
+      const ipEntry = incrementBucket(ipKey, windowMs, now);
+      if (ipEntry.count > ipMax) {
+        ok = false;
+        remaining = 0;
+        effectiveReset = Math.max(effectiveReset, ipEntry.reset);
+      }
+    }
   }
-
-  entry.count++;
-  store.set(key, entry);
-
-  const remaining = Math.max(0, max - entry.count);
-  const ok = entry.count <= max;
 
   return {
     ok,
     remaining,
-    reset: entry.reset,
-    retryAfter: ok ? undefined : Math.ceil((entry.reset - now) / 1000),
+    reset: effectiveReset,
+    retryAfter: ok ? undefined : Math.ceil((effectiveReset - now) / 1000),
     headers: {
       'X-RateLimit-Limit': String(max),
       'X-RateLimit-Remaining': String(remaining),
-      'X-RateLimit-Reset': String(Math.floor(entry.reset / 1000)),
+      'X-RateLimit-Reset': String(Math.floor(effectiveReset / 1000)),
     },
   };
 }

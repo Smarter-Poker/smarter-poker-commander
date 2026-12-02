@@ -355,20 +355,24 @@ export default function TDResults() {
                 return;
             }
 
-            const clockRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ action: 'end' })
-            });
-            const clockJson = await readJson(clockRes);
-
-            if (!clockRes.ok || !clockJson?.success) {
-                setToast({
-                    type: 'error',
-                    text: `Results Saved, But The Clock Did Not End: ${extractError(clockJson, 'Unknown Error')}`
-                });
+            if (tournament?.status === 'completed') {
+                setToast({ type: 'success', text: 'Final Results Updated.' });
             } else {
-                setToast({ type: 'success', text: 'Tournament Finalized. Results Recorded And Clock Ended.' });
+                const clockRes = await commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'end' })
+                });
+                const clockJson = await readJson(clockRes);
+
+                if (!clockRes.ok || !clockJson?.success) {
+                    setToast({
+                        type: 'error',
+                        text: `Results Saved, But The Clock Did Not End: ${extractError(clockJson, 'Unknown Error')}`
+                    });
+                } else {
+                    setToast({ type: 'success', text: 'Tournament Finalized. Results Recorded And Clock Ended.' });
+                }
             }
 
             broadcastChange('tournaments');
@@ -392,7 +396,18 @@ export default function TDResults() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     venue_id: tournament.venue_id,
-                    tournament
+                    mode: 'results',
+                    tournament,
+                    standings: standings.map(r => ({
+                        position: r.position,
+                        player_name: r.player_name,
+                        amount: Number(r.amount) || 0,
+                        is_seat: Boolean(r.is_seat)
+                    })),
+                    summary: {
+                        total_entries: payoutData?.total_entries ?? liveEntries.length,
+                        prize_pool: payoutData?.prize_pool ?? 0
+                    }
                 })
             });
             const json = await readJson(res);
@@ -400,7 +415,11 @@ export default function TDResults() {
                 setToast({ type: 'error', text: extractError(json, 'Failed To Publish Results To Club Page.') });
                 return;
             }
-            setToast({ type: 'success', text: 'Official Results Synced To Your Club Page.' });
+            if (json.synced === false) {
+                setToast({ type: 'error', text: json.reason || 'No Club Page Is Linked To This Venue Yet.' });
+                return;
+            }
+            setToast({ type: 'success', text: 'Official Results Published To Your Club Page.' });
         } catch (err) {
             console.warn('Publish to club error:', err);
             setToast({ type: 'error', text: 'Failed To Publish Results To Club Page.' });

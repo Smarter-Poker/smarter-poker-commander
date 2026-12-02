@@ -13,6 +13,7 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardManager } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
@@ -102,6 +103,10 @@ export default async function handler(req, res) {
 
     res.setHeader('Cache-Control', 'private, no-store');
 
+    if (bodyVenueId && denyCrossVenue(res, staff, { venue_id: bodyVenueId }, 'Venue')) {
+      return;
+    }
+
     const venueId = staff.venue_id !== undefined && staff.venue_id !== null
       ? staff.venue_id
       : bodyVenueId;
@@ -167,10 +172,11 @@ export default async function handler(req, res) {
     const duplicates = [];
     let skipped = 0;
 
-    // Track intra-batch keys so duplicates within the same CSV are caught too
+    // Track intra-batch keys and already-queued updates so duplicates within the same CSV don't double-update
     const seenBatchNames = new Set();
     const seenBatchEmails = new Set();
     const seenBatchNumbers = new Set();
+    const queuedUpdateMemberIds = new Set();
 
     for (let i = 0; i < rows.length; i++) {
       const rowNum = baseOffset + i + 1;
@@ -276,16 +282,23 @@ export default async function handler(req, res) {
             ? 'Email'
             : 'Name';
 
-        if (dedupMode === 'update' && existingMatch) {
+        if (dedupMode === 'update' && existingMatch && !queuedUpdateMemberIds.has(existingMatch.id)) {
+          queuedUpdateMemberIds.add(existingMatch.id);
+          const nowIso = new Date().toISOString();
           const patch = {
-            updated_at: new Date().toISOString(),
+            updated_at: nowIso,
             last_edited_by: staff.display_name || 'CSV Import',
             last_edited_by_staff_id: staff.id || null,
-            last_edited_at: new Date().toISOString(),
+            last_edited_at: nowIso,
           };
+          if (firstName) patch.first_name = firstName;
+          if (lastName) patch.last_name = lastName;
           if (phone) patch.phone = phone;
           if (email) patch.email = email;
           if (dob.value) patch.date_of_birth = dob.value;
+          if (raw.id_type && String(raw.id_type).trim()) patch.id_type = String(raw.id_type).trim();
+          if (raw.id_number && String(raw.id_number).trim()) patch.id_number = String(raw.id_number).trim();
+          if (raw.id_state && String(raw.id_state).trim()) patch.id_state = String(raw.id_state).trim();
           if (idExpiry.value) patch.id_expiry = idExpiry.value;
           if (memExpiry.value) patch.membership_expires = memExpiry.value;
           if (raw.membership_tier) patch.membership_tier = tier;

@@ -9,7 +9,7 @@
  *    and 7-day trends so MultiVenueDashboard never shows permanently-0 KPIs.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager, getUser } from '../../../src/lib/commander/auth';
+import { resolveAdminScope } from '../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, addDaysToKey, businessDayRange, DEFAULT_TIME_ZONE } from '../../../src/lib/commander/businessDate';
@@ -24,120 +24,22 @@ function getSupabase() {
   return _supabase;
 }
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
-async function resolveAdminScope(supabase, req, res, staff) {
-  const user = await getUser(req, res).catch(() => null);
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-
-  const userId = user?.id || staff.user_id || staff.linked_user_id || null;
-  const appMeta = user?.app_metadata || {};
-
-  let isPlatformAdmin = Boolean(
-    staff.role === 'admin' ||
-      (user?.email && emailAllowlist.has(user.email.toLowerCase())) ||
-      (userId && idAllowlist.has(String(userId).toLowerCase())) ||
-      appMeta.role === 'super_admin' ||
-      appMeta.is_platform_admin === true ||
-      appMeta.platform_admin === true
-  );
-
-  if (!isPlatformAdmin && userId) {
-    const { data: adminRow } = await supabase
-      .from('commander_staff')
-      .select('id')
-      .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-      .eq('role', 'admin')
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle();
-    if (adminRow) isPlatformAdmin = true;
-  }
-
-  if (isPlatformAdmin) {
-    return { isPlatformAdmin: true, authorizedVenueIds: null, roleByVenue: {} };
-  }
-
-  const venueIds = new Set();
-  const roleByVenue = {};
-  if (staff.venue_id !== undefined && staff.venue_id !== null) {
-    const vid = String(staff.venue_id);
-    venueIds.add(vid);
-    roleByVenue[vid] = staff.role || 'manager';
-  }
-
-  if (userId) {
-    const [{ data: staffRows }, { data: subRows }] = await Promise.all([
-      supabase
-        .from('commander_staff')
-        .select('venue_id, role')
-        .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-        .in('role', ['owner', 'manager', 'admin'])
-        .eq('is_active', true),
-      supabase
-        .from('commander_subscriptions')
-        .select('venue_id')
-        .eq('owner_id', userId)
-        .in('status', ['active', 'trialing']),
-    ]);
-
-    for (const row of staffRows || []) {
-      if (row.venue_id !== null && row.venue_id !== undefined) {
-        const vid = String(row.venue_id);
-        venueIds.add(vid);
-        if (!roleByVenue[vid] || row.role === 'owner') {
-          roleByVenue[vid] = row.role;
-        }
-      }
-    }
-    for (const row of subRows || []) {
-      if (row.venue_id !== null && row.venue_id !== undefined) {
-        const vid = String(row.venue_id);
-        venueIds.add(vid);
-        roleByVenue[vid] = 'owner';
-      }
-    }
-  }
-
-  return {
-    isPlatformAdmin: false,
-    authorizedVenueIds: Array.from(venueIds),
-    roleByVenue,
-  };
-}
-
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
-
     if (req.method !== 'GET') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
     const supabase = getSupabase();
-    const { isPlatformAdmin, authorizedVenueIds, roleByVenue } = await resolveAdminScope(
-      supabase,
-      req,
-      res,
-      staff
-    );
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (!scope.ok) {
+      return res.status(scope.status || 401).json({ success: false, error: scope.error });
+    }
+    const { isSuperAdmin: isPlatformAdmin, allowedVenueIds: authorizedVenueIds, roleByVenue, staff } = scope;
 
     if (!isPlatformAdmin && (!authorizedVenueIds || authorizedVenueIds.length === 0)) {
       return res.status(200).json({
@@ -187,35 +89,62 @@ export default async function handler(req, res) {
     let waitlistRows = [];
     let settingsRows = [];
     let weekSessionsRows = [];
+    let weekCashRows = [];
 
     if (venueIds.length > 0) {
-      const [gamesRes, waitlistRes, settingsRes, sessionsRes] = await Promise.all([
+      const [gamesRes, waitlistRes, settingsRes, sessionsRes, cashRes] = await Promise.all([
         supabase
           .from('commander_games')
           .select('id, venue_id, status')
           .in('venue_id', venueIds)
-          .in('status', ['waiting', 'running']),
+          .in('status', ['waiting', 'running'])
+          .limit(5000),
         supabase
           .from('commander_waitlist')
           .select('id, venue_id, status')
           .in('venue_id', venueIds)
-          .in('status', ['waiting', 'called']),
+          .in('status', ['waiting', 'called'])
+          .limit(5000),
         supabase
           .from('commander_venue_settings')
           .select('venue_id, club_logo_url')
-          .in('venue_id', venueIds),
+          .in('venue_id', venueIds)
+          .limit(1000),
+        // Real columns on commander_table_sessions: started_at (not created_at), member_id (not player_id)
         supabase
           .from('commander_table_sessions')
-          .select('id, venue_id, player_id, member_id, total_buyin, buyin_amount, duration_minutes, started_at, created_at')
+          .select('id, venue_id, member_id, duration_minutes, total_charge, started_at, ended_at')
           .in('venue_id', venueIds)
+          .gte('started_at', weekStartIso)
+          .limit(5000),
+        // Real cash/buy-in totals live on commander_cash_transactions
+        supabase
+          .from('commander_cash_transactions')
+          .select('id, venue_id, amount, type, voided_at, created_at')
+          .in('venue_id', venueIds)
+          .in('type', ['buy_in', 'add_on', 'time_purchase', 'membership'])
           .gte('created_at', weekStartIso)
           .limit(5000),
       ]);
+
+      for (const [label, qRes] of [
+        ['games', gamesRes],
+        ['waitlist', waitlistRes],
+        ['settings', settingsRes],
+        ['sessions', sessionsRes],
+        ['cash_transactions', cashRes],
+      ]) {
+        if (qRes?.error) {
+          console.warn(`[admin/venues] ${label} query error:`, qRes.error.message || qRes.error);
+          return res.status(500).json({ success: false, error: 'Failed To Load Venue Metrics' });
+        }
+      }
 
       gamesRows = gamesRes.data || [];
       waitlistRows = waitlistRes.data || [];
       settingsRows = settingsRes.data || [];
       weekSessionsRows = sessionsRes.data || [];
+      weekCashRows = (cashRes.data || []).filter((t) => !t.voided_at);
     }
 
     const logoByVenue = {};
@@ -239,13 +168,19 @@ export default async function handler(req, res) {
     const weekByVenue = {};
     const todayPlayersGlobal = new Set();
     const weekPlayersGlobal = new Set();
+    const nowMs = Date.now();
 
     for (const s of weekSessionsRows) {
       const vid = String(s.venue_id);
-      const buyin = Number(s.total_buyin ?? s.buyin_amount ?? 0) || 0;
-      const hours = (Number(s.duration_minutes ?? 0) || 0) / 60;
-      const playerKey = String(s.member_id || s.player_id || s.id);
-      const ts = s.started_at || s.created_at || '';
+      let mins = Number(s.duration_minutes);
+      if (!Number.isFinite(mins) || mins <= 0) {
+        const sMs = s.started_at ? new Date(s.started_at).getTime() : NaN;
+        const eMs = s.ended_at ? new Date(s.ended_at).getTime() : nowMs;
+        mins = Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs ? (eMs - sMs) / 60000 : 0;
+      }
+      const hours = mins / 60;
+      const playerKey = String(s.member_id || s.id);
+      const ts = s.started_at || '';
 
       if (!weekByVenue[vid]) {
         weekByVenue[vid] = { sessions: 0, players: new Set(), hours: 0, buyin: 0 };
@@ -253,7 +188,6 @@ export default async function handler(req, res) {
       weekByVenue[vid].sessions += 1;
       weekByVenue[vid].players.add(playerKey);
       weekByVenue[vid].hours += hours;
-      weekByVenue[vid].buyin += buyin;
       weekPlayersGlobal.add(`${vid}:${playerKey}`);
 
       if (ts && ts >= todayStartIso) {
@@ -262,8 +196,23 @@ export default async function handler(req, res) {
         }
         todayByVenue[vid].sessions += 1;
         todayByVenue[vid].players.add(playerKey);
-        todayByVenue[vid].buyin += buyin;
         todayPlayersGlobal.add(`${vid}:${playerKey}`);
+      }
+    }
+
+    for (const tx of weekCashRows) {
+      const vid = String(tx.venue_id);
+      const amt = Number(tx.amount) || 0;
+      if (!weekByVenue[vid]) {
+        weekByVenue[vid] = { sessions: 0, players: new Set(), hours: 0, buyin: 0 };
+      }
+      weekByVenue[vid].buyin += amt;
+
+      if (tx.created_at && tx.created_at >= todayStartIso) {
+        if (!todayByVenue[vid]) {
+          todayByVenue[vid] = { sessions: 0, players: new Set(), buyin: 0 };
+        }
+        todayByVenue[vid].buyin += amt;
       }
     }
 

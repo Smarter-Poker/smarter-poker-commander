@@ -23,7 +23,16 @@ export const PUBLIC_BOARD_COLUMNS =
   'id, venue_id, name, description, leaderboard_type, period_type, start_date, end_date, prizes, min_hours, min_sessions, eligible_games, rules_description, status';
 export const PUBLIC_ENTRY_COLUMNS =
   'id, rank, score, hours_played, sessions_count, points_earned, prize_position, prize_won, profiles:player_id (display_name, avatar_url)';
+const INTERNAL_ENTRY_COLUMNS = `player_id, ${PUBLIC_ENTRY_COLUMNS}`;
 const ENTRIES_PER_BOARD = 50;
+
+function formatPublicMemberName(member) {
+  if (!member) return null;
+  const first = String(member.first_name || '').trim();
+  const last = String(member.last_name || '').trim();
+  if (first && last) return `${first} ${last.charAt(0).toUpperCase()}.`;
+  return first || null;
+}
 
 export default async function handler(req, res) {
   try {
@@ -64,13 +73,44 @@ export default async function handler(req, res) {
     const withEntries = await Promise.all((boards || []).map(async (board) => {
       const { data: entries, error: entriesError } = await getSupabase()
         .from('commander_leaderboard_entries')
-        .select(PUBLIC_ENTRY_COLUMNS)
+        .select(INTERNAL_ENTRY_COLUMNS)
         .eq('leaderboard_id', board.id)
         .order('rank', { ascending: true, nullsFirst: false })
         .order('score', { ascending: false })
         .limit(ENTRIES_PER_BOARD);
-      if (entriesError) console.warn('[leaderboards/active] entries failed:', board.id, entriesError.message);
-      return { ...board, entries: entries || [] };
+      if (entriesError) throw entriesError;
+
+      const rawList = entries || [];
+      const memberIds = [...new Set(rawList.map(e => e.player_id).filter(Boolean))];
+      const memberMap = {};
+      if (memberIds.length > 0) {
+        const { data: members, error: memErr } = await getSupabase()
+          .from('commander_members')
+          .select('id, first_name, last_name, photo_url')
+          .eq('venue_id', venueId)
+          .in('id', memberIds);
+        if (memErr) throw memErr;
+        (members || []).forEach(m => { memberMap[m.id] = m; });
+      }
+
+      // Resolve display name from commander_members OR profiles without leaking raw player_id
+      const publicEntries = rawList.map((e) => {
+        const { player_id: pid, ...publicFields } = e;
+        const member = pid ? memberMap[pid] : null;
+        const memberName = formatPublicMemberName(member);
+        const displayName = memberName || e.profiles?.display_name || 'Player';
+        const avatarUrl = member?.photo_url || e.profiles?.avatar_url || null;
+        return {
+          ...publicFields,
+          player_name: displayName,
+          profiles: {
+            display_name: displayName,
+            avatar_url: avatarUrl,
+          },
+        };
+      });
+
+      return { ...board, entries: publicEntries };
     }));
 
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');

@@ -32,7 +32,19 @@ const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.')
 
 function computeLateRegMinutes(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels) {
     if (!Array.isArray(blindStructure) || blindStructure.length === 0) return null;
-    const cutoff = Math.min(Math.max(0, (Number(lateRegLevels) || 0) - 1), blindStructure.length - 1);
+    const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
+    if (targetPlayLevels <= 0) return 0;
+    let playCount = 0;
+    let cutoff = blindStructure.length - 1;
+    for (let i = 0; i < blindStructure.length; i++) {
+        if (!blindStructure[i]?.is_break) {
+            playCount += 1;
+            if (playCount === targetPlayLevels) {
+                cutoff = i;
+                break;
+            }
+        }
+    }
     const idx = Number(currentLevelIdx) || 0;
     if (idx > cutoff) return 0;
     let secs = Math.max(0, Number(remainingSeconds) || 0);
@@ -171,7 +183,10 @@ export default function TDRegisterPlayer() {
 
     const selectPlayer = (m) => {
         const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-        setSelectedPlayer({ id: m.id, player_name: name, phone: m.phone || '' });
+        // Always use real Supabase auth user_id (or null for unlinked walk-ins).
+        // Never send commander_members.id or synthetic 'wl-...' waitlist IDs as player_id.
+        const linkedUserId = m.user_id ?? null;
+        setSelectedPlayer({ id: linkedUserId, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
 
@@ -180,7 +195,7 @@ export default function TDRegisterPlayer() {
         // automatically so the CTA switches to "Process Re-Entry #N".
         const matchingEntries = entries.filter(e =>
             e.status !== 'cancelled' && (
-                (m.id && e.user_id && String(e.user_id) === String(m.id)) ||
+                (linkedUserId && e.user_id && String(e.user_id) === String(linkedUserId)) ||
                 (name && e.player_name && e.player_name.trim().toLowerCase() === name.trim().toLowerCase())
             )
         );

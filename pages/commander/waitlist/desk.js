@@ -73,6 +73,74 @@ function normStakes(stakes) {
   return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
 
+/**
+ * Parse composite game labels cleanly without mangling multi-word game names
+ * (e.g. "BIG O $1/$3", "MIXED GAME $4/$8", "CRAZY PINEAPPLE $2/$5", or "NLH::$1/$3").
+ */
+function parseGameLabel(rawLabel) {
+  const trimmed = String(rawLabel || '').trim();
+  if (!trimmed) return { gameType: '', stakes: '' };
+  if (trimmed.includes('::')) {
+    const [gt, ...rest] = trimmed.split('::');
+    return { gameType: gt.trim().toUpperCase(), stakes: rest.join('::').trim() };
+  }
+  const stakesMatch = trimmed.match(/^(.*?)\s+(\$?\d[\d,]*(?:\s*\/\s*\$?\d[\d,]*)+.*)$/);
+  if (stakesMatch) {
+    return {
+      gameType: stakesMatch[1].trim().toUpperCase(),
+      stakes: stakesMatch[2].trim()
+    };
+  }
+  const lastSpace = trimmed.lastIndexOf(' ');
+  if (lastSpace > 0 && /[\d/$]/.test(trimmed.slice(lastSpace + 1))) {
+    return {
+      gameType: trimmed.slice(0, lastSpace).trim().toUpperCase(),
+      stakes: trimmed.slice(lastSpace + 1).trim()
+    };
+  }
+  return { gameType: trimmed.toUpperCase(), stakes: '' };
+}
+
+/**
+ * Dynamically compute arc-length parameterized ellipse positions for 1 dealer + N seats (2..10-max).
+ */
+function computeTableSeatPositions(seatCount) {
+  const n = Math.min(10, Math.max(2, Number(seatCount) || 9));
+  const totalPoints = n + 1;
+  const rx = 47;
+  const ry = 22;
+  const cxE = 50;
+  const cyE = 50;
+  const STEPS = 360;
+  const startAngle = Math.PI / 2;
+  const cumArc = [0];
+  for (let i = 1; i <= STEPS; i++) {
+    const t0 = startAngle + ((i - 1) / STEPS) * 2 * Math.PI;
+    const t1 = startAngle + (i / STEPS) * 2 * Math.PI;
+    const dx = rx * (Math.cos(t1) - Math.cos(t0));
+    const dy = ry * (Math.sin(t1) - Math.sin(t0));
+    cumArc.push(cumArc[i - 1] + Math.sqrt(dx * dx + dy * dy));
+  }
+  const totalArc = cumArc[STEPS];
+  const allPos = [];
+  for (let p = 0; p < totalPoints; p++) {
+    const target = (p / totalPoints) * totalArc;
+    let idx = 1;
+    while (idx <= STEPS && cumArc[idx] < target) idx++;
+    const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
+    allPos.push({
+      top: `${cyE + ry * Math.sin(angle)}%`,
+      left: `${cxE + rx * Math.cos(angle)}%`
+    });
+  }
+  const dealerPos = allPos[0];
+  const seatPositions = allPos.slice(1).map(pos => {
+    const t = parseFloat(pos.top);
+    return t < 30 ? { ...pos, top: '30%' } : pos;
+  });
+  return { dealerPos, seatPositions };
+}
+
 function extractApiError(json, fallback) {
   if (!json) return fallback;
   if (typeof json.error === 'string' && json.error.trim()) return json.error;
@@ -161,6 +229,7 @@ export default function WaitlistDesk() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const searchInputRef = useRef(null);
+  const preSettingsCustomRef = useRef(null);
 
   // Hydration-safe 1-second live clock for Call-In & Hold countdowns
   const [nowMs, setNowMs] = useState(null);
@@ -339,7 +408,7 @@ export default function WaitlistDesk() {
   const [venueId] = useState(() => getVenueId());
   useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games'] });
 
-  // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals
+  // Keyboard shortcuts: '/' Focus Search, 'Escape' Close Modals (reverting live settings preview)
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
@@ -348,6 +417,10 @@ export default function WaitlistDesk() {
         setShowAddWalkIn(false);
         setShowAddGame(false);
         setEditGame(null);
+        if (preSettingsCustomRef.current) {
+          setCustom(preSettingsCustomRef.current);
+          preSettingsCustomRef.current = null;
+        }
         setShowSettings(false);
         setShowTableChanges(false);
         setSelectedPlayer(null);
@@ -387,12 +460,13 @@ export default function WaitlistDesk() {
         await fetchData();
         return;
       }
-      const nextCount = json.data?.call_count || ((entry.call_count || 0) + 1);
-      const isRecall = !!json.data?.is_recall;
+      const callPayload = apiData(json);
+      const nextCount = callPayload.call_count || ((entry.call_count || 0) + 1);
+      const isRecall = !!callPayload.is_recall;
       setWaitlists(prev => prev.map(e => e.id === entry.id
         ? { ...e, status: 'called', call_count: nextCount, last_called_at: new Date().toISOString() }
         : e));
-      const notifCount = json.data?.notifications_sent || 0;
+      const notifCount = callPayload.notifications_sent || 0;
       if (notifCount > 0) {
         showBanner('sent', `${titleCase(entry.player_name)} ${isRecall ? 'Re-Called' : 'Called'} (${nextCount}x)`);
       } else if (!entry.player_phone) {
@@ -417,8 +491,14 @@ export default function WaitlistDesk() {
     if (actionLock) return;
     setActionLock(entry.id);
     try {
-      const baseMs = entry.last_called_at ? new Date(entry.last_called_at).getTime() : Date.now();
-      const shiftedIso = new Date(Math.max(Date.now(), baseMs) + extraMinutes * 60 * 1000).toISOString();
+      // Shift last_called_at forward by exact extraMinutes without ever writing a future timestamp
+      const now = Date.now();
+      const timeoutMs = Math.max(1, callTimeoutMinutes || 10) * 60 * 1000;
+      const currentCalledMs = entry.last_called_at ? new Date(entry.last_called_at).getTime() : now;
+      const effectiveBaseMs = Number.isFinite(currentCalledMs)
+        ? Math.max(currentCalledMs, now - timeoutMs)
+        : (now - timeoutMs);
+      const shiftedIso = new Date(Math.min(now, effectiveBaseMs + extraMinutes * 60 * 1000)).toISOString();
       const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -541,7 +621,7 @@ export default function WaitlistDesk() {
         await fetchData();
         return;
       }
-      const remaining = json.data?.passes_remaining;
+      const remaining = apiData(json).passes_remaining;
       showBanner(
         'sent',
         `${titleCase(entry.player_name)} Passed To Bottom${typeof remaining === 'number' ? ` (${remaining} Left)` : ''}`
@@ -611,7 +691,12 @@ export default function WaitlistDesk() {
     }
   };
 
-  // Up/Down Priority Reorder within a game column
+  // Up/Down Priority Reorder within the same sort tier of a game column
+  const sameSortTier = (a, b) =>
+    Boolean(a && b) &&
+    (a.status === 'called') === (b.status === 'called') &&
+    (resolveEntrySource(a) === 'table_change') === (resolveEntrySource(b) === 'table_change');
+
   const handleReorder = async (entry, direction, listInColumn) => {
     if (actionLock || !Array.isArray(listInColumn)) return;
     const idx = listInColumn.findIndex(e => e.id === entry.id);
@@ -619,29 +704,34 @@ export default function WaitlistDesk() {
     if (idx < 0 || swapIdx < 0 || swapIdx >= listInColumn.length) return;
 
     const neighbor = listInColumn[swapIdx];
-    const posA = entry.position ?? (idx + 1);
-    const posB = neighbor.position ?? (swapIdx + 1);
-    const newPosForEntry = posA === posB ? (direction === 'up' ? Math.max(0, posB - 1) : posB + 1) : posB;
-    const newPosForNeighbor = posA === posB ? posA : posA;
+    if (!sameSortTier(entry, neighbor)) return;
+
+    // Assign clean sequential positions across this tier so posA === posB === 0 never silently no-ops
+    const tierEntries = listInColumn.filter(e => sameSortTier(e, entry));
+    const reorderedTier = [...tierEntries];
+    const tIdx = reorderedTier.findIndex(e => e.id === entry.id);
+    const tSwapIdx = reorderedTier.findIndex(e => e.id === neighbor.id);
+    if (tIdx < 0 || tSwapIdx < 0) return;
+    [reorderedTier[tIdx], reorderedTier[tSwapIdx]] = [reorderedTier[tSwapIdx], reorderedTier[tIdx]];
 
     setActionLock(entry.id);
     try {
-      const [r1, r2] = await Promise.all([
-        commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ position: newPosForEntry })
-        }),
-        commanderFetch(`/api/commander/waitlist/${neighbor.id}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ position: newPosForNeighbor })
-        })
-      ]);
-      const j1 = await r1.json().catch(() => ({}));
-      const j2 = await r2.json().catch(() => ({}));
-      if (!r1.ok || !j1.success || !r2.ok || !j2.success) {
-        showBanner('none', extractApiError(j1, extractApiError(j2, 'Failed To Reorder Player')));
+      const updates = reorderedTier
+        .map((item, i) => ({ item, nextPos: i + 1 }))
+        .filter(({ item, nextPos }) => Number(item.position) !== nextPos);
+
+      const results = await Promise.all(
+        updates.map(({ item, nextPos }) =>
+          commanderFetch(`/api/commander/waitlist/${item.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ position: nextPos })
+          }).then(async r => ({ ok: r.ok, json: await r.json().catch(() => ({})) }))
+        )
+      );
+      const failed = results.find(r => !r.ok || !r.json.success);
+      if (failed) {
+        showBanner('none', extractApiError(failed.json, 'Failed To Reorder Player'));
         return;
       }
       await fetchData();
@@ -654,33 +744,13 @@ export default function WaitlistDesk() {
     }
   };
 
-  // Multi-Game Waitlist Signup (P1-1) with non-blocking ConfirmDialog duplicate guard (P0-9)
-  const handleAddWalkIn = async (playerData) => {
-    const gamesToJoin = Array.isArray(playerData.games) && playerData.games.length > 0
-      ? playerData.games
-      : [playerData.game_type || 'NLH $1/$3'];
-
-    const nameNorm = (playerData.player_name || '').trim().toLowerCase();
-    const duplicate = waitlists.find(w =>
-      (w.status === 'waiting' || w.status === 'called') &&
-      (w.player_name || '').trim().toLowerCase() === nameNorm
-    );
-    if (duplicate) {
-      const proceed = await requestConfirm({
-        title: 'Player Already On Waitlist',
-        message: `${titleCase(playerData.player_name)} Is Already On ${String(duplicate.game_type || '').toUpperCase()} ${duplicate.stakes || ''}. Add To Selected Lists Anyway?`,
-        confirmText: 'Add Player',
-        cancelText: 'Cancel'
-      });
-      if (!proceed) return;
-    }
-
+  const submitAddWalkIn = async (playerData, gamesToJoin) => {
     try {
       const staffData = getStaffData();
       const results = await Promise.all(gamesToJoin.map(async (label) => {
-        const parts = String(label || 'NLH $1/$3').trim().split(/\s+/);
-        const gameType = parts[0] || 'NLH';
-        const stakes = parts.slice(1).join(' ') || '$1/$3';
+        const parsed = parseGameLabel(label || 'NLH $1/$3');
+        const gameType = parsed.gameType || 'NLH';
+        const stakes = parsed.stakes || '$1/$3';
         const res = await commanderFetch('/api/commander/waitlist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
@@ -717,7 +787,30 @@ export default function WaitlistDesk() {
     }
   };
 
-  // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes) ──
+  // Multi-Game Waitlist Signup (P1-1) with callback-safe ConfirmDialog duplicate guard
+  const handleAddWalkIn = async (playerData) => {
+    const gamesToJoin = Array.isArray(playerData.games) && playerData.games.length > 0
+      ? playerData.games
+      : [playerData.game_type || 'NLH $1/$3'];
+
+    const nameNorm = (playerData.player_name || '').trim().toLowerCase();
+    const duplicate = waitlists.find(w =>
+      (w.status === 'waiting' || w.status === 'called') &&
+      (w.player_name || '').trim().toLowerCase() === nameNorm
+    );
+    if (duplicate) {
+      requestConfirm(
+        `${titleCase(playerData.player_name)} Is Already On ${String(duplicate.game_type || '').toUpperCase()} ${duplicate.stakes || ''}. Add To Selected Lists Anyway?`,
+        () => submitAddWalkIn(playerData, gamesToJoin),
+        { confirmLabel: 'Add Player', cancelLabel: 'Cancel', variant: 'info' }
+      );
+      return;
+    }
+
+    await submitAddWalkIn(playerData, gamesToJoin);
+  };
+
+  // ── RENAME GAME (P0-6: updates BOTH waitlist rows AND custom.gameTypes, surfacing any PATCH failure) ──
   const handleRenameGame = async () => {
     if (!editGame) return;
     const { oldLabel, gameType, stakes } = editGame;
@@ -725,9 +818,7 @@ export default function WaitlistDesk() {
     const newStakes = (stakes || '').trim();
     if (!newGameType || !newStakes) return;
 
-    const oldParts = oldLabel.split(/\s+/);
-    const oldGameType = (oldParts[0] || '').toUpperCase();
-    const oldStakes = oldParts.slice(1).join(' ');
+    const { gameType: oldGameType, stakes: oldStakes } = parseGameLabel(oldLabel);
     const newLabel = `${newGameType} ${newStakes}`;
 
     if (newGameType === oldGameType && normStakes(newStakes) === normStakes(oldStakes) && newStakes === oldStakes) {
@@ -741,16 +832,26 @@ export default function WaitlistDesk() {
         normStakes(w.stakes) === normStakes(oldStakes) &&
         (w.status === 'waiting' || w.status === 'called')
       );
-      await Promise.all(entriesToUpdate.map(entry =>
+      const renameResults = await Promise.all(entriesToUpdate.map(entry =>
         commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ game_type: newGameType, stakes: newStakes })
         }).then(async r => {
           const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.success) console.warn('Rename entry err:', j);
+          return { ok: r.ok && j.success !== false, error: extractApiError(j, `Failed (${r.status})`) };
         })
       ));
+
+      const failedRenames = renameResults.filter(r => !r.ok);
+      if (failedRenames.length > 0) {
+        setToast({
+          type: 'error',
+          text: `Failed To Rename ${failedRenames.length} Of ${entriesToUpdate.length} Entries: ${failedRenames[0].error}`
+        });
+        await fetchData();
+        return;
+      }
 
       // Update custom.gameTypes so old empty column does NOT stay orphaned
       if (Array.isArray(custom.gameTypes) && custom.gameTypes.length > 0) {
@@ -801,7 +902,8 @@ export default function WaitlistDesk() {
           });
           const tJson = await tRes.json().catch(() => ({}));
           if (tRes.ok && tJson.success) {
-            existingTable = tJson.data?.table || tJson.data;
+            const tPayload = apiData(tJson);
+            existingTable = tPayload.table || tPayload;
           } else {
             setToast({ type: 'error', text: extractApiError(tJson, `Could Not Create Table ${tn}`) });
           }
@@ -838,42 +940,38 @@ export default function WaitlistDesk() {
     broadcastChange('tables');
   };
 
-  // ── REMOVE GAME (P0-9: uses ConfirmDialog, no native confirm) ──
-  const handleRemoveGame = async (gameLabel) => {
-    const ok = await requestConfirm({
-      title: 'Remove Game Column',
-      message: `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
-      confirmText: 'Remove Game',
-      cancelText: 'Cancel'
-    });
-    if (!ok) return;
-
-    try {
-      const parts = gameLabel.split(/\s+/);
-      const gameType = (parts[0] || '').toUpperCase();
-      const stakes = parts.slice(1).join(' ');
-      const entriesToDelete = waitlists.filter(w =>
-        (w.game_type || '').toUpperCase() === gameType &&
-        normStakes(w.stakes) === normStakes(stakes) &&
-        (w.status === 'waiting' || w.status === 'called')
-      );
-      await Promise.all(entriesToDelete.map(entry =>
-        commanderFetch(`/api/commander/waitlist/${entry.id}`, { method: 'DELETE' })
-          .then(async r => {
-            const j = await r.json().catch(() => ({}));
-            if (!r.ok || !j.success) throw new Error(extractApiError(j, 'Delete Failed'));
-          })
-      ));
-      const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
-      await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
-      setEditGame(null);
-      await fetchData();
-      broadcastChange('waitlist');
-      showBanner('sent', `Removed ${gameLabel}`);
-    } catch (err) {
-      console.warn('Remove game error:', err);
-      setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' });
-    }
+  // ── REMOVE GAME (callback-safe ConfirmDialog, no native confirm) ──
+  const handleRemoveGame = (gameLabel) => {
+    requestConfirm(
+      `Remove "${gameLabel}" And All Active Waitlist Entries For This Game?`,
+      async () => {
+        try {
+          const { gameType, stakes } = parseGameLabel(gameLabel);
+          const entriesToDelete = waitlists.filter(w =>
+            (w.game_type || '').toUpperCase() === gameType &&
+            normStakes(w.stakes) === normStakes(stakes) &&
+            (w.status === 'waiting' || w.status === 'called')
+          );
+          await Promise.all(entriesToDelete.map(entry =>
+            commanderFetch(`/api/commander/waitlist/${entry.id}`, { method: 'DELETE' })
+              .then(async r => {
+                const j = await r.json().catch(() => ({}));
+                if (!r.ok || !j.success) throw new Error(extractApiError(j, 'Delete Failed'));
+              })
+          ));
+          const updatedGameTypes = (custom.gameTypes || []).filter(g => g !== gameLabel);
+          await saveCustomization({ ...custom, gameTypes: updatedGameTypes });
+          setEditGame(null);
+          await fetchData();
+          broadcastChange('waitlist');
+          showBanner('sent', `Removed ${gameLabel}`);
+        } catch (err) {
+          console.warn('Remove game error:', err);
+          setToast({ type: 'error', text: 'Action Failed: Remove Game. Please Try Again.' });
+        }
+      },
+      { confirmLabel: 'Remove Game', cancelLabel: 'Cancel', variant: 'danger' }
+    );
   };
 
   // ── MOVE MUST-MOVE PLAYER FROM DESK ──
@@ -933,9 +1031,7 @@ export default function WaitlistDesk() {
   const canonicalLabelByNormKey = {};
   const waitlistByGame = {};
   const ensureColumn = (rawLabel) => {
-    const parts = String(rawLabel || '').trim().split(/\s+/);
-    const gt = (parts[0] || '').toUpperCase();
-    const st = parts.slice(1).join(' ').trim();
+    const { gameType: gt, stakes: st } = parseGameLabel(rawLabel);
     if (!gt) return null;
     const normKey = `${gt}|${normStakes(st)}`;
     if (!canonicalLabelByNormKey[normKey]) {
@@ -982,9 +1078,8 @@ export default function WaitlistDesk() {
   });
 
   const getTableNums = (gameLabel) => {
-    const parts = gameLabel.split(/\s+/);
-    const gameType = (parts[0] || '').toUpperCase();
-    const cleanStakes = normStakes(parts.slice(1).join(' '));
+    const { gameType, stakes: rawStakes } = parseGameLabel(gameLabel);
+    const cleanStakes = normStakes(rawStakes);
     return tables
       .filter(t => {
         if (!t || t.is_active === false || t.status === 'maintenance') return false;
@@ -1145,7 +1240,7 @@ export default function WaitlistDesk() {
             </button>
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => { preSettingsCustomRef.current = custom; setShowSettings(true); }}
               style={{ ...makeBtn(c), padding: '7px 10px' }}
               title="Customize Desk"
               aria-label="Customize Desk"
@@ -1279,11 +1374,11 @@ export default function WaitlistDesk() {
             {visibleGames.map(([gameLabel, entries]) => {
               const tableNums = getTableNums(gameLabel);
 
-              // Find must-move chain for this game using NORMALIZED stakes (P0-2)
+              // Find must-move chain for this game using NORMALIZED stakes and multi-word safe parser
               const mmGroups = Array.isArray(mustMoveData?.must_move_groups) ? mustMoveData.must_move_groups : [];
-              const glParts = gameLabel.split(/\s+/);
-              const colGameType = (glParts[0] || '').toLowerCase();
-              const colStakesNorm = normStakes(glParts.slice(1).join(' '));
+              const parsedCol = parseGameLabel(gameLabel);
+              const colGameType = parsedCol.gameType.toLowerCase();
+              const colStakesNorm = normStakes(parsedCol.stakes);
               const mmGroup = mmGroups.find(g =>
                 (g.game_type || '').toLowerCase() === colGameType &&
                 normStakes(g.stakes) === colStakesNorm
@@ -1305,8 +1400,8 @@ export default function WaitlistDesk() {
                     {/* Column Header - Click to Edit */}
                     <div
                       onClick={() => {
-                        const parts = gameLabel.split(/\s+/);
-                        setEditGame({ oldLabel: gameLabel, gameType: parts[0], stakes: parts.slice(1).join(' ') });
+                        const parsed = parseGameLabel(gameLabel);
+                        setEditGame({ oldLabel: gameLabel, gameType: parsed.gameType, stakes: parsed.stakes });
                       }}
                       style={{
                         padding: '12px 10px', textAlign: 'center', fontWeight: 800, fontSize: '24px',
@@ -1485,19 +1580,19 @@ export default function WaitlistDesk() {
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={actionLock === entry.id || entryIdx === 0}
+                                  disabled={actionLock === entry.id || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])}
                                   onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'up', entries); }}
                                   aria-label="Move Player Up"
-                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: entryIdx === 0 ? 0.4 : 1 }}
+                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: (entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])) ? 0.4 : 1 }}
                                 >
                                   <ArrowUp size={14} />
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={actionLock === entry.id || entryIdx === entries.length - 1}
+                                  disabled={actionLock === entry.id || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])}
                                   onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'down', entries); }}
                                   aria-label="Move Player Down"
-                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: entryIdx === entries.length - 1 ? 0.4 : 1 }}
+                                  style={{ ...makeActionBtn(c), padding: '6px 8px', opacity: (entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])) ? 0.4 : 1 }}
                                 >
                                   <ArrowDown size={14} />
                                 </button>
@@ -1709,53 +1804,31 @@ export default function WaitlistDesk() {
           showBorder={true}
         />
 
-        {/* ═══ SEAT MODAL - Club Arena Oval Poker Table Visual ═══ */}
+        {/* ═══ SEAT MODAL - Club Arena Oval Poker Table Visual (Dynamic 2..10-Max Seats) ═══ */}
         {seatModal && (() => {
           const seatGameType = (seatModal.game_type || '').toUpperCase();
           const seatStakesRaw = (seatModal.stakes || '').trim();
           const seatStakesNorm = normStakes(seatStakesRaw);
 
-          // Normalized game+stakes table matching (P0-2)
-          const matchingTables = activeTables.filter(t => {
+          // Only show tables that have an active cash game so seating never triggers 400 NO_MATCHING_GAME
+          const playableTables = activeTables.filter(t => {
+            const games = Array.isArray(t.commander_games) ? t.commander_games : [];
+            const hasActiveGame = Boolean(t.current_game_id || games.some(g => g && g.status !== 'closed'));
+            return hasActiveGame && t.mode !== 'tournament' && t.table_purpose !== 'tournament' && !t.tournament_id;
+          });
+
+          const matchingTables = playableTables.filter(t => {
             const games = Array.isArray(t.commander_games) ? t.commander_games : [];
             const activeGame = games.find(g => g && g.status !== 'closed') || games[0];
             const tGame = (t.game_type || t.current_game_type || activeGame?.game_type || '').toUpperCase();
             const tStakes = normStakes(t.stakes || t.current_stakes || activeGame?.stakes || '');
             return tGame === seatGameType && tStakes === seatStakesNorm;
           });
-          const tablesToShow = matchingTables.length > 0 ? matchingTables : activeTables;
+          const tablesToShow = matchingTables.length > 0 ? matchingTables : playableTables;
           const tablesWithOpen = tablesToShow.filter(t => {
             const seated = Array.isArray(t.seats) ? t.seats.filter(s => s.status === 'occupied').length : 0;
             return seated < (t.max_seats || 9);
           });
-
-          // Arc-length parameterized ellipse for equal visual spacing
-          const rx = 47, ry = 22, cxE = 50, cyE = 50;
-          const STEPS = 360;
-          const startAngle = Math.PI / 2;
-          const cumArc = [0];
-          for (let i = 1; i <= STEPS; i++) {
-            const t0 = startAngle + ((i - 1) / STEPS) * 2 * Math.PI;
-            const t1 = startAngle + (i / STEPS) * 2 * Math.PI;
-            const dx = rx * (Math.cos(t1) - Math.cos(t0));
-            const dy = ry * (Math.sin(t1) - Math.sin(t0));
-            cumArc.push(cumArc[i - 1] + Math.sqrt(dx * dx + dy * dy));
-          }
-          const totalArc = cumArc[STEPS];
-          const allPos = [];
-          for (let p = 0; p < 10; p++) {
-            const target = (p / 10) * totalArc;
-            let idx = 1;
-            while (idx <= STEPS && cumArc[idx] < target) idx++;
-            const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
-            allPos.push({
-              top: `${cyE + ry * Math.sin(angle)}%`,
-              left: `${cxE + rx * Math.cos(angle)}%`
-            });
-          }
-          const dealerPos = allPos[0];
-          const seatPositions = allPos.slice(1);
-          seatPositions.forEach(p => { const t = parseFloat(p.top); if (t < 30) p.top = '30%'; });
 
           return (
             <div style={overlayStyle} onClick={() => setSeatModal(null)}>
@@ -1772,7 +1845,7 @@ export default function WaitlistDesk() {
                 <div style={{ maxHeight: '70vh', overflowY: 'auto' }}>
                   {tablesWithOpen.length === 0 ? (
                     <p style={{ color: `${c.textColor}88`, textAlign: 'center', padding: '24px', fontSize: '14px' }}>
-                      No Tables With Open Seats For {seatStakesRaw} {seatGameType}
+                      No Active Tables With Open Seats For {seatStakesRaw} {seatGameType}
                     </p>
                   ) : tablesWithOpen.map((table, tIdx) => {
                     const maxSeats = table.max_seats || 9;
@@ -1789,6 +1862,7 @@ export default function WaitlistDesk() {
                       const taken = seats.find(s => Number(s.seat_number) === i + 1 && s.status === 'occupied');
                       return { number: i + 1, taken };
                     });
+                    const { dealerPos, seatPositions } = computeTableSeatPositions(seatArr.length);
 
                     return (
                       <div key={table.id || table.table_number} style={{ background: '#0A1829', borderRadius: '12px', border: `1px solid ${c.borderColor}`, marginBottom: '12px', overflow: 'hidden' }}>
@@ -1827,7 +1901,7 @@ export default function WaitlistDesk() {
                               <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(44, 20), { margin: '0 auto 2px' })}>D</div>
                             </div>
 
-                            {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
+                            {seatArr.map((seat, idx) => {
                               const pos = seatPositions[idx];
                               const isOccupied = !!seat.taken;
                               const firstName = seat.taken?.player_name?.split(' ')[0] || '';
@@ -2038,8 +2112,8 @@ export default function WaitlistDesk() {
         {showSettings && (
           <DeskSettingsModal
             custom={custom}
-            onSave={(newCustom) => { saveCustomization(newCustom); setShowSettings(false); }}
-            onClose={() => setShowSettings(false)}
+            onSave={(newCustom) => { preSettingsCustomRef.current = null; saveCustomization(newCustom); setShowSettings(false); }}
+            onClose={() => { preSettingsCustomRef.current = null; setShowSettings(false); }}
             onUpdate={setCustom}
           />
         )}
@@ -2130,7 +2204,7 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
         })
       });
       const json = await res.json().catch(() => ({}));
-      const uploadedUrl = json.data?.club_logo_url || json.url;
+      const uploadedUrl = apiData(json).club_logo_url || json.url;
       if (res.ok && json.success && uploadedUrl) {
         update('logoUrl', uploadedUrl);
         setToast({ type: 'success', text: 'Club Logo Uploaded' });
@@ -2207,11 +2281,20 @@ function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
                 </div>
               ))}
               <button type="button" onClick={() => {
-                const resetDraft = { ...draft, ...DEFAULT_CUSTOM };
+                // Reset ONLY colors — preserve gameTypes, logoUrl, tickerMessage, and playerFontSize
+                const resetDraft = {
+                  ...draft,
+                  headerColor: DEFAULT_CUSTOM.headerColor,
+                  accentColor: DEFAULT_CUSTOM.accentColor,
+                  bgColor: DEFAULT_CUSTOM.bgColor,
+                  cardBgColor: DEFAULT_CUSTOM.cardBgColor,
+                  textColor: DEFAULT_CUSTOM.textColor,
+                  borderColor: DEFAULT_CUSTOM.borderColor,
+                };
                 setDraft(resetDraft);
                 onUpdate(resetDraft);
               }} style={{ marginTop: '8px', padding: '8px 16px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                Reset To Defaults
+                Reset Colors To Defaults
               </button>
             </div>
           )}

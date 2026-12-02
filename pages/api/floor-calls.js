@@ -43,23 +43,24 @@ export default async function handler(req, res) {
 
     res.setHeader('Cache-Control', 'private, no-store');
 
-    const scopedVenueId = (staffResult.venue_id !== undefined && staffResult.venue_id !== null)
+    const scopedVenueId = (staffResult.venue_id !== undefined && staffResult.venue_id !== null && staffResult.venue_id !== '')
       ? staffResult.venue_id
       : null;
+
+    if (scopedVenueId === null) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
 
     try {
       // GET - List floor calls with filters
       if (req.method === 'GET') {
         const { venue_id, status, reason, priority, responded_by, limit = '50' } = req.query;
 
-        if (scopedVenueId !== null && venue_id && String(venue_id) !== String(scopedVenueId)) {
+        if (venue_id && String(venue_id) !== String(scopedVenueId)) {
           return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
         }
 
-        const effectiveVenueId = scopedVenueId !== null ? scopedVenueId : venue_id;
-        if (!effectiveVenueId) {
-          return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
-        }
+        const effectiveVenueId = scopedVenueId;
 
         let query = getSupabase()
           .from('commander_floor_calls')
@@ -99,14 +100,19 @@ export default async function handler(req, res) {
         const staffNameMap = {};
         if (staffIds.length > 0) {
           try {
-            const { data: staffRows } = await getSupabase()
+            const { data: staffRows, error: staffLookupErr } = await getSupabase()
               .from('commander_staff')
-              .select('id, display_name, name, role')
+              .select('id, display_name, role')
               .in('id', staffIds);
-            if (Array.isArray(staffRows)) {
+            if (staffLookupErr) {
+              console.warn('Floor calls staff lookup warning (non-critical):', staffLookupErr?.message || staffLookupErr);
+            } else if (Array.isArray(staffRows)) {
               for (const s of staffRows) {
-                staffNameMap[s.id] = s.display_name || s.name || s.role || 'Floor Staff';
+                staffNameMap[s.id] = s.display_name || s.role || 'Floor Staff';
               }
+            }
+            if (staffResult.id && !staffNameMap[staffResult.id]) {
+              staffNameMap[staffResult.id] = staffResult.display_name || staffResult.name || staffResult.role || 'Floor Staff';
             }
           } catch (lookupErr) {
             console.warn('Floor calls staff lookup warning (non-critical):', lookupErr?.message || lookupErr);
@@ -136,18 +142,15 @@ export default async function handler(req, res) {
         const safeReason = VALID_REASONS.includes(reason) ? reason : 'other';
         const safePriority = VALID_PRIORITIES.includes(priority) ? priority : 'normal';
 
-        if (scopedVenueId !== null && venue_id && String(venue_id) !== String(scopedVenueId)) {
+        if (venue_id && String(venue_id) !== String(scopedVenueId)) {
           return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
         }
-        const callVenueId = scopedVenueId !== null ? scopedVenueId : (venue_id || null);
-        if (!callVenueId) {
-          return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
-        }
+        const callVenueId = scopedVenueId;
 
         // Prevent duplicate active calls on rapid double-tap / retry within 30s
         if (!allow_duplicate) {
           try {
-            const { data: recentCalls } = await getSupabase()
+            const { data: recentCalls, error: recentErr } = await getSupabase()
               .from('commander_floor_calls')
               .select('*')
               .eq('venue_id', callVenueId)
@@ -157,16 +160,20 @@ export default async function handler(req, res) {
               .order('created_at', { ascending: false })
               .limit(1);
 
-            const dup = Array.isArray(recentCalls) ? recentCalls[0] : null;
-            if (dup && dup.created_at) {
-              const ageMs = Date.now() - new Date(dup.created_at).getTime();
-              if (ageMs >= 0 && ageMs < DUPLICATE_WINDOW_MS) {
-                return res.status(200).json({
-                  success: true,
-                  duplicate: true,
-                  message: 'Floor Call Already Active For This Table',
-                  data: dup,
-                });
+            if (recentErr) {
+              console.warn('Duplicate floor call check warning (non-critical):', recentErr?.message || recentErr);
+            } else {
+              const dup = Array.isArray(recentCalls) ? recentCalls[0] : null;
+              if (dup && dup.created_at) {
+                const ageMs = Date.now() - new Date(dup.created_at).getTime();
+                if (ageMs >= 0 && ageMs < DUPLICATE_WINDOW_MS) {
+                  return res.status(200).json({
+                    success: true,
+                    duplicate: true,
+                    message: 'Floor Call Already Active For This Table',
+                    data: dup,
+                  });
+                }
               }
             }
           } catch (dupErr) {
@@ -217,7 +224,7 @@ export default async function handler(req, res) {
       // PUT - Acknowledge, en_route, resolve, release (pending), or cancel
       if (req.method === 'PUT') {
         const body = req.body && typeof req.body === 'object' ? req.body : {};
-        const { id, status, responded_by, resolution } = body;
+        const { id, status, resolution } = body;
         if (!id || !status) {
           return res.status(400).json({ success: false, error: 'Call ID And Status Are Required' });
         }
@@ -225,11 +232,16 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Invalid Floor Call Status' });
         }
 
-        const { data: existing } = await getSupabase()
+        const { data: existing, error: fetchErr } = await getSupabase()
           .from('commander_floor_calls')
           .select('id, created_at, responded_at, responded_by, venue_id')
           .eq('id', id)
           .maybeSingle();
+
+        if (fetchErr) {
+          console.warn('Floor call lookup error:', fetchErr);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
 
         if (!existing) {
           return res.status(404).json({ success: false, error: 'Floor Call Not Found' });
@@ -239,7 +251,8 @@ export default async function handler(req, res) {
 
         const now = new Date().toISOString();
         const updates = { status };
-        const actorId = responded_by || staffResult.id || null;
+        // Always derive responder identity from authenticated staff session (never trust client-supplied responded_by)
+        const actorId = staffResult.id || staffResult.user_id || staffResult.linked_user_id || null;
 
         if (status === 'pending') {
           // Release / unclaim back to open floor queue
@@ -277,8 +290,8 @@ export default async function handler(req, res) {
         if (error || !data) throw error || new Error('Floor Call Not Found');
 
         const responderName = data.responded_by
-          ? (staffResult.id && String(data.responded_by) === String(staffResult.id)
-            ? (staffResult.display_name || staffResult.name || 'Floor Staff')
+          ? (actorId && String(data.responded_by) === String(actorId)
+            ? (staffResult.display_name || staffResult.name || staffResult.role || 'Floor Staff')
             : (UUID_RE.test(String(data.responded_by)) ? 'Floor Staff' : String(data.responded_by)))
           : null;
 
@@ -291,7 +304,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
       console.warn('Floor calls error:', err);
-      return res.status(500).json({ success: false, error: err?.message || 'Internal Server Error' });
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

@@ -12,35 +12,44 @@
 
 /**
  * Get the current access token from localStorage.
- * Checks multiple storage locations:
- *   1. commander_token (legacy PIN-based login key - may not be set)
- *   2. smarter-poker-auth (unified auth key)
- *   3. sb-<project>-auth-token (Supabase default storage - JSON blob with access_token)
+ * Checks storage locations in freshness priority order:
+ *   1. smarter-poker-auth (unified live auth key — JSON blob with access_token)
+ *   2. sb-<project>-auth-token (Supabase default storage — JSON blob with access_token)
+ *   3. commander_token (legacy fallback key — may not be set)
  * Returns the raw JWT access token string, or '' if none found.
  */
 export function getToken() {
     if (typeof window === 'undefined') return '';
     try {
-        // 1. Legacy key (may be set by some flows)
-        const legacy = localStorage.getItem('commander_token');
-        if (legacy) return legacy;
-
-        // 2. Unified auth key
+        // 1. Unified live auth key (always takes priority over legacy keys)
         const unified = localStorage.getItem('smarter-poker-auth');
         if (unified) {
-            try { const p = JSON.parse(unified); if (p?.access_token) return p.access_token; } catch (e) { console.warn('[App] Handled exception:', e); }
+            try {
+                const p = JSON.parse(unified);
+                if (typeof p?.access_token === 'string' && p.access_token.trim()) {
+                    return p.access_token.trim();
+                }
+            } catch (e) { console.warn('[App] Handled exception:', e); }
         }
 
-        // 3. Supabase default storage: sb-<projectRef>-auth-token (JSON with access_token)
+        // 2. Supabase default storage: sb-<projectRef>-auth-token (JSON with access_token)
         const sbKeys = Object.keys(localStorage || {}).filter(
             k => k.startsWith('sb-') && k.endsWith('-auth-token')
         );
-        if (sbKeys.length > 0) {
-            const raw = localStorage.getItem(sbKeys[0]);
-            if (raw) {
-                try { const p = JSON.parse(raw); if (p?.access_token) return p.access_token; } catch (e) { console.warn('[App] Handled exception:', e); }
-            }
+        for (const k of sbKeys) {
+            const raw = localStorage.getItem(k);
+            if (!raw) continue;
+            try {
+                const p = JSON.parse(raw);
+                if (typeof p?.access_token === 'string' && p.access_token.trim()) {
+                    return p.access_token.trim();
+                }
+            } catch (e) { console.warn('[App] Handled exception:', e); }
         }
+
+        // 3. Legacy key fallback (only when no live Supabase session exists)
+        const legacy = localStorage.getItem('commander_token');
+        if (typeof legacy === 'string' && legacy.trim()) return legacy.trim();
     } catch (e) { console.warn('[App] Handled exception:', e); }
     return '';
 }
@@ -56,13 +65,19 @@ export function getStaffSession() {
 
 /**
  * Get a complete headers object for authenticated Commander API calls.
- * Combines the Bearer token + staff session header.
+ * Omits `Authorization` when no JWT token exists (PIN-only terminals).
  */
 export function getAuthHeaders() {
-    return {
-        Authorization: `Bearer ${getToken()}`,
-        'x-staff-session': getStaffSession(),
-    };
+    const headers = {};
+    const token = getToken();
+    if (token) {
+        headers.Authorization = `Bearer ${token}`;
+    }
+    const staffSession = getStaffSession();
+    if (staffSession) {
+        headers['x-staff-session'] = staffSession;
+    }
+    return headers;
 }
 
 /**

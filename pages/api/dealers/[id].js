@@ -108,17 +108,23 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: 'No Valid Fields To Update' });
       }
 
-      // If deactivating dealer, close any open rotation first
+      // If deactivating dealer, close any open rotation first AND clear dealing status
       if (updates.is_active === false) {
-        try {
-          await getSupabase()
-            .from('commander_dealer_rotations')
-            .update({ ended_at: new Date().toISOString() })
-            .eq('dealer_id', id)
-            .eq('venue_id', existing.venue_id)
-            .is('ended_at', null);
-        } catch (rotErr) {
-          console.warn('[dealers/[id]] close rotations warning:', rotErr?.message || rotErr);
+        const { error: rotErr } = await getSupabase()
+          .from('commander_dealer_rotations')
+          .update({ ended_at: new Date().toISOString() })
+          .eq('dealer_id', id)
+          .eq('venue_id', existing.venue_id)
+          .is('ended_at', null);
+        if (rotErr) {
+          console.warn('[dealers/[id]] close rotations error:', rotErr?.message || rotErr);
+          return res.status(500).json({ success: false, error: 'Failed To Close Active Dealer Rotations' });
+        }
+        if (!updates.current_status || updates.current_status === 'dealing') {
+          updates.current_status = 'off_duty';
+        }
+        if (updates.break_started_at === undefined) {
+          updates.break_started_at = null;
         }
       }
 
@@ -138,15 +144,15 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       // End any open rotations before removing dealer
-      try {
-        await getSupabase()
-          .from('commander_dealer_rotations')
-          .update({ ended_at: new Date().toISOString() })
-          .eq('dealer_id', id)
-          .eq('venue_id', existing.venue_id)
-          .is('ended_at', null);
-      } catch (rotErr) {
-        console.warn('[dealers/[id]] delete close rotations warning:', rotErr?.message || rotErr);
+      const { error: rotErr } = await getSupabase()
+        .from('commander_dealer_rotations')
+        .update({ ended_at: new Date().toISOString() })
+        .eq('dealer_id', id)
+        .eq('venue_id', existing.venue_id)
+        .is('ended_at', null);
+      if (rotErr) {
+        console.warn('[dealers/[id]] delete close rotations error:', rotErr?.message || rotErr);
+        return res.status(500).json({ success: false, error: 'Failed To Close Active Dealer Rotations' });
       }
 
       const { error } = await getSupabase()
@@ -155,7 +161,19 @@ export default async function handler(req, res) {
         .eq('id', id)
         .eq('venue_id', existing.venue_id);
 
-      if (error) return res.status(500).json({ success: false, error: 'Failed To Delete Dealer' });
+      if (error) {
+        const isFkViolation = error.code === '23503' || /foreign key constraint/i.test(String(error.message || ''));
+        if (isFkViolation) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'DEALER_HAS_HISTORY',
+              message: 'Dealer Has Rotation History And Cannot Be Permanently Deleted. Archive This Dealer Instead.',
+            },
+          });
+        }
+        return res.status(500).json({ success: false, error: 'Failed To Delete Dealer' });
+      }
       return res.status(200).json({ success: true, data: { deleted: true } });
     }
 

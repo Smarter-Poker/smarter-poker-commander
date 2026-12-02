@@ -19,6 +19,7 @@ import SEOHead from '../../../src/components/seo/SEOHead';
 import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 const sp = seatScale(1100);
@@ -92,6 +93,27 @@ export default function TablesDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-tables'); }, []);
   const router = useRouter();
   const isPreview = router.query.preview === '1';
+  const isOverlay = router.query.overlay === '1' || router.query.overlay === 'true';
+  const overlayConfig = useMemo(() => ({
+    tableNumber: router.query.table ? Number(router.query.table) : null,
+    showPot: (router.query.pot ?? router.query.show_pot) !== '0',
+    showNames: (router.query.names ?? router.query.show_players) !== '0',
+    showChips: (router.query.chips ?? router.query.show_chips) !== '0',
+    showBlinds: (router.query.blinds ?? router.query.show_blinds) !== '0',
+    showLogo: (router.query.logo ?? router.query.show_logo) !== '0',
+    showTicker: (router.query.ticker ?? router.query.show_ticker) === '1',
+    rfidEnabled: router.query.rfid === '1',
+    delayMinutes: Number.isFinite(Number(router.query.delay)) ? Math.max(0, Number(router.query.delay)) : 0,
+  }), [
+    router.query.table,
+    router.query.pot, router.query.show_pot,
+    router.query.names, router.query.show_players,
+    router.query.chips, router.query.show_chips,
+    router.query.blinds, router.query.show_blinds,
+    router.query.logo, router.query.show_logo,
+    router.query.ticker, router.query.show_ticker,
+    router.query.rfid, router.query.delay,
+  ]);
 
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState([]);
@@ -125,6 +147,8 @@ export default function TablesDisplay() {
 
   const [venueId, setVenueId] = useState(null);
   const [venueName, setVenueName] = useState('');
+  const [clubLogoUrl, setClubLogoUrl] = useState('');
+  useDisplayHeartbeat({ venueId, currentScreen: 'tables', disabled: isOverlay });
 
   // Single Toast Auto-Dismiss
   useEffect(() => {
@@ -143,14 +167,46 @@ export default function TablesDisplay() {
     } catch { /* ignore */ }
     try {
       const saved = localStorage.getItem('display_locked_table');
-      if (saved) {
+      if (saved && !isOverlay) {
         const { table_number } = JSON.parse(saved);
         if (table_number) setLockedTableNum(table_number);
       }
-      const vibeFlag = localStorage.getItem('commander_show_vibe_badges') === '1' || router.query.vibes === '1';
-      setShowVibes(vibeFlag);
+      if (router.query.vibes === '1') {
+        setShowVibes(true);
+      }
     } catch { /* ignore */ }
-  }, [router.query.venue_id, router.query.venue, router.query.vibes]);
+  }, [router.query.venue_id, router.query.venue, router.query.vibes, isOverlay]);
+
+  // Read persisted room-wide display settings (including show_vibe_badges & club_logo_url) from Postgres
+  const fetchDisplaySettings = useCallback(async (signal) => {
+    if (!venueId) return;
+    try {
+      const opts = signal ? { signal } : {};
+      const sj = await commanderFetchJSON(`/api/commander/settings?venue_id=${encodeURIComponent(venueId)}`, opts).catch(() => null);
+      if (sj?.success) {
+        const sd = apiData(sj);
+        if (router.query.vibes === '1') {
+          setShowVibes(true);
+        } else if (typeof sd.show_vibe_badges === 'boolean') {
+          setShowVibes(sd.show_vibe_badges);
+        }
+        if (sd.club_logo_url) {
+          setClubLogoUrl(sd.club_logo_url);
+        }
+        if (sd.venue_name && !venueName) {
+          setVenueName(sd.venue_name);
+        }
+      }
+    } catch { /* non-fatal */ }
+  }, [venueId, router.query.vibes, venueName]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchDisplaySettings(controller.signal);
+    const interval = setInterval(() => fetchDisplaySettings(controller.signal), 30000);
+    return () => { controller.abort(); clearInterval(interval); };
+  }, [venueId, fetchDisplaySettings]);
 
   // Prevent back navigation while locked
   useEffect(() => {
@@ -353,9 +409,10 @@ export default function TablesDisplay() {
   const handleSync = useCallback(() => {
     fetchData();
     fetchDealers();
-  }, [fetchData, fetchDealers]);
+    fetchDisplaySettings();
+  }, [fetchData, fetchDealers, fetchDisplaySettings]);
 
-  useCommanderSync(venueId, handleSync, { entities: ['tables', 'games', 'dealers', 'waitlist'] });
+  useCommanderSync(venueId, handleSync, { entities: ['tables', 'games', 'dealers', 'waitlist', 'settings'] });
 
   // Wake lock with proper listener cleanup
   useEffect(() => {
@@ -696,6 +753,156 @@ export default function TablesDisplay() {
   };
 
   /* ─── LOCKED KIOSK VIEW ──────────────────────────── */
+
+  /* ─── OBS BROWSER SOURCE OVERLAY MODE ──────────────── */
+
+  if (isOverlay) {
+    const targetTable = tables.find(
+      t => Number(t.table_number || t.number) === Number(overlayConfig.tableNumber)
+    ) || tables[0] || null;
+    const tNum = targetTable?.table_number || targetTable?.number || overlayConfig.tableNumber || 1;
+    const games = targetTable ? asArray(targetTable.commander_games) : [];
+    const activeGame = games.find(g => g.status !== 'closed') || games[0] || null;
+    const gType = (activeGame?.game_type || targetTable?.game_type || 'NLH').toUpperCase();
+    const gStakes = String(activeGame?.stakes || targetTable?.stakes || '').trim();
+    const seatedPlayers = asArray(targetTable?.seats).filter(s => s && s.status === 'occupied');
+    const maxSeats = targetTable?.max_seats || 9;
+    const dealerName = dealerMap[tNum] || activeGame?.dealer_name || '';
+
+    return (
+      <>
+        <SEOHead
+          title={`OBS Overlay - Table ${tNum}`}
+          description="Club Commander Feature Table Broadcast Overlay."
+          noindex={true}
+        />
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'transparent',
+            color: '#F2F7FF',
+            fontFamily: "Inter, 'Segoe UI', sans-serif",
+            pointerEvents: 'none',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+            padding: '20px 28px',
+          }}
+        >
+          {/* Top Broadcast Bug: Club Logo + Blinds/Stakes + RFID Security Lock */}
+          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              {overlayConfig.showLogo && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '8px 16px', borderRadius: 12,
+                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(34, 211, 238, 0.55)',
+                  backdropFilter: 'blur(8px)',
+                }}>
+                  {clubLogoUrl && (
+                    <img src={clubLogoUrl} alt={venueName || 'Club Logo'} style={{ height: 28, width: 'auto', objectFit: 'contain', borderRadius: 4 }} />
+                  )}
+                  <span style={{ fontSize: 15, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#F2F7FF' }}>
+                    {venueName || 'Club Commander'}
+                  </span>
+                </div>
+              )}
+
+              {overlayConfig.showBlinds && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: 10,
+                  padding: '8px 16px', borderRadius: 12,
+                  background: 'rgba(10, 24, 41, 0.88)', border: '1.5px solid rgba(25, 129, 236, 0.55)',
+                  backdropFilter: 'blur(8px)',
+                }}>
+                  <span style={{ fontSize: 14, fontWeight: 800, color: '#86DAFF' }}>Table {tNum}</span>
+                  <span style={{ fontSize: 14, fontWeight: 900, color: '#FFFFFF' }}>
+                    {gType}{gStakes ? ` ${gStakes}` : ''}
+                  </span>
+                  {dealerName && (
+                    <span style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>Dealer: {dealerName}</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {overlayConfig.showPot && (
+                <div style={{
+                  padding: '8px 16px', borderRadius: 12,
+                  background: 'rgba(4, 13, 24, 0.88)', border: '1.5px solid rgba(16, 185, 129, 0.5)',
+                  fontSize: 14, fontWeight: 800, color: '#10B981',
+                }}>
+                  {seatedPlayers.length}/{maxSeats} Seated
+                </div>
+              )}
+              {overlayConfig.rfidEnabled && (
+                <div style={{
+                  padding: '8px 14px', borderRadius: 12,
+                  background: 'rgba(16, 185, 129, 0.18)', border: '1.5px solid rgba(16, 185, 129, 0.6)',
+                  fontSize: 12, fontWeight: 800, color: '#10B981', textTransform: 'uppercase', letterSpacing: '0.06em',
+                }}>
+                  RFID Delay {overlayConfig.delayMinutes}m
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Broadcast Strip: Seated Players + Optional Ticker */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {overlayConfig.showNames && seatedPlayers.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
+                {seatedPlayers.map((seat) => (
+                  <div
+                    key={seat.seat_number}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10,
+                      padding: '8px 14px', borderRadius: 10,
+                      background: 'rgba(4, 13, 24, 0.9)', border: '1.5px solid rgba(68, 94, 119, 0.75)',
+                      backdropFilter: 'blur(8px)', minWidth: 140,
+                    }}
+                  >
+                    <span style={{
+                      width: 24, height: 24, borderRadius: '50%',
+                      background: '#0C55C0', color: '#FFFFFF',
+                      fontSize: 12, fontWeight: 800,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                    }}>
+                      {seat.seat_number}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', whiteSpace: 'nowrap' }}>
+                        {seat.player_name || `Seat ${seat.seat_number}`}
+                      </div>
+                      {overlayConfig.showChips && seat.membership_tier && (
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#86DAFF' }}>
+                          {seat.membership_tier}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {overlayConfig.showTicker && (
+              <div style={{ borderRadius: 10, overflow: 'hidden' }}>
+                <DealerTicker
+                  accentColor="#22D3EE"
+                  bgColor="rgba(4, 13, 24, 0.88)"
+                  fontSize={16}
+                  borderColor="rgba(34, 211, 238, 0.35)"
+                  speed={48}
+                  showBorder={true}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
 
   if (lockedTableNum) {
     const table = lockedTable;

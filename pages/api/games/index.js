@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -76,15 +77,8 @@ export default async function handler(req, res) {
         });
       }
 
-      // Multi-tenant ownership enforcement
-      if (_authResult && typeof _authResult === 'object' && _authResult.venue_id != null) {
-        if (String(_authResult.venue_id) !== String(effectiveVenueId)) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' },
-          });
-        }
-      }
+      // Fail-closed multi-tenant ownership enforcement
+      if (denyCrossVenue(res, _authResult, { venue_id: effectiveVenueId }, 'Game')) return;
 
       // Validate game type against built-in standard poker list OR venue's configured commander_game_types
       let isValidGameType = VALID_GAME_TYPES.includes(normalizedGameType);
@@ -232,9 +226,9 @@ export default async function handler(req, res) {
         });
       }
 
-      // 2. Update table status atomically; roll back created game if table update fails
+      // 2. Claim table atomically with optimistic status='available' predicate to prevent TOCTOU double-booking
       if (table_id) {
-        const { error: tableUpdateErr } = await getSupabase()
+        const { data: claimedTable, error: tableUpdateErr } = await getSupabase()
           .from('commander_tables')
           .update({
             status: 'in_use',
@@ -245,18 +239,28 @@ export default async function handler(req, res) {
             stakes: trimmedStakes,
           })
           .eq('id', table_id)
-          .eq('venue_id', effectiveVenueId);
+          .eq('venue_id', effectiveVenueId)
+          .eq('status', 'available')
+          .select('id')
+          .maybeSingle();
 
-        if (tableUpdateErr) {
-          console.warn('Commander table update failed, rolling back game:', tableUpdateErr);
+        if (tableUpdateErr || !claimedTable) {
+          console.warn('Commander table claim failed, rolling back game:', tableUpdateErr || 'table already claimed');
           try {
-            await getSupabase()
+            const { error: rbGameErr } = await getSupabase()
               .from('commander_games')
               .update({ status: 'closed', closed_at: new Date().toISOString() })
               .eq('id', game.id)
               .eq('venue_id', effectiveVenueId);
+            if (rbGameErr) console.warn('Commander game rollback error:', rbGameErr?.message || rbGameErr);
           } catch (rbErr) {
             console.warn('Commander game rollback error:', rbErr?.message || rbErr);
+          }
+          if (!tableUpdateErr && !claimedTable) {
+            return res.status(409).json({
+              success: false,
+              error: { code: 'TABLE_ALREADY_IN_USE', message: 'Table Was Just Opened By Another Device. Refresh And Pick Another Table.' },
+            });
           }
           return res.status(500).json({
             success: false,

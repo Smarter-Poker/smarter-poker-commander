@@ -1,65 +1,86 @@
 /**
  * Venue Analytics API - GET /api/commander/venues/[id]/analytics
  * Returns analytics summary for a venue
- * Reference: API_REFERENCE.md - Analytics section
+ *
+ * Security & Timezone Hardening (Round 2A):
+ *  - Supports BOTH PIN staff (`x-staff-session` via `guardStaff` + `denyCrossVenue`)
+ *    AND Bearer JWT staff (`requireStaff`) so PIN terminals are never locked out
+ *  - Computes `today`, `week`, and `month` ranges in the venue's IANA timezone
+ *    using `fetchVenueTimeZone`, `businessDateKey`, `addDaysToKey`, and `businessDayRange`
+ *  - Checks `{ error }` on all parallel queries and sets `Cache-Control: private, no-store`
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { requireStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff, requireStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { businessDateKey, addDaysToKey, businessDayRange } from '../../../../src/lib/commander/businessDate';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
       });
     }
 
     const { id: venueId } = req.query;
-
     if (!venueId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' },
       });
     }
 
-    // Require staff auth
-    const staff = await requireStaff(req, res, venueId);
-    if (!staff) return;
+    // Support both PIN-terminal `x-staff-session` and Bearer JWT `requireStaff`
+    let staff = null;
+    if (req.headers['x-staff-session']) {
+      staff = await guardStaff(req, res);
+      if (!staff) return;
+      if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+    } else {
+      staff = await requireStaff(req, res, venueId);
+      if (!staff) return;
+    }
 
     try {
       const { period = 'today' } = req.query;
-      const now = new Date();
-      let dateFrom;
+      const supabase = getSupabase();
+      const tz = await fetchVenueTimeZone(supabase, venueId);
+      const todayKey = businessDateKey(new Date(), tz);
 
+      let startDateKey;
       switch (period) {
-        case 'today':
-          dateFrom = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
-          break;
         case 'week':
-          dateFrom = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString();
+          startDateKey = addDaysToKey(todayKey, -6);
           break;
         case 'month':
-          dateFrom = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+          startDateKey = `${todayKey.slice(0, 7)}-01`;
           break;
+        case 'today':
         default:
-          dateFrom = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+          startDateKey = todayKey;
+          break;
       }
+
+      const { start: dateFrom } = businessDayRange(startDateKey, tz);
 
       // Fetch data in parallel
       const [
@@ -68,72 +89,85 @@ export default async function handler(req, res) {
         waitlistResult,
         sessionsResult,
         tournamentsResult,
-        analyticsResult
+        analyticsResult,
       ] = await Promise.all([
-        // Active tables
-        getSupabase()
+        supabase
           .from('commander_tables')
           .select('id, status')
           .eq('venue_id', venueId),
 
-        // Running games
-        getSupabase()
+        supabase
           .from('commander_games')
           .select('id, game_type, stakes, status, player_count:current_players, max_players')
           .eq('venue_id', venueId)
           .in('status', ['waiting', 'running']),
 
-        // Current waitlist
-        getSupabase()
+        supabase
           .from('commander_waitlist')
           .select('id, game_type, stakes, status')
           .eq('venue_id', venueId)
           .eq('status', 'waiting'),
 
-        // Sessions in period
-        getSupabase()
+        supabase
           .from('commander_player_sessions')
           .select('id, status, check_in_at, total_time_minutes')
           .eq('venue_id', venueId)
           .gte('check_in_at', dateFrom),
 
-        // Tournaments in period
-        getSupabase()
+        supabase
           .from('commander_tournaments')
           .select('id, status, current_entries, buyin_amount')
           .eq('venue_id', venueId)
           .gte('scheduled_start', dateFrom),
 
-        // Daily analytics records
-        getSupabase()
+        supabase
           .from('commander_analytics_daily')
           .select('*')
           .eq('venue_id', venueId)
-          .gte('date', dateFrom.split('T')[0])
+          .gte('date', startDateKey)
           .order('date', { ascending: false })
-          .limit(30)
+          .limit(30),
       ]);
+
+      const queryErrors = [
+        ['commander_tables', tablesResult.error],
+        ['commander_games', gamesResult.error],
+        ['commander_waitlist', waitlistResult.error],
+        ['commander_player_sessions', sessionsResult.error],
+        ['commander_tournaments', tournamentsResult.error],
+        ['commander_analytics_daily', analyticsResult.error],
+      ].filter(([, err]) => Boolean(err));
+
+      if (queryErrors.length > 0) {
+        for (const [table, err] of queryErrors) {
+          console.error(`[venues/analytics] ${table} read failed`, { venueId, code: err.code, message: err.message });
+        }
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Analytics' },
+        });
+      }
 
       const tables = tablesResult.data || [];
       const games = gamesResult.data || [];
-      if (gamesResult.error) console.error('[venues/analytics] commander_games read failed', { venueId, code: gamesResult.error.code, message: gamesResult.error.message });
       const waitlist = waitlistResult.data || [];
       const sessions = sessionsResult.data || [];
       const tournaments = tournamentsResult.data || [];
       const dailyAnalytics = analyticsResult.data || [];
 
       // Compute summary
-      const activeTables = tables.filter(t => t.status === 'active').length;
+      const activeTables = tables.filter((t) => t.status === 'active').length;
       const totalTables = tables.length;
-      const runningGames = games.filter(g => g.status === 'running').length;
+      const runningGames = games.filter((g) => g.status === 'running').length;
       const totalSeated = games.reduce((sum, g) => sum + (g.player_count || 0), 0);
       const totalCapacity = games.reduce((sum, g) => sum + (g.max_players || 0), 0);
       const waitingPlayers = waitlist.length;
       const totalSessions = sessions.length;
-      const activeSessions = sessions.filter(s => s.status === 'active').length;
-      const avgSessionMinutes = sessions.length > 0
-        ? Math.round(sessions.reduce((sum, s) => sum + (s.total_time_minutes || 0), 0) / sessions.length)
-        : 0;
+      const activeSessions = sessions.filter((s) => s.status === 'active').length;
+      const avgSessionMinutes =
+        sessions.length > 0
+          ? Math.round(sessions.reduce((sum, s) => sum + (s.total_time_minutes || 0), 0) / sessions.length)
+          : 0;
       const tournamentsToday = tournaments.length;
       const tournamentEntries = tournaments.reduce((sum, t) => sum + (t.current_entries || 0), 0);
 
@@ -142,6 +176,8 @@ export default async function handler(req, res) {
         data: {
           summary: {
             period,
+            timezone: tz,
+            startDate: startDateKey,
             activeTables,
             totalTables,
             runningGames,
@@ -153,7 +189,7 @@ export default async function handler(req, res) {
             activeSessions,
             avgSessionMinutes,
             tournamentsToday,
-            tournamentEntries
+            tournamentEntries,
           },
           games,
           waitlistByGame: waitlist.reduce((acc, w) => {
@@ -161,20 +197,19 @@ export default async function handler(req, res) {
             acc[key] = (acc[key] || 0) + 1;
             return acc;
           }, {}),
-          dailyAnalytics
-        }
+          dailyAnalytics,
+        },
       });
     } catch (error) {
-      console.warn('Venue analytics error:', error);
+      console.warn('Venue analytics error:', error?.message || error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Analytics' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Analytics' },
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error]', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

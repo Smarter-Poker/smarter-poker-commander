@@ -82,6 +82,135 @@ const DEFAULT_MEMBERSHIP_TIERS = [
   { tier: 'yearly', label: 'Yearly', color: '#5AA9FF', duration: 365 },
 ];
 
+function buildStaffOverrideHeaders(staff) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (staff && typeof staff === 'object' && staff.sig) {
+    headers['x-staff-override'] = JSON.stringify(staff);
+  }
+  return headers;
+}
+
+function extractQrCodeValue(raw) {
+  const trimmed = String(raw || '').trim();
+  const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
+  if (match && match[1]) {
+    try {
+      return decodeURIComponent(match[1]).trim();
+    } catch {
+      return match[1].trim();
+    }
+  }
+  return trimmed;
+}
+
+// Module-level PIN Keypad (never nested inside Cashier render — preserves focus)
+function PinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onClose }) {
+  return (
+    <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={onClose}>
+      <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 justify-center mb-3">
+          <Lock className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span>
+        </div>
+        <div className="flex justify-center gap-3 mb-3">
+          {[0, 1, 2, 3].map(i => (
+            <div
+              key={i}
+              className={`w-4 h-4 rounded-full border-2 ${i < pinDigits.length ? 'bg-[#0C55C0] border-[#1981EC]' : 'border-[#5A7590]'}`}
+            />
+          ))}
+        </div>
+        {pinError && <p className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
+        {pinVerifying ? (
+          <div className="flex justify-center py-4">
+            <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" aria-hidden="true" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onDigit(String(d))}
+                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={onClose}
+              className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => onDigit('0')}
+              className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              aria-label="Delete Digit"
+              onClick={onDelete}
+              className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
+            >
+              <Delete className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Module-level PIN-gated submit button (preserves button state & focus across renders)
+function PinSubmitButton({
+  action,
+  label,
+  color = '#31A24C',
+  disabled = false,
+  pinCached,
+  verifiedStaff,
+  actionLoading,
+  onLockPin,
+  onRequestPin,
+}) {
+  return (
+    <>
+      {pinCached && (
+        <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
+            <span className="text-xs text-[#31A24C] font-medium">
+              Verified As {verifiedStaff?.display_name || 'Staff'}
+            </span>
+          </div>
+          <button type="button" onClick={onLockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
+            <Lock className="w-3 h-3" aria-hidden="true" /> Lock
+          </button>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onRequestPin(action)}
+        disabled={actionLoading || disabled}
+        className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
+        style={{ backgroundColor: color }}
+      >
+        {actionLoading ? (
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+        ) : (
+          !pinCached && <Lock className="w-4 h-4 mr-1" aria-hidden="true" />
+        )}
+        {label}
+      </button>
+    </>
+  );
+}
+
 export default function Cashier() {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
@@ -95,6 +224,7 @@ export default function Cashier() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [businessDate, setBusinessDate] = useState('');
   const [message, setMessage] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
@@ -111,6 +241,10 @@ export default function Cashier() {
 
   // Selected player (persistent strip)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const selectedPlayerIdRef = useRef(null);
+  useEffect(() => {
+    selectedPlayerIdRef.current = selectedPlayer?.id || null;
+  }, [selectedPlayer?.id]);
 
   // Player Search
   const [showPlayerSearch, setShowPlayerSearch] = useState(false);
@@ -172,6 +306,7 @@ export default function Cashier() {
       const s = getStaffData();
       if (s?.venue_id) {
         setVenueId(s.venue_id);
+        setVenueName(s.venue_name || '');
       } else if (!session) {
         setLoading(false);
         router.replace('/commander/login?redirect=/commander/cashier');
@@ -224,33 +359,36 @@ export default function Cashier() {
       setTransactions(asArray(txJson?.data));
       setSummary(asObject(txJson?.summary));
 
-      // Refresh selectedPlayer with latest server balances
-      setSelectedPlayer(prev => {
-        if (!prev?.id || String(prev.id).startsWith('wl-')) return prev;
-        commanderFetch(`/api/commander/members/${prev.id}?venue_id=${venueId}`, {})
-          .then(readJson)
-          .then(json => {
-            if (json?.success) {
-              const payload = apiData(json);
-              const m = payload.member || payload;
-              if (m?.id) {
-                setSelectedPlayer(p => p?.id === m.id ? {
-                  ...p,
-                  qr_code: m.qr_code || p.qr_code || null,
-                  member_number: m.member_number || p.member_number || null,
-                  time_balance_minutes: m.time_balance_minutes || 0,
-                  comp_balance: m.comp_balance || 0,
-                  comp_lifetime_earned: m.comp_lifetime_earned || 0,
-                  membership_tier: m.membership_tier,
-                  membership_status: m.membership_status,
-                  membership_expires: m.membership_expires,
-                } : p);
-              }
+      // Refresh selectedPlayer with latest server balances (outside React state updater)
+      const activePlayerId = selectedPlayerIdRef.current;
+      if (activePlayerId && !String(activePlayerId).startsWith('wl-')) {
+        try {
+          const mRes = await commanderFetch(
+            `/api/commander/members/${encodeURIComponent(activePlayerId)}?venue_id=${venueId}`,
+            {}
+          );
+          const mJson = await readJson(mRes);
+          if (mRes.ok && mJson?.success) {
+            const payload = apiData(mJson);
+            const m = payload.member || payload;
+            if (m?.id) {
+              setSelectedPlayer(p => p?.id === m.id ? {
+                ...p,
+                qr_code: m.qr_code || p.qr_code || null,
+                member_number: m.member_number || p.member_number || null,
+                time_balance_minutes: m.time_balance_minutes || 0,
+                comp_balance: m.comp_balance || 0,
+                comp_lifetime_earned: m.comp_lifetime_earned || 0,
+                membership_tier: m.membership_tier,
+                membership_status: m.membership_status,
+                membership_expires: m.membership_expires,
+              } : p);
             }
-          })
-          .catch(() => { /* ignore background refresh failure */ });
-        return prev;
-      });
+          }
+        } catch {
+          /* ignore background refresh failure */
+        }
+      }
     } catch (err) {
       console.warn('[Cashier] Fetch error:', err);
       setLoadError('Could Not Load Cashier Transactions');
@@ -382,18 +520,22 @@ export default function Cashier() {
     };
   }, [router.isReady, venueId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Build dynamic time options — NEVER emit $0 / Free packages when rate is unavailable (C-P0-4)
+  // Build dynamic time options with unique keys — NEVER emit $0 / Free packages when rate is unavailable (C-P0-4)
   const TIME_OPTIONS = (() => {
     if (timePricingUnavailable) return [];
     const hourlyOpt = timeBillingRate > 0
-      ? [{ label: '1 Hour', minutes: 60, price: Math.round(timeBillingRate * 100) / 100 }]
+      ? [{ key: 'hourly-60', label: '1 Hour', minutes: 60, price: Math.round(timeBillingRate * 100) / 100 }]
       : [];
     if (bulkTimePackages.length > 0) {
-      const pkgOpts = bulkTimePackages.map(pkg => ({
-        label: pkg.name || `${pkg.hours} Hr Pack`,
-        minutes: Math.round((Number(pkg.hours) || 0) * 60),
-        price: Number(pkg.price) || 0,
-      }));
+      const pkgOpts = bulkTimePackages.map((pkg, idx) => {
+        const mins = Math.round((Number(pkg.hours) || 0) * 60);
+        return {
+          key: `pkg-${idx}-${mins}`,
+          label: pkg.name || `${pkg.hours} Hr Pack`,
+          minutes: mins,
+          price: Number(pkg.price) || 0,
+        };
+      });
       return [...hourlyOpt, ...pkgOpts];
     }
     if (timeBillingRate > 0) {
@@ -401,6 +543,7 @@ export default function Cashier() {
         ...hourlyOpt,
         ...DEFAULT_TIME_DURATIONS.slice(1).map(opt => ({
           ...opt,
+          key: `default-${opt.minutes}`,
           price: Math.round(timeBillingRate * (opt.minutes / 60) * 100) / 100,
         })),
       ];
@@ -408,7 +551,7 @@ export default function Cashier() {
     return [];
   })();
 
-  // Build dynamic membership tiers without mutating React state (C-P0-8)
+  // Build dynamic membership tiers without mutating React state (C-P0-8) — supports custom tiers cleanly
   const MEMBERSHIP_TIERS = membershipPlans.length > 0
     ? [...membershipPlans]
         .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
@@ -417,13 +560,25 @@ export default function Cashier() {
             plan.tier === 'daily' ? 'price_daily'
               : plan.tier === 'weekly' ? 'price_weekly'
                 : plan.tier === 'monthly' ? 'price_monthly'
-                  : 'price_yearly';
+                  : plan.tier === 'yearly' ? 'price_yearly'
+                    : (plan.price_monthly != null ? 'price_monthly'
+                      : plan.price_yearly != null ? 'price_yearly'
+                        : plan.price_weekly != null ? 'price_weekly'
+                          : plan.price_daily != null ? 'price_daily'
+                            : 'price_monthly');
           const durationMap = { daily: 1, weekly: 7, monthly: 30, yearly: 365 };
+          const fallbackDuration = priceField === 'price_daily'
+            ? 1
+            : priceField === 'price_weekly'
+              ? 7
+              : priceField === 'price_yearly'
+                ? 365
+                : 30;
           return {
             tier: plan.tier,
             label: plan.name || (plan.tier ? plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1) : 'Plan'),
             color: normalizeSdColor(plan.color, '#1981EC'),
-            duration: durationMap[plan.tier] || 30,
+            duration: durationMap[plan.tier] || fallbackDuration,
             price: Number(plan[priceField]) || 0,
             planId: plan.id,
           };
@@ -474,21 +629,36 @@ export default function Cashier() {
 
   const handleScanResult = async (qrData) => {
     stopScan();
-    const code = (qrData || '').trim();
+    const code = extractQrCodeValue(qrData);
     if (!code) return;
     try {
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: code, venue_id: venueId }),
+        body: JSON.stringify({ qr_code: code, venue_id: venueId, record_visit: false }),
       });
+      const scanJson = await readJson(scanRes);
+      if (scanRes.status === 403) {
+        // Terminal compliance refusal (banned / suspended / self-excluded) — NEVER fall through to search!
+        setMessage({
+          type: 'error',
+          text: extractErrorMessage(scanJson, 'Member Is Banned, Suspended, Or Self-Excluded'),
+        });
+        return;
+      }
       if (scanRes.ok) {
-        const scanJson = await readJson(scanRes);
         const scannedMember = apiData(scanJson).member;
         if (scanJson?.success && scannedMember) {
           selectMember(scannedMember);
           return;
         }
+      }
+      if (scanRes.status !== 404) {
+        setMessage({
+          type: 'error',
+          text: extractErrorMessage(scanJson, 'Unable To Verify Member Card'),
+        });
+        return;
       }
       const res = await commanderFetch(
         `/api/commander/members?search=${encodeURIComponent(code)}&venue_id=${venueId}`,
@@ -499,7 +669,13 @@ export default function Cashier() {
       const dataObj = apiData(json);
       const members = Array.isArray(json?.data) ? json.data : asArray(dataObj.members);
       if (json?.success && members.length > 0) {
-        selectMember(members[0]);
+        const matched = members[0];
+        const statusLower = String(matched.membership_status || '').toLowerCase();
+        if (statusLower === 'banned' || statusLower === 'suspended') {
+          setMessage({ type: 'error', text: `Member Is ${statusLower === 'banned' ? 'Banned' : 'Suspended'}` });
+          return;
+        }
+        selectMember(matched);
       } else {
         setMessage({ type: 'error', text: 'Player Not Found, Try Manual Search' });
         setShowPlayerSearch(true);
@@ -650,14 +826,14 @@ export default function Cashier() {
       const playerName = selectedPlayer?.player_name || 'Walk-Up';
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildStaffOverrideHeaders(staff),
         body: JSON.stringify({
           venue_id: venueId,
           player_name: playerName,
           type: 'buy_in',
           amount: amt,
           payment_method: payMethod,
-          pin_verified_by: staff?.id || null,
+          override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
       const json = await readJson(res);
@@ -706,7 +882,7 @@ export default function Cashier() {
     try {
       const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: buildStaffOverrideHeaders(staff),
         body: JSON.stringify({
           venue_id: venueId,
           player_name: payload.player_name,
@@ -715,7 +891,7 @@ export default function Cashier() {
           amount: amt,
           payment_method: payload.payment_method || 'cash',
           notes: payload.notes || null,
-          pin_verified_by: staff?.id || null,
+          override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
       const json = await readJson(res);
@@ -753,69 +929,64 @@ export default function Cashier() {
     }
   };
 
-  // Calculate time price
-  const getTimePrice = () => {
-    if (selectedTime) {
-      const opt = TIME_OPTIONS.find(o => o.minutes === selectedTime);
-      return opt?.price || 0;
-    }
-    return 0;
+  // Resolve selected time option by unique key (prevents duplicate-duration collisions)
+  const getSelectedTimeOption = () => {
+    if (!selectedTime) return null;
+    return TIME_OPTIONS.find(o => o.key === selectedTime)
+      || TIME_OPTIONS.find(o => o.minutes === selectedTime)
+      || null;
   };
 
-  // Add Time to Player (C-P0-3 fresh read & non-duplicate partial failure; C-P0-4 rate guard)
+  // Calculate time price
+  const getTimePrice = () => {
+    const opt = getSelectedTimeOption();
+    return opt?.price || 0;
+  };
+
+  // Add Time to Player (atomic time_balance_delta — no client-side RMW race; C-P0-4 rate guard)
   const doAddTime = async (staff) => {
     if (actionLoading) return;
     if (timePricingUnavailable) {
       setMessage({ type: 'error', text: 'Time Rate Unavailable, Retry Pricing Or Configure Time Billing' });
       return;
     }
-    const mins = selectedTime || 0;
+    const timeOpt = getSelectedTimeOption();
+    const mins = timeOpt?.minutes || 0;
     if (mins <= 0) { setMessage({ type: 'error', text: 'Select A Time Package' }); return; }
     if (!selectedPlayer?.id) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
     if (String(selectedPlayer.id).startsWith('wl-')) {
       setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
       return;
     }
-    const price = getTimePrice();
+    const price = timeOpt?.price || 0;
     if (price <= 0) {
       setMessage({ type: 'error', text: 'Time Package Price Unavailable, Refresh Pricing First' });
       return;
     }
-    const timeOpt = TIME_OPTIONS.find(o => o.minutes === mins);
     const timeLabelPkg = timeOpt?.label || `${mins} Min`;
 
     setActionLoading(true);
     try {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = buildStaffOverrideHeaders(staff);
 
-      // Fetch authoritative current balance first to avoid racing concurrent dealer deductions
-      let currentBalance = selectedPlayer.time_balance_minutes || 0;
-      const freshRes = await commanderFetch(
-        `/api/commander/members/${encodeURIComponent(selectedPlayer.id)}?venue_id=${venueId}`,
-        {}
-      );
-      if (freshRes.ok) {
-        const freshJson = await readJson(freshRes);
-        if (freshJson?.success) {
-          const freshMember = apiData(freshJson).member || apiData(freshJson);
-          if (typeof freshMember?.time_balance_minutes === 'number') {
-            currentBalance = freshMember.time_balance_minutes;
-          }
-        }
-      }
-      const newBalance = currentBalance + mins;
-
-      // 1. Update member time balance
+      // 1. Atomically add minutes via time_balance_delta (server RPC / atomic update)
       const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedPlayer.id)}`, {
         method: 'PUT',
         headers,
-        body: JSON.stringify({ time_balance_minutes: newBalance }),
+        body: JSON.stringify({
+          time_balance_delta: mins,
+          override_staff_session: staff?.sig ? staff : undefined,
+        }),
       });
       const json = await readJson(res);
       if (!res.ok || !json?.success) {
         setMessage({ type: 'error', text: extractErrorMessage(json, 'Failed To Add Time') });
         return;
       }
+      const updatedMember = apiData(json).member || apiData(json);
+      const newBalance = typeof updatedMember?.time_balance_minutes === 'number'
+        ? updatedMember.time_balance_minutes
+        : (selectedPlayer.time_balance_minutes || 0) + mins;
 
       // 2. Record transaction (NEVER throw generic retry error if step 1 succeeded — prevents double-grant!)
       let txLogged = false;
@@ -830,8 +1001,8 @@ export default function Cashier() {
             type: 'time_purchase',
             amount: price,
             payment_method: timePayMethod,
-            notes: `Time Purchase: ${mins} minutes (${timeLabelPkg})`,
-            pin_verified_by: staff?.id || null,
+            notes: `Time Purchase: ${mins} minutes (${timeLabelPkg}) [MEMBER:${selectedPlayer.id}]`,
+            override_staff_session: staff?.sig ? staff : undefined,
           }),
         });
         const txJson = await readJson(txRes);
@@ -904,7 +1075,7 @@ export default function Cashier() {
 
     setActionLoading(true);
     try {
-      const headers = { 'Content-Type': 'application/json' };
+      const headers = buildStaffOverrideHeaders(staff);
       const expires = new Date();
       expires.setDate(expires.getDate() + (tierInfo?.duration || 1));
 
@@ -916,6 +1087,7 @@ export default function Cashier() {
           membership_tier: selectedTier,
           membership_status: 'active',
           membership_expires: expires.toISOString(),
+          override_staff_session: staff?.sig ? staff : undefined,
         }),
       });
       const json = await readJson(res);
@@ -937,8 +1109,8 @@ export default function Cashier() {
             type: 'membership',
             amount: price,
             payment_method: memberPayMethod,
-            notes: `Membership: ${tierInfo?.label} (Expires ${expires.toLocaleDateString()})`,
-            pin_verified_by: staff?.id || null,
+            notes: `Membership: ${tierInfo?.label} (Expires ${expires.toLocaleDateString()}) [MEMBER:${selectedPlayer.id}]`,
+            override_staff_session: staff?.sig ? staff : undefined,
           }),
         });
         const txJson = await readJson(txRes);
@@ -1010,133 +1182,142 @@ export default function Cashier() {
     await executeVoid(txId, type, details, actionLabel, verifiedStaff);
   };
 
-  // C-P0-3 FIX: PATCH original transaction FIRST and verify success BEFORE inserting void audit row!
+  // C-P0-3 & S2-P0-01 FIX: Use ConfirmModal 3-arg callback API (string message, callback, options)
+  // and PATCH original transaction FIRST before inserting void audit row and reversing balance atomically!
   const executeVoid = async (txId, type, details, actionLabel, staff) => {
     if (actionLoading) return;
-    const confirmed = await requestConfirm({
-      title: `${actionLabel} Transaction`,
-      message: `${actionLabel} This Transaction For ${formatCurrency(details.amount || 0)}?`,
-      confirmLabel: `Confirm ${actionLabel}`,
-      tone: 'danger',
-    });
-    if (!confirmed) return;
-
-    setActionLoading(true);
-    try {
-      const headers = { 'Content-Type': 'application/json' };
-      const voidAmount = parseFloat(details.amount) || 0;
-
-      // 1. Mark the ORIGINAL transaction as voided FIRST (atomic double-void guard on server)
-      const patchRes = await commanderFetch('/api/commander/cashier', {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({
-          transaction_id: txId,
-          void_reason: `${actionLabel} By ${staff?.display_name || 'Staff'} - ${type}`,
-        }),
-      });
-      const patchJson = await readJson(patchRes);
-      if (!patchRes.ok || !patchJson?.success) {
-        setMessage({
-          type: 'error',
-          text: extractErrorMessage(patchJson, 'Transaction Already Voided, Cannot Void Again'),
-        });
-        fetchData();
-        return;
-      }
-
-      // 2. ONLY AFTER PATCH succeeded: write the void audit record
-      const voidRes = await commanderFetch('/api/commander/cashier', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          venue_id: venueId,
-          player_name: details.player_name || 'Unknown',
-          type: 'void',
-          amount: voidAmount,
-          payment_method: details.payment_method || 'cash',
-          notes: `${actionLabel.toUpperCase()} - TX #${txId}: ${details.notes || type} [By ${staff?.display_name || 'Staff'}]`,
-          pin_verified_by: staff?.id || null,
-        }),
-      });
-      const voidJson = await readJson(voidRes);
-      if (!voidRes.ok || !voidJson?.success) {
-        console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
-      }
-
-      // 3. Revert member time or membership balance if applicable
-      let memberId = null;
-      let memberBalance = null;
-      if (selectedPlayer?.id && selectedPlayer.player_name === details.player_name) {
-        memberId = selectedPlayer.id;
-        memberBalance = selectedPlayer.time_balance_minutes || 0;
-      } else if (details.player_name && details.player_name !== 'Unknown' && (type === 'time' || type === 'membership')) {
+    await requestConfirm(
+      `${actionLabel} This Transaction For ${formatCurrency(details.amount || 0)}?`,
+      async () => {
+        setActionLoading(true);
         try {
-          const searchRes = await commanderFetch(
-            `/api/commander/members/search?q=${encodeURIComponent(details.player_name)}&venue_id=${venueId}&limit=5`,
-            {}
-          );
-          if (searchRes.ok) {
-            const searchJson = await readJson(searchRes);
-            const match = asArray(searchJson?.data).find(m => {
-              const mName = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-              return mName.toLowerCase() === details.player_name.toLowerCase();
+          const headers = buildStaffOverrideHeaders(staff);
+          const voidAmount = parseFloat(details.amount) || 0;
+
+          // 1. Mark the ORIGINAL transaction as voided FIRST (atomic double-void guard on server)
+          const patchRes = await commanderFetch('/api/commander/cashier', {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({
+              transaction_id: txId,
+              void_reason: `${actionLabel} By ${staff?.display_name || 'Staff'} - ${type}`,
+              override_staff_session: staff?.sig ? staff : undefined,
+            }),
+          });
+          const patchJson = await readJson(patchRes);
+          if (!patchRes.ok || !patchJson?.success) {
+            setMessage({
+              type: 'error',
+              text: extractErrorMessage(patchJson, 'Transaction Already Voided, Cannot Void Again'),
             });
-            if (match) {
-              memberId = match.id;
-              memberBalance = match.time_balance_minutes || 0;
+            fetchData();
+            return;
+          }
+
+          // 2. ONLY AFTER PATCH succeeded: write the void audit record
+          const voidRes = await commanderFetch('/api/commander/cashier', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              venue_id: venueId,
+              player_name: details.player_name || 'Unknown',
+              type: 'void',
+              amount: voidAmount,
+              payment_method: details.payment_method || 'cash',
+              notes: `${actionLabel.toUpperCase()} - TX #${txId}: ${details.notes || type} [By ${staff?.display_name || 'Staff'}]`,
+              override_staff_session: staff?.sig ? staff : undefined,
+            }),
+          });
+          const voidJson = await readJson(voidRes);
+          if (!voidRes.ok || !voidJson?.success) {
+            console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
+          }
+
+          // 3. Resolve member_id deterministically (note tag first, then selected player, then exact unique search)
+          const taggedMemberMatch = String(details.notes || '').match(/\[MEMBER:([^\]]+)\]/);
+          let memberId = details.member_id || (taggedMemberMatch ? taggedMemberMatch[1] : null);
+          if (!memberId && selectedPlayer?.id && selectedPlayer.player_name === details.player_name) {
+            memberId = selectedPlayer.id;
+          } else if (!memberId && details.player_name && details.player_name !== 'Unknown' && (type === 'time' || type === 'membership')) {
+            try {
+              const searchRes = await commanderFetch(
+                `/api/commander/members/search?q=${encodeURIComponent(details.player_name)}&venue_id=${venueId}&limit=5`,
+                {}
+              );
+              if (searchRes.ok) {
+                const searchJson = await readJson(searchRes);
+                const exactMatches = asArray(searchJson?.data).filter(m => {
+                  if (!m?.id || String(m.id).startsWith('wl-')) return false;
+                  const mName = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+                  return mName.toLowerCase() === details.player_name.toLowerCase();
+                });
+                if (exactMatches.length === 1) {
+                  memberId = exactMatches[0].id;
+                }
+              }
+            } catch { /* balance revert optional if search fails */ }
+          }
+
+          if (type === 'time' && memberId && details.minutes) {
+            const tRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({
+                time_balance_delta: -Math.abs(details.minutes),
+                override_staff_session: staff?.sig ? staff : undefined,
+              }),
+            });
+            const tJson = await readJson(tRes);
+            if (tRes.ok && tJson?.success && selectedPlayer?.id === memberId) {
+              const updatedM = apiData(tJson).member || apiData(tJson);
+              if (typeof updatedM?.time_balance_minutes === 'number') {
+                setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: updatedM.time_balance_minutes } : prev);
+              }
             }
           }
-        } catch { /* balance revert optional if search fails */ }
-      }
 
-      if (type === 'time' && memberId && details.minutes) {
-        const newBal = Math.max(0, (memberBalance || 0) - details.minutes);
-        const tRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({ time_balance_minutes: newBal }),
-        });
-        if (tRes.ok && selectedPlayer?.id === memberId) {
-          setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBal } : prev);
+          if (type === 'membership' && memberId) {
+            const mRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
+              method: 'PUT',
+              headers,
+              body: JSON.stringify({
+                membership_tier: null,
+                membership_status: 'expired',
+                membership_expires: new Date().toISOString(),
+                override_staff_session: staff?.sig ? staff : undefined,
+              }),
+            });
+            if (mRes.ok && selectedPlayer?.id === memberId) {
+              setSelectedPlayer(prev => prev ? {
+                ...prev,
+                membership_tier: null,
+                membership_status: 'expired',
+                membership_expires: null,
+              } : prev);
+            }
+          }
+
+          setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
+          playSuccessSound();
+          showSuccessPopup({
+            title: `${actionLabel} Processed`,
+            amount: formatCurrency(voidAmount),
+            detail: details.player_name || 'Unknown',
+          });
+          fetchData();
+          broadcastChange('members');
+        } catch (err) {
+          console.warn('Void error:', err);
+          setMessage({ type: 'error', text: `${actionLabel} Failed, Please Try Again` });
+        } finally {
+          setActionLoading(false);
         }
+      },
+      {
+        confirmLabel: `Confirm ${actionLabel}`,
+        variant: 'danger',
       }
-
-      if (type === 'membership' && memberId) {
-        const mRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
-          method: 'PUT',
-          headers,
-          body: JSON.stringify({
-            membership_tier: null,
-            membership_status: 'expired',
-            membership_expires: new Date().toISOString(),
-          }),
-        });
-        if (mRes.ok && selectedPlayer?.id === memberId) {
-          setSelectedPlayer(prev => prev ? {
-            ...prev,
-            membership_tier: null,
-            membership_status: 'expired',
-            membership_expires: null,
-          } : prev);
-        }
-      }
-
-      setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
-      playSuccessSound();
-      showSuccessPopup({
-        title: `${actionLabel} Processed`,
-        amount: formatCurrency(voidAmount),
-        detail: details.player_name || 'Unknown',
-      });
-      fetchData();
-      broadcastChange('members');
-    } catch (err) {
-      console.warn('Void error:', err);
-      setMessage({ type: 'error', text: `${actionLabel} Failed, Please Try Again` });
-    } finally {
-      setActionLoading(false);
-    }
+    );
   };
 
   // Cash register sound (closes AudioContext cleanly)
@@ -1223,100 +1404,6 @@ export default function Cashier() {
     setPrintCardInitialPlayer(playerObj);
     setShowPrintCard(true);
   };
-
-  // PIN Keypad Component
-  const PinKeypad = () => (
-    <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={() => setPinStep(false)}>
-      <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center gap-2 justify-center mb-3">
-          <Lock className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
-          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span>
-        </div>
-        <div className="flex justify-center gap-3 mb-3">
-          {[0, 1, 2, 3].map(i => (
-            <div
-              key={i}
-              className={`w-4 h-4 rounded-full border-2 ${i < pinDigits.length ? 'bg-[#0C55C0] border-[#1981EC]' : 'border-[#5A7590]'}`}
-            />
-          ))}
-        </div>
-        {pinError && <p className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
-        {pinVerifying ? (
-          <div className="flex justify-center py-4">
-            <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" aria-hidden="true" />
-          </div>
-        ) : (
-          <div className="grid grid-cols-3 gap-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => handlePinDigit(String(d))}
-                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
-              >
-                {d}
-              </button>
-            ))}
-            <button
-              type="button"
-              onClick={() => setPinStep(false)}
-              className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePinDigit('0')}
-              className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
-            >
-              0
-            </button>
-            <button
-              type="button"
-              aria-label="Delete Digit"
-              onClick={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
-              className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
-            >
-              <Delete className="w-5 h-5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  // PIN-gated submit button
-  const PinSubmitButton = ({ action, label, color = '#31A24C', disabled = false }) => (
-    <>
-      {isPinCached() && (
-        <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
-            <span className="text-xs text-[#31A24C] font-medium">
-              Verified As {verifiedStaff?.display_name || 'Staff'}
-            </span>
-          </div>
-          <button type="button" onClick={lockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
-            <Lock className="w-3 h-3" aria-hidden="true" /> Lock
-          </button>
-        </div>
-      )}
-      <button
-        type="button"
-        onClick={() => requestPinFor(action)}
-        disabled={actionLoading || disabled}
-        className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
-        style={{ backgroundColor: color }}
-      >
-        {actionLoading ? (
-          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-        ) : (
-          !isPinCached() && <Lock className="w-4 h-4 mr-1" aria-hidden="true" />
-        )}
-        {label}
-      </button>
-    </>
-  );
 
   // Compute selected player membership status badge
   const selectedMembershipInfo = (() => {
@@ -1561,9 +1648,10 @@ export default function Cashier() {
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
                       onKeyDown={e => {
-                        if (e.key === 'Enter' && searchQuery.trim().toUpperCase().startsWith('CMD-')) {
+                        const trimmed = searchQuery.trim();
+                        if (e.key === 'Enter' && (trimmed.toUpperCase().startsWith('CMD-') || trimmed.includes('/check-in/'))) {
                           e.preventDefault();
-                          handleScanResult(searchQuery.trim());
+                          handleScanResult(trimmed);
                         }
                       }}
                       placeholder="Search By Name, Phone, Or Scan QR..."
@@ -1716,7 +1804,7 @@ export default function Cashier() {
 
                 {transactions.length > 0 ? (
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden max-h-80 overflow-y-auto divide-y divide-[#445E77]">
-                    {transactions.slice(0, 100).map(tx => {
+                    {transactions.map(tx => {
                       const txType = resolveTxType(tx);
                       const meta = getTxDisplayMeta(tx);
                       const txTime = new Date(tx.created_at);
@@ -1869,6 +1957,11 @@ export default function Cashier() {
                 action="buyin"
                 label={`Print Buy-In Receipt${buyInAmount && parseFloat(buyInAmount) > 0 ? ` - ${formatCurrency(parseFloat(buyInAmount))}` : ''}`}
                 disabled={!buyInAmount || parseFloat(buyInAmount) <= 0}
+                pinCached={isPinCached()}
+                verifiedStaff={verifiedStaff}
+                actionLoading={actionLoading}
+                onLockPin={lockPin}
+                onRequestPin={requestPinFor}
               />
             </div>
           </div>
@@ -1950,13 +2043,13 @@ export default function Cashier() {
                   <div className="grid grid-cols-2 gap-2 mb-4">
                     {TIME_OPTIONS.map(opt => (
                       <button
-                        key={opt.minutes}
+                        key={opt.key}
                         type="button"
-                        onClick={() => setSelectedTime(opt.minutes)}
-                        className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.minutes ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
+                        onClick={() => setSelectedTime(opt.key)}
+                        className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
                       >
                         <span className="text-sm font-bold block">{opt.label}</span>
-                        <span className={`text-xs font-semibold ${selectedTime === opt.minutes ? 'text-white/80' : 'text-[#31A24C]'}`}>
+                        <span className={`text-xs font-semibold ${selectedTime === opt.key ? 'text-white/80' : 'text-[#31A24C]'}`}>
                           {formatCurrency(opt.price)}
                         </span>
                       </button>
@@ -1994,9 +2087,14 @@ export default function Cashier() {
                 label={
                   timePricingUnavailable
                     ? 'Time Rate Unavailable'
-                    : `Collect ${formatCurrency(getTimePrice())} - ${selectedTime ? TIME_OPTIONS.find(o => o.minutes === selectedTime)?.label : 'Time'}`
+                    : `Collect ${formatCurrency(getTimePrice())} - ${getSelectedTimeOption()?.label || 'Time'}`
                 }
                 disabled={timePricingUnavailable || !selectedTime || !selectedPlayer?.id || getTimePrice() <= 0}
+                pinCached={isPinCached()}
+                verifiedStaff={verifiedStaff}
+                actionLoading={actionLoading}
+                onLockPin={lockPin}
+                onRequestPin={requestPinFor}
               />
 
               {(!selectedPlayer?.id || !selectedTime) && !timePricingUnavailable && (
@@ -2169,6 +2267,11 @@ export default function Cashier() {
                     : `Collect ${formatCurrency(selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.price || 0 : 0)} - ${selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.label : '...'}`
                 }
                 disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id}
+                pinCached={isPinCached()}
+                verifiedStaff={verifiedStaff}
+                actionLoading={actionLoading}
+                onLockPin={lockPin}
+                onRequestPin={requestPinFor}
               />
 
               {recentMembershipTxs.length > 0 && (
@@ -2262,6 +2365,7 @@ export default function Cashier() {
         {showPrintCard && (
           <PrintMemberCardModal
             venueId={venueId}
+            venueName={venueName}
             initialPlayer={printCardInitialPlayer}
             onClose={() => setShowPrintCard(false)}
             onNotify={setMessage}
@@ -2269,7 +2373,16 @@ export default function Cashier() {
         )}
 
         {/* PIN Keypad Overlay */}
-        {pinStep && <PinKeypad />}
+        {pinStep && (
+          <PinKeypad
+            pinDigits={pinDigits}
+            pinError={pinError}
+            pinVerifying={pinVerifying}
+            onDigit={handlePinDigit}
+            onDelete={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
+            onClose={() => setPinStep(false)}
+          />
+        )}
         <ConfirmDialog />
       </div>
     </CommanderLayout>

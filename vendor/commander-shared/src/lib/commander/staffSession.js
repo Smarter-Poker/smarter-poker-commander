@@ -137,35 +137,55 @@ export function readAuthUser() {
  * Persist the server-issued subscription + signed staff session.
  * `user` may be partial ({ id, email, user_metadata }) - only used for
  * display fields.
+ * `remember` only mutates `commander_remember` when explicitly boolean
+ * (`true` sets it, `false` clears it, `undefined` leaves it untouched so
+ * background refreshes never overwrite an unticked "Remember Me" choice).
  */
-export function storeCommanderSession({ subscription, staff_session, user }) {
+export function storeCommanderSession({ subscription, staff_session, user, remember }) {
   const previous = readStaffSession() || {};
   const email = user?.email || previous.email || null;
 
   lsSet('commander_venue', JSON.stringify(subscription.venue || { id: subscription.venue_id }));
   lsSet('commander_subscription', JSON.stringify(subscription));
 
+  const baseSession = staff_session || {
+    user_id: user?.id || previous.user_id,
+    role: 'owner',
+    venue_id: subscription.venue_id,
+  };
+  const resolvedRole = baseSession.role || 'owner';
+  const isOwner = resolvedRole === 'owner';
+  const hasExplicitPermissions =
+    baseSession.permissions !== null &&
+    typeof baseSession.permissions === 'object' &&
+    !Array.isArray(baseSession.permissions);
+  const resolvedPermissions = isOwner
+    ? (hasExplicitPermissions && Object.keys(baseSession.permissions).length > 0
+      ? baseSession.permissions
+      : OWNER_PERMISSIONS)
+    : (hasExplicitPermissions ? baseSession.permissions : {});
+
   const staffSession = {
-    ...(staff_session || {
-      user_id: user?.id || previous.user_id,
-      role: 'owner',
-      venue_id: subscription.venue_id,
-    }),
+    ...baseSession,
+    role: resolvedRole,
     email,
     display_name:
-      subscription.billing_name ||
+      staff_session?.display_name ||
+      (isOwner ? subscription.billing_name : null) ||
       user?.user_metadata?.full_name ||
       user?.user_metadata?.name ||
       previous.display_name ||
       email,
     venue_name: subscription.venue?.name || previous.venue_name || 'My Venue',
-    // Owner sessions always carry the full permission set; the server
-    // enforces the real role on every request regardless of this field.
-    permissions: OWNER_PERMISSIONS,
+    permissions: resolvedPermissions,
   };
 
   lsSet('commander_staff', JSON.stringify(staffSession));
-  lsSet('commander_remember', 'true');
+  if (remember === true) {
+    lsSet('commander_remember', 'true');
+  } else if (remember === false) {
+    lsRemove('commander_remember');
+  }
   if (subscription.venue_id !== undefined && subscription.venue_id !== null) {
     lsSet('commander_active_venue_id', String(subscription.venue_id));
   }
@@ -183,7 +203,7 @@ export function storeCommanderSession({ subscription, staff_session, user }) {
  * @returns {Promise<{ok: true, staff: object, subscription: object} |
  *                   {ok: false, status: number, error: string}>}
  */
-export async function mintStaffSession(accessToken, { user, preferredVenueId, timeoutMs = 15000 } = {}) {
+export async function mintStaffSession(accessToken, { user, preferredVenueId, timeoutMs = 15000, remember } = {}) {
   if (!accessToken) return { ok: false, status: 0, error: 'No Smarter.Poker Session Token Available.' };
 
   const venuePref = preferredVenueId ?? lsGet('commander_active_venue_id') ?? null;
@@ -231,6 +251,7 @@ export async function mintStaffSession(accessToken, { user, preferredVenueId, ti
     subscription: data.subscription,
     staff_session: data.staff_session,
     user,
+    remember,
   });
   return { ok: true, staff, subscription: data.subscription };
 }
@@ -288,7 +309,8 @@ export function consumeReturnUrl(fallback = '/commander/dashboard') {
  * `{ ok: false, error }` so the caller can show the message.
  */
 export async function completeCommanderLogin(user, accessToken, opts = {}) {
-  const result = await mintStaffSession(accessToken, { ...opts, user });
+  const remember = opts.remember !== undefined ? opts.remember : true;
+  const result = await mintStaffSession(accessToken, { ...opts, user, remember });
   if (!result.ok) return result;
   try { lsSet('commander_login_origin', window.location.origin); } catch { /* ignore */ }
   const dest = opts.redirectTo || consumeReturnUrl();

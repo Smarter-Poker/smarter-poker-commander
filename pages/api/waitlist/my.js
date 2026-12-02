@@ -17,8 +17,14 @@ function getSupabase() {
     return _supabase;
 }
 
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -84,23 +90,24 @@ export default async function handler(req, res) {
         });
       }
 
-      // Compute the LIVE 1-based position for each entry - matching the public
-      // venue waitlist ordering (created_at ascending within game_type/stakes).
-      // The stored `position` column drifts as players ahead are seated, so we
-      // count how many waiting/called entries in the same group were created at
-      // or before this one. Falls back to the stored position on error.
+      // Compute the LIVE 1-based position for each entry using normalized game_type & stakes
       const livePositions = {};
       await Promise.all((entries || []).map(async (entry) => {
         try {
-          const { count } = await getSupabase()
+          const { data: aheadRows, error: posErr } = await getSupabase()
             .from('commander_waitlist')
-            .select('id', { count: 'exact', head: true })
+            .select('id, stakes')
             .eq('venue_id', entry.venue_id)
-            .eq('game_type', entry.game_type)
-            .eq('stakes', entry.stakes)
+            .ilike('game_type', entry.game_type || '')
             .in('status', ['waiting', 'called'])
             .lte('created_at', entry.created_at);
-          if (typeof count === 'number' && count > 0) livePositions[entry.id] = count;
+          if (posErr) {
+            console.warn('[App] Waitlist live position warning:', posErr?.message || posErr);
+            return;
+          }
+          const targetStakes = normalizeStakes(entry.stakes);
+          const count = (aheadRows || []).filter(r => normalizeStakes(r.stakes) === targetStakes).length;
+          if (count > 0) livePositions[entry.id] = count;
         } catch (posErr) { console.warn('[App] Handled exception:', posErr?.message || posErr); }
       }));
 

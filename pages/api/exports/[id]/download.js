@@ -52,7 +52,7 @@ async function handler(req, res) {
     const sb = getSupabase();
     const { data: job, error } = await sb
       .from('commander_export_jobs')
-      .select('id, venue_id, export_type, format, status, file_url, created_at')
+      .select('id, venue_id, export_type, format, status, file_url, expires_at, created_at')
       .eq('id', id)
       .maybeSingle();
 
@@ -62,6 +62,13 @@ async function handler(req, res) {
     }
 
     if (denyCrossVenue(res, staff, job, 'Export Job')) return;
+
+    if (job.expires_at) {
+      const expiresMs = new Date(job.expires_at).getTime();
+      if (Number.isFinite(expiresMs) && expiresMs < Date.now()) {
+        return res.status(410).json({ success: false, error: 'Export Link Has Expired' });
+      }
+    }
 
     if (job.status !== 'completed' || !job.file_url) {
       return res.status(409).json({ success: false, error: 'Export Is Not Ready For Download' });

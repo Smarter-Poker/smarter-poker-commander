@@ -5,10 +5,42 @@
  * DELETE: Deactivate member (soft delete -> suspended)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import * as commanderAuth from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
+
+const { guardStaff } = commanderAuth;
+const MANAGER_ROLES = new Set(['owner', 'manager']);
+const BALANCE_FIELDS = new Set([
+  'time_balance_minutes',
+  'comp_balance',
+  'comp_lifetime_earned',
+  'comp_lifetime_redeemed',
+]);
+const MAX_BALANCE_VALUE = 1000000;
+
+async function resolveVerifiedActor(req, terminalStaff) {
+  const rawOverride = req.headers?.['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) {
+    return { staff: terminalStaff, overrideUsed: false };
+  }
+  if (typeof commanderAuth.verifyStaffSession !== 'function') {
+    return { error: { status: 403, message: 'Staff Override Verification Unavailable' } };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await commanderAuth.verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Staff Override Session' } };
+  }
+  if (terminalStaff && terminalStaff !== true
+      && terminalStaff.venue_id !== undefined && terminalStaff.venue_id !== null
+      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff, overrideUsed: true };
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -52,27 +84,31 @@ export default async function handler(req, res) {
     }
 
     // Venue ownership: the member must belong to the caller's venue.
-    const { data: owner } = await getSupabase()
+    const { data: owner, error: ownerErr } = await getSupabase()
       .from('commander_members')
       .select('id, venue_id, time_balance_minutes, date_of_birth, id_number')
       .eq('id', id)
       .maybeSingle();
 
+    if (ownerErr) {
+      console.warn('Member lookup error:', ownerErr);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+
     if (!owner) {
       return res.status(404).json({ success: false, error: 'Member Not Found' });
     }
 
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(owner.venue_id) !== String(_authResult.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    if (denyCrossVenue(res, _authResult, owner, 'Member')) {
+      return;
     }
 
     if (req.method === 'GET') {
       return handleGet(req, res, id);
     } else if (req.method === 'PUT') {
-      return handleUpdate(req, res, id, owner);
+      return handleUpdate(req, res, id, owner, _authResult);
     } else if (req.method === 'DELETE') {
-      return handleDelete(req, res, id);
+      return handleDelete(req, res, id, owner);
     }
 
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -97,14 +133,21 @@ async function handleGet(req, res, id) {
   return res.status(200).json({ success: true, data: { member } });
 }
 
-async function handleUpdate(req, res, id, existingMember) {
+async function handleUpdate(req, res, id, existingMember, terminalStaff) {
+  const resolvedActor = await resolveVerifiedActor(req, terminalStaff);
+  if (resolvedActor.error) {
+    return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
+  }
+  const actorStaff = resolvedActor.staff;
+  const actorRole = String(actorStaff?.role || '').toLowerCase();
+  const isManagerActor = MANAGER_ROLES.has(actorRole);
+
   const allowedFields = [
     'first_name', 'last_name', 'email', 'phone', 'date_of_birth',
     'id_type', 'id_number', 'id_state', 'id_expiry',
     'photo_url', 'address', 'membership_tier', 'membership_status',
     'membership_expires', 'notes', 'time_balance_minutes',
     'comp_balance', 'comp_lifetime_earned', 'comp_lifetime_redeemed',
-    'last_edited_by', 'last_edited_by_staff_id', 'last_edited_at',
   ];
 
   const body = req.body || {};
@@ -112,6 +155,23 @@ async function handleUpdate(req, res, id, existingMember) {
 
   for (const field of allowedFields) {
     if (body[field] === undefined) continue;
+
+    if (BALANCE_FIELDS.has(field)) {
+      if (!isManagerActor) {
+        return res.status(403).json({
+          success: false,
+          error: 'Manager Role Required To Modify Member Balances Directly',
+        });
+      }
+      const numVal = Number(body[field]);
+      if (!Number.isFinite(numVal) || numVal < 0 || numVal > MAX_BALANCE_VALUE) {
+        return res.status(400).json({ success: false, error: 'Invalid Balance Value' });
+      }
+      updates[field] = field === 'time_balance_minutes'
+        ? Math.round(numVal)
+        : Math.round(numVal * 100) / 100;
+      continue;
+    }
 
     if (DATE_FIELDS.has(field)) {
       const coerced = coerceDateValue(body[field]);
@@ -146,7 +206,7 @@ async function handleUpdate(req, res, id, existingMember) {
   // Optional additive time delta so concurrent edits don't stomp balances
   if (body.time_balance_delta !== undefined) {
     const delta = Number(body.time_balance_delta);
-    if (!Number.isFinite(delta)) {
+    if (!Number.isFinite(delta) || Math.abs(delta) > 100000) {
       return res.status(400).json({ success: false, error: 'Invalid Time Balance Adjustment' });
     }
     updates.time_balance_minutes = Math.max(0, Math.round((existingMember?.time_balance_minutes || 0) + delta));
@@ -156,12 +216,18 @@ async function handleUpdate(req, res, id, existingMember) {
     return res.status(400).json({ success: false, error: 'No Fields To Update' });
   }
 
-  updates.updated_at = new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  updates.updated_at = nowIso;
+  // Derive editor attribution strictly from verified staff/override session (never raw req.body)
+  updates.last_edited_by = actorStaff?.display_name || 'Staff';
+  updates.last_edited_by_staff_id = actorStaff?.id || null;
+  updates.last_edited_at = nowIso;
 
   const { data: member, error } = await getSupabase()
     .from('commander_members')
     .update(updates)
     .eq('id', id)
+    .eq('venue_id', existingMember.venue_id)
     .select()
     .maybeSingle();
 
@@ -173,7 +239,7 @@ async function handleUpdate(req, res, id, existingMember) {
   return res.status(200).json({ success: true, data: { member } });
 }
 
-async function handleDelete(req, res, id) {
+async function handleDelete(req, res, id, existingMember) {
   const { data: member, error } = await getSupabase()
     .from('commander_members')
     .update({
@@ -181,6 +247,7 @@ async function handleDelete(req, res, id) {
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
+    .eq('venue_id', existingMember.venue_id)
     .select()
     .maybeSingle();
 

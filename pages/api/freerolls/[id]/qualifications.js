@@ -7,8 +7,9 @@
 import { POINTS_REWARDS_RETIRED, usesRetiredRewardPoints, QUALIFICATION_COLUMNS } from '../../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 // 2026-07-25 audit fix: verifyStaffSession/getUser imported so GET reads are
-// scoped - staff see the full list, players (Bearer) see only their own row.
+// scoped - staff at THIS venue see the full list, players see only their own row.
 import { guardWriteStaff, verifyStaffSession, getUser } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -22,12 +23,14 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF_WRITE for writes; GET requires verified same-venue staff OR authenticated user (own row only)
 export default async function handler(req, res) {
   try {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
+
+      res.setHeader('Cache-Control', 'private, no-store');
 
       const guard = await guardWriteStaff(req, res);
       if (!guard) return;
@@ -40,35 +43,32 @@ export default async function handler(req, res) {
           });
       }
 
-      // 2026-07-25 audit fix: writes are venue-scoped - staff may only manage
-      // qualifications for freerolls at their own venue.
-      if (req.method !== 'GET' && guard && guard.venue_id) {
-          const { data: freerollRow } = await getSupabase()
-              .from('commander_freerolls')
-              .select('id, venue_id')
-              .eq('id', freerollId)
-              .maybeSingle();
-          if (!freerollRow) {
-              return res.status(404).json({
-                  success: false,
-                  error: { code: 'NOT_FOUND', message: 'Freeroll Not Found' }
-              });
-          }
-          if (freerollRow.venue_id && String(freerollRow.venue_id) !== String(guard.venue_id)) {
-              return res.status(403).json({
-                  success: false,
-                  error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-              });
-          }
+      const { data: freerollRow, error: frErr } = await getSupabase()
+          .from('commander_freerolls')
+          .select('id, venue_id')
+          .eq('id', freerollId)
+          .maybeSingle();
+
+      if (frErr) throw frErr;
+      if (!freerollRow) {
+          return res.status(404).json({
+              success: false,
+              error: { code: 'NOT_FOUND', message: 'Freeroll Not Found' }
+          });
       }
 
-      if (req.method === 'GET') return listQualifications(req, res, freerollId);
+      // Fail-closed venue scope for all write methods
+      if (req.method !== 'GET') {
+          if (denyCrossVenue(res, guard, freerollRow, 'Freeroll')) return;
+      }
+
+      if (req.method === 'GET') return listQualifications(req, res, freerollId, freerollRow);
       if (req.method === 'POST') return upsertQualification(req, res, freerollId);
       if (req.method === 'DELETE') return removeQualification(req, res, freerollId);
 
       return res.status(405).json({
           success: false,
-          error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, DELETE allowed' }
+          error: { code: 'METHOD_NOT_ALLOWED', message: 'GET, POST, DELETE Allowed' }
       });
 
   } catch (err) {
@@ -78,15 +78,15 @@ export default async function handler(req, res) {
   }
 }
 
-async function listQualifications(req, res, freerollId) {
+async function listQualifications(req, res, freerollId, freerollRow) {
     try {
-        // 2026-07-25 audit fix: guardWriteStaff passes GETs through, so this
-        // read was public. Verified staff sessions get the full list; otherwise
-        // an authenticated Bearer player sees only their own qualification row
-        // (identity derived from the verified session, never from query params).
+        // Verified staff sessions must belong to THIS freeroll's venue (fail closed);
+        // authenticated non-staff players see only their own qualification row.
         let playerScope = null;
         const sessionResult = await verifyStaffSession(req);
-        if (!sessionResult.staff) {
+        if (!sessionResult.error && sessionResult.staff) {
+            if (denyCrossVenue(res, sessionResult.staff, freerollRow, 'Freeroll')) return;
+        } else {
             const user = await getUser(req, res);
             if (!user) {
                 return res.status(401).json({
@@ -102,7 +102,8 @@ async function listQualifications(req, res, freerollId) {
             .select(QUALIFICATION_COLUMNS)
             .eq('freeroll_id', freerollId)
             .order('is_qualified', { ascending: false })
-            .order('hours_logged', { ascending: false });
+            .order('hours_logged', { ascending: false })
+            .limit(2000);
 
         if (playerScope) query = query.eq('player_id', playerScope);
 
@@ -215,21 +216,38 @@ async function upsertQualification(req, res, freerollId) {
 }
 
 async function removeQualification(req, res, freerollId) {
-    const playerId = req.query.player_id || req.body?.player_id;
+    const playerId = req.query.player_id || req.body?.player_id || null;
+    let qualId = req.query.qualification_id || req.query.qual_id || req.body?.qualification_id || req.body?.id || null;
+    if (!qualId && req.url) {
+        try {
+            const parsed = new URL(req.url, 'http://localhost');
+            const qsId = parsed.searchParams.get('id');
+            if (qsId && String(qsId) !== String(freerollId)) {
+                qualId = qsId;
+            }
+        } catch { /* ignore malformed URL */ }
+    }
 
-    if (!playerId) {
+    if (!playerId && !qualId) {
         return res.status(400).json({
             success: false,
-            error: { code: 'MISSING_FIELDS', message: 'player_id required' }
+            error: { code: 'MISSING_FIELDS', message: 'Player ID Or Qualification ID Required' }
         });
     }
 
     try {
-        const { error } = await getSupabase()
+        let query = getSupabase()
             .from('commander_freeroll_qualifications')
             .delete()
-            .eq('freeroll_id', freerollId)
-            .eq('player_id', playerId);
+            .eq('freeroll_id', freerollId);
+
+        if (qualId) {
+            query = query.eq('id', qualId);
+        } else {
+            query = query.eq('player_id', playerId);
+        }
+
+        const { error } = await query;
 
         if (error) throw error;
 

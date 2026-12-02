@@ -93,7 +93,7 @@ export default function PlayerCheckIn() {
       if (signal && typeof signal === 'object' && 'aborted' in signal) {
         fetchOpts.signal = signal;
       }
-      const res = await fetch('/api/checkin/self', fetchOpts);
+      const res = await fetch('/api/commander/checkin/self', fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
         setError(extractErrorMsg(json, 'Member Not Found'));

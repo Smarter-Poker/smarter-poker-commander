@@ -891,9 +891,10 @@ export default function FloorMap() {
           </div>
         )}
 
-        {/* Lazy-loaded Quick Table Action Sheet */}
+        {/* Lazy-loaded Quick Table Action Sheet (keyed by table ID so switching tables resets internal state) */}
         {selectedTable && !editMode && (
           <FloorTableActionSheet
+            key={selectedTable.id}
             table={selectedTable}
             venueId={venueId}
             dealerName={dealerMap[selectedTable.table_number ?? selectedTable.number] || ''}

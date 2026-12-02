@@ -71,6 +71,7 @@ const EXTENDED_CONFIG_KEYS = [
   'kiosk_exit_pin',
   'floor_call_types',
   'game_rate_overrides',
+  'show_vibe_badges',
 ];
 
 const ALLOWED_VENUE_PROFILE_FIELDS = [
@@ -155,9 +156,19 @@ function hydrateExtendedSettings(row) {
   const base = row && typeof row === 'object' ? { ...row } : {};
   const custom =
     base.desk_customization && typeof base.desk_customization === 'object'
-      ? base.desk_customization
+      ? { ...base.desk_customization }
       : {};
-  const ext = custom.tc_config && typeof custom.tc_config === 'object' ? custom.tc_config : {};
+  const ext = custom.tc_config && typeof custom.tc_config === 'object' ? { ...custom.tc_config } : {};
+  const hasKioskExitPin = Boolean(ext.kiosk_exit_pin);
+
+  // Never expose plaintext kiosk_exit_pin on GET/PUT responses
+  if (Object.prototype.hasOwnProperty.call(ext, 'kiosk_exit_pin')) {
+    delete ext.kiosk_exit_pin;
+  }
+  if (base.desk_customization && typeof base.desk_customization === 'object') {
+    base.desk_customization = { ...custom, tc_config: ext };
+  }
+
   return {
     ...base,
     business_day_rollover_hour: ext.business_day_rollover_hour ?? 4,
@@ -168,7 +179,7 @@ function hydrateExtendedSettings(row) {
     sms_timeout_template:
       ext.sms_timeout_template ||
       'Your seat call at {{venue}} has timed out. Visit the front desk to rejoin the waitlist.',
-    kiosk_exit_pin: ext.kiosk_exit_pin || '',
+    has_kiosk_exit_pin: hasKioskExitPin,
     floor_call_types: Array.isArray(ext.floor_call_types) && ext.floor_call_types.length > 0
       ? ext.floor_call_types
       : ['Floor', 'Brush', 'Chip Runner', 'Security', 'Food & Drink', 'Cage'],
@@ -195,7 +206,7 @@ export default async function handler(req, res) {
 
     try {
       if (req.method === 'GET') {
-        const [{ data: settings, error: settingsErr }, { data: venueRow }] = await Promise.all([
+        const [{ data: settings, error: settingsErr }, { data: venueRow, error: venueErr }] = await Promise.all([
           supabase
             .from('commander_venue_settings')
             .select('*')
@@ -208,7 +219,7 @@ export default async function handler(req, res) {
             .maybeSingle(),
         ]);
 
-        if (settingsErr) {
+        if (settingsErr || venueErr) {
           return res.status(500).json({ success: false, error: 'Failed To Load Settings' });
         }
 
@@ -307,23 +318,28 @@ export default async function handler(req, res) {
         }
 
         // Persist Table Captain extended settings safely inside desk_customization.tc_config
-        const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined);
+        const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined) || updates.clear_kiosk_exit_pin === true;
         if (hasExtended || filtered.desk_customization !== undefined) {
-          const { data: existingRow } = await supabase
+          const { data: existingRow, error: existingErr } = await supabase
             .from('commander_venue_settings')
             .select('desk_customization')
             .eq('venue_id', staff.venue_id)
             .maybeSingle();
+          if (existingErr) {
+            return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+          }
 
           const currentDesk =
             existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
               ? { ...existingRow.desk_customization }
               : {};
 
-          const incomingDesk =
+          const incomingDeskRaw =
             filtered.desk_customization && typeof filtered.desk_customization === 'object'
               ? normalizeSdColors(filtered.desk_customization, DESK_COLOR_KEYS)
               : {};
+          // Preserve nested tc_config and tax_payer unless explicitly merged
+          const { tc_config: _omitTc, tax_payer: _omitTax, ...incomingDeskColors } = incomingDeskRaw;
 
           const nextTcConfig = {
             ...(currentDesk.tc_config && typeof currentDesk.tc_config === 'object'
@@ -332,14 +348,18 @@ export default async function handler(req, res) {
           };
 
           for (const extKey of EXTENDED_CONFIG_KEYS) {
-            if (updates[extKey] !== undefined) {
-              nextTcConfig[extKey] = updates[extKey];
-            }
+            if (updates[extKey] === undefined) continue;
+            // Empty kiosk_exit_pin leaves existing PIN untouched unless clear_kiosk_exit_pin === true
+            if (extKey === 'kiosk_exit_pin' && updates[extKey] === '') continue;
+            nextTcConfig[extKey] = updates[extKey];
+          }
+          if (updates.clear_kiosk_exit_pin === true) {
+            delete nextTcConfig.kiosk_exit_pin;
           }
 
           filtered.desk_customization = {
             ...currentDesk,
-            ...incomingDesk,
+            ...incomingDeskColors,
             tc_config: nextTcConfig,
           };
         }
@@ -380,11 +400,11 @@ export default async function handler(req, res) {
               .maybeSingle();
             if (vErr) {
               console.warn('[settings] venue profile update error:', vErr.message);
-            } else {
-              updatedVenue = vData;
-              if (venuePatch.timezone) {
-                clearVenueTimeZoneCache();
-              }
+              return res.status(500).json({ success: false, error: 'Failed To Update Venue Profile' });
+            }
+            updatedVenue = vData;
+            if (venuePatch.timezone) {
+              clearVenueTimeZoneCache();
             }
           }
         }

@@ -22,6 +22,8 @@ import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import {
   apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
 } from '../../src/lib/commander/apiShape';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
+import { businessDateKey, addDaysToKey } from '../../src/lib/commander/businessDate';
 
 const LEDGER_TITLE = 'Arena Ledger';
 const LEDGER_SUMMARY =
@@ -52,6 +54,8 @@ const TYPE_OPTIONS = [
   { value: 'buy_in', label: 'Buy-In' },
   { value: 'cash_out', label: 'Cash-Out' },
   { value: 'add_on', label: 'Add-On' },
+  { value: 'chip_fill', label: 'Chip Fill' },
+  { value: 'table_credit', label: 'Table Credit' },
   { value: 'time_purchase', label: 'Time Purchase' },
   { value: 'membership', label: 'Membership' },
   { value: 'void', label: 'Void' },
@@ -68,13 +72,6 @@ const DATE_PRESETS = [
   { id: '30d', label: '30 Days', days: 30 },
   { id: 'all', label: 'All Time', days: null }
 ];
-
-function toDateInputValue(dateObj) {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 function formatMoney(val) {
   const num = Number(val);
@@ -94,21 +91,16 @@ function formatTimestamp(iso) {
   });
 }
 
-function csvEscape(value) {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
 function categoryStyle(category, actionType, voided) {
   if (voided || actionType === 'void' || actionType === 'comp_void') {
     return { badge: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40', icon: AlertTriangle };
   }
   if (category === 'cashier') {
-    if (actionType === 'cash_out') {
+    if (actionType === 'cash_out' || actionType === 'chip_fill') {
       return { badge: 'bg-[#3B82F6]/15 text-[#86DAFF] border-[#3B82F6]/40', icon: ArrowUpCircle };
+    }
+    if (actionType === 'table_credit') {
+      return { badge: 'bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40', icon: ArrowDownCircle };
     }
     return { badge: 'bg-[#10B981]/15 text-[#34D399] border-[#10B981]/40', icon: ArrowDownCircle };
   }
@@ -170,10 +162,9 @@ export default function ArenaLedgerPage() {
 
   // Initialize default 7-day range on client mount only (hydration-safe)
   useEffect(() => {
-    const today = new Date();
-    const weekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
-    setDateFrom(toDateInputValue(weekAgo));
-    setDateTo(toDateInputValue(today));
+    const todayKey = businessDateKey();
+    setDateFrom(addDaysToKey(todayKey, -7));
+    setDateTo(todayKey);
   }, []);
 
   // Auth guard & venue resolution (AL-P0-3)
@@ -194,10 +185,9 @@ export default function ArenaLedgerPage() {
       setDateTo('');
       return;
     }
-    const today = new Date();
-    const start = new Date(today.getTime() - preset.days * 24 * 60 * 60 * 1000);
-    setDateFrom(toDateInputValue(start));
-    setDateTo(toDateInputValue(today));
+    const todayKey = businessDateKey();
+    setDateFrom(addDaysToKey(todayKey, -preset.days));
+    setDateTo(todayKey);
   };
 
   const fetchLedger = useCallback(async ({ silent = false, signal } = {}) => {
@@ -325,9 +315,9 @@ export default function ArenaLedgerPage() {
         entry.voided ? 'Voided' : 'Recorded',
         pills,
         entry.source_id || entry.id || ''
-      ].map(csvEscape).join(',');
+      ].map(escapeCsvCell).join(',');
     });
-    const csvContent = [headers.map(csvEscape).join(','), ...rows].join('\n');
+    const csvContent = [headers.map(escapeCsvCell).join(','), ...rows].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

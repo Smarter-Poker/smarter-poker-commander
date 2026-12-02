@@ -592,9 +592,9 @@ describe('Wave 2B Page Contracts & CSV Parser', () => {
     expect(src).toContain("from '../../src/lib/commander/commanderFetch'");
     expect(src).not.toMatch(/\bfetch\(/);
     expect(src).toContain('onCheckIn={handleScanCheckIn}');
-    expect(src).toContain('onWaitlist={handleScanWaitlist}');
+    expect(src).toContain('onAddToWaitlist={handleScanWaitlist}');
     expect(src).toContain('onViewProfile={handleScanViewProfile}');
-    expect(src).toContain('onCashier={handleScanCashier}');
+    expect(src).toContain('onOpenCashier={handleScanCashier}');
     expect(src).toContain('Import CSV');
     expect(src).toContain('Export CSV');
     expect(src).toContain('Full Profile');

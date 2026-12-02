@@ -7,7 +7,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { requireAuth } from '../../../../src/lib/commander/auth';
+import { guardUser } from '../../../../src/lib/commander/auth';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -42,30 +42,16 @@ export default async function handler(req, res) {
     }
 
 
-    // Auth guard
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      const _staff = await requireAuth(req, res);
-      if (!_staff) return;
-    }
     res.setHeader('Cache-Control', 'private, no-store');
 
-      if (req.method !== 'POST') {
-          res.setHeader('Allow', ['POST']);
-          return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
-      }
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
+    }
 
-      // Auth via Bearer token (player auth)
-      const authHeader = req.headers.authorization;
-      const token = authHeader?.replace('Bearer ', '');
-      if (!token) {
-          return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' } });
-      }
-
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      if (authError || !user) {
-          return res.status(401).json({ success: false, error: { code: 'INVALID_TOKEN', message: 'Invalid Token' } });
-      }
+    // Authenticate player (supports both Bearer JWT and cookie-based sessions)
+    const user = await guardUser(req, res);
+    if (!user) return;
 
       const { id: tournamentId } = req.query;
       // chip_count / finish_position / payout_amount are deliberately NOT

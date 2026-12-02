@@ -11,6 +11,11 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/reportExport';
+
+function escapeHtml(raw) {
+  return sharedEscapeHtml(raw);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -20,15 +25,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function escapeHtml(raw) {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 export default async function handler(req, res) {
@@ -105,14 +101,17 @@ export default async function handler(req, res) {
         .maybeSingle();
 
       if (error) {
+        console.warn('Onboarding lead insert error:', error);
         if (error.code === '42P01') {
-          return res.status(200).json({
-            success: true,
-            data: { lead_id: 'pending-table-creation' },
+          return res.status(503).json({
+            success: false,
+            error: { code: 'SERVICE_UNAVAILABLE', message: 'Onboarding Intake Is Temporarily Unavailable' },
           });
         }
-        console.warn('Database error:', error);
-        throw error;
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Save Onboarding Request' },
+        });
       }
 
       const resendApiKey = process.env.RESEND_API_KEY;

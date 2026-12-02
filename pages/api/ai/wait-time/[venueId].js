@@ -7,6 +7,8 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { businessDateKey, dayOfWeekOfKey, zonedParts } from '../../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -20,6 +22,8 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -34,55 +38,65 @@ export default async function handler(req, res) {
     if (!venueId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'venue_id required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' }
       });
     }
 
     try {
-      // Get current hour and day for predictions
+      // Resolve venue-local hour and day-of-week (never server UTC)
       const now = new Date();
-      const hourOfDay = now.getHours();
-      const dayOfWeek = now.getDay();
+      const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
+      const localParts = zonedParts(now, timeZone);
+      const hourOfDay = localParts ? localParts.hour : 12;
+      const todayKey = businessDateKey(now, timeZone);
+      const dayOfWeek = todayKey ? dayOfWeekOfKey(todayKey) : 0;
 
-      // Get current waitlist counts by game type and stakes
-      const { data: waitlists, error: waitlistError } = await getSupabase()
-        .from('commander_waitlist')
-        .select('game_type, stakes, created_at')
-        .eq('venue_id', venueId)
-        .eq('status', 'waiting')
-            .limit(100)
+      // Get current waitlist counts, active games, and 30d history in parallel
+      const [waitlistRes, gamesRes, historyRes] = await Promise.all([
+        getSupabase()
+          .from('commander_waitlist')
+          .select('game_type, stakes, created_at')
+          .eq('venue_id', venueId)
+          .eq('status', 'waiting')
+          .limit(500),
+        getSupabase()
+          .from('commander_games')
+          .select('id, game_type, stakes, current_players, max_players, started_at')
+          .eq('venue_id', venueId)
+          .eq('status', 'running')
+          .limit(200),
+        getSupabase()
+          .from('commander_waitlist_history')
+          .select('game_type, stakes, wait_time_minutes, was_seated, created_at')
+          .eq('venue_id', venueId)
+          .gte('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
+          .limit(2000),
+      ]);
 
-      if (waitlistError) {
-        console.warn('Waitlist fetch error:', waitlistError);
-      }
+      if (waitlistRes.error) throw waitlistRes.error;
+      if (gamesRes.error) throw gamesRes.error;
+      if (historyRes.error) throw historyRes.error;
 
-      // Get active games to calculate turnover
-      const { data: games, error: gamesError } = await getSupabase()
-        .from('commander_games')
-        .select('id, game_type, stakes, current_players, max_players, started_at')
-        .eq('venue_id', venueId)
-        .eq('status', 'running')
+      const waitlists = waitlistRes.data || [];
+      const games = gamesRes.data || [];
+      const history = historyRes.data || [];
 
-      if (gamesError) {
-        console.warn('Games fetch error:', gamesError);
-      }
+      // Use collision-safe composite key 'game_type|||stakes' so game types with underscores (e.g. big_o) never split wrong
+      const KEY_SEP = '|||';
+      const gameTypePairs = new Map();
+      const registerPair = (gt, st) => {
+        const gameType = gt || 'nlhe';
+        const stakes = st || '1/3';
+        const key = `${gameType}${KEY_SEP}${stakes}`;
+        if (!gameTypePairs.has(key)) {
+          gameTypePairs.set(key, { game_type: gameType, stakes });
+        }
+        return key;
+      };
 
-      // Get historical wait time data for this venue
-      const { data: history, error: historyError } = await getSupabase()
-        .from('commander_waitlist_history')
-        .select('game_type, stakes, wait_time_minutes, was_seated, created_at')
-        .eq('venue_id', venueId)
-        .gte('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
-        .limit(500);
-
-      if (historyError) {
-        console.warn('History fetch error:', historyError);
-      }
-
-      // Group waitlist by game type and stakes
       const waitlistByGame = {};
-      (waitlists || []).forEach(entry => {
-        const key = `${entry.game_type || 'nlhe'}_${entry.stakes || '1/3'}`;
+      waitlists.forEach(entry => {
+        const key = registerPair(entry.game_type, entry.stakes);
         if (!waitlistByGame[key]) {
           waitlistByGame[key] = { count: 0, game_type: entry.game_type || 'nlhe', stakes: entry.stakes || '1/3' };
         }
@@ -91,9 +105,9 @@ export default async function handler(req, res) {
 
       // Calculate historical averages
       const historicalAverages = {};
-      (history || []).forEach(entry => {
+      history.forEach(entry => {
         if (entry.was_seated && entry.wait_time_minutes) {
-          const key = `${entry.game_type || 'nlhe'}_${entry.stakes || '1/3'}`;
+          const key = registerPair(entry.game_type, entry.stakes);
           if (!historicalAverages[key]) {
             historicalAverages[key] = { total: 0, count: 0 };
           }
@@ -102,26 +116,18 @@ export default async function handler(req, res) {
         }
       });
 
-      // Generate predictions for each game type/stakes combination
-      const predictions = [];
-      const gameTypes = new Set([
-        ...Object.keys(waitlistByGame || {}),
-        ...Object.keys(historicalAverages || {})
-      ]);
-
       // Also add common game types for this venue
       const commonGames = [
         { game_type: 'nlhe', stakes: '1/3' },
         { game_type: 'nlhe', stakes: '2/5' },
         { game_type: 'plo', stakes: '1/2' }
       ];
+      commonGames.forEach(g => registerPair(g.game_type, g.stakes));
 
-      commonGames.forEach(g => {
-        gameTypes.add(`${g.game_type}_${g.stakes}`);
-      });
+      // Generate predictions for each game type/stakes combination
+      const predictions = [];
 
-      gameTypes.forEach(key => {
-        const [gameType, stakes] = key.split('_');
+      gameTypePairs.forEach(({ game_type: gameType, stakes }, key) => {
         const waitlistData = waitlistByGame[key] || { count: 0 };
         const histData = historicalAverages[key];
 

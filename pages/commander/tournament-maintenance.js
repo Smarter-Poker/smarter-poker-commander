@@ -23,6 +23,7 @@ import { apiData, asArray, apiFailed, readJson } from '../../src/lib/commander/a
 import {
     businessDateKey, addDaysToKey, endOfMonthKey, formatDateKey, toDateTimeLocalValue
 } from '../../src/lib/commander/businessDate';
+import { downloadCsv, openPrintReport } from '../../src/lib/commander/reportExport';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 
 const MAINT_STEPS = [
@@ -68,12 +69,6 @@ function extractError(json, fallback) {
     if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
     if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
     return fallback;
-}
-
-function escapeCsvCell(v) {
-    const s = String(v ?? '');
-    if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-    return s;
 }
 
 function formatVenueTime(iso, tz) {
@@ -326,9 +321,7 @@ export default function TournamentMaintenance() {
             async () => {
                 try {
                     const res = await commanderFetch(`/api/commander/tournaments/${t.id}`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ status: 'cancelled' })
+                        method: 'DELETE'
                     });
                     const json = await readJson(res);
                     if (apiFailed(res, json)) {
@@ -366,54 +359,47 @@ export default function TournamentMaintenance() {
             t.current_entries ?? 0,
             t.status || ''
         ]);
-        const csv = [headers, ...rows].map(r => r.map(escapeCsvCell).join(',')).join('\n');
-        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `tournament-schedule-${monthStartKey.slice(0, 7)}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
+        downloadCsv({
+            filename: `tournament-schedule-${monthStartKey.slice(0, 7)}.csv`,
+            headers,
+            rows
+        });
         setToast({ type: 'success', text: 'Schedule CSV Exported.' });
     };
 
     const printSchedule = () => {
-        const w = window.open('', '_blank', 'width=840,height=700');
-        if (!w) {
-            setToast({ type: 'error', text: 'Allow Pop-Ups To Print The Schedule.' });
-            return;
-        }
-        const rowsHtml = monthTournaments.map(t => {
+        const rows = monthTournaments.map(t => {
             const dk = businessDateKey(t.scheduled_start, venueTz || undefined);
             const dateLabel = dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
             const buyinStr = Number(t.buyin_amount) === 0
                 ? 'Freeroll'
                 : `$${t.buyin_amount}${t.buyin_fee ? `+$${t.buyin_fee}` : ''}`;
-            return `<tr>
-                <td>${dateLabel}</td>
-                <td>${formatVenueTime(t.scheduled_start, venueTz)}</td>
-                <td><strong>${(t.name || 'Tournament').replace(/</g, '&lt;')}</strong></td>
-                <td>${buyinStr}</td>
-                <td>${t.starting_chips ? Number(t.starting_chips).toLocaleString() : '--'}</td>
-                <td>${t.guaranteed_pool ? '$' + Number(t.guaranteed_pool).toLocaleString() : '--'}</td>
-                <td style="text-transform:capitalize">${(t.status || '').replace(/_/g, ' ')}</td>
-            </tr>`;
-        }).join('');
+            return [
+                dateLabel,
+                formatVenueTime(t.scheduled_start, venueTz),
+                t.name || 'Tournament',
+                buyinStr,
+                t.starting_chips ? Number(t.starting_chips).toLocaleString() : '--',
+                t.guaranteed_pool ? `$${Number(t.guaranteed_pool).toLocaleString()}` : '--',
+                String(t.status || '').replace(/_/g, ' ')
+            ];
+        });
 
-        w.document.write(`<!doctype html><html><head><title>Tournament Schedule - ${monthName}</title>
-            <style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#0F172A;}
-            h1{font-size:20px;margin:0 0 4px;} p{margin:0 0 16px;color:#475569;font-size:13px;}
-            table{width:100%;border-collapse:collapse;font-size:13px;}
-            th,td{border:1px solid #CBD5E1;padding:8px 10px;text-align:left;}
-            th{background:#F1F5F9;font-weight:700;}</style></head>
-            <body><h1>${(staff?.venue_name || 'Poker Room').replace(/</g, '&lt;')} — Tournament Schedule</h1>
-            <p>${monthName} · ${monthTournaments.length} Event${monthTournaments.length === 1 ? '' : 's'}</p>
-            <table><thead><tr><th>Date</th><th>Time</th><th>Tournament</th><th>Buy-In</th><th>Chips</th><th>Guarantee</th><th>Status</th></tr></thead>
-            <tbody>${rowsHtml || '<tr><td colspan="7">No Tournaments Scheduled</td></tr>'}</tbody></table>
-            <script>window.onload=function(){window.print();};</script></body></html>`);
-        w.document.close();
+        const opened = openPrintReport({
+            title: 'Tournament Schedule',
+            subtitle: `${monthName} - ${monthTournaments.length} Event${monthTournaments.length === 1 ? '' : 's'}`,
+            venueName: staff?.venue_name || 'Poker Room',
+            sections: [
+                {
+                    title: 'Scheduled Tournaments',
+                    headers: ['Date', 'Time', 'Tournament', 'Buy-In', 'Chips', 'Guarantee', 'Status'],
+                    rows
+                }
+            ]
+        });
+        if (!opened) {
+            setToast({ type: 'error', text: 'Allow Pop-Ups To Print The Schedule.' });
+        }
     };
 
     if (!staff || !monthAnchor) {

@@ -22,6 +22,7 @@ import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/c
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
+import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
@@ -142,6 +143,7 @@ export default function AnnouncementsDisplay() {
   });
   const [venueId, setVenueId] = useState(null);
   const [toast, setToast] = useState(null);
+  useDisplayHeartbeat({ venueId, currentScreen: 'announcements' });
 
   useEffect(() => {
     showPanelRef.current = showPanel;
@@ -234,10 +236,11 @@ export default function AnnouncementsDisplay() {
 
   // Supabase Realtime — does NOT depend on showPanel (no channel teardown on panel toggle)
   useEffect(() => {
-    if (!venueId || !supabase) return;
+    if (!venueId || !supabase) return undefined;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
+    let reconnectTimer = null;
 
     function connectChannel() {
       if (currentChannel) {
@@ -259,7 +262,7 @@ export default function AnnouncementsDisplay() {
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
-              setTimeout(connectChannel, 3000 * reconnects);
+              reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
             }
           }
         });
@@ -267,7 +270,10 @@ export default function AnnouncementsDisplay() {
     }
 
     connectChannel();
-    return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
+    return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (currentChannel) supabase.removeChannel(currentChannel);
+    };
   }, [venueId, fetchData, fetchAllAnnouncements]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['settings'] });

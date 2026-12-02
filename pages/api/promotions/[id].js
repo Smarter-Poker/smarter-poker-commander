@@ -7,6 +7,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -68,14 +69,12 @@ async function getPromotion(req, res, id, staff) {
       .eq('id', id)
       .maybeSingle();
 
-    if (error || !promotion) {
+    if (error) throw error;
+    if (!promotion) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    if (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(promotion.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-    }
+    if (denyCrossVenue(res, staff, promotion, 'Promotion')) return;
 
     const { data: recentAwards } = await getSupabase()
       .from('commander_promotion_awards')
@@ -109,21 +108,23 @@ async function getPromotion(req, res, id, staff) {
 
 async function updatePromotion(req, res, id, staff) {
   try {
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existErr } = await getSupabase()
       .from('commander_promotions')
       .select('id, venue_id, status, is_active')
       .eq('id', id)
       .maybeSingle();
 
+    if (existErr) throw existErr;
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
-    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+    if (denyCrossVenue(res, staff, existing, 'Promotion')) return;
+
+    if (!['owner', 'manager'].includes(staff.role)) {
       return res.status(403).json({
         success: false,
-        error: 'You Are Not Authorized To Update This Promotion',
+        error: 'Owner Or Manager Role Required To Update Promotions',
       });
     }
 
@@ -183,23 +184,18 @@ async function updatePromotion(req, res, id, staff) {
 
 async function deletePromotion(req, res, id, staff) {
   try {
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existErr } = await getSupabase()
       .from('commander_promotions')
       .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
 
+    if (existErr) throw existErr;
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
-    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: 'You Are Not Authorized To Delete Promotions For This Venue',
-      });
-    }
+    if (denyCrossVenue(res, staff, existing, 'Promotion')) return;
 
     if (!['owner', 'manager'].includes(staff.role)) {
       return res.status(403).json({

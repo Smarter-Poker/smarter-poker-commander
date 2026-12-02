@@ -749,7 +749,10 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
                             entry_id: e.entry_id,
                             player_id: e.user_id || null,
                             name: e.player_name || 'Player',
-                            chips: Math.max(0, Number(e.current_chips) || 0)
+                            chips: Math.max(0, Number(e.current_chips) || 0),
+                            rebuy_count: Number(e.rebuy_count) || 0,
+                            addon_taken: Boolean(e.addon_taken),
+                            total_invested: e.total_invested != null ? Number(e.total_invested) : undefined
                         }));
                     if (remaining.length === 0) {
                         remaining = asArray(asObject(data.stats).player_stacks).map(p => ({
@@ -822,11 +825,11 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
             return;
         }
         const modeLabel = DEAL_MODES.find(m => m.key === mode)?.label || 'Deal';
-        const buyInBaseline = Math.max(0, (Number(tournamentInfo?.buyin_amount) || 0) + (Number(tournamentInfo?.buyin_fee) || 0));
         const rowsHtml = players.map((p, i) => {
             const pct = totalChips > 0 ? ((p.chips / totalChips) * 100).toFixed(1) : (100 / n).toFixed(1);
             const agreed = amounts[i] || 0;
-            const w2g = assessW2G({ grossPayout: agreed, totalInvested: buyInBaseline });
+            const invested = entryTotalInvested(tournamentInfo, p);
+            const w2g = assessW2G({ grossPayout: agreed, totalInvested: invested });
             return `<tr>
                 <td class="num">${i + 1}</td>
                 <td>${escapeHtml(p.name)}</td>

@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -64,14 +65,14 @@ export default async function handler(req, res) {
       }
 
       // Fail-closed cross-venue ownership check (P0-7)
-      if (
-        staff.venue_id === undefined || staff.venue_id === null ||
-        entry.venue_id === undefined || entry.venue_id === null ||
-        String(staff.venue_id) !== String(entry.venue_id)
-      ) {
-        return res.status(403).json({
+      if (denyCrossVenue(res, staff, entry, 'Waitlist Entry')) return;
+
+      // Reject terminal statuses so seated/no_show/cancelled entries cannot be resurrected
+      const entryStatus = entry.status ?? 'waiting';
+      if (!['waiting', 'called'].includes(entryStatus)) {
+        return res.status(400).json({
           success: false,
-          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+          error: { code: 'VALIDATION_ERROR', message: 'Entry Is Not Eligible To Pass' }
         });
       }
 
@@ -83,7 +84,7 @@ export default async function handler(req, res) {
       // Move player to bottom of list: get max position for same normalized game+stakes at this venue
       let newPosition = (entry.position || 0) + 1;
       try {
-        const { data: sameGameEntries } = await getSupabase()
+        const { data: sameGameEntries, error: listErr } = await getSupabase()
           .from('commander_waitlist')
           .select('position, stakes')
           .eq('venue_id', entry.venue_id)
@@ -92,11 +93,15 @@ export default async function handler(req, res) {
           .order('position', { ascending: false })
           .limit(200);
 
-        const targetStakes = normalizeStakes(entry.stakes);
-        const matched = (sameGameEntries || []).filter(e => normalizeStakes(e.stakes) === targetStakes);
-        if (matched.length > 0) {
-          const maxPos = Math.max(...matched.map(e => Number(e.position) || 0));
-          if (maxPos >= newPosition) newPosition = maxPos + 1;
+        if (listErr) {
+          console.warn('Waitlist pass position scan warning:', listErr?.message || listErr);
+        } else {
+          const targetStakes = normalizeStakes(entry.stakes);
+          const matched = (sameGameEntries || []).filter(e => normalizeStakes(e.stakes) === targetStakes);
+          if (matched.length > 0) {
+            const maxPos = Math.max(...matched.map(e => Number(e.position) || 0));
+            if (maxPos >= newPosition) newPosition = maxPos + 1;
+          }
         }
       } catch { /* use fallback */ }
 

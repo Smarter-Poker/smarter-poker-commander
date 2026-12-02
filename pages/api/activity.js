@@ -55,20 +55,20 @@ export default async function handler(req, res) {
             query = query.eq('table_number', parsedTable);
           }
         }
+        // Push search into SQL before .limit() so older matching events are never dropped post-pagination
+        if (search && String(search).trim()) {
+          const cleanTerm = String(search).trim().slice(0, 80).replace(/[%_,()]/g, '');
+          if (cleanTerm) {
+            query = query.or(
+              `message.ilike.%${cleanTerm}%,detail.ilike.%${cleanTerm}%,actor_name.ilike.%${cleanTerm}%,event_type.ilike.%${cleanTerm}%`
+            );
+          }
+        }
 
         const { data, error } = await query;
         if (error) throw error;
 
-        let events = Array.isArray(data) ? data : [];
-        if (search && String(search).trim()) {
-          const q = String(search).trim().toLowerCase();
-          events = events.filter(e =>
-            String(e.message || '').toLowerCase().includes(q) ||
-            String(e.detail || '').toLowerCase().includes(q) ||
-            String(e.actor_name || '').toLowerCase().includes(q) ||
-            String(e.event_type || '').toLowerCase().includes(q)
-          );
-        }
+        const events = Array.isArray(data) ? data : [];
 
         return res.status(200).json({
           success: true,

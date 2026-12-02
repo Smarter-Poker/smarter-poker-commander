@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 
 let _supabase = null;
 function getSupabase() {
@@ -220,17 +221,53 @@ async function forceCloseRoom(req, res, staff) {
 
     for (const session of (openSessions || [])) {
       const totalAllocatedMinutes = (Number(session.time_allocated_minutes) || 0) + (Number(session.time_added_minutes) || 0);
-      if (totalAllocatedMinutes > 0 && session.status === 'active') {
-        // Prepaid session: use atomic transition + refund unused minutes
-        const elapsedSeconds = session.started_at
-          ? Math.max(0, Math.floor((now.getTime() - new Date(session.started_at).getTime()) / 1000))
-          : 0;
-        const unusedMinutes = Math.floor(Math.max(0, totalAllocatedMinutes * 60 - elapsedSeconds) / 60);
+      const isPrepaid = totalAllocatedMinutes > 0 && ['active', 'paused', 'meal_break'].includes(session.status);
 
+      const priorPaused = Number(session.total_paused_minutes) || 0;
+      const pausedMs = session.paused_at ? new Date(session.paused_at).getTime() : NaN;
+      const openPaused = Number.isFinite(pausedMs)
+        ? Math.max(0, Math.round((now.getTime() - pausedMs) / 60000))
+        : 0;
+      const finalPaused = priorPaused + openPaused;
+
+      if (isPrepaid) {
+        // Prepaid session (active, paused, or meal_break): refund unused minutes and NEVER bill as post-paid
+        const startedMs = session.started_at ? new Date(session.started_at).getTime() : now.getTime();
+        const rawElapsedSeconds = Number.isFinite(startedMs)
+          ? Math.max(0, Math.floor((now.getTime() - startedMs) / 1000))
+          : 0;
+        const effectiveElapsedSeconds = Math.max(0, rawElapsedSeconds - finalPaused * 60);
+        const unusedMinutes = Math.floor(Math.max(0, totalAllocatedMinutes * 60 - effectiveElapsedSeconds) / 60);
+
+        let endedPrepaid = false;
         const { data: endedSession, error: rpcErr } = await supabase
-          .rpc('commander_end_table_session', { p_session_id: session.id, p_ended_by: null });
+          .rpc('commander_end_table_session', { p_session_id: session.id, p_ended_by: staffId });
 
         if (!rpcErr && endedSession && endedSession.id) {
+          endedPrepaid = true;
+        } else {
+          // Direct prepaid completion fallback (e.g. for paused / meal_break sessions not accepted by RPC)
+          const { data: updatedPrepaid, error: prepaidErr } = await supabase
+            .from('commander_table_sessions')
+            .update({
+              status: 'completed',
+              ended_at: nowIso,
+              paused_at: null,
+              total_paused_minutes: finalPaused,
+              total_charge: 0,
+              duration_minutes: Math.round(effectiveElapsedSeconds / 60),
+              ended_by: staffId,
+            })
+            .eq('id', session.id)
+            .eq('venue_id', venueId)
+            .in('status', ['active', 'paused', 'meal_break'])
+            .select('id')
+            .maybeSingle();
+          if (prepaidErr) throw prepaidErr;
+          if (updatedPrepaid?.id) endedPrepaid = true;
+        }
+
+        if (endedPrepaid) {
           counts.sessions_ended++;
           if (session.member_id && unusedMinutes > 0) {
             const { error: refundErr } = await supabase.rpc('commander_adjust_member_balances', {
@@ -244,26 +281,21 @@ async function forceCloseRoom(req, res, staff) {
               console.warn('[close-day/force_close] refund warning:', refundErr.message || refundErr);
             }
           }
-          continue;
         }
+        continue;
       }
 
-      // Post-paid session (or RPC fallback): compute billable duration & mark completed
+      // Post-paid session: compute billable duration & mark completed
       const rawRate = session.rate_per_hour;
       const parsedRate = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
       const ratePerHour = (Number.isFinite(parsedRate) && parsedRate > 0) ? parsedRate : defaultHourlyRate;
       const startedMs = session.started_at ? new Date(session.started_at).getTime() : now.getTime();
-      const priorPaused = Number(session.total_paused_minutes) || 0;
-      const openPaused = session.paused_at
-        ? Math.max(0, Math.round((now.getTime() - new Date(session.paused_at).getTime()) / 60000))
-        : 0;
-      const finalPaused = priorPaused + openPaused;
       const billableMs = Math.max(0, Math.max(0, now.getTime() - startedMs) - finalPaused * 60000);
       const halfHours = billableMs > 0 ? Math.ceil((billableMs / 3600000) * 2) : 0;
       const totalCharge = roundMoney((halfHours / 2) * ratePerHour);
       const durationMinutes = Math.round(billableMs / 60000);
 
-      const { data: updatedSess } = await supabase
+      const { data: updatedSess, error: postPaidErr } = await supabase
         .from('commander_table_sessions')
         .update({
           status: 'completed',
@@ -280,6 +312,7 @@ async function forceCloseRoom(req, res, staff) {
         .in('status', ['active', 'paused', 'meal_break'])
         .select('id')
         .maybeSingle();
+      if (postPaidErr) throw postPaidErr;
 
       if (updatedSess?.id) counts.sessions_ended++;
     }
@@ -300,7 +333,7 @@ async function forceCloseRoom(req, res, staff) {
     }
 
     // 6. Set room_open = false in commander_venue_settings
-    await supabase
+    const { error: roomCloseErr } = await supabase
       .from('commander_venue_settings')
       .upsert({
         venue_id: venueId,
@@ -308,6 +341,7 @@ async function forceCloseRoom(req, res, staff) {
         updated_at: nowIso,
         updated_by: staffId,
       }, { onConflict: 'venue_id' });
+    if (roomCloseErr) throw roomCloseErr;
 
     await logAudit({
       venueId,
@@ -333,7 +367,7 @@ async function performClockOutAll(supabase, venueId, now) {
   const nowIso = now.toISOString();
   const { data: openEntries, error } = await supabase
     .from('commander_time_clock')
-    .select('id, clock_in')
+    .select('*')
     .eq('venue_id', venueId)
     .is('clock_out', null)
     .limit(200);
@@ -341,17 +375,54 @@ async function performClockOutAll(supabase, venueId, now) {
 
   let clockedOut = 0;
   for (const entry of (openEntries || [])) {
-    const startMs = entry.clock_in ? new Date(entry.clock_in).getTime() : now.getTime();
-    const hoursWorked = Math.round((Math.max(0, now.getTime() - startMs) / 3600000) * 100) / 100;
-    const { data: updated } = await supabase
+    const meta = parseBreakMeta(entry);
+    let totalBreakMins = meta.break_minutes;
+    if (meta.on_break && meta.break_start) {
+      const breakStartMs = new Date(meta.break_start).getTime();
+      if (Number.isFinite(breakStartMs)) {
+        totalBreakMins += Math.max(0, Math.round((now.getTime() - breakStartMs) / 60000));
+      }
+    }
+    const hoursWorked = computeNetHoursWorked(entry.clock_in || nowIso, nowIso, totalBreakMins);
+    const nextNotes = encodeNotesWithBreak(meta.clean_notes, null, totalBreakMins);
+
+    const { data: updated, error: primaryErr } = await supabase
       .from('commander_time_clock')
-      .update({ clock_out: nowIso, hours_worked: hoursWorked })
+      .update({
+        clock_out: nowIso,
+        hours_worked: hoursWorked,
+        break_start: null,
+        break_minutes: totalBreakMins,
+        notes: nextNotes,
+      })
       .eq('id', entry.id)
       .eq('venue_id', venueId)
       .is('clock_out', null)
       .select('id')
       .maybeSingle();
-    if (updated?.id) clockedOut++;
+
+    if (!primaryErr) {
+      if (updated?.id) clockedOut++;
+      continue;
+    }
+
+    const isMissingCol = primaryErr.code === '42703' || primaryErr.code === 'PGRST204';
+    if (!isMissingCol) throw primaryErr;
+
+    const { data: fallbackUpdated, error: fallbackErr } = await supabase
+      .from('commander_time_clock')
+      .update({
+        clock_out: nowIso,
+        hours_worked: hoursWorked,
+        notes: nextNotes,
+      })
+      .eq('id', entry.id)
+      .eq('venue_id', venueId)
+      .is('clock_out', null)
+      .select('id')
+      .maybeSingle();
+    if (fallbackErr) throw fallbackErr;
+    if (fallbackUpdated?.id) clockedOut++;
   }
   return clockedOut;
 }
@@ -452,7 +523,6 @@ async function closeDay(req, res, staff) {
   const {
     venue_id,
     closed_by_name,
-    closed_by_role,
     shift_notes,
     report_snapshot,
     totals,
@@ -476,29 +546,43 @@ async function closeDay(req, res, staff) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const todayDateKey = businessDateKey(new Date(), timeZone);
 
-    // Daily Lock Check: if already closed today, require Owner PIN / Owner role to amend
-    const { data: existingToday } = await supabase
+    // Daily Lock Check: if already closed today, require verified Owner session or verified Owner PIN (NEVER trust req.body.closed_by_role)
+    const { data: existingToday, error: existingErr } = await supabase
       .from('commander_day_closes')
       .select('id, close_date, closed_by_name')
       .eq('venue_id', venueId)
       .eq('close_date', todayDateKey)
       .maybeSingle();
+    if (existingErr) throw existingErr;
 
-    if (existingToday) {
-      let ownerVerified = staff.role === 'owner' || closed_by_role === 'owner';
-      if (override_owner_pin) {
-        const pinStaff = await verifyPin(venueId, String(override_owner_pin));
-        ownerVerified = Boolean(pinStaff && pinStaff.role === 'owner');
-      }
-      if (!ownerVerified) {
-        return res.status(409).json({
+    let verifiedCloserRole = staff.role || 'manager';
+    let verifiedCloserId = staffId;
+    let verifiedCloserName = closed_by_name || (staff && staff.display_name) || null;
+
+    if (override_owner_pin) {
+      const pinStaff = await verifyPin(venueId, String(override_owner_pin));
+      if (!pinStaff || pinStaff.role !== 'owner') {
+        return res.status(403).json({
           success: false,
           error: {
-            code: 'DAY_ALREADY_CLOSED',
-            message: 'Business Day Already Closed. Owner PIN Required To Amend.',
+            code: 'OWNER_PIN_REQUIRED',
+            message: 'Valid Owner PIN Required To Amend Closed Day.',
           },
         });
       }
+      verifiedCloserRole = pinStaff.role;
+      verifiedCloserId = pinStaff.id || verifiedCloserId;
+      verifiedCloserName = pinStaff.display_name || verifiedCloserName;
+    }
+
+    if (existingToday && verifiedCloserRole !== 'owner') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'DAY_ALREADY_CLOSED',
+          message: 'Business Day Already Closed. Owner PIN Required To Amend.',
+        },
+      });
     }
 
     const mergedTotals = {
@@ -514,7 +598,7 @@ async function closeDay(req, res, staff) {
     const mergedSnapshot = {
       ...(report_snapshot && typeof report_snapshot === 'object' ? report_snapshot : {}),
       time_zone: timeZone,
-      closed_by_role: closed_by_role || staff.role || 'manager',
+      closed_by_role: verifiedCloserRole,
       amended: Boolean(existingToday),
     };
 
@@ -523,8 +607,8 @@ async function closeDay(req, res, staff) {
       .upsert({
         venue_id: venueId,
         close_date: businessDateKey(new Date(), timeZone),
-        closed_by: staffId,
-        closed_by_name: closed_by_name || (staff && (staff.display_name || staff.name)) || null,
+        closed_by: verifiedCloserId,
+        closed_by_name: verifiedCloserName,
         report_snapshot: mergedSnapshot,
         shift_notes: shift_notes || null,
         totals: mergedTotals,
@@ -535,14 +619,15 @@ async function closeDay(req, res, staff) {
     if (error) throw error;
 
     // CD-P0-7: Always mark the room closed in commander_venue_settings
-    await supabase
+    const { error: roomCloseErr } = await supabase
       .from('commander_venue_settings')
       .upsert({
         venue_id: venueId,
         room_open: false,
         updated_at: new Date().toISOString(),
-        updated_by: staffId,
+        updated_by: verifiedCloserId,
       }, { onConflict: 'venue_id' });
+    if (roomCloseErr) throw roomCloseErr;
 
     await logAudit({
       venueId,
@@ -668,6 +753,22 @@ async function listCloses(req, res, staff) {
           .maybeSingle(),
       ]);
 
+      for (const [label, qRes] of [
+        ['cash', cashRes],
+        ['tournaments', tourneysTodayRes],
+        ['active_tournaments', activeTourneysRes],
+        ['comps', compsRes],
+        ['time_clock', clockOpenRes],
+        ['floor_calls', floorCallsRes],
+        ['handoffs', handoffsRes],
+        ['settings', settingsRes],
+      ]) {
+        if (qRes?.error) {
+          console.warn(`[close-day] ${label} query error:`, qRes.error.message || qRes.error);
+          throw qRes.error;
+        }
+      }
+
       const cage = buildCageZReport(cashRes.data || []);
 
       // Tournament fees & buy-ins (PIN-safe)
@@ -677,11 +778,12 @@ async function listCloses(req, res, staff) {
       let tournamentEntries = 0;
       if (todayTourneys.length > 0) {
         const tIds = todayTourneys.map((t) => t.id);
-        const { data: entries } = await supabase
+        const { data: entries, error: entriesErr } = await supabase
           .from('commander_tournament_entries')
           .select('tournament_id, rebuy_count')
           .in('tournament_id', tIds)
           .limit(5000);
+        if (entriesErr) throw entriesErr;
         const tourneyMap = Object.fromEntries(todayTourneys.map((t) => [t.id, t]));
         for (const e of (entries || [])) {
           const t = tourneyMap[e.tournament_id];
@@ -705,17 +807,18 @@ async function listCloses(req, res, staff) {
         )
       );
 
-      // Enrich clocked-in staff names
+      // Enrich clocked-in staff names (real column is display_name, not name)
       const openClocks = clockOpenRes.data || [];
       let staffMap = {};
       if (openClocks.length > 0) {
         const sIds = [...new Set(openClocks.map((c) => c.staff_id).filter(Boolean))];
         if (sIds.length > 0) {
-          const { data: sRows } = await supabase
+          const { data: sRows, error: staffLookupErr } = await supabase
             .from('commander_staff')
-            .select('id, display_name, name, role')
+            .select('id, display_name, role')
             .in('id', sIds)
             .limit(100);
+          if (staffLookupErr) throw staffLookupErr;
           if (Array.isArray(sRows)) {
             staffMap = Object.fromEntries(sRows.map((s) => [s.id, s]));
           }
@@ -725,7 +828,7 @@ async function listCloses(req, res, staff) {
         id: c.id,
         staff_id: c.staff_id,
         clock_in: c.clock_in,
-        staff_name: staffMap[c.staff_id]?.display_name || staffMap[c.staff_id]?.name || 'Staff Member',
+        staff_name: staffMap[c.staff_id]?.display_name || 'Staff Member',
         staff_role: staffMap[c.staff_id]?.role || 'staff',
       }));
 
@@ -734,12 +837,13 @@ async function listCloses(req, res, staff) {
         cage,
         revenue: {
           time_revenue: cage.total_time_sales,
+          membership_revenue: cage.total_memberships,
           tournament_fees: roundMoney(tournamentFees),
           tournament_buyins: roundMoney(tournamentBuyins),
           tournament_entries: tournamentEntries,
           tournaments_run: todayTourneys.length,
           comps_awarded: compsAwarded,
-          total_revenue: roundMoney(cage.total_time_sales + tournamentFees),
+          total_revenue: roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees),
         },
         readiness: {
           active_tournaments: activeTourneysRes.data || [],

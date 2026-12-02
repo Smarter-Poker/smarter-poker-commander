@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -60,10 +61,7 @@ export default async function handler(req, res) {
 
         const sessionResult = await verifyStaffSession(req);
         const staff = sessionResult.error ? null : sessionResult.staff;
-        const isVenueStaff = !!(staff && (
-          staff.venue_id === undefined || staff.venue_id === null ||
-          String(staff.venue_id) === String(data.venue_id)
-        ));
+        const isVenueStaff = !!(staff && isSameVenue(staff, data));
 
         let isOwnEntry = false;
         if (!isVenueStaff && data.player_id) {
@@ -74,7 +72,7 @@ export default async function handler(req, res) {
         // Place in line among players still waiting for the same game + stakes
         let queuePosition = null;
         if (data.status === 'waiting') {
-          const { data: queue } = await getSupabase()
+          const { data: queue, error: queueErr } = await getSupabase()
             .from('commander_waitlist')
             .select('id, stakes, position, created_at')
             .eq('venue_id', data.venue_id)
@@ -83,24 +81,32 @@ export default async function handler(req, res) {
             .order('position', { ascending: true })
             .order('created_at', { ascending: true })
             .limit(500);
-          const targetStakes = normalizeStakes(data.stakes);
-          const sameGameQueue = (queue || []).filter(w => normalizeStakes(w.stakes) === targetStakes);
-          const idx = sameGameQueue.findIndex(w => String(w.id) === String(data.id));
-          if (idx >= 0) queuePosition = idx + 1;
+          if (queueErr) {
+            console.warn('Waitlist queue position lookup warning:', queueErr?.message || queueErr);
+          } else {
+            const targetStakes = normalizeStakes(data.stakes);
+            const sameGameQueue = (queue || []).filter(w => normalizeStakes(w.stakes) === targetStakes);
+            const idx = sameGameQueue.findIndex(w => String(w.id) === String(data.id));
+            if (idx >= 0) queuePosition = idx + 1;
+          }
         }
 
         // Fetch venue call timeout (default 10 min, matching displays/waitlist.js)
         let callTimeoutMinutes = 10;
         if (data.venue_id) {
           try {
-            const { data: venueSettings } = await getSupabase()
+            const { data: venueSettings, error: settingsErr } = await getSupabase()
               .from('commander_venue_settings')
-              .select('waitlist_call_timeout_minutes')
+              .select('call_timeout_minutes')
               .eq('venue_id', data.venue_id)
               .maybeSingle();
-            const parsedTimeout = Number(venueSettings?.waitlist_call_timeout_minutes);
-            if (Number.isFinite(parsedTimeout) && parsedTimeout > 0) {
-              callTimeoutMinutes = parsedTimeout;
+            if (settingsErr) {
+              console.warn('Venue call timeout lookup warning:', settingsErr?.message || settingsErr);
+            } else {
+              const parsedTimeout = Number(venueSettings?.call_timeout_minutes);
+              if (Number.isFinite(parsedTimeout) && parsedTimeout > 0) {
+                callTimeoutMinutes = parsedTimeout;
+              }
             }
           } catch { /* use default 10 */ }
         }
@@ -161,16 +167,9 @@ export default async function handler(req, res) {
         let actingStaffId = null;
 
         const sessionResult = await verifyStaffSession(req);
-        if (sessionResult.staff) {
-          const staffRow = sessionResult.staff;
-          if (
-            staffRow.venue_id !== undefined && staffRow.venue_id !== null &&
-            entry.venue_id !== undefined && entry.venue_id !== null &&
-            String(staffRow.venue_id) === String(entry.venue_id)
-          ) {
-            authorized = true;
-            actingStaffId = staffRow.id;
-          }
+        if (sessionResult.staff && isSameVenue(sessionResult.staff, entry)) {
+          authorized = true;
+          actingStaffId = sessionResult.staff.id;
         }
 
         // Check player ownership via Bearer token
@@ -207,7 +206,7 @@ export default async function handler(req, res) {
 
         // Log to history (non-blocking)
         try {
-          await getSupabase().from('commander_waitlist_history').insert({
+          const { error: histErr } = await getSupabase().from('commander_waitlist_history').insert({
             venue_id: entry.venue_id,
             player_id: entry.player_id,
             game_type: entry.game_type,
@@ -218,13 +217,17 @@ export default async function handler(req, res) {
             was_seated: false,
             signup_method: entry.signup_method
           });
+          if (histErr) {
+            console.warn('Waitlist history insert warning:', histErr?.message || histErr);
+          }
         } catch { /* history logging is non-critical */ }
 
         const { error: delErr } = await getSupabase().from('commander_waitlist').delete().eq('id', id);
         if (delErr) {
+          console.warn('Waitlist delete db error:', delErr);
           return res.status(500).json({
             success: false,
-            error: { code: 'DATABASE_ERROR', message: delErr.message || 'Failed To Remove Entry' }
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Remove Entry' }
           });
         }
 
@@ -256,11 +259,19 @@ export default async function handler(req, res) {
 
     if (req.method === 'PATCH') {
       try {
-        const { data: target } = await getSupabase()
+        const { data: target, error: targetErr } = await getSupabase()
           .from('commander_waitlist')
           .select('id, venue_id')
           .eq('id', id)
           .maybeSingle();
+
+        if (targetErr) {
+          console.warn('Waitlist target lookup error:', targetErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Internal Server Error' }
+          });
+        }
 
         if (!target) {
           return res.status(404).json({
@@ -269,16 +280,7 @@ export default async function handler(req, res) {
           });
         }
 
-        if (
-          staff.venue_id === undefined || staff.venue_id === null ||
-          target.venue_id === undefined || target.venue_id === null ||
-          String(staff.venue_id) !== String(target.venue_id)
-        ) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-          });
-        }
+        if (denyCrossVenue(res, staff, target, 'Waitlist Entry')) return;
 
         const body = req.body || {};
         const allowedFields = [
@@ -331,9 +333,10 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (error) {
+          console.warn('Waitlist update db error:', error);
           return res.status(500).json({
             success: false,
-            error: { code: 'DATABASE_ERROR', message: error.message || 'Failed To Update Waitlist Entry' }
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Update Waitlist Entry' }
           });
         }
 

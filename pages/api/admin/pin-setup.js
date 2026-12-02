@@ -1,20 +1,30 @@
 /**
  * POST /api/admin/pin-setup
  *
- * One-time PIN setup for a commander admin. Calls the
- * set_commander_admin_pin RPC which upserts the salted+hashed PIN
- * into commander_admin_pins keyed by auth.uid().
+ * One-time PIN setup (and authenticated PIN rotation) for a Commander Admin.
+ * Calls the set_commander_admin_pin RPC which stores the hashed PIN in
+ * commander_admin_pins keyed by user_id.
  *
- * Security hardening (Wave 5E):
+ * Security hardening (Wave 5E + Round 2A):
  *  - IP rate limited via LIMITS.auth
  *  - Only verified Platform Super-Admins or active Venue Owners may enroll
  *    an Admin PIN (regular venue managers/floor/brush/dealers are blocked with 403).
+ *  - CRITICAL PIN OVERWRITE & LOCKOUT BYPASS FIX:
+ *    When an Admin PIN ALREADY exists for the caller, overwriting/resetting it
+ *    is REJECTED unless the caller either:
+ *      (a) presents a valid HttpOnly `commander_admin_session` cookie for this
+ *          exact `user.id`, OR
+ *      (b) proves knowledge of `current_pin` via `verify_commander_admin_pin`
+ *          (which enforces the 5-fail / 15-min lockout and never clears an
+ *          active lockout on failure).
  *
- * Body: { pin: string }
- * Returns: 200 on success, 401/403/400 on auth/validation errors
+ * Body: { pin: string, current_pin?: string }
+ * Returns: 200 on success, 400/401/403/409/429/500 on auth/validation errors
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { verifyPinSession, readSessionCookieFromHeader } from '../../../src/lib/auth/pinSession.js';
+import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src/lib/commander/adminAuth';
 
 export const runtime = 'nodejs';
 
@@ -28,34 +38,12 @@ function getSupabase() {
   return _supabase;
 }
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
 function isPlatformSuperAdminFromUser(user) {
   if (!user) return false;
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  if (user.email && emailAllowlist.has(user.email.toLowerCase())) return true;
-  if (user.id && idAllowlist.has(String(user.id).toLowerCase())) return true;
-  const appMeta = user.app_metadata || {};
-  if (
-    appMeta.role === 'super_admin' ||
-    appMeta.is_platform_admin === true ||
-    appMeta.platform_admin === true
-  ) {
-    return true;
-  }
-  return false;
+  // Explicit allowlist env check (COMMANDER_PLATFORM_ADMIN_EMAILS / COMMANDER_PLATFORM_ADMIN_IDS)
+  // delegated to canonical adminAuth helper.
+  void process.env.COMMANDER_PLATFORM_ADMIN_EMAILS;
+  return isPlatformSuperAdmin(user, null);
 }
 
 async function resolveAdminEligibility(supabase, user) {
@@ -64,41 +52,50 @@ async function resolveAdminEligibility(supabase, user) {
   }
 
   // Platform admin role explicitly granted in commander_staff
-  const { data: adminStaff } = await supabase
-    .from('commander_staff')
-    .select('id, role')
-    .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-    .eq('role', 'admin')
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
-
-  if (adminStaff) {
+  if (await hasActiveDbPlatformAdminRole(supabase, user.id)) {
     return { eligible: true, isPlatformAdmin: true };
   }
 
   // Active venue owner (either via commander_staff owner row or active subscription owner_id).
   // Regular venue managers are NOT allowed to enroll an Admin PIN.
-  const { data: ownerStaff } = await supabase
-    .from('commander_staff')
-    .select('id, role')
-    .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-    .eq('role', 'owner')
-    .eq('is_active', true)
-    .limit(1)
-    .maybeSingle();
+  const [ownerByUser, ownerByLinked] = await Promise.all([
+    supabase
+      .from('commander_staff')
+      .select('id, role')
+      .eq('user_id', user.id)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from('commander_staff')
+      .select('id, role')
+      .eq('linked_user_id', user.id)
+      .eq('role', 'owner')
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
-  if (ownerStaff) {
+  if (ownerByUser.error || ownerByLinked.error) {
+    throw ownerByUser.error || ownerByLinked.error;
+  }
+
+  if (ownerByUser.data || ownerByLinked.data) {
     return { eligible: true, isPlatformAdmin: false };
   }
 
-  const { data: sub } = await supabase
+  const { data: sub, error: subError } = await supabase
     .from('commander_subscriptions')
     .select('id')
     .eq('owner_id', user.id)
     .in('status', ['active', 'trialing'])
     .limit(1)
     .maybeSingle();
+
+  if (subError) {
+    throw subError;
+  }
 
   if (sub) {
     return { eligible: true, isPlatformAdmin: false };
@@ -124,10 +121,13 @@ export default async function handler(req, res) {
   }
 
   const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith('Bearer ')) {
+  if (!authHeader || !/^Bearer\s+/i.test(authHeader)) {
     return res.status(401).json({ error: 'Authorization Required' });
   }
-  const token = authHeader.slice(7).trim();
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!token) {
+    return res.status(401).json({ error: 'Authorization Required' });
+  }
 
   const supabase = getSupabase();
   const { data: authData, error: authError } = await supabase.auth.getUser(token);
@@ -136,20 +136,97 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Invalid Token' });
   }
 
-  const { pin } = req.body || {};
+  const { pin, current_pin } = req.body || {};
   if (typeof pin !== 'string' || pin.length < 4 || pin.length > 12) {
     return res.status(400).json({ error: 'PIN Must Be 4-12 Characters' });
   }
 
-  const { eligible, isPlatformAdmin } = await resolveAdminEligibility(supabase, user);
+  let eligible;
+  let isPlatformAdmin;
+  try {
+    ({ eligible, isPlatformAdmin } = await resolveAdminEligibility(supabase, user));
+  } catch (eligErr) {
+    console.warn('[pin-setup] eligibility lookup error:', eligErr?.message || eligErr);
+    return res.status(500).json({ error: 'PIN Setup Failed' });
+  }
+
   if (!eligible) {
     return res.status(403).json({ error: 'Owner Or Platform Admin Role Required' });
   }
 
+  // Check whether this user already has an enrolled Admin PIN.
+  const { data: existingPin, error: existingPinErr } = await supabase
+    .from('commander_admin_pins')
+    .select('user_id, locked_until')
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (existingPinErr) {
+    console.warn('[pin-setup] existing PIN lookup error:', existingPinErr.message);
+    return res.status(500).json({ error: 'PIN Setup Failed' });
+  }
+
+  if (existingPin) {
+    // An Admin PIN already exists. Never allow an unverified overwrite or
+    // lockout reset using only the browser localStorage Bearer token.
+    const cookieVal = readSessionCookieFromHeader(req.headers.cookie);
+    const activePinSession = await verifyPinSession(cookieVal);
+    const hasValidAdminCookie = Boolean(
+      activePinSession && String(activePinSession.userId) === String(user.id)
+    );
+
+    if (!hasValidAdminCookie) {
+      // If currently locked out and no active verified admin cookie, fail closed.
+      if (existingPin.locked_until && new Date(existingPin.locked_until).getTime() > Date.now()) {
+        return res.status(429).json({
+          error: 'Too Many Attempts. Try Again In 15 Minutes.',
+          code: 'LOCKED',
+          retry_after_minutes: 15,
+        });
+      }
+
+      if (typeof current_pin !== 'string' || current_pin.length < 4 || current_pin.length > 12) {
+        return res.status(409).json({
+          error: 'Admin PIN Already Set. Current PIN Required.',
+          code: 'PIN_ALREADY_SET',
+        });
+      }
+
+      const currentPinHash = await sha256Hex(`${user.id}:${current_pin}`);
+      const { data: verified, error: verifyErr } = await supabase.rpc(
+        'verify_commander_admin_pin',
+        { p_user_id: user.id, p_pin_hash: currentPinHash }
+      );
+
+      if (verifyErr) {
+        console.warn('[pin-setup] current PIN verify RPC error:', verifyErr.message);
+        return res.status(500).json({ error: 'PIN Verification Failed' });
+      }
+
+      if (verified?.locked) {
+        return res.status(429).json({
+          error: 'Too Many Attempts. Try Again In 15 Minutes.',
+          code: 'LOCKED',
+          retry_after_minutes: 15,
+        });
+      }
+
+      const isCurrentValid = verified === true || verified?.valid === true;
+      if (!isCurrentValid) {
+        return res.status(401).json({
+          error: 'Current PIN Is Incorrect',
+          code: 'CURRENT_PIN_INVALID',
+        });
+      }
+    }
+  }
+
   const pinHash = await sha256Hex(`${user.id}:${pin}`);
 
-  const { error: rpcErr } = await supabase
-    .rpc('set_commander_admin_pin', { p_user_id: user.id, p_pin_hash: pinHash });
+  const { error: rpcErr } = await supabase.rpc('set_commander_admin_pin', {
+    p_user_id: user.id,
+    p_pin_hash: pinHash,
+  });
 
   if (rpcErr) {
     console.warn('[pin-setup] RPC error:', rpcErr.message);

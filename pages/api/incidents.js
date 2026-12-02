@@ -22,6 +22,21 @@ function getSupabase() {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TABLE_PREFIX_RE = /^\[Table\s+([^\]]+)\]\s*/i;
 const WITNESSES_TAG_RE = /\n?\[Witnesses:\s*([^\]]+)\]\s*$/i;
+export const VALID_INCIDENT_TYPES = [
+  'dispute',
+  'rules_violation',
+  'violation',
+  'behavior',
+  'safety',
+  'security',
+  'theft',
+  'medical',
+  'equipment',
+  'collusion',
+  'cheating',
+  'other',
+];
+export const VALID_SEVERITIES = ['low', 'medium', 'high', 'critical'];
 
 export function parseIncidentMeta(row, staffMap = {}, tableMap = {}) {
   const rawDesc = String(row.description || '');
@@ -83,11 +98,14 @@ export async function enrichIncidents(supabase, venueId, rows) {
   const staffMap = {};
   if (staffIds.length > 0) {
     try {
-      const { data: staffRows } = await supabase
+      const { data: staffRows, error: staffErr } = await supabase
         .from('commander_staff')
-        .select('id, user_id, linked_user_id, display_name, name, role')
+        .select('id, user_id, linked_user_id, display_name, role')
         .eq('venue_id', venueId)
         .limit(200);
+      if (staffErr) {
+        console.warn('[Incidents] Staff enrichment error:', staffErr.message || staffErr);
+      }
       for (const s of (staffRows || [])) {
         if (s.id) staffMap[String(s.id)] = s;
         if (s.user_id) staffMap[String(s.user_id)] = s;
@@ -178,13 +196,37 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Description Is Required' });
         }
 
-        // Resolve table_id from venue tables when table_number is supplied
+        const normalizedType = String(incident_type || 'other').trim().toLowerCase();
+        if (!VALID_INCIDENT_TYPES.includes(normalizedType)) {
+          return res.status(400).json({ success: false, error: 'Invalid Incident Type' });
+        }
+
+        const normalizedSeverity = String(severity || 'medium').trim().toLowerCase();
+        if (!VALID_SEVERITIES.includes(normalizedSeverity)) {
+          return res.status(400).json({ success: false, error: 'Invalid Severity Level' });
+        }
+
+        // Resolve & verify table_id belongs to staff.venue_id
         let resolvedTableId = table_id || null;
         let resolvedTableNumber = table_number != null && String(table_number).trim() !== ''
           ? String(table_number).trim()
           : null;
 
-        if (!resolvedTableId && resolvedTableNumber) {
+        if (resolvedTableId) {
+          const { data: tableRow, error: tableErr } = await supabase
+            .from('commander_tables')
+            .select('id, venue_id')
+            .eq('id', resolvedTableId)
+            .maybeSingle();
+          if (tableErr) {
+            console.warn('[Incidents] Table verification error:', tableErr.message || tableErr);
+            return res.status(500).json({ success: false, error: 'Failed To Verify Table' });
+          }
+          if (!tableRow) {
+            return res.status(400).json({ success: false, error: 'Table Not Found' });
+          }
+          if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
+        } else if (resolvedTableNumber) {
           const parsedNum = parseInt(resolvedTableNumber, 10);
           if (Number.isInteger(parsedNum)) {
             const { data: matchedTable } = await supabase
@@ -214,8 +256,8 @@ export default async function handler(req, res) {
 
         const insertPayload = {
           venue_id: staff.venue_id,
-          incident_type: incident_type || 'other',
-          severity,
+          incident_type: normalizedType,
+          severity: normalizedSeverity,
           players_involved: cleanedPlayers,
           description: storedDescription,
           incident_status: 'open',

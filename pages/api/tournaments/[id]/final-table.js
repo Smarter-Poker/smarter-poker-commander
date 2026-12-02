@@ -42,6 +42,7 @@ export default async function handler(req, res) {
     // (rebuy/addon p_processed_by), which would silently become undefined.
     // guardStaff always returns the staff row or ends the request.
     const _g = await guardStaff(req, res); if (!_g) return;
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);
@@ -66,20 +67,25 @@ export default async function handler(req, res) {
       // another room's tournament. See src/lib/commander/venueScope.js.
       if (denyCrossVenue(res, _g, tournament)) return;
 
-      const { final_table_number } = req.body;
-      const targetTable = final_table_number || 1;
+      if (['completed', 'cancelled'].includes(tournament.status)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Cannot Set Final Table On A Completed Or Cancelled Tournament' }
+        });
+      }
 
-      // Everyone still in the tournament. FIELD list, not seat occupancy:
-      // this route GIVES seats rather than reading them, and on a multi-day
-      // event the final table is formed out of the bagged field. Excluding
-      // 'bagged' left returning players with no final-table seat while the
-      // response reported the final table as set.
+      const { final_table_number } = req.body || {};
+      const targetTable = Number(final_table_number) || 1;
+
+      // Everyone still in the tournament. FIELD list, including 'registered'
+      // (players seated prior to clock start) and 'bagged' (multi-day returners).
       const { data: activeEntries, error: eErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('*')
         .eq('tournament_id', tournamentId)
-        .in('status', ['active', 'seated', 'bagged'])
-        .order('current_chips', { ascending: false });
+        .in('status', ['registered', 'active', 'seated', 'bagged'])
+        .order('current_chips', { ascending: false })
+        .limit(5000);
 
       // A discarded read error used to look identical to an empty field and the
       // TD was told there were "No Active Players" at the final table.
@@ -93,8 +99,29 @@ export default async function handler(req, res) {
       if (!activeEntries || activeEntries.length === 0) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'No Active Players' } });
       }
-      if (activeEntries.length > 10) {
-        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: `Too Many Players (${activeEntries.length}) For Final Table. Max 10.` } });
+
+      // Check target table capacity against commander_tables when assigned
+      const { data: assignedTables, error: tblReadErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, table_number, max_seats')
+        .eq('venue_id', tournament.venue_id)
+        .eq('tournament_id', tournamentId)
+        .limit(200);
+
+      if (tblReadErr) {
+        console.error('[tournaments/final-table] commander_tables read failed', {
+          tournamentId, code: tblReadErr.code, message: tblReadErr.message,
+        });
+        return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Read Assigned Tables' } });
+      }
+
+      const targetTableRow = (assignedTables || []).find(t => Number(t.table_number) === targetTable);
+      const maxFinalSeats = targetTableRow?.max_seats ? Math.min(10, Number(targetTableRow.max_seats)) : 10;
+      if (activeEntries.length > maxFinalSeats) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: `Too Many Players (${activeEntries.length}) For Table ${targetTable}. Max ${maxFinalSeats}.` }
+        });
       }
 
       // Assign seats 1-N, sorted by chip count (chip leader gets seat 1)
@@ -186,26 +213,22 @@ export default async function handler(req, res) {
       // Update tournament status + clock state atomically via the
       // commander_clock_write RPC (jsonb_set on settings.clock_state) so a
       // concurrent settings write from another tablet is never clobbered.
+      // Preserve paused clock cleanly: if the clock is currently paused during
+      // final-table redraw, keep status='paused' and set pre_break_status='final_table'
+      // so pressing Resume activates 'final_table' with zero split-brain freeze.
       const clockState = (tournament.settings || {}).clock_state || {};
+      const isPausedNow = tournament.status === 'paused' || (clockState.isRunning === false && Boolean(clockState.pausedAt));
       const updatedClockState = {
         ...clockState,
         hand_for_hand: false,
         final_table: true,
-        final_table_started_at: timestamp
+        final_table_started_at: timestamp,
+        ...(isPausedNow
+          ? { isRunning: false, pre_break_status: 'final_table' }
+          : { isRunning: true, pausedAt: null, pre_break_status: null })
       };
 
       // DO NOT declare a final table that was not actually formed.
-      //
-      // This wrote status 'final_table' unconditionally and returned HTTP 200
-      // even when every single move had failed - so the event was marked as
-      // being on its final table while the players were still spread across
-      // the room, or worse, sitting with NULL table/seat after the pre-release
-      // above succeeded and their re-seat did not. Those players are live with
-      // no chair and appear only inside data.errors.
-      //
-      // If nothing could be seated, the tournament state is left alone and the
-      // caller gets a 409 describing what collided, so the floor can fix the
-      // table and run it again.
       if (moves.length === 0 && moveErrors.length > 0) {
         return res.status(409).json({
           success: false,
@@ -219,18 +242,54 @@ export default async function handler(req, res) {
         });
       }
 
+      const nextStatus = isPausedNow ? 'paused' : 'final_table';
       const { error: uErr } = await getSupabase().rpc('commander_clock_write', {
         p_tournament_id: tournamentId,
         p_clock_state: updatedClockState,
-        p_updates: { status: 'final_table' }
+        p_updates: { status: nextStatus }
       });
 
       if (uErr) return res.status(500).json({ success: false, error: { code: 'DB_ERROR', message: 'Failed To Set Final Table Status' } });
+
+      // Release all other assigned tournament tables back to available once
+      // every player has been moved onto the final table cleanly.
+      const tablesReleased = [];
+      if (moveErrors.length === 0 && Array.isArray(assignedTables)) {
+        const otherTableNums = assignedTables
+          .map(t => Number(t.table_number))
+          .filter(tn => Number.isFinite(tn) && tn !== targetTable);
+        if (otherTableNums.length > 0) {
+          const { data: releasedRows, error: releaseTblErr } = await getSupabase()
+            .from('commander_tables')
+            .update({
+              mode: 'inactive',
+              table_purpose: null,
+              tournament_id: null,
+              game_type: null,
+              stakes: null,
+              status: 'available',
+              assigned_at: null,
+              assigned_by: null
+            })
+            .eq('venue_id', tournament.venue_id)
+            .eq('tournament_id', tournamentId)
+            .in('table_number', otherTableNums)
+            .select('table_number');
+
+          if (releaseTblErr) {
+            console.warn('[tournaments/final-table] emptied table release failed:', releaseTblErr.message);
+          } else {
+            (releasedRows || []).forEach(r => tablesReleased.push(r.table_number));
+          }
+        }
+      }
 
       return res.status(200).json({
         success: moveErrors.length === 0,
         data: {
           final_table_number: targetTable,
+          tournament_status: nextStatus,
+          tables_released: tablesReleased,
           players: activeEntries.length,
           players_seated: moves.length,
           players_failed: moveErrors.length,

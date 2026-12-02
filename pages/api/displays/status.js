@@ -6,6 +6,8 @@
  * Used by the admin table-tablets page to show green/gray online indicators.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -19,6 +21,7 @@ function getSupabase() {
     return _supabase;
 }
 
+// Auth: STAFF - requires valid staff session scoped to venue
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -28,36 +31,42 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const { venue_id } = req.query;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
 
-      if (!venue_id) {
+      const requestedVenueId = req.query.venue_id;
+      const resolvedVenueId = requestedVenueId || (staff && staff !== true ? staff.venue_id : null);
+
+      if (!resolvedVenueId) {
           return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
+
+      if (denyCrossVenue(res, staff, { venue_id: resolvedVenueId }, 'Display Status')) return;
 
       try {
           const { data, error } = await getSupabase()
               .from('commander_table_displays')
               .select('device_id, device_name, device_type, display_mode, rotation_screens, rotation_interval, is_online, last_heartbeat')
-              .eq('venue_id', venue_id)
+              .eq('venue_id', resolvedVenueId)
               .order('device_name', { ascending: true })
-                  .limit(100);
+              .limit(100);
 
           if (error) {
-              // Table might not exist yet - return empty
-              return res.status(200).json({ success: true, data: [] });
+              console.warn('Display status query error:', error.message || error);
+              return res.status(500).json({ success: false, error: 'Failed To Fetch Display Status' });
           }
 
           // Mark devices as offline if heartbeat is stale (>2 min)
           const TWO_MINUTES = 2 * 60 * 1000;
           const enriched = (data || []).map(d => ({
               ...d,
-              is_online: d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES,
+              is_online: Boolean(d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES),
           }));
 
           return res.status(200).json({ success: true, data: enriched });
       } catch (err) {
-          console.warn('Display status error:', err);
-          return res.status(500).json({ success: false, error: err.message });
+          console.warn('Display status error:', err?.message || err);
+          return res.status(500).json({ success: false, error: 'Failed To Fetch Display Status' });
       }
 
   } catch (err) {

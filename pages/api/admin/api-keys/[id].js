@@ -7,7 +7,7 @@
  *    for that exact venue (prevents cross-tenant key revocation!).
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardManager, getUser } from '../../../../src/lib/commander/auth';
+import { resolveAdminScope, isVenueAllowedInScope } from '../../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -21,63 +21,9 @@ function getSupabase() {
   return _supabase;
 }
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
 async function isAuthorizedForVenue(supabase, req, res, staff, venueId) {
-  const user = await getUser(req, res).catch(() => null);
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  const userId = user?.id || staff.user_id || staff.linked_user_id || null;
-  const appMeta = user?.app_metadata || {};
-
-  if (
-    staff.role === 'admin' ||
-    (user?.email && emailAllowlist.has(user.email.toLowerCase())) ||
-    (userId && idAllowlist.has(String(userId).toLowerCase())) ||
-    appMeta.role === 'super_admin' ||
-    appMeta.is_platform_admin === true ||
-    appMeta.platform_admin === true
-  ) {
-    return true;
-  }
-
-  if (String(staff.venue_id) === String(venueId)) return true;
-
-  if (userId) {
-    const [{ data: staffRow }, { data: subRow }] = await Promise.all([
-      supabase
-        .from('commander_staff')
-        .select('id')
-        .eq('venue_id', venueId)
-        .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-        .in('role', ['owner', 'manager', 'admin'])
-        .eq('is_active', true)
-        .limit(1)
-        .maybeSingle(),
-      supabase
-        .from('commander_subscriptions')
-        .select('id')
-        .eq('venue_id', venueId)
-        .eq('owner_id', userId)
-        .in('status', ['active', 'trialing'])
-        .limit(1)
-        .maybeSingle(),
-    ]);
-    if (staffRow || subRow) return true;
-  }
-
-  return false;
+  const scope = await resolveAdminScope(req, res, supabase, { staff });
+  return scope.ok && isVenueAllowedInScope(scope, venueId);
 }
 
 export default async function handler(req, res) {
@@ -90,8 +36,11 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
+    const supabase = getSupabase();
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (!scope.ok) {
+      return res.status(scope.status || 401).json({ success: false, error: scope.error });
+    }
 
     const { id, venue_id: queryVenueId } = req.query;
     if (!id) {
@@ -99,8 +48,6 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
-      const supabase = getSupabase();
-
       const { data: keyRow, error: lookupErr } = await supabase
         .from('commander_api_keys')
         .select('id, venue_id')
@@ -118,7 +65,9 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }
 
-      const allowed = await isAuthorizedForVenue(supabase, req, res, staff, keyRow.venue_id);
+      const staff = scope.staff;
+      const allowed = isVenueAllowedInScope(scope, keyRow.venue_id)
+        && await isAuthorizedForVenue(supabase, req, res, staff, keyRow.venue_id);
       if (!allowed) {
         return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
       }

@@ -24,6 +24,18 @@ import {
 import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
+import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+
+function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
+  const rows = parseBlindStructure(blindStructure);
+  const idx = Number(currentLevelIdx) || 0;
+  if (rows.length === 0) return idx + 1;
+  let playLevel = 0;
+  for (let i = 0; i <= idx && i < rows.length; i++) {
+    if (!rows[i]?.is_break) playLevel += 1;
+  }
+  return playLevel;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -233,9 +245,10 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
       });
     }
 
-    // 2026-07-25 audit fix: enforce late-registration cutoff (current_level is 0-indexed)
+    // Enforce late-registration cutoff using display playing level (skipping is_break rows)
     if (tournament.status === 'running' && tournament.late_registration_levels != null) {
-      if ((tournament.current_level + 1) > tournament.late_registration_levels) {
+      const playLevel = displayPlayLevelNumber(tournament.blind_structure, tournament.current_level);
+      if (playLevel > Number(tournament.late_registration_levels)) {
         return _result(400, {
           success: false,
           error: { code: 'LATE_REG_CLOSED', message: 'Late Registration Is Closed' }

@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyManagerSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -81,26 +82,37 @@ export default async function handler(req, res) {
 
 async function handlePatch(req, res, id) {
   try {
-    const { data: target, error: fetchError } = await getSupabase()
-      .from('commander_staff')
-      .select('id, venue_id, role')
-      .eq('id', id)
-      .maybeSingle();
-
-    if (fetchError || !target) {
-      return res.status(404).json({
-        success: false,
-        error: { code: 'NOT_FOUND', message: 'Staff Member Not Found' }
-      });
-    }
-
-    const authResult = await verifyManagerSession(req, target.venue_id);
+    // Authenticate BEFORE touching the database (closes 404 vs 401 UUID enumeration oracle)
+    const authResult = await verifyManagerSession(req);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
         success: false,
         error: { code: authResult.error.code, message: authResult.error.message }
       });
     }
+
+    const { data: target, error: fetchError } = await getSupabase()
+      .from('commander_staff')
+      .select('id, venue_id, role')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchError) {
+      console.warn('Commander staff fetch error:', fetchError);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Staff Member' }
+      });
+    }
+
+    if (!target) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Staff Member Not Found' }
+      });
+    }
+
+    if (denyCrossVenue(res, authResult.staff, target, 'Staff Member')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
@@ -122,6 +134,14 @@ async function handlePatch(req, res, id) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: `Invalid Role. Must Be One Of: ${VALID_ROLES.join(', ')}` }
+      });
+    }
+
+    // Strict role hierarchy: only venue owners may modify an owner or promote any staff member to owner.
+    if ((target.role === 'owner' || role === 'owner') && authResult.staff?.role !== 'owner') {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Only Owners Can Modify Or Assign Owner Accounts' }
       });
     }
 
@@ -156,6 +176,10 @@ async function handlePatch(req, res, id) {
         });
       if (pinCheckError) {
         console.warn('[staff] duplicate-PIN check failed:', pinCheckError.message || pinCheckError);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Staff PIN Uniqueness' }
+        });
       }
       if (pinTaken) {
         return res.status(400).json({
@@ -226,24 +250,43 @@ async function handlePatch(req, res, id) {
 
 async function handleDelete(req, res, id) {
   try {
+    // Authenticate BEFORE touching the database (closes 404 vs 401 UUID enumeration oracle)
+    const authResult = await verifyManagerSession(req);
+    if (authResult.error) {
+      return res.status(authResult.error.status).json({
+        success: false,
+        error: { code: authResult.error.code, message: authResult.error.message }
+      });
+    }
+
     const { data: target, error: fetchError } = await getSupabase()
       .from('commander_staff')
       .select('id, venue_id, role')
       .eq('id', id)
       .maybeSingle();
 
-    if (fetchError || !target) {
+    if (fetchError) {
+      console.warn('Commander staff fetch error:', fetchError);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Staff Member' }
+      });
+    }
+
+    if (!target) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Staff Member Not Found' }
       });
     }
 
-    const authResult = await verifyManagerSession(req, target.venue_id);
-    if (authResult.error) {
-      return res.status(authResult.error.status).json({
+    if (denyCrossVenue(res, authResult.staff, target, 'Staff Member')) return;
+
+    // Strict role hierarchy: only owners can deactivate an owner account.
+    if (target.role === 'owner' && authResult.staff?.role !== 'owner') {
+      return res.status(403).json({
         success: false,
-        error: { code: authResult.error.code, message: authResult.error.message }
+        error: { code: 'FORBIDDEN', message: 'Only Owners Can Deactivate Owner Accounts' }
       });
     }
 

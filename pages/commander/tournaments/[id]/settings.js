@@ -736,31 +736,30 @@ export default function TournamentSettings() {
     }
   };
 
-  const deleteSavedTemplate = async (tpl) => {
+  const deleteSavedTemplate = (tpl) => {
     if (!tpl?.id) return;
-    const confirmed = await requestConfirm({
-      title: 'Delete Venue Template',
-      message: `Delete "${tpl.name}" From Saved Venue Templates? Existing Tournaments Will Not Be Affected.`,
-      confirmLabel: 'Delete Template',
-      variant: 'danger',
-    });
-    if (!confirmed) return;
-    try {
-      const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, { method: 'DELETE' });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) {
-        const msg = typeof json?.error === 'string'
-          ? json.error
-          : (json?.error?.message || `Failed To Delete Template (${res.status}).`);
-        setToast({ type: 'error', text: msg });
-        return;
-      }
-      setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
-      setToast({ type: 'success', text: `Deleted Template "${tpl.name}".` });
-    } catch (err) {
-      console.warn(err);
-      setToast({ type: 'error', text: 'Failed To Delete Template.' });
-    }
+    requestConfirm(
+      `Delete "${tpl.name}" From Saved Venue Templates? Existing Tournaments Will Not Be Affected.`,
+      async () => {
+        try {
+          const res = await commanderFetch(`/api/commander/tournaments/templates/${tpl.id}`, { method: 'DELETE' });
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success) {
+            const msg = typeof json?.error === 'string'
+              ? json.error
+              : (json?.error?.message || `Failed To Delete Template (${res.status}).`);
+            setToast({ type: 'error', text: msg });
+            return;
+          }
+          setTemplates((prev) => prev.filter((item) => item.id !== tpl.id));
+          setToast({ type: 'success', text: `Deleted Template "${tpl.name}".` });
+        } catch (err) {
+          console.warn(err);
+          setToast({ type: 'error', text: 'Failed To Delete Template.' });
+        }
+      },
+      { confirmLabel: 'Delete Template', variant: 'danger' }
+    );
   };
 
   const loadSavedTemplate = (tpl) => {

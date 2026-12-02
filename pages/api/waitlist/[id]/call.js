@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -126,7 +127,13 @@ export default async function handler(req, res) {
 
     try {
       const staff = _g;
-      const { notify_sms = true, notify_push = true, message } = req.body || {};
+      const { notify_sms = true, notify_push = true, message, table_number } = req.body || {};
+      const parsedTableNum = (table_number !== undefined && table_number !== null && String(table_number).trim() !== '')
+        ? parseInt(table_number, 10)
+        : null;
+      const resolvedTableNumber = Number.isInteger(parsedTableNum) && parsedTableNum > 0
+        ? parsedTableNum
+        : (typeof table_number === 'string' && table_number.trim() ? table_number.trim() : null);
 
       // Verify entry exists
       const { data: entry, error: fetchError } = await getSupabase()
@@ -150,16 +157,7 @@ export default async function handler(req, res) {
       }
 
       // Fail-closed venue ownership verification
-      if (
-        staff.venue_id === undefined || staff.venue_id === null ||
-        entry.venue_id === undefined || entry.venue_id === null ||
-        String(staff.venue_id) !== String(entry.venue_id)
-      ) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Staff Is Not Authorized For This Venue' }
-        });
-      }
+      if (denyCrossVenue(res, staff, entry, 'Waitlist Entry')) return;
 
       // P0-8: Allow calling both 'waiting' AND re-calling already 'called' players
       if (!['waiting', 'called'].includes(entry.status)) {
@@ -196,20 +194,23 @@ export default async function handler(req, res) {
       // Lookup venue call timeout setting (non-blocking)
       let timeoutMinutes = 5;
       try {
-        const { data: venueSettings } = await getSupabase()
+        const { data: venueSettings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('call_timeout_minutes')
           .eq('venue_id', entry.venue_id)
           .maybeSingle();
-        if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
+        if (settingsErr) {
+          console.warn('Waitlist call timeout lookup warning:', settingsErr?.message || settingsErr);
+        } else if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
           timeoutMinutes = Number(venueSettings.call_timeout_minutes);
         }
       } catch { /* fallback to default */ }
 
-      // Send notifications
+      // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
       const notifications = [];
+      const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
       const notificationMessage = message ||
-        `${isRecall ? 'Reminder: ' : ''}Your seat is ready at ${entry.poker_venues?.name || 'the venue'} for ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please check in within ${timeoutMinutes} minutes.`;
+        `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
 
       if (entry.player_id || entry.player_phone) {
         const notificationData = {
@@ -224,7 +225,8 @@ export default async function handler(req, res) {
             game_type: entry.game_type,
             stakes: entry.stakes,
             call_count: nextCallCount,
-            is_recall: isRecall
+            is_recall: isRecall,
+            ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
           }
         };
 
@@ -244,7 +246,7 @@ export default async function handler(req, res) {
 
             const smsResult = await sendTwilioSMS(entry.player_phone, notificationMessage);
 
-            await getSupabase()
+            const { error: smsUpdErr } = await getSupabase()
               .from('commander_notifications')
               .update({
                 status: smsResult.success ? 'sent' : 'failed',
@@ -256,6 +258,7 @@ export default async function handler(req, res) {
                 }
               })
               .eq('id', smsNotification.id);
+            if (smsUpdErr) console.warn('SMS notification status update warning:', smsUpdErr?.message || smsUpdErr);
           }
         }
 
@@ -283,11 +286,12 @@ export default async function handler(req, res) {
                 venue_id: entry.venue_id,
                 game_type: entry.game_type,
                 stakes: entry.stakes,
-                call_count: nextCallCount
+                call_count: nextCallCount,
+                ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
               }
             );
 
-            await getSupabase()
+            const { error: pushUpdErr } = await getSupabase()
               .from('commander_notifications')
               .update({
                 status: pushResult.success ? 'sent' : 'failed',
@@ -299,12 +303,13 @@ export default async function handler(req, res) {
                 }
               })
               .eq('id', pushNotification.id);
+            if (pushUpdErr) console.warn('Push notification status update warning:', pushUpdErr?.message || pushUpdErr);
           }
         }
 
         // In-app notification
         if (entry.player_id) {
-          const { data: inAppNotification } = await getSupabase()
+          const { data: inAppNotification, error: inAppErr } = await getSupabase()
             .from('commander_notifications')
             .insert({
               ...notificationData,
@@ -314,7 +319,9 @@ export default async function handler(req, res) {
             .select()
             .maybeSingle();
 
-          if (inAppNotification) {
+          if (inAppErr) {
+            console.warn('In-app notification insert warning:', inAppErr?.message || inAppErr);
+          } else if (inAppNotification) {
             notifications.push(inAppNotification);
           }
         }
@@ -328,7 +335,11 @@ export default async function handler(req, res) {
           targetId: id,
           targetType: 'commander_waitlist',
           targetName: entry.player_name || 'Player',
-          metadata: { call_count: nextCallCount, is_recall: isRecall },
+          metadata: {
+            call_count: nextCallCount,
+            is_recall: isRecall,
+            ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {})
+          },
           req
         });
       } catch { /* audit non-blocking */ }
@@ -340,6 +351,7 @@ export default async function handler(req, res) {
           is_recall: isRecall,
           call_count: nextCallCount,
           timeout_minutes: timeoutMinutes,
+          ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {}),
           notifications_sent: notifications.length
         }
       });

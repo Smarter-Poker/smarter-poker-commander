@@ -16,6 +16,7 @@ import { getMemberCardQrPayload, buildMemberCardHtml } from './cashierUtils';
 
 export default function PrintMemberCardModal({
   venueId,
+  venueName = '',
   initialPlayer = null,
   onClose,
   onNotify,
@@ -96,7 +97,7 @@ export default function PrintMemberCardModal({
 
   const handlePrint = () => {
     if (!selectedMember) return;
-    const html = buildMemberCardHtml(selectedMember);
+    const html = buildMemberCardHtml(selectedMember, venueName || 'SMARTER.POKER');
     if (!html) {
       if (onNotify) {
         onNotify({ type: 'error', text: 'Member QR Code Unavailable, Refresh Member Profile' });

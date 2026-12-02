@@ -21,13 +21,14 @@ import HighHandDisplay from '../../src/components/commander/promotions/HighHandD
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { getStaffSession, getToken } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 
 const HAND_RANKS = [
   { value: 10, label: 'Royal Flush' },
@@ -528,18 +529,39 @@ export default function PromotionsPage() {
     }
   }, [venueId]);
 
-  // PR-P0-3: Use commanderFetch cleanly for promo-code calls (no stale raw Bearer header)
+  // World Hub /api/promo/* requires a Bearer JWT rather than a PIN-only x-staff-session.
+  // Calling commanderFetch directly would dispatch global `commander:unauthorized` on 401
+  // and log out PIN terminals, so guard with getToken() and use scoped fetch().
+  const promoApiFetch = useCallback(async (url, opts = {}) => {
+    const token = getToken();
+    if (!token) {
+      return {
+        ok: false,
+        status: 401,
+        pinTerminalBlocked: true,
+        json: async () => ({ success: false, error: 'Owner Account Sign-In Required For Promo Codes' }),
+      };
+    }
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      ...(opts.headers || {}),
+    };
+    return fetch(url, { ...opts, headers });
+  }, []);
+
   const fetchPromoCodes = useCallback(async (signal) => {
     const validSignal = signal instanceof AbortSignal ? signal : undefined;
     setPromoCodesLoading(true);
     try {
-      const res = await commanderFetch(
+      const res = await promoApiFetch(
         '/api/promo/admin-promo-codes',
         validSignal ? { signal: validSignal } : {}
       );
       const json = await readJson(res);
       if (!res.ok) {
-        setToast({ type: 'error', text: extractError(json, `Failed To Load Promo Codes (${res.status})`) });
+        if (!res.pinTerminalBlocked) {
+          setToast({ type: 'error', text: extractError(json, `Failed To Load Promo Codes (${res.status})`) });
+        }
         return;
       }
       const d = apiData(json);
@@ -552,12 +574,12 @@ export default function PromotionsPage() {
     } finally {
       setPromoCodesLoading(false);
     }
-  }, []);
+  }, [promoApiFetch]);
 
   const seedPremadePromos = async () => {
     setSeedingPromos(true);
     try {
-      const res = await commanderFetch('/api/promo/seed-premade', { method: 'POST' });
+      const res = await promoApiFetch('/api/promo/seed-premade', { method: 'POST' });
       const json = await readJson(res);
       if (!res.ok) {
         setToast({ type: 'error', text: extractError(json, `Failed To Seed Promos (${res.status})`) });
@@ -578,7 +600,7 @@ export default function PromotionsPage() {
 
   const togglePromoCode = async (code) => {
     try {
-      const res = await commanderFetch('/api/promo/admin-promo-codes', {
+      const res = await promoApiFetch('/api/promo/admin-promo-codes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: code.id, is_active: !code.is_active }),
@@ -603,7 +625,7 @@ export default function PromotionsPage() {
     });
     if (!ok) return;
     try {
-      const res = await commanderFetch(`/api/promo/admin-promo-codes?id=${encodeURIComponent(code.id)}`, {
+      const res = await promoApiFetch(`/api/promo/admin-promo-codes?id=${encodeURIComponent(code.id)}`, {
         method: 'DELETE',
       });
       const json = await readJson(res);
@@ -626,7 +648,7 @@ export default function PromotionsPage() {
   const savePromoCode = async () => {
     if (!editingPromoCode) return;
     try {
-      const res = await commanderFetch('/api/promo/admin-promo-codes', {
+      const res = await promoApiFetch('/api/promo/admin-promo-codes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1268,9 +1290,10 @@ export default function PromotionsPage() {
   }
 
   function exportAnalyticsCsv() {
-    const rows = [
-      ['Promotion', 'Type', 'Status', 'Prize Value', 'Total Awarded', 'Total Value Awarded'],
-      ...promotions.map(p => [
+    downloadCsv({
+      filename: `promotions-analytics-${today || 'export'}.csv`,
+      headers: ['Promotion', 'Type', 'Status', 'Prize Value', 'Total Awarded', 'Total Value Awarded'],
+      rows: promotions.map(p => [
         p.name || '',
         p.promotion_type || '',
         p.status || (p.is_active ? 'active' : 'inactive'),
@@ -1278,15 +1301,7 @@ export default function PromotionsPage() {
         p.total_awarded || 0,
         p.total_value_awarded || 0,
       ]),
-    ];
-    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `promotions-analytics-${today || 'export'}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    });
   }
 
   // Live BBJ payout split preview

@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -52,15 +53,7 @@ export default async function handler(req, res) {
 async function handleGet(req, res, staff) {
   const requestedVenueId = req.query.venue_id;
   const staffVenueId = staff && staff !== true ? staff.venue_id : null;
-
-  if (requestedVenueId && staffVenueId != null && String(staffVenueId) !== String(requestedVenueId)) {
-    return res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-    });
-  }
-
-  const venue_id = staffVenueId != null ? staffVenueId : requestedVenueId;
+  const venue_id = requestedVenueId || staffVenueId;
 
   if (!venue_id) {
     return res.status(400).json({
@@ -68,6 +61,8 @@ async function handleGet(req, res, staff) {
       error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' }
     });
   }
+
+  if (denyCrossVenue(res, staff, { venue_id }, 'Displays')) return;
 
   try {
     const { data: displays, error } = await getSupabase()
@@ -108,6 +103,7 @@ async function handleGet(req, res, staff) {
 }
 
 async function handlePost(req, res, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
     venue_id: requestedVenueId,
     table_id = null,
@@ -117,17 +113,10 @@ async function handlePost(req, res, staff) {
     display_mode = 'rotation',
     rotation_screens = ['waitlist', 'high_hand', 'promotions'],
     rotation_interval = 30
-  } = req.body || {};
+  } = body;
 
   const staffVenueId = staff && staff !== true ? staff.venue_id : null;
-  if (requestedVenueId && staffVenueId != null && String(staffVenueId) !== String(requestedVenueId)) {
-    return res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-    });
-  }
-
-  const venue_id = staffVenueId != null ? staffVenueId : requestedVenueId;
+  const venue_id = requestedVenueId || staffVenueId;
   const cleanDeviceId = typeof device_id === 'string' ? device_id.trim().slice(0, 128) : '';
 
   if (!venue_id || !cleanDeviceId) {
@@ -137,26 +126,43 @@ async function handlePost(req, res, staff) {
     });
   }
 
+  if (denyCrossVenue(res, staff, { venue_id }, 'Display')) return;
+
   const safeInterval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
   const safeScreens = Array.isArray(rotation_screens) && rotation_screens.length > 0
     ? rotation_screens.map(s => String(s)).slice(0, 10)
     : ['waitlist', 'high_hand', 'promotions'];
 
   try {
+    // Validate table_id belongs to this venue when supplied
+    if (table_id !== null && table_id !== undefined && table_id !== '') {
+      const { data: tableRow, error: tableErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, venue_id')
+        .eq('id', table_id)
+        .maybeSingle();
+
+      if (tableErr) throw tableErr;
+      if (!tableRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Table Not Found' }
+        });
+      }
+      if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
+    }
+
     // Check if device already registered
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_table_displays')
       .select('id, venue_id')
       .eq('device_id', cleanDeviceId)
       .maybeSingle();
 
+    if (existingErr) throw existingErr;
+
     if (existing) {
-      if (String(existing.venue_id) !== String(venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Device Belongs To Another Venue' }
-        });
-      }
+      if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
       // Update existing (no updated_at column on commander_table_displays)
       const { data: display, error } = await getSupabase()

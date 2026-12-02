@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 
@@ -149,11 +150,8 @@ async function getReputation(req, res, staff) {
     ? staff.venue_id
     : null;
 
-  if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
-    return res.status(403).json({
-      success: false,
-      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-    });
+  if (req.query.venue_id && denyCrossVenue(res, staff, { venue_id: req.query.venue_id }, 'Player Reputation')) {
+    return;
   }
 
   const venueId = staffVenueId !== null ? staffVenueId : req.query.venue_id || null;
@@ -163,41 +161,64 @@ async function getReputation(req, res, staff) {
 
   try {
     if (rawPlayerId) {
-      // RP-P0-4: Always scope player reviews strictly to this venue so private
-      // staff comments written at other venues are never exposed.
+      if (venueId === null || venueId === undefined) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'MISSING_VENUE_ID', message: 'Venue ID Required' }
+        });
+      }
+
+      // S2-P1-15: Dual member.id <-> user_id resolution scoped to this venue
+      const { data: memberMatches, error: memberErr } = await supabase
+        .from('commander_members')
+        .select('id, user_id, first_name, last_name, member_number, phone')
+        .eq('venue_id', venueId)
+        .or(`id.eq.${rawPlayerId},user_id.eq.${rawPlayerId}`)
+        .limit(5);
+
+      if (memberErr) throw memberErr;
+
+      const candidateSet = new Set([rawPlayerId]);
+      for (const m of memberMatches || []) {
+        if (m.id) candidateSet.add(String(m.id));
+        if (m.user_id) candidateSet.add(String(m.user_id));
+      }
+      const candidateIds = Array.from(candidateSet);
+
+      // RP-P0-4 & S2-P1-15: Always scope player reviews AND aggregate score strictly to this venue
+      // (never leak global cross-venue commander_player_reputation_scores).
       let reviewQuery = supabase
         .from('commander_player_reputation')
         .select('id, player_id, venue_id, reliability, sportsmanship, etiquette, communication, comment, context, reviewer_type, created_at')
-        .eq('player_id', rawPlayerId)
+        .eq('venue_id', venueId)
         .order('created_at', { ascending: false })
-        .limit(25);
+        .limit(500);
 
-      if (venueId !== null && venueId !== undefined) {
-        reviewQuery = reviewQuery.eq('venue_id', venueId);
+      if (candidateIds.length === 1) {
+        reviewQuery = reviewQuery.eq('player_id', candidateIds[0]);
+      } else {
+        reviewQuery = reviewQuery.in('player_id', candidateIds);
       }
 
-      const [scoreRes, reviewsRes, resolvedNames] = await Promise.all([
-        supabase
-          .from('commander_player_reputation_scores')
-          .select('*')
-          .eq('player_id', rawPlayerId)
-          .maybeSingle(),
+      const [reviewsRes, resolvedNames] = await Promise.all([
         reviewQuery,
-        resolvePlayerNames(supabase, venueId, [rawPlayerId])
+        resolvePlayerNames(supabase, venueId, candidateIds)
       ]);
 
-      if (scoreRes.error) throw scoreRes.error;
       if (reviewsRes.error) throw reviewsRes.error;
 
-      const reviews = reviewsRes.data || [];
-      const fallbackScore = computeAggregateFromReviews(rawPlayerId, reviews);
+      const allVenueReviews = reviewsRes.data || [];
+      const venueScore = computeAggregateFromReviews(rawPlayerId, allVenueReviews);
+      const resolvedName = candidateIds
+        .map((id) => resolvedNames.nameMap[id])
+        .find(Boolean) || 'Club Member';
 
       return res.status(200).json({
         success: true,
         data: {
-          score: scoreRes.data || fallbackScore,
-          player_name: resolvedNames.nameMap[rawPlayerId] || 'Club Member',
-          recent_reviews: reviews
+          score: venueScore,
+          player_name: resolvedName,
+          recent_reviews: allVenueReviews.slice(0, 25)
         }
       });
     }
@@ -226,47 +247,25 @@ async function getReputation(req, res, staff) {
       }
 
       const playerIds = Object.keys(reviewsByPlayer).slice(0, limit);
+      const resolvedNames = await resolvePlayerNames(supabase, venueId, playerIds);
 
-      const [scoresRes, resolvedNames] = await Promise.all([
-        supabase
-          .from('commander_player_reputation_scores')
-          .select('*')
-          .in('player_id', playerIds)
-          .limit(limit),
-        resolvePlayerNames(supabase, venueId, playerIds)
-      ]);
-
-      if (scoresRes.error) throw scoresRes.error;
-
-      const scoreByPlayer = {};
-      for (const s of scoresRes.data || []) {
-        scoreByPlayer[String(s.player_id)] = s;
-      }
-
+      // Strictly venue-scoped scores computed from this venue's reviews (no global score leakage)
       const enriched = playerIds.map((pid) => {
         const playerReviews = reviewsByPlayer[pid] || [];
         const computed = computeAggregateFromReviews(pid, playerReviews);
-        const stored = scoreByPlayer[pid] || {};
         const contexts = Array.from(new Set(playerReviews.map((r) => r.context || 'general')));
-        const latestReviewAt = playerReviews[0]?.created_at || stored.updated_at || null;
+        const latestReviewAt = playerReviews[0]?.created_at || null;
         const meta = resolvedNames.memberMetaMap[pid] || {};
 
         return {
           ...computed,
-          ...stored,
           player_id: pid,
-          overall_score: stored.overall_score ?? computed.overall_score,
-          reliability_avg: stored.reliability_avg ?? computed.reliability_avg,
-          sportsmanship_avg: stored.sportsmanship_avg ?? computed.sportsmanship_avg,
-          etiquette_avg: stored.etiquette_avg ?? computed.etiquette_avg,
-          communication_avg: stored.communication_avg ?? computed.communication_avg,
-          total_reviews: stored.total_reviews ?? computed.total_reviews,
           venue_review_count: playerReviews.length,
           contexts,
           latest_review_at: latestReviewAt,
           member_id: meta.member_id || null,
           member_number: meta.member_number || null,
-          phone_verified: Boolean(stored.phone_verified || meta.phone_verified),
+          phone_verified: Boolean(meta.phone_verified),
           player_name: resolvedNames.nameMap[pid] || 'Club Member'
         };
       });
@@ -297,10 +296,14 @@ async function submitReview(req, res, staff) {
     ? staff.venue_id
     : null;
 
-  if (req.body?.venue_id && staffVenueId !== null && String(req.body.venue_id) !== String(staffVenueId)) {
+  if (req.body?.venue_id && denyCrossVenue(res, staff, { venue_id: req.body.venue_id }, 'Player Reputation')) {
+    return;
+  }
+
+  if (staffVenueId === null) {
     return res.status(403).json({
       success: false,
-      error: { code: 'FORBIDDEN', message: 'Cannot Submit Reviews For Another Venue' }
+      error: { code: 'FORBIDDEN', message: 'Venue Context Required To Submit Review' }
     });
   }
 
@@ -354,21 +357,25 @@ async function submitReview(req, res, staff) {
   const supabase = getSupabase();
 
   try {
-    // Resolve canonical target ID if a commander_members.id was selected from the member picker
-    let canonicalPlayerId = rawTarget;
-    if (staffVenueId !== null) {
-      const { data: members } = await supabase
-        .from('commander_members')
-        .select('id, user_id')
-        .eq('venue_id', staffVenueId)
-        .or(`id.eq.${rawTarget},user_id.eq.${rawTarget}`)
-        .limit(5);
+    // S2-P1-15: Require the target player to belong to this venue's member roster (no arbitrary non-member UUIDs)
+    const { data: members, error: memberLookupErr } = await supabase
+      .from('commander_members')
+      .select('id, user_id')
+      .eq('venue_id', staffVenueId)
+      .or(`id.eq.${rawTarget},user_id.eq.${rawTarget}`)
+      .limit(5);
 
-      const matched = (members || []).find((m) => String(m.id) === rawTarget) || (members || [])[0];
-      if (matched) {
-        canonicalPlayerId = matched.user_id || matched.id;
-      }
+    if (memberLookupErr) throw memberLookupErr;
+
+    const matched = (members || []).find((m) => String(m.id) === rawTarget) || (members || [])[0];
+    if (!matched) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'MEMBER_NOT_FOUND', message: 'Player Not Found In This Venue' }
+      });
     }
+
+    const canonicalPlayerId = matched.user_id || matched.id;
 
     const { data: review, error: reviewErr } = await supabase
       .from('commander_player_reputation')
@@ -389,21 +396,31 @@ async function submitReview(req, res, staff) {
 
     if (reviewErr) throw reviewErr;
 
-    // Recalculate aggregate scores
-    const { data: allReviews, error: allErr } = await supabase
-      .from('commander_player_reputation')
-      .select('reliability, sportsmanship, etiquette, communication')
-      .eq('player_id', canonicalPlayerId)
-      .limit(500);
+    // Recalculate venue-scoped aggregate score for response + global score table
+    const [venueReviewsRes, allReviewsRes] = await Promise.all([
+      supabase
+        .from('commander_player_reputation')
+        .select('reliability, sportsmanship, etiquette, communication')
+        .eq('venue_id', staffVenueId)
+        .eq('player_id', canonicalPlayerId)
+        .limit(500),
+      supabase
+        .from('commander_player_reputation')
+        .select('reliability, sportsmanship, etiquette, communication')
+        .eq('player_id', canonicalPlayerId)
+        .limit(500)
+    ]);
 
-    if (allErr) throw allErr;
+    if (venueReviewsRes.error) throw venueReviewsRes.error;
+    if (allReviewsRes.error) throw allReviewsRes.error;
 
-    const aggregate = computeAggregateFromReviews(canonicalPlayerId, allReviews || []);
+    const venueAggregate = computeAggregateFromReviews(canonicalPlayerId, venueReviewsRes.data || []);
+    const globalAggregate = computeAggregateFromReviews(canonicalPlayerId, allReviewsRes.data || []);
 
     const { error: upsertErr } = await supabase
       .from('commander_player_reputation_scores')
       .upsert({
-        ...aggregate,
+        ...globalAggregate,
         updated_at: new Date().toISOString()
       }, { onConflict: 'player_id' });
 
@@ -411,7 +428,7 @@ async function submitReview(req, res, staff) {
 
     return res.status(201).json({
       success: true,
-      data: { review, score: aggregate }
+      data: { review, score: venueAggregate }
     });
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

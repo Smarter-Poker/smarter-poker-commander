@@ -128,11 +128,24 @@ export default async function handler(req, res) {
     const sourceSettings = source.settings && typeof source.settings === 'object' ? source.settings : {};
     const { clock_state: _dropped, ...carriedSettings } = sourceSettings;
 
+    // Preserve relative time offsets for registration_opens and resume_time instead
+    // of stamping stale past dates from the source tournament onto future clones.
+    const sourceStartMs = source.scheduled_start ? new Date(source.scheduled_start).getTime() : NaN;
+    const shiftRelativeTimestamp = (rawTs, targetStartAt) => {
+      if (!rawTs) return null;
+      const origMs = new Date(rawTs).getTime();
+      if (!Number.isFinite(origMs) || !Number.isFinite(sourceStartMs)) return null;
+      const offsetMs = origMs - sourceStartMs;
+      return new Date(targetStartAt.getTime() + offsetMs).toISOString();
+    };
+
     const rows = targetDates.map((startAt) => ({
       ...config,
       name: name || source.name,
       status: 'scheduled',
       scheduled_start: startAt.toISOString(),
+      registration_opens: shiftRelativeTimestamp(source.registration_opens, startAt),
+      resume_time: shiftRelativeTimestamp(source.resume_time, startAt),
       current_level: 0,
       settings: carriedSettings,
       created_by: staff.role === 'owner' ? null : staff.id

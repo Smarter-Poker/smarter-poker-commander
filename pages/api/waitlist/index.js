@@ -6,11 +6,10 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -50,25 +49,16 @@ export default async function handler(req, res) {
     // ── GET: Return all active waitlist entries for the venue ──────────────
     if (req.method === 'GET') {
       try {
-        const venue_id = _authResult.venue_id ?? req.query.venue_id;
-
-        if (!venue_id) {
+        const requestedVenueId = req.query.venue_id ?? _authResult.venue_id;
+        if (!requestedVenueId) {
           return res.status(400).json({
             success: false,
             error: { code: 'VALIDATION_ERROR', message: 'Venue ID Is Required' }
           });
         }
 
-        if (
-          req.query.venue_id &&
-          _authResult.venue_id !== undefined && _authResult.venue_id !== null &&
-          String(req.query.venue_id) !== String(_authResult.venue_id)
-        ) {
-          return res.status(403).json({
-            success: false,
-            error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-          });
-        }
+        if (denyCrossVenue(res, _authResult, { venue_id: requestedVenueId }, 'Waitlist')) return;
+        const venue_id = _authResult.venue_id;
 
         const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
         const statuses = includeNoShow ? ['waiting', 'called', 'no_show'] : ['waiting', 'called'];
@@ -147,15 +137,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (
-        _authResult && _authResult.venue_id !== undefined && _authResult.venue_id !== null &&
-        String(_authResult.venue_id) !== String(venue_id)
-      ) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-        });
-      }
+      if (denyCrossVenue(res, _authResult, { venue_id }, 'Waitlist')) return;
 
       // Verify venue exists and has Commander enabled
       const { data: venue, error: venueError } = await getSupabase()
@@ -182,13 +164,21 @@ export default async function handler(req, res) {
 
       // Check if player already on this waitlist (if player_id provided) using normalized stakes
       if (player_id) {
-        const { data: existingRows } = await getSupabase()
+        const { data: existingRows, error: existingErr } = await getSupabase()
           .from('commander_waitlist')
           .select('id, stakes')
           .eq('venue_id', venue_id)
           .ilike('game_type', game_type)
           .eq('player_id', player_id)
           .in('status', ['waiting', 'called']);
+
+        if (existingErr) {
+          console.warn('Commander waitlist duplicate lookup error:', existingErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Waitlist Status' }
+          });
+        }
 
         const existing = (existingRows || []).find(r => normalizeStakes(r.stakes) === normTargetStakes);
         if (existing) {
@@ -198,16 +188,27 @@ export default async function handler(req, res) {
           });
         }
 
-        // RESPONSIBLE GAMING: Check for self-exclusions
-        const { data: exclusion } = await getSupabase()
+        // RESPONSIBLE GAMING: Check for active venue or network self-exclusions (single .or() — never chained!)
+        const { data: exclusions, error: exclusionErr } = await getSupabase()
           .from('commander_self_exclusions')
           .select('id, exclusion_type, expires_at')
           .eq('player_id', player_id)
-          .or(`venue_id.eq.${venue_id},scope.eq.network`)
           .is('lifted_at', null)
-          .or('expires_at.is.null,expires_at.gt.now()')
-          .limit(1)
-          .maybeSingle();
+          .or(`venue_id.eq.${venue_id},scope.eq.network`)
+          .limit(20);
+
+        if (exclusionErr) {
+          console.warn('Commander self-exclusion lookup error:', exclusionErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Player Eligibility' }
+          });
+        }
+
+        const nowMs = Date.now();
+        const exclusion = (exclusions || []).find(
+          ex => !ex.expires_at || new Date(ex.expires_at).getTime() > nowMs
+        );
 
         if (exclusion) {
           return res.status(403).json({
@@ -220,58 +221,44 @@ export default async function handler(req, res) {
             }
           });
         }
-
-        // RESPONSIBLE GAMING: Check spending limits
-        const { data: limits } = await getSupabase()
-          .from('commander_spending_limits')
-          .select('daily_limit, weekly_limit, monthly_limit, session_duration_limit')
-          .eq('player_id', player_id)
-          .maybeSingle();
-
-        if (limits) {
-          const today = businessDayStartISO(new Date(), await fetchVenueTimeZone(getSupabase(), venue_id));
-          const { count: todaySessions } = await getSupabase()
-            .from('commander_player_sessions')
-            .select('id', { count: 'exact' })
-            .eq('player_id', player_id)
-            .gte('check_in_at', today);
-
-          if (todaySessions >= 3 && limits.daily_limit) {
-            // Tracked for responsible gaming telemetry
-          }
-        }
       }
 
-      // Compute next position (table_change gets priority 0 or front-of-line if desired, otherwise append)
+      // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
       let position = 1;
       try {
-        const { data: positionResult, error: positionError } = await getSupabase()
-          .rpc('get_next_waitlist_position', {
+        const [{ data: positionResult, error: positionError }, { data: existingList, error: listErr }] = await Promise.all([
+          getSupabase().rpc('get_next_waitlist_position', {
             p_venue_id: venue_id,
             p_game_type: game_type,
             p_stakes: stakes
-          });
-        if (!positionError && positionResult) {
-          position = positionResult;
-        } else {
-          const { data: existingList } = await getSupabase()
+          }),
+          getSupabase()
             .from('commander_waitlist')
             .select('position, stakes')
             .eq('venue_id', venue_id)
             .ilike('game_type', game_type)
-            .in('status', ['waiting', 'called']);
+            .in('status', ['waiting', 'called'])
+        ]);
+        const rpcPos = (!positionError && Number.isFinite(Number(positionResult)) && Number(positionResult) > 0)
+          ? Number(positionResult)
+          : 1;
+        let normNextPos = 1;
+        if (listErr) {
+          console.warn('Waitlist position scan warning:', listErr?.message || listErr);
+        } else {
           const sameGame = (existingList || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
           if (sameGame.length > 0) {
-            position = Math.max(...sameGame.map(r => Number(r.position) || 0)) + 1;
+            normNextPos = Math.max(...sameGame.map(r => Number(r.position) || 0)) + 1;
           }
         }
+        position = Math.max(rpcPos, normNextPos);
       } catch { position = 1; }
 
       const estimated_wait_minutes = position * AVERAGE_WAIT_PER_POSITION;
 
       // Find matching active game using normalized stakes (handles "$1/$3" vs "1/3")
       let activeGame = null;
-      const { data: venueGames } = await getSupabase()
+      const { data: venueGames, error: gamesErr } = await getSupabase()
         .from('commander_games')
         .select('id, stakes')
         .eq('venue_id', venue_id)
@@ -279,7 +266,9 @@ export default async function handler(req, res) {
         .in('status', ['waiting', 'running'])
         .order('created_at', { ascending: true });
 
-      if (Array.isArray(venueGames) && venueGames.length > 0) {
+      if (gamesErr) {
+        console.warn('Waitlist active game lookup warning:', gamesErr?.message || gamesErr);
+      } else if (Array.isArray(venueGames) && venueGames.length > 0) {
         activeGame = venueGames.find(g => normalizeStakes(g.stakes) === normTargetStakes) || null;
       }
 
@@ -334,7 +323,7 @@ export default async function handler(req, res) {
       if (player_id) {
         try {
           const XP_FOR_WAITLIST_JOIN = 5;
-          const { data: existingSession } = await getSupabase()
+          const { data: existingSession, error: sessErr } = await getSupabase()
             .from('commander_player_sessions')
             .select('id, metadata')
             .eq('venue_id', venue_id)
@@ -342,9 +331,11 @@ export default async function handler(req, res) {
             .is('check_out_at', null)
             .maybeSingle();
 
-          if (existingSession) {
+          if (sessErr) {
+            console.warn('Waitlist XP session lookup warning:', sessErr?.message || sessErr);
+          } else if (existingSession) {
             const currentMetadata = existingSession.metadata || {};
-            await getSupabase()
+            const { error: updSessErr } = await getSupabase()
               .from('commander_player_sessions')
               .update({
                 metadata: {
@@ -353,8 +344,9 @@ export default async function handler(req, res) {
                 }
               })
               .eq('id', existingSession.id);
+            if (updSessErr) console.warn('Waitlist XP session update warning:', updSessErr?.message || updSessErr);
           } else {
-            await getSupabase()
+            const { error: insSessErr } = await getSupabase()
               .from('commander_player_sessions')
               .insert({
                 venue_id,
@@ -362,6 +354,7 @@ export default async function handler(req, res) {
                 check_in_at: new Date().toISOString(),
                 metadata: { xp_earned: XP_FOR_WAITLIST_JOIN }
               });
+            if (insSessErr) console.warn('Waitlist XP session insert warning:', insSessErr?.message || insSessErr);
           }
         } catch { /* XP tracking non-critical */ }
       }

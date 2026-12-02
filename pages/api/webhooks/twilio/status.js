@@ -2,77 +2,89 @@
  * Twilio SMS Status Webhook
  * POST /api/commander/webhooks/twilio/status - Receive SMS delivery status updates
  *
- * SECURITY: Validates Twilio request signatures to prevent spoofed webhook calls.
- * Attackers cannot forge delivery statuses without the TWILIO_AUTH_TOKEN secret.
- * Reference: https://www.twilio.com/docs/usage/webhooks/webhooks-security
+ * Security & Reliability Hardening (Round 2A):
+ *  - Verifies Twilio HMAC-SHA1 signature with crypto.timingSafeEqual BEFORE
+ *    any rate-limiting so bulk broadcast status callbacks are never 429'd
+ *  - Reconstructs proxy proto/host cleanly (first comma-separated value) and
+ *    checks both exact `req.url` and canonical `/api/commander/webhooks/twilio/status`
+ *  - Merges existing `commander_notifications.metadata` JSONB instead of wiping it
+ *  - Returns HTTP 500 on DB errors so Twilio retries transient failures
+ *  - Sets `Cache-Control: private, no-store`
  */
-import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import crypto from 'crypto';
+import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function verifyTwilioSignature(authToken, receivedSig, candidateUrls, params) {
+  const sortedKeys = Object.keys(params || {}).sort();
+  const paramString = sortedKeys.reduce((acc, key) => acc + key + String(params[key] ?? ''), '');
+  const receivedBuf = Buffer.from(String(receivedSig), 'utf8');
+
+  for (const url of candidateUrls) {
+    const expectedSig = crypto
+      .createHmac('sha1', authToken)
+      .update(Buffer.from(url + paramString, 'utf8'))
+      .digest('base64');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (expectedBuf.length === receivedBuf.length && crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
+      return true;
     }
-    return _supabase;
+  }
+  return false;
 }
 
 export default async function handler(req, res) {
-  try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
+  res.setHeader('Cache-Control', 'private, no-store');
 
+  try {
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({ error: 'Method Not Allowed' });
     }
 
-    // ── Twilio Signature Validation ───────────────────────────────────────────
-    // Prevents unauthenticated callers from spoofing SMS delivery statuses.
-    //
-    // SECURITY: Signature verification is REQUIRED.
-    // If the auth token is not configured, reject all events. This previously
-    // failed OPEN: an unset TWILIO_AUTH_TOKEN only logged a warning and the
-    // handler carried on, so any unsigned POST to this endpoint was accepted
-    // as genuine Twilio traffic and could forge SMS delivery statuses.
+    // ── Twilio Signature Validation (runs BEFORE any rate limit) ──────────────
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
     if (!twilioAuthToken) {
-      console.warn('TWILIO_AUTH_TOKEN not configured - rejecting webhook');
+      console.warn('[twilio-webhook] TWILIO_AUTH_TOKEN not configured - rejecting webhook');
       return res.status(500).json({ error: 'Webhook Auth Token Not Configured' });
     }
 
     const twilioSignature = req.headers['x-twilio-signature'];
-    if (!twilioSignature) {
+    if (!twilioSignature || typeof twilioSignature !== 'string') {
       console.warn('[twilio-webhook] Missing X-Twilio-Signature header - rejecting');
       return res.status(403).json({ error: 'Missing Webhook Signature' });
     }
 
-    // Reconstruct the URL as Twilio sees it
-    const proto = req.headers['x-forwarded-proto'] || 'https';
-    const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const webhookUrl = `${proto}://${host}/api/commander/webhooks/twilio/status`;
+    // Handle comma-separated proxy headers cleanly
+    const rawProto = req.headers['x-forwarded-proto'] || 'https';
+    const proto = String(rawProto).split(',')[0].trim() || 'https';
+    const rawHost = req.headers['x-forwarded-host'] || req.headers.host || '';
+    const host = String(rawHost).split(',')[0].trim();
 
-    // Build the validation string: URL + sorted form params
-    const params = req.body || {};
-    const sortedKeys = Object.keys(params || {}).sort();
-    const paramString = sortedKeys.reduce((acc, key) => acc + key + params[key], '');
-    const validationString = webhookUrl + paramString;
+    if (!host) {
+      return res.status(400).json({ error: 'Missing Request Host' });
+    }
 
-    // Compute HMAC-SHA1
-    const expectedSignature = crypto
-      .createHmac('sha1', twilioAuthToken)
-      .update(Buffer.from(validationString, 'utf-8'))
-      .digest('base64');
+    const reqUrl = typeof req.url === 'string' && req.url.startsWith('/') ? req.url : '/api/commander/webhooks/twilio/status';
+    const candidateUrls = Array.from(
+      new Set([
+        `${proto}://${host}${reqUrl}`,
+        `${proto}://${host}/api/commander/webhooks/twilio/status`,
+      ])
+    );
 
-    // Constant-time comparison to prevent timing attacks
-    const expected = Buffer.from(expectedSignature);
-    const received = Buffer.from(twilioSignature);
-    const valid = expected.length === received.length &&
-      crypto.timingSafeEqual(expected, received);
+    const params = req.body && typeof req.body === 'object' ? req.body : {};
+    const valid = verifyTwilioSignature(twilioAuthToken, twilioSignature, candidateUrls, params);
 
     if (!valid) {
       console.warn('[twilio-webhook] Invalid signature - possible spoofed request');
@@ -80,81 +92,79 @@ export default async function handler(req, res) {
     }
     // ─────────────────────────────────────────────────────────────────────────
 
-    try {
-      // Twilio sends form-encoded data
-      const {
-        MessageSid,
-        MessageStatus,
-        To,
-        From,
-        ErrorCode,
-        ErrorMessage
-      } = req.body;
+    const {
+      MessageSid,
+      MessageStatus,
+      ErrorCode,
+      ErrorMessage,
+    } = params;
 
-      if (!MessageSid || !MessageStatus) {
-        return res.status(400).json({ error: 'Missing Required Fields' });
-      }
-
-      // Map Twilio status to our status
-      const statusMap = {
-        queued: 'pending',
-        sent: 'sent',
-        delivered: 'delivered',
-        undelivered: 'failed',
-        failed: 'failed'
-      };
-
-      const mappedStatus = statusMap[MessageStatus] || MessageStatus;
-
-      // Update notification by message_sid in metadata
-      const { data: notifications, error: findError } = await getSupabase()
-        .from('commander_notifications')
-        .select('id')
-        .eq('channel', 'sms')
-        .contains('metadata', { message_sid: MessageSid })
-        .limit(100);
-
-      if (findError) {
-        console.warn('Find notification error:', findError);
-      }
-
-      if (notifications && notifications.length > 0) {
-        const updates = {
-          status: mappedStatus,
-          metadata: {
-            message_sid: MessageSid,
-            twilio_status: MessageStatus,
-            error_code: ErrorCode,
-            error_message: ErrorMessage
-          }
-        };
-
-        if (mappedStatus === 'delivered') {
-          updates.delivered_at = new Date().toISOString();
-        }
-
-        const { error: updateError } = await getSupabase()
-          .from('commander_notifications')
-          .update(updates)
-          .eq('id', notifications[0].id);
-
-        if (updateError) {
-          console.warn('Update notification error:', updateError);
-        }
-      }
-
-      // Always return 200 to acknowledge receipt to Twilio
-      return res.status(200).json({ received: true });
-
-    } catch (error) {
-      console.warn('Twilio webhook error:', error);
-      // Still return 200 to prevent Twilio from retrying
-      return res.status(200).json({ received: true, error: 'Internal Server Error' });
+    if (!MessageSid || !MessageStatus) {
+      return res.status(400).json({ error: 'Missing Required Fields' });
     }
 
+    const statusMap = {
+      queued: 'pending',
+      sent: 'sent',
+      delivered: 'delivered',
+      undelivered: 'failed',
+      failed: 'failed',
+    };
+
+    const mappedStatus = statusMap[MessageStatus] || MessageStatus;
+
+    // Fetch existing `metadata` alongside `id` so we MERGE instead of wiping it
+    const { data: notifications, error: findError } = await getSupabase()
+      .from('commander_notifications')
+      .select('id, metadata')
+      .eq('channel', 'sms')
+      .contains('metadata', { message_sid: MessageSid })
+      .limit(10);
+
+    if (findError) {
+      console.warn('[twilio-webhook] Find notification error:', findError.message);
+      return res.status(500).json({ error: 'Webhook Handler Failed' });
+    }
+
+    if (notifications && notifications.length > 0) {
+      const target = notifications[0];
+      const existingMeta =
+        target.metadata && typeof target.metadata === 'object' && !Array.isArray(target.metadata)
+          ? target.metadata
+          : {};
+
+      const mergedMetadata = {
+        ...existingMeta,
+        message_sid: MessageSid,
+        twilio_status: MessageStatus,
+        ...(ErrorCode !== undefined && ErrorCode !== '' ? { error_code: ErrorCode } : {}),
+        ...(ErrorMessage !== undefined && ErrorMessage !== '' ? { error_message: ErrorMessage } : {}),
+      };
+
+      const updates = {
+        status: mappedStatus,
+        metadata: mergedMetadata,
+      };
+
+      if (mappedStatus === 'delivered') {
+        updates.delivered_at = new Date().toISOString();
+      }
+
+      const { error: updateError } = await getSupabase()
+        .from('commander_notifications')
+        .update(updates)
+        .eq('id', target.id);
+
+      if (updateError) {
+        console.warn('[twilio-webhook] Update notification error:', updateError.message);
+        return res.status(500).json({ error: 'Webhook Handler Failed' });
+      }
+    }
+
+    return res.status(200).json({ received: true });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[twilio-webhook] unhandled error:', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
@@ -162,6 +172,6 @@ export default async function handler(req, res) {
 // Body parsing enabled - Twilio sends form-encoded data
 export const config = {
   api: {
-    bodyParser: true
-  }
+    bodyParser: true,
+  },
 };

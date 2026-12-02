@@ -113,14 +113,16 @@ export default async function handler(req, res) {
         .select('id, table_number, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', start)
-        .lte('started_at', end),
+        .lte('started_at', end)
+        .limit(5000),
       getSupabase()
         .from('commander_cash_transactions')
         .select('amount, table_number, voided_at')
         .eq('venue_id', venueId)
         .eq('type', 'time_purchase')
         .gte('created_at', start)
-        .lte('created_at', end),
+        .lte('created_at', end)
+        .limit(5000),
     ]);
 
     if (tablesRes.error) throw tablesRes.error;
@@ -132,6 +134,7 @@ export default async function handler(req, res) {
       });
       throw sessionsRes.error;
     }
+    if (timeRevRes.error) throw timeRevRes.error;
 
     const allTables = tablesRes.data || [];
     const tables = mode === 'cash'

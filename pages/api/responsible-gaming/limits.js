@@ -4,9 +4,20 @@
  * PUT /api/commander/responsible-gaming/limits - Upsert limits (staff-assisted via PIN/owner session, or player self)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+
+const LIMIT_RELAXATION_COOLING_HOURS = 24;
+const LIMIT_FIELDS = [
+  'daily_limit',
+  'weekly_limit',
+  'monthly_limit',
+  'session_limit',
+  'loss_limit',
+  'time_limit_hours'
+];
 
 let _supabase = null;
 function getSupabase() {
@@ -32,11 +43,26 @@ function parseOptionalLimit(value, fieldLabel) {
   return { value: num === 0 ? null : num };
 }
 
-async function resolveCaller(req, res) {
-  // PIN-authenticated and owner staff sessions authenticate through guardStaff
+function isLimitRelaxation(existing, nextParsed, nextEnabled) {
+  if (!existing || existing.enabled === false) return false;
+  if (nextEnabled === false) return true;
+  for (const key of LIMIT_FIELDS) {
+    const prevVal = Number(existing[key]);
+    if (Number.isFinite(prevVal) && prevVal > 0) {
+      const nextVal = nextParsed[key];
+      if (nextVal === null || nextVal === undefined || Number(nextVal) > prevVal) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function resolveCaller(req, res, { requireManager = false } = {}) {
+  // PIN-authenticated and owner staff sessions authenticate through guardStaff/guardManager
   // without requiring a redundant Bearer JWT.
   if (req.headers['x-staff-session']) {
-    const staff = await guardStaff(req, res);
+    const staff = requireManager ? await guardManager(req, res) : await guardStaff(req, res);
     if (!staff) return null;
     return { mode: 'staff', staff };
   }
@@ -87,10 +113,14 @@ async function resolveTargetPlayerIds(supabase, rawTargetId, venueId) {
     || (members || [])[0]
     || null;
 
+  if (!member) {
+    return { canonicalId: null, candidateIds: [], member: null };
+  }
+
   const candidateIds = Array.from(
-    new Set([safeId, member?.id, member?.user_id].filter(Boolean).map(String))
+    new Set([member.id, member.user_id].filter(Boolean).map(String))
   );
-  const canonicalId = member?.user_id || member?.id || safeId;
+  const canonicalId = member.user_id || member.id;
 
   return { canonicalId, candidateIds, member };
 }
@@ -137,10 +167,13 @@ async function handleGet(req, res) {
 
     if (caller.mode === 'staff') {
       const staffVenueId = caller.staff?.venue_id ?? null;
-      if (req.query.venue_id && staffVenueId !== null && String(req.query.venue_id) !== String(staffVenueId)) {
+      if (req.query.venue_id && denyCrossVenue(res, caller.staff, { venue_id: req.query.venue_id }, 'Venue')) {
+        return;
+      }
+      if (staffVenueId === null || staffVenueId === undefined || staffVenueId === '') {
         return res.status(403).json({
           success: false,
-          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
+          error: { code: 'FORBIDDEN', message: 'Valid Venue Session Required' }
         });
       }
 
@@ -153,6 +186,12 @@ async function handleGet(req, res) {
       }
 
       const resolved = await resolveTargetPlayerIds(supabase, rawTarget, staffVenueId);
+      if (!resolved.member || !resolved.canonicalId) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found At This Venue' }
+        });
+      }
       candidateIds = resolved.candidateIds;
       canonicalId = resolved.canonicalId;
     } else {
@@ -194,37 +233,12 @@ async function handleGet(req, res) {
 }
 
 async function handleUpdate(req, res) {
-  const caller = await resolveCaller(req, res);
+  const caller = await resolveCaller(req, res, { requireManager: true });
   if (!caller) return;
 
   const supabase = getSupabase();
 
   try {
-    let targetPlayerId = null;
-
-    if (caller.mode === 'staff') {
-      const staffVenueId = caller.staff?.venue_id ?? null;
-      if (req.body?.venue_id && staffVenueId !== null && String(req.body.venue_id) !== String(staffVenueId)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Cannot Update Limits For Another Venue' }
-        });
-      }
-
-      const rawTarget = req.body?.member_id || req.body?.player_id;
-      if (!rawTarget) {
-        return res.status(400).json({
-          success: false,
-          error: { code: 'MISSING_FIELDS', message: 'Player Or Member Selection Required' }
-        });
-      }
-
-      const resolved = await resolveTargetPlayerIds(supabase, rawTarget, staffVenueId);
-      targetPlayerId = resolved.canonicalId;
-    } else {
-      targetPlayerId = caller.user.id;
-    }
-
     const fieldSpecs = [
       ['daily_limit', 'Daily Limit'],
       ['weekly_limit', 'Weekly Limit'],
@@ -247,6 +261,69 @@ async function handleUpdate(req, res) {
     }
 
     const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : true;
+
+    let targetPlayerId = null;
+    let candidateIds = [];
+
+    if (caller.mode === 'staff') {
+      const staffVenueId = caller.staff?.venue_id ?? null;
+      if (req.body?.venue_id && denyCrossVenue(res, caller.staff, { venue_id: req.body.venue_id }, 'Limits')) {
+        return;
+      }
+      if (staffVenueId === null || staffVenueId === undefined || staffVenueId === '') {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Valid Venue Session Required' }
+        });
+      }
+
+      const rawTarget = req.body?.member_id || req.body?.player_id;
+      if (!rawTarget) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'MISSING_FIELDS', message: 'Player Or Member Selection Required' }
+        });
+      }
+
+      const resolved = await resolveTargetPlayerIds(supabase, rawTarget, staffVenueId);
+      if (!resolved.member || !resolved.canonicalId) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'MEMBER_NOT_FOUND', message: 'Member Not Found At This Venue' }
+        });
+      }
+      targetPlayerId = resolved.canonicalId;
+      candidateIds = resolved.candidateIds;
+    } else {
+      targetPlayerId = caller.user.id;
+      candidateIds = [caller.user.id];
+    }
+
+    // Enforce 24-hour cooling-off period on any limit increase or disabling
+    const { data: existingRows, error: existingErr } = await supabase
+      .from('commander_spending_limits')
+      .select('*')
+      .in('player_id', candidateIds)
+      .limit(5);
+
+    if (existingErr && existingErr.code !== 'PGRST116') throw existingErr;
+
+    const existing = Array.isArray(existingRows) ? existingRows[0] || null : (existingRows || null);
+    if (existing && isLimitRelaxation(existing, parsed, enabled)) {
+      const lastChangedIso = existing.updated_at || existing.created_at;
+      const lastChangedMs = lastChangedIso ? new Date(lastChangedIso).getTime() : NaN;
+      const coolingMs = LIMIT_RELAXATION_COOLING_HOURS * 60 * 60 * 1000;
+      if (Number.isFinite(lastChangedMs) && Date.now() - lastChangedMs < coolingMs) {
+        const remainingHours = Math.max(1, Math.ceil((coolingMs - (Date.now() - lastChangedMs)) / (60 * 60 * 1000)));
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'COOLING_PERIOD',
+            message: `Limit Relaxation Cooling-Off Active (${remainingHours} Hours Remaining)`
+          }
+        });
+      }
+    }
 
     const { data: limits, error } = await supabase
       .from('commander_spending_limits')

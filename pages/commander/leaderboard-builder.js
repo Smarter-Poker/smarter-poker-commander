@@ -23,6 +23,7 @@ import PageBar from '../../src/components/commander/shared/PageBar';
 import { browserTimeZone, businessDateKey, endOfMonthKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { downloadCsv } from '../../src/lib/commander/reportExport';
 
 const BOARD_TYPES = [
   { value: 'custom', label: 'Custom Points', Icon: Star, desc: 'Manually Assign Points To Players' },
@@ -579,9 +580,10 @@ export default function LeaderboardBuilder() {
   const exportBoardCsv = (board) => {
     const list = entries[board.id] || [];
     const prizes = asArray(board.prizes);
-    const rows = [
-      ['Rank', 'Player', 'Score', 'Hours Played', 'Sessions', 'Qualifying Events', 'Projected Prize'],
-      ...list.map((e, i) => [
+    downloadCsv({
+      filename: `leaderboard-${String(board.name || board.id).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`,
+      headers: ['Rank', 'Player', 'Score', 'Hours Played', 'Sessions', 'Qualifying Events', 'Projected Prize'],
+      rows: list.map((e, i) => [
         e.rank || i + 1,
         e.player_name || e.profiles?.display_name || 'Player',
         e.score || 0,
@@ -590,15 +592,7 @@ export default function LeaderboardBuilder() {
         e.qualifying_events || 0,
         prizes[i]?.description || '',
       ]),
-    ];
-    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `leaderboard-${String(board.name || board.id).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    });
   };
 
   const expandBoard = (id) => {

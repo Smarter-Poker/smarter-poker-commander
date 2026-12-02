@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, requireStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../src/lib/commander/businessDate';
@@ -24,14 +25,7 @@ async function authenticateScheduleStaff(req, res, venueId, allowedRoles = null)
   if (req.headers['x-staff-session']) {
     const staff = await guardStaff(req, res);
     if (!staff) return null;
-    if (staff.venue_id !== undefined && staff.venue_id !== null
-        && String(staff.venue_id) !== String(venueId)) {
-      res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' },
-      });
-      return null;
-    }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Schedule')) return null;
     if (allowedRoles && !allowedRoles.includes(staff.role)) {
       res.status(403).json({
         success: false,
@@ -140,7 +134,7 @@ async function handleCreate(req, res) {
   try {
     const { data: dealer, error: dealerError } = await getSupabase()
       .from('commander_dealers')
-      .select('id, name')
+      .select('id, name, is_active')
       .eq('id', dealer_id)
       .eq('venue_id', venue_id)
       .maybeSingle();
@@ -149,6 +143,13 @@ async function handleCreate(req, res) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Dealer Not Found At This Venue' },
+      });
+    }
+
+    if (dealer.is_active === false) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'DEALER_INACTIVE', message: 'Cannot Assign An Archived Or Inactive Dealer' },
       });
     }
 
@@ -168,19 +169,64 @@ async function handleCreate(req, res) {
 
     const nowIso = new Date().toISOString();
 
-    await getSupabase()
+    // Find displaced dealer(s) currently dealing at this table (by table_id or table_number)
+    const displacedIds = new Set();
+    const { data: openById, error: openIdErr } = await getSupabase()
+      .from('commander_dealer_rotations')
+      .select('dealer_id')
+      .eq('venue_id', venue_id)
+      .eq('table_id', table_id)
+      .is('ended_at', null);
+    if (openIdErr) console.warn('[schedule] open rotation lookup warning:', openIdErr?.message || openIdErr);
+    (openById || []).forEach(r => { if (r?.dealer_id) displacedIds.add(r.dealer_id); });
+
+    if (table.table_number != null) {
+      const { data: openByNum, error: openNumErr } = await getSupabase()
+        .from('commander_dealer_rotations')
+        .select('dealer_id')
+        .eq('venue_id', venue_id)
+        .eq('table_number', table.table_number)
+        .is('ended_at', null);
+      if (openNumErr) console.warn('[schedule] open rotation lookup by number warning:', openNumErr?.message || openNumErr);
+      (openByNum || []).forEach(r => { if (r?.dealer_id) displacedIds.add(r.dealer_id); });
+    }
+
+    const { error: endSelfErr } = await getSupabase()
       .from('commander_dealer_rotations')
       .update({ ended_at: nowIso })
       .eq('dealer_id', dealer_id)
       .eq('venue_id', venue_id)
       .is('ended_at', null);
+    if (endSelfErr) throw endSelfErr;
 
-    await getSupabase()
+    const { error: endTblIdErr } = await getSupabase()
       .from('commander_dealer_rotations')
       .update({ ended_at: nowIso })
       .eq('table_id', table_id)
       .eq('venue_id', venue_id)
       .is('ended_at', null);
+    if (endTblIdErr) throw endTblIdErr;
+
+    if (table.table_number != null) {
+      const { error: endTblNumErr } = await getSupabase()
+        .from('commander_dealer_rotations')
+        .update({ ended_at: nowIso })
+        .eq('table_number', table.table_number)
+        .eq('venue_id', venue_id)
+        .is('ended_at', null);
+      if (endTblNumErr) throw endTblNumErr;
+    }
+
+    // Reset displaced dealer(s) back to 'available'
+    const toReset = Array.from(displacedIds).filter(id => String(id) !== String(dealer_id));
+    if (toReset.length > 0) {
+      const { error: resetErr } = await getSupabase()
+        .from('commander_dealers')
+        .update({ current_status: 'available', break_started_at: null })
+        .eq('venue_id', venue_id)
+        .in('id', toReset);
+      if (resetErr) console.warn('[schedule] reset displaced dealer status warning:', resetErr?.message || resetErr);
+    }
 
     const { data: rotation, error: insertError } = await getSupabase()
       .from('commander_dealer_rotations')
@@ -199,6 +245,14 @@ async function handleCreate(req, res) {
       .maybeSingle();
 
     if (insertError) throw insertError;
+
+    // Mark incoming dealer as dealing
+    const { error: statusErr } = await getSupabase()
+      .from('commander_dealers')
+      .update({ current_status: 'dealing', break_started_at: null })
+      .eq('id', dealer_id)
+      .eq('venue_id', venue_id);
+    if (statusErr) console.warn('[schedule] dealer status update warning:', statusErr?.message || statusErr);
 
     return res.status(201).json({
       success: true,

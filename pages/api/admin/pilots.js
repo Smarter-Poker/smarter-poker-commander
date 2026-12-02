@@ -12,7 +12,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
-import { guardManager, getUser } from '../../../src/lib/commander/auth';
+import { resolveAdminScope, isPlatformSuperAdmin } from '../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -27,52 +27,6 @@ function getSupabase() {
 }
 
 const ALLOWED_PILOT_STATUSES = new Set(['active', 'completed', 'paused', 'cancelled']);
-
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
-async function isPlatformSuperAdmin(supabase, req, res, staff) {
-  const user = await getUser(req, res).catch(() => null);
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  const userId = user?.id || staff.user_id || staff.linked_user_id || null;
-  const appMeta = user?.app_metadata || {};
-
-  if (
-    staff.role === 'admin' ||
-    (user?.email && emailAllowlist.has(user.email.toLowerCase())) ||
-    (userId && idAllowlist.has(String(userId).toLowerCase())) ||
-    appMeta.role === 'super_admin' ||
-    appMeta.is_platform_admin === true ||
-    appMeta.platform_admin === true
-  ) {
-    return true;
-  }
-
-  if (userId) {
-    const { data: adminRow } = await supabase
-      .from('commander_staff')
-      .select('id')
-      .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-      .eq('role', 'admin')
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle();
-    if (adminRow) return true;
-  }
-
-  return false;
-}
 
 function nullableFloat(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -96,12 +50,12 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
-
     const supabase = getSupabase();
-    const isSuperAdmin = await isPlatformSuperAdmin(supabase, req, res, staff);
-    if (!isSuperAdmin) {
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (!scope.ok) {
+      return res.status(scope.status || 401).json({ success: false, error: scope.error });
+    }
+    if (!scope.isSuperAdmin && !isPlatformSuperAdmin(scope.user, scope.staff)) {
       return res.status(403).json({
         success: false,
         error: { code: 'FORBIDDEN', message: 'Platform Admin Access Required' },
@@ -118,11 +72,18 @@ export default async function handler(req, res) {
           });
         }
 
-        const { data: existing } = await supabase
+        const { data: existing, error: existingErr } = await supabase
           .from('commander_pilot_venues')
           .select('id')
           .eq('venue_id', venue_id)
           .maybeSingle();
+        if (existingErr) {
+          console.warn('Commander admin pilots lookup error:', existingErr);
+          return res.status(500).json({
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Check Existing Pilot' },
+          });
+        }
         if (existing) {
           return res.status(409).json({
             success: false,
@@ -137,20 +98,11 @@ export default async function handler(req, res) {
         };
         if (notes) insertRow.notes = String(notes).slice(0, 2000);
 
-        let { data, error } = await supabase
+        const { data, error } = await supabase
           .from('commander_pilot_venues')
           .insert(insertRow)
           .select()
           .maybeSingle();
-
-        if (error && insertRow.notes && /notes/i.test(error.message || '')) {
-          delete insertRow.notes;
-          ({ data, error } = await supabase
-            .from('commander_pilot_venues')
-            .insert(insertRow)
-            .select()
-            .maybeSingle());
-        }
 
         if (error) {
           console.warn('Commander admin pilots insert error:', error);

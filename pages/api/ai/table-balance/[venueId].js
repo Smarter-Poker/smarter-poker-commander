@@ -5,7 +5,8 @@
  * Per API_REFERENCE.md
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { requireStaff } from '../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -21,6 +22,8 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -35,13 +38,20 @@ export default async function handler(req, res) {
     if (!venueId) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'venue_id required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Venue ID Required' }
       });
     }
 
-    // Require floor staff or higher for table balance suggestions
-    const staff = await requireStaff(req, res, venueId, ['owner', 'manager', 'floor']);
+    // Require floor/dualrate/manager/owner staff session (PIN-terminal & owner compatible)
+    const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+    if (!['owner', 'manager', 'dualrate', 'floor'].includes(staff.role)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Floor Or Manager Role Required' }
+      });
+    }
 
     try {
       // Get all running games at this venue
@@ -68,17 +78,22 @@ export default async function handler(req, res) {
         throw gamesError;
       }
 
-      // Get seats for each game
-      const gameIds = (games || []).map(g => g.id);
-      const { data: seats, error: seatsError } = await getSupabase()
-        .from('commander_seats')
-        .select('game_id, seat_number, player_id, player_name, seated_at, status')
-        .in('game_id', gameIds.length > 0 ? gameIds : ['none'])
-        .eq('status', 'occupied')
-            .limit(100)
+      // Get seats only when at least one running game exists (avoid UUID 22P02 on ['none'])
+      const gameIds = (games || []).map(g => g.id).filter(Boolean);
+      let seats = [];
+      if (gameIds.length > 0) {
+        const { data: seatsData, error: seatsError } = await getSupabase()
+          .from('commander_seats')
+          .select('game_id, seat_number, player_id, player_name, seated_at, status')
+          .in('game_id', gameIds)
+          .eq('status', 'occupied')
+          .limit(1000);
 
-      if (seatsError) {
-        console.warn('Seats fetch error:', seatsError);
+        if (seatsError) {
+          console.warn('Seats fetch error:', seatsError);
+          throw seatsError;
+        }
+        seats = seatsData || [];
       }
 
       // Group games by type and stakes

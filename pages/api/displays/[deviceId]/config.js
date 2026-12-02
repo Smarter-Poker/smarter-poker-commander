@@ -6,6 +6,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -70,19 +71,22 @@ async function handleGet(req, res, deviceId, staff) {
       .eq('device_id', deviceId)
       .maybeSingle();
 
-    if (error || !display) {
+    if (error) {
+      console.warn('Get config query error:', error.message || error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Get Config' }
+      });
+    }
+
+    if (!display) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
       });
     }
 
-    if (staff && staff !== true && staff.venue_id != null && String(display.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, staff, display, 'Display')) return;
 
     return res.status(200).json({
       success: true,
@@ -98,6 +102,7 @@ async function handleGet(req, res, deviceId, staff) {
 }
 
 async function handlePatch(req, res, deviceId, staff) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   const {
     table_id,
     device_name,
@@ -106,7 +111,7 @@ async function handlePatch(req, res, deviceId, staff) {
     rotation_screens,
     rotation_interval,
     config
-  } = req.body;
+  } = body;
 
   try {
     // 2026-07-25 audit fix: the display must belong to the staff member's
@@ -117,24 +122,51 @@ async function handlePatch(req, res, deviceId, staff) {
       .eq('device_id', deviceId)
       .maybeSingle();
 
-    if (loadError || !existing) {
+    if (loadError) {
+      console.warn('Load display for patch error:', loadError.message || loadError);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Load Display' }
+      });
+    }
+
+    if (!existing) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
       });
     }
-    if (String(existing.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-      });
+    if (denyCrossVenue(res, staff, existing, 'Display')) return;
+
+    // Validate table_id belongs to this venue when non-null
+    if (table_id !== undefined && table_id !== null && table_id !== '') {
+      const { data: tableRow, error: tableErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id, venue_id')
+        .eq('id', table_id)
+        .maybeSingle();
+
+      if (tableErr) {
+        console.warn('Validate display table_id error:', tableErr.message || tableErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Validate Table' }
+        });
+      }
+      if (!tableRow) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Table Not Found' }
+        });
+      }
+      if (denyCrossVenue(res, staff, tableRow, 'Table')) return;
     }
 
     // 2026-07-25 audit fix: dropped updated_at - commander_table_displays has
     // no such column and the write errored against production.
     const updates = {};
 
-    if (table_id !== undefined) updates.table_id = table_id;
+    if (table_id !== undefined) updates.table_id = table_id || null;
     if (device_name !== undefined) updates.device_name = device_name;
     if (device_type !== undefined) updates.device_type = device_type;
     if (display_mode !== undefined) updates.display_mode = display_mode;
@@ -153,10 +185,19 @@ async function handlePatch(req, res, deviceId, staff) {
       .from('commander_table_displays')
       .update(updates)
       .eq('device_id', deviceId)
+      .eq('venue_id', existing.venue_id)
       .select()
       .maybeSingle();
 
-    if (error || !display) {
+    if (error) {
+      console.warn('Update config DB error:', error.message || error);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Update Config' }
+      });
+    }
+
+    if (!display) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
@@ -185,23 +226,27 @@ async function handleDelete(req, res, deviceId, staff) {
       .eq('device_id', deviceId)
       .maybeSingle();
 
-    if (loadError || !existing) {
+    if (loadError) {
+      console.warn('Load display for delete error:', loadError.message || loadError);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Load Display' }
+      });
+    }
+
+    if (!existing) {
       return res.status(404).json({
         success: false,
         error: { code: 'NOT_FOUND', message: 'Display Not Found' }
       });
     }
-    if (String(existing.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-      });
-    }
+    if (denyCrossVenue(res, staff, existing, 'Display')) return;
 
     const { error } = await getSupabase()
       .from('commander_table_displays')
       .delete()
-      .eq('device_id', deviceId);
+      .eq('device_id', deviceId)
+      .eq('venue_id', existing.venue_id);
 
     if (error) throw error;
 

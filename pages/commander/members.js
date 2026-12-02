@@ -29,6 +29,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
+import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import LoadError from '../../src/components/commander/shared/LoadError';
 
 const TIER_COLORS = {
@@ -89,12 +90,6 @@ function formatTierLabel(tier) {
   if (!tier) return '--';
   const key = String(tier).toLowerCase();
   return TIER_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function csvCell(val) {
-  const s = val == null ? '' : String(val);
-  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
 }
 
 export default function MembersPage() {
@@ -327,12 +322,16 @@ export default function MembersPage() {
 
   const handleMemberCreated = (newMember) => {
     if (!newMember?.id) return;
+    const alreadyExists = members.some((m) => m.id === newMember.id);
     setMembers((prev) => {
-      const exists = prev.some((m) => m.id === newMember.id);
-      if (exists) return prev.map((m) => (m.id === newMember.id ? newMember : m));
-      setTotal((t) => t + 1);
+      if (prev.some((m) => m.id === newMember.id)) {
+        return prev.map((m) => (m.id === newMember.id ? newMember : m));
+      }
       return [newMember, ...prev];
     });
+    if (!alreadyExists) {
+      setTotal((t) => t + 1);
+    }
     setSelectedMember(newMember);
     broadcastChange('members');
     busEmit.celebration('confetti');
@@ -377,7 +376,7 @@ export default function MembersPage() {
         'Tier', 'Status', 'Membership Expires', 'Time Balance (Minutes)',
         'Comp Balance', 'Total Visits', 'DOB', 'Notes',
       ];
-      const lines = [headers.map(csvCell).join(',')];
+      const lines = [headers.map(escapeCsvCell).join(',')];
       for (const m of list) {
         lines.push([
           m.member_number || '',
@@ -393,7 +392,7 @@ export default function MembersPage() {
           m.total_visits ?? 0,
           m.date_of_birth || '',
           m.notes || '',
-        ].map(csvCell).join(','));
+        ].map(escapeCsvCell).join(','));
       }
 
       const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
@@ -405,7 +404,13 @@ export default function MembersPage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      setToast({ type: 'success', text: `Exported ${list.length} Members` });
+      const totalMatched = typeof apiData(json).total === 'number' ? apiData(json).total : list.length;
+      setToast({
+        type: 'success',
+        text: totalMatched > list.length
+          ? `Exported First ${list.length} Of ${totalMatched} Members`
+          : `Exported ${list.length} Members`,
+      });
     } catch {
       setToast({ type: 'error', text: 'Export Failed. Please Try Again.' });
     } finally {
@@ -867,11 +872,10 @@ export default function MembersPage() {
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
           venueId={venueId}
-          onMemberFound={(m) => { setShowScanModal(false); openMemberDetail(m); }}
           onCheckIn={handleScanCheckIn}
-          onWaitlist={handleScanWaitlist}
+          onAddToWaitlist={handleScanWaitlist}
           onViewProfile={handleScanViewProfile}
-          onCashier={handleScanCashier}
+          onOpenCashier={handleScanCashier}
         />
         {selectedMember && (
           <MemberDetailPanel

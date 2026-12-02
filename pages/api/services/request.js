@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { getUser, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -92,12 +93,8 @@ export default async function handler(req, res) {
       }
     }
 
-    if (staff && staff.venue_id !== undefined && staff.venue_id !== null
-        && venue_id && String(staff.venue_id) !== String(venue_id)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
+    if (staff && venue_id !== undefined && venue_id !== null && venue_id !== '') {
+      if (denyCrossVenue(res, staff, { venue_id }, 'Service Request')) return;
     }
 
     const effectiveVenueId = (staff && staff.venue_id) ? staff.venue_id : venue_id;
@@ -138,6 +135,17 @@ export default async function handler(req, res) {
         }
       }
 
+      // Preserve UUID/string table_id verbatim (never parseInt a UUID!)
+      const cleanTableId = typeof table_id === 'string' && table_id.trim()
+        ? table_id.trim().slice(0, 128)
+        : (typeof table_id === 'number' && Number.isInteger(table_id) ? String(table_id) : null);
+      const parsedTableNumber = table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
+        ? parseInt(table_number, 10)
+        : null;
+      const parsedSeatNumber = seat_number !== undefined && seat_number !== null && String(seat_number).trim() !== ''
+        ? parseInt(seat_number, 10)
+        : null;
+
       // Create the service request
       const { data: request, error } = await getSupabase()
         .from('commander_service_requests')
@@ -146,10 +154,10 @@ export default async function handler(req, res) {
           venue_id: effectiveVenueId,
           request_type,
           details: {
-            ...(details || {}),
-            table_id: table_id ? parseInt(table_id, 10) : null,
-            table_number: table_number ? parseInt(table_number, 10) : null,
-            seat_number: seat_number ? parseInt(seat_number, 10) : null,
+            ...(details && typeof details === 'object' ? details : {}),
+            table_id: cleanTableId,
+            table_number: Number.isInteger(parsedTableNumber) && parsedTableNumber > 0 ? parsedTableNumber : null,
+            seat_number: Number.isInteger(parsedSeatNumber) && parsedSeatNumber > 0 ? parsedSeatNumber : null,
             ...(player_name ? { player_name } : {}),
             ...(source ? { source } : staff ? { source: 'dealer_tablet' } : {})
           },

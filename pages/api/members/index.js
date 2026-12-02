@@ -6,9 +6,14 @@
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
+
+function escapeIlike(val) {
+  return String(val || '').replace(/[\\%_]/g, '\\$&');
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -89,9 +94,8 @@ async function handleList(req, res, staff) {
     return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
   }
 
-  if (staff.venue_id !== undefined && staff.venue_id !== null
-      && String(staff.venue_id) !== String(venue_id)) {
-    return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
+  if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) {
+    return;
   }
 
   const SORT_COLUMNS = {
@@ -148,8 +152,8 @@ async function handleList(req, res, staff) {
   }
 
   if (search) {
-    // Sanitize to prevent PostgREST filter injection
-    const s = String(search).trim().replace(/[,().]/g, ' ').trim();
+    // Sanitize and escape LIKE wildcards to prevent PostgREST filter injection
+    const s = escapeIlike(String(search).trim().replace(/[,().]/g, ' ').trim());
     if (s) {
       query = query.or(
         `first_name.ilike.%${s}%,last_name.ilike.%${s}%,member_number.ilike.%${s}%,phone.ilike.%${s}%,email.ilike.%${s}%`
@@ -201,7 +205,6 @@ async function handleCreate(req, res, staff) {
     time_balance_minutes,
     comp_balance,
     notes,
-    created_by,
   } = req.body || {};
 
   if (!venue_id || !first_name || !last_name) {
@@ -211,9 +214,8 @@ async function handleCreate(req, res, staff) {
     });
   }
 
-  if (staff && staff.venue_id !== undefined && staff.venue_id !== null
-      && String(staff.venue_id) !== String(venue_id)) {
-    return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+  if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) {
+    return;
   }
 
   const dobResult = coerceDateField(date_of_birth);
@@ -233,14 +235,15 @@ async function handleCreate(req, res, staff) {
   const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
 
   try {
-    // Duplicate detection: member_number (if supplied), name, or email in same venue
+    // Duplicate detection with escaped LIKE wildcards: member_number (if supplied), name, or email in same venue
     if (trimmedMemberNum) {
-      const { data: numMatches } = await getSupabase()
+      const { data: numMatches, error: numErr } = await getSupabase()
         .from('commander_members')
         .select('*')
         .eq('venue_id', venue_id)
-        .ilike('member_number', trimmedMemberNum);
+        .ilike('member_number', escapeIlike(trimmedMemberNum));
 
+      if (numErr) throw numErr;
       if (numMatches && numMatches.length > 0) {
         return res.status(200).json({
           success: true,
@@ -251,13 +254,14 @@ async function handleCreate(req, res, staff) {
       }
     }
 
-    const { data: nameMatches } = await getSupabase()
+    const { data: nameMatches, error: nameErr } = await getSupabase()
       .from('commander_members')
       .select('*')
       .eq('venue_id', venue_id)
-      .ilike('first_name', trimmedFirst)
-      .ilike('last_name', trimmedLast);
+      .ilike('first_name', escapeIlike(trimmedFirst))
+      .ilike('last_name', escapeIlike(trimmedLast));
 
+    if (nameErr) throw nameErr;
     if (nameMatches && nameMatches.length > 0) {
       return res.status(200).json({
         success: true,
@@ -268,12 +272,13 @@ async function handleCreate(req, res, staff) {
     }
 
     if (trimmedEmail) {
-      const { data: emailMatches } = await getSupabase()
+      const { data: emailMatches, error: emailErr } = await getSupabase()
         .from('commander_members')
         .select('*')
         .eq('venue_id', venue_id)
-        .ilike('email', trimmedEmail);
+        .ilike('email', escapeIlike(trimmedEmail));
 
+      if (emailErr) throw emailErr;
       if (emailMatches && emailMatches.length > 0) {
         return res.status(200).json({
           success: true,
@@ -284,16 +289,19 @@ async function handleCreate(req, res, staff) {
       }
     }
 
-    // Preserve supplied member_number or auto-generate PREFIX-NNNNN
+    // Preserve supplied member_number or auto-generate collision-safe PREFIX-NNNNN
     let memberNumber = trimmedMemberNum;
-    if (!memberNumber) {
+    let prefix = 'CLUB';
+    let baseSeq = 1;
+    const isAutoNumber = !memberNumber;
+    if (isAutoNumber) {
       const { data: venue } = await getSupabase()
         .from('poker_venues')
         .select('name')
         .eq('id', venue_id)
         .maybeSingle();
 
-      const prefix = (venue?.name || 'CLUB')
+      prefix = (venue?.name || 'CLUB')
         .replace(/[^A-Za-z]/g, '')
         .substring(0, 4)
         .toUpperCase() || 'CLUB';
@@ -303,7 +311,8 @@ async function handleCreate(req, res, staff) {
         .select('id', { count: 'exact', head: true })
         .eq('venue_id', venue_id);
 
-      memberNumber = `${prefix}-${String((count || 0) + 1).padStart(5, '0')}`;
+      baseSeq = (count || 0) + 1;
+      memberNumber = `${prefix}-${String(baseSeq).padStart(5, '0')}`;
     }
 
     const qrCode = `CMD-${venue_id}-${crypto.randomUUID().split('-')[0]}`;
@@ -326,7 +335,7 @@ async function handleCreate(req, res, staff) {
       membership_tier: membership_tier || 'daily',
       membership_status: normalizedStatus,
       notes: notes ? String(notes).trim() || null : null,
-      created_by: created_by || staff?.id || null,
+      created_by: staff?.id || null,
     };
 
     if (memExpiryResult.value !== undefined) {
@@ -339,13 +348,30 @@ async function handleCreate(req, res, staff) {
       insertRow.comp_balance = Math.max(0, Number(comp_balance));
     }
 
-    const { data: member, error } = await getSupabase()
-      .from('commander_members')
-      .insert(insertRow)
-      .select()
-      .maybeSingle();
+    let member = null;
+    let error = null;
+    const maxAttempts = isAutoNumber ? 5 : 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0 && isAutoNumber) {
+        insertRow.member_number = attempt < 3
+          ? `${prefix}-${String(baseSeq + attempt).padStart(5, '0')}`
+          : `${prefix}-${crypto.randomUUID().split('-')[0].slice(0, 6).toUpperCase()}`;
+      }
+      const resInsert = await getSupabase()
+        .from('commander_members')
+        .insert(insertRow)
+        .select()
+        .maybeSingle();
+      member = resInsert.data;
+      error = resInsert.error;
+      if (!error || String(error.code) !== '23505') break;
+    }
 
     if (error) {
+      if (String(error.code) === '23505') {
+        return res.status(409).json({ success: false, error: 'Member Number Already Exists' });
+      }
       console.warn('Member create error:', error);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }

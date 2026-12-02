@@ -312,12 +312,25 @@ async function pushDealers(req, res, tournament, staff) {
         error: { code: 'VALIDATION_ERROR', message: 'Push Interval Must Be Between 5 And 120 Minutes.' }
       });
     }
-    const existingSettings = (tournament.settings && typeof tournament.settings === 'object')
-      ? tournament.settings
-      : {};
+    // Re-read the latest settings immediately before writing so we preserve
+    // any concurrent clock_state mutation written by commander_clock_write.
+    const { data: freshRow, error: freshErr } = await supabase
+      .from('commander_tournaments')
+      .select('settings')
+      .eq('id', tournament.id)
+      .maybeSingle();
+    if (freshErr) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Read Tournament Settings.' }
+      });
+    }
+    const latestSettings = (freshRow?.settings && typeof freshRow.settings === 'object')
+      ? freshRow.settings
+      : ((tournament.settings && typeof tournament.settings === 'object') ? tournament.settings : {});
     const { error: uErr } = await supabase
       .from('commander_tournaments')
-      .update({ settings: { ...existingSettings, dealer_push_interval_minutes: minutes } })
+      .update({ settings: { ...latestSettings, dealer_push_interval_minutes: minutes } })
       .eq('id', tournament.id);
     if (uErr) {
       return res.status(500).json({
@@ -569,6 +582,20 @@ async function pushDealers(req, res, tournament, staff) {
         message: 'The Old Rotations Were Closed But The New Ones Could Not Be Written. Re-Assign The Dealers On The Rotation Screen.'
       }
     });
+  }
+
+  // Clear on_break status & break_started_at for every dealer just pushed onto a table
+  // so dealers pulled back from break are never left permanently flagged on_break.
+  const pushedDealerIds = [...new Set(inserts.map(r => r.dealer_id).filter(Boolean))];
+  if (pushedDealerIds.length > 0) {
+    const { error: dealerStatusErr } = await supabase
+      .from('commander_dealers')
+      .update({ current_status: 'dealing', break_started_at: null })
+      .eq('venue_id', tournament.venue_id)
+      .in('id', pushedDealerIds);
+    if (dealerStatusErr) {
+      console.warn('[tournaments/dealers] failed to clear dealer break status:', dealerStatusErr.message);
+    }
   }
 
   await logAction({ action: 'push_tournament_dealers', category: 'tournament' }, {

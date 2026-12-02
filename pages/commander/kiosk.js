@@ -168,6 +168,9 @@ export default function MembershipKiosk() {
   // Buy-Time Kiosk state
   const [buyTimeMember, setBuyTimeMember] = useState(null);
   const [selectedMinutes, setSelectedMinutes] = useState(60);
+  const [buyTimeRatePerHour, setBuyTimeRatePerHour] = useState(12);
+  const [buyTimeStaffPin, setBuyTimeStaffPin] = useState('');
+  const [buyTimeIntentKey, setBuyTimeIntentKey] = useState('');
 
   // Optional Front-Camera QR Scanner (when BarcodeDetector is available)
   const [cameraActive, setCameraActive] = useState(false);
@@ -811,6 +814,17 @@ export default function MembershipKiosk() {
       }
       setBuyTimeMember(member);
       setSelectedMinutes(60);
+      setBuyTimeStaffPin('');
+      setBuyTimeIntentKey(`kiosk-${member.id}-60-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      // Fetch venue hourly time billing rate for accurate price calculation
+      try {
+        const sRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`);
+        if (sRes.ok) {
+          const sJson = await sRes.json().catch(() => null);
+          const rate = Number(apiData(sJson).time_billing_rate);
+          if (Number.isFinite(rate) && rate > 0) setBuyTimeRatePerHour(rate);
+        }
+      } catch { /* keep default rate */ }
       setMode('buy_time_select');
     } catch (err) {
       console.warn('[kiosk.js]', err);
@@ -820,22 +834,39 @@ export default function MembershipKiosk() {
     }
   };
 
+  const buyTimeCalculatedAmount = Math.max(1, Math.round((selectedMinutes / 60) * buyTimeRatePerHour * 100) / 100);
+
   // ── BUY TIME: Step 2 Confirm Purchase -> POST /api/commander/kiosk/buy-time ──
-  const handleConfirmBuyTime = async () => {
+  const handleConfirmBuyTime = async ({ useMemberCredit = false } = {}) => {
     if (!buyTimeMember?.id || !selectedMinutes) return;
+    if (!useMemberCredit && !/^\d{4,8}$/.test(buyTimeStaffPin.trim())) {
+      setScanError('Staff Approval PIN (4-8 Digits) Is Required To Complete Purchase.');
+      return;
+    }
     setSubmitting(true);
     setScanError('');
     try {
-      const idempotencyKey = `kiosk-${buyTimeMember.id}-${selectedMinutes}-${Date.now()}`;
+      const idempotencyKey = buyTimeIntentKey || `kiosk-${buyTimeMember.id}-${selectedMinutes}`;
+      const payload = useMemberCredit
+        ? {
+            member_id: buyTimeMember.id,
+            minutes: selectedMinutes,
+            payment_method: 'member_credit',
+            use_member_credit: true,
+            idempotency_key: idempotencyKey
+          }
+        : {
+            member_id: buyTimeMember.id,
+            minutes: selectedMinutes,
+            amount: buyTimeCalculatedAmount,
+            payment_method: 'kiosk',
+            staff_pin: buyTimeStaffPin.trim(),
+            idempotency_key: idempotencyKey
+          };
       const res = await commanderFetch('/api/commander/kiosk/buy-time', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({
-          member_id: buyTimeMember.id,
-          minutes: selectedMinutes,
-          payment_method: 'kiosk',
-          idempotency_key: idempotencyKey
-        })
+        body: JSON.stringify(payload)
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
@@ -844,6 +875,7 @@ export default function MembershipKiosk() {
       }
       const receipt = apiData(json);
       const displayName = buyTimeMember.first_name || buyTimeMember.name || 'Member';
+      setBuyTimeStaffPin('');
       broadcastChange('members');
       broadcastChange('tables');
       setCheckinIsWaitlisted(true);
@@ -1349,17 +1381,46 @@ export default function MembershipKiosk() {
                       <button
                         key={pkg.minutes}
                         type="button"
-                        onClick={() => { haptic(); setSelectedMinutes(pkg.minutes); }}
+                        onClick={() => {
+                          haptic();
+                          setSelectedMinutes(pkg.minutes);
+                          setBuyTimeIntentKey(`kiosk-${buyTimeMember?.id || 'm'}-${pkg.minutes}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+                        }}
                         className={`py-5 rounded-2xl text-center border-2 ${active
                           ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
                           : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
                           }`}
                       >
                         <p className="text-xl font-bold">{pkg.label}</p>
-                        <p className="text-xs text-[#BDD0E2] mt-1">{pkg.sub}</p>
+                        <p className="text-xs text-[#BDD0E2] mt-1">
+                          {pkg.sub} · ${(Math.round((pkg.minutes / 60) * buyTimeRatePerHour * 100) / 100).toFixed(2)}
+                        </p>
                       </button>
                     );
                   })}
+                </div>
+
+                {/* Staff Cashier PIN Approval Gate (prevents unpaid self-service time minting) */}
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-[#BDD0E2] font-semibold">Amount Due</span>
+                    <span className="text-xl font-black text-[#22D3EE] font-mono">
+                      ${buyTimeCalculatedAmount.toFixed(2)}
+                    </span>
+                  </div>
+                  <label className="text-xs text-[#BDD0E2] font-semibold block">
+                    Cashier / Staff Approval PIN (Required After Collecting Payment)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={buyTimeStaffPin}
+                    onChange={e => setBuyTimeStaffPin(e.target.value.replace(/\D/g, ''))}
+                    placeholder="Enter Staff PIN..."
+                    autoComplete="off"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-4 py-3 text-white text-lg font-mono text-center tracking-widest placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                  />
                 </div>
 
                 {scanError && (
@@ -1370,13 +1431,24 @@ export default function MembershipKiosk() {
 
                 <button
                   type="button"
-                  onClick={handleConfirmBuyTime}
-                  disabled={submitting}
+                  onClick={() => handleConfirmBuyTime({ useMemberCredit: false })}
+                  disabled={submitting || buyTimeStaffPin.trim().length < 4}
                   className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
-                  Confirm +{selectedMinutes} Min
+                  Confirm +{selectedMinutes} Min (${buyTimeCalculatedAmount.toFixed(2)})
                 </button>
+
+                {(buyTimeMember?.time_balance_minutes || 0) >= selectedMinutes && (
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmBuyTime({ useMemberCredit: true })}
+                    disabled={submitting}
+                    className="w-full py-3.5 rounded-2xl bg-[#0C55C0]/25 border border-[#5AA9FF] text-[#86DAFF] text-sm font-bold active:bg-[#0C55C0]/40 disabled:opacity-50"
+                  >
+                    Transfer +{selectedMinutes} Min From Prepaid Card Balance ({buyTimeMember.time_balance_minutes}m Available)
+                  </button>
+                )}
               </div>
             )}
 

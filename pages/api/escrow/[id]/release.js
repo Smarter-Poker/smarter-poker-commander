@@ -1,67 +1,54 @@
 /**
  * Escrow Release API
  * POST /api/commander/escrow/[id]/release - Release escrowed funds to host
+ *
+ * Security & Financial Hardening (Round 2A):
+ *  - Uses `guardUser` (player home-game escrow, not venue staff session)
+ *  - Only allows releasing funded `'held'` escrows (never unpaid `'pending'`)
+ *  - Atomic conditional `.eq('status', 'held')` update prevents TOCTOU double-release
+ *  - Applies `LIMITS.financial` and sets `Cache-Control: private, no-store`
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
-
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' },
       });
     }
 
-    const { id } = req.query;
+    if (!applyRateLimit(req, res, LIMITS.financial)) return;
 
+    const user = await guardUser(req, res);
+    if (!user) return;
+
+    const { id } = req.query;
     if (!id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_ID', message: 'Escrow ID Required' }
+        error: { code: 'MISSING_ID', message: 'Escrow ID Required' },
       });
     }
 
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-        });
-      }
-
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
-        });
-      }
-
       // Get escrow transaction
       const { data: escrow, error: escrowError } = await getSupabase()
         .from('commander_escrow_transactions')
@@ -72,59 +59,68 @@ export default async function handler(req, res) {
         .eq('id', id)
         .maybeSingle();
 
-      if (escrowError || !escrow) {
+      if (escrowError) throw escrowError;
+      if (!escrow) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'Escrow Transaction Not Found' }
+          error: { code: 'NOT_FOUND', message: 'Escrow Transaction Not Found' },
         });
       }
 
       // Only the player who deposited can release to host
-      if (escrow.player_id !== user.id) {
+      if (String(escrow.player_id) !== String(user.id)) {
         return res.status(403).json({
           success: false,
-          error: { code: 'FORBIDDEN', message: 'Only The Depositor Can Release Funds' }
+          error: { code: 'FORBIDDEN', message: 'Only The Depositor Can Release Funds' },
         });
       }
 
-      if (escrow.status !== 'held' && escrow.status !== 'pending') {
+      // Only funded 'held' escrows can be released (never unpaid 'pending')
+      if (escrow.status !== 'held') {
         return res.status(400).json({
           success: false,
-          error: { code: 'INVALID_STATUS', message: `Cannot Release Escrow With Status: ${escrow.status}` }
+          error: { code: 'INVALID_STATUS', message: 'Only Held Escrow Funds Can Be Released' },
         });
       }
 
       const hostId = escrow.commander_home_games?.host_id;
 
-      // Update escrow to released
+      // Atomic conditional update guarded by .eq('status', 'held')
       const { data: updated, error } = await getSupabase()
         .from('commander_escrow_transactions')
         .update({
           status: 'released',
           released_at: new Date().toISOString(),
-          released_to: hostId
+          released_to: hostId,
         })
         .eq('id', id)
+        .eq('player_id', user.id)
+        .eq('status', 'held')
         .select()
         .maybeSingle();
 
       if (error) throw error;
+      if (!updated) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'CONFLICT', message: 'Escrow Already Released Or Status Changed' },
+        });
+      }
 
       return res.status(200).json({
         success: true,
-        data: { escrow: updated }
+        data: { escrow: updated },
       });
     } catch (error) {
-      console.warn('Escrow release error:', error);
+      console.warn('Escrow release error:', error?.message || error);
       return res.status(500).json({
         success: false,
-        error: { code: 'SERVER_ERROR', message: 'Failed To Release Escrow' }
+        error: { code: 'SERVER_ERROR', message: 'Failed To Release Escrow' },
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error]', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

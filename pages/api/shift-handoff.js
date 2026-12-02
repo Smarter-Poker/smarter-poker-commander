@@ -294,7 +294,7 @@ async function listHandoffs(req, res, staff) {
         fetchLiveFloorSnapshot(supabase, effectiveVenueId, tz),
         supabase
           .from('commander_staff')
-          .select('id, display_name, name, role')
+          .select('id, display_name, role')
           .eq('venue_id', effectiveVenueId)
           .eq('is_active', true)
           .in('role', ['owner', 'manager', 'dualrate', 'floor'])
@@ -302,10 +302,12 @@ async function listHandoffs(req, res, staff) {
           .limit(100),
       ]);
 
+      if (rosterRes.error) throw rosterRes.error;
+
       payload.live_preview = livePreview;
       payload.staff_roster = (rosterRes.data || []).map((s) => ({
         id: s.id,
-        display_name: s.display_name || s.name || 'Floor Staff',
+        display_name: s.display_name || 'Floor Staff',
         role: s.role || 'floor',
       }));
     }

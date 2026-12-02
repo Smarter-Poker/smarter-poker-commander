@@ -42,26 +42,57 @@ export default async function handler(req, res) {
 
     const { code } = req.body || {};
     if (!code || typeof code !== 'string') {
-      return res.status(400).json({ success: false, error: 'code is required' });
+      return res.status(400).json({ success: false, error: 'Code Is Required' });
     }
 
     // Same lookup as dealer/scan.js: accept raw code (CMD-XXXX-XXXXXXXX),
-    // member number, or a full check-in URL containing the code.
+    // member number, phone, or a full check-in URL containing the code.
     let lookupCode = code.trim();
     if (lookupCode.includes('/check-in/')) {
       const parts = lookupCode.split('/');
-      lookupCode = parts[parts.length - 1];
+      lookupCode = (parts[parts.length - 1] || '').split('?')[0].trim();
     }
 
-    const { data: members, error: memberError } = await getSupabase()
-      .from('commander_members')
-      .select('*')
-      .or(`qr_code.eq.${lookupCode},member_number.eq.${lookupCode}`)
-      .limit(1);
+    // Strict allowlist validation — eliminates PostgREST filter injection
+    if (!lookupCode || lookupCode.length > 128 || !/^[A-Za-z0-9._@+\-\s()]+$/.test(lookupCode)) {
+      return res.status(400).json({ success: false, error: 'Invalid Check-In Code Format' });
+    }
 
-    if (memberError) throw memberError;
+    // Parameterized sequential equality lookups (ZERO .or() template interpolation)
+    let member = null;
+    {
+      const { data: byQr, error: qrErr } = await getSupabase()
+        .from('commander_members')
+        .select('*')
+        .eq('qr_code', lookupCode)
+        .limit(1);
+      if (qrErr) throw qrErr;
+      member = byQr?.[0] || null;
+    }
 
-    const member = members?.[0];
+    if (!member) {
+      const { data: byNumber, error: numErr } = await getSupabase()
+        .from('commander_members')
+        .select('*')
+        .eq('member_number', lookupCode)
+        .limit(1);
+      if (numErr) throw numErr;
+      member = byNumber?.[0] || null;
+    }
+
+    if (!member) {
+      const digits = lookupCode.replace(/\D/g, '');
+      if (digits.length >= 10 && digits.length <= 15) {
+        const { data: byPhone, error: phoneErr } = await getSupabase()
+          .from('commander_members')
+          .select('*')
+          .eq('phone', digits)
+          .limit(1);
+        if (phoneErr) throw phoneErr;
+        member = byPhone?.[0] || null;
+      }
+    }
+
     if (!member) {
       return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
     }

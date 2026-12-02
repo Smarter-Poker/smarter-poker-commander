@@ -112,6 +112,8 @@ async function findUserByEmail(email) {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -127,15 +129,18 @@ export default async function handler(req, res) {
     const rl = checkMemoryRateLimit(`sub:${ip}`, 3, 60000);
     if (!rl.allowed) { return res.status(429).json({ error: 'Too Many Requests. Please Try Again Shortly.' }); }
 
-    const { paymentMethodId, selectedTier, clubInfo, ownerInfo, existingAccount } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { paymentMethodId, selectedTier, existingAccount } = body;
+    const clubInfo = body.clubInfo && typeof body.clubInfo === 'object' ? body.clubInfo : {};
+    const ownerInfo = body.ownerInfo && typeof body.ownerInfo === 'object' ? body.ownerInfo : {};
     // Defense-in-depth: while COMMANDER_FREE_MODE is on, billing is waived
     // regardless of what the client sent. Never reach Stripe for these users
     // even if a malicious caller sets skipPayment=false in the body.
-    let { skipPayment } = req.body;
+    let { skipPayment } = body;
     if (COMMANDER_FREE_MODE) {
       skipPayment = true;
     }
-    const tier = selectedTier || req.body.tier;
+    const tier = selectedTier || body.tier;
 
     if (!tier || !TIER_PRICES[tier]) {
       return res.status(400).json({ error: 'Invalid Subscription Tier' });
@@ -651,7 +656,7 @@ export default async function handler(req, res) {
         await doRollback();
       }
       
-      return res.status(500).json({ error: error.message || 'Registration Failed' });
+      return res.status(500).json({ error: 'Registration Failed. Please Try Again.' });
     }
 
   } catch (err) {

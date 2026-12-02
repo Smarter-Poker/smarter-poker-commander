@@ -50,11 +50,10 @@ export default async function handler(req, res) {
 }
 
 // A league is in scope for a venue when it is stamped with that venue_id or
-// lists it in the cross-venue `venues` array. Both are checked because the
-// live rows carry only `venues` (venue_id is null on every existing row) while
-// createLeague below now writes both.
+// lists it in the cross-venue `venues` array. Fail closed when venueId is missing.
 export function leagueBelongsToVenue(league, venueId) {
-  if (venueId === undefined || venueId === null) return true;
+  if (venueId === undefined || venueId === null || venueId === '') return false;
+  if (!league || typeof league !== 'object') return false;
   const want = String(venueId);
   if (league.venue_id !== undefined && league.venue_id !== null
       && String(league.venue_id) === want) return true;
@@ -68,6 +67,16 @@ async function listLeagues(req, res, staff) {
       ? staff.venue_id
       : null;
 
+    if (staffVenueId === null) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'NO_VENUE', message: 'Staff Account Is Not Assigned To A Venue' }
+      });
+    }
+
+    // Push venue scoping into SQL BEFORE .limit() so other venues' newer leagues
+    // can never push this venue's leagues out of the result window.
+    const venueFilter = `venue_id.eq.${staffVenueId},venues.cs.{${staffVenueId}}`;
     let query = getSupabase()
       .from('commander_leagues')
       .select(`
@@ -83,9 +92,17 @@ async function listLeagues(req, res, staff) {
         prize_pool,
         status,
         created_at
-      `)
+      `);
+
+    if (typeof query.or === 'function') {
+      query = query.or(venueFilter);
+    } else {
+      query = query.eq('venue_id', staffVenueId);
+    }
+
+    query = query
       .order('created_at', { ascending: false })
-      .limit(Math.min(parseInt(limit) || 50, 500));
+      .limit(Math.min(parseInt(limit, 10) || 50, 500));
 
     if (status) {
       query = query.eq('status', status);
@@ -98,10 +115,7 @@ async function listLeagues(req, res, staff) {
       throw error;
     }
 
-    // 2026-08-20 audit fix: the list was unscoped, so every venue's staff saw
-    // every other venue's leagues (names, organizer ids, prize pools). Leagues
-    // ARE cross-venue by design, so the filter is membership-based rather than
-    // a flat venue_id equality.
+    // Defense-in-depth venue membership check
     const leagues = (allLeagues || []).filter(l => leagueBelongsToVenue(l, staffVenueId));
 
     // Get exact player counts per league (never truncated by a global .limit(100)
@@ -149,22 +163,38 @@ async function createLeague(req, res, staff) {
     });
   }
 
-  // 2026-08-20 audit fix: createLeague had no venue scoping at all - the new
-  // row was stamped with whatever `venues` array the body carried (or none),
-  // so a league could be created into another venue's list, or into nobody's.
-  // The caller's own venue is always stamped on the row and always present in
-  // the membership array; extra venues are still allowed (leagues are
-  // cross-venue by design) but the creator's venue can never be dropped.
   const staffVenueId = (staff && staff !== true && staff.venue_id !== undefined && staff.venue_id !== null)
     ? staff.venue_id
     : null;
 
+  if (staffVenueId === null) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'NO_VENUE', message: 'Staff Account Is Not Assigned To A Venue' }
+    });
+  }
+
+  // Reject cross-venue injection: staff may only create leagues for their own venue.
   const requestedVenues = Array.isArray(venues) ? venues : [];
-  const venueList = staffVenueId === null
-    ? requestedVenues
-    : (requestedVenues.some(v => String(v) === String(staffVenueId))
-      ? requestedVenues
-      : [staffVenueId, ...requestedVenues]);
+  if (requestedVenues.some(v => String(v) !== String(staffVenueId))) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'WRONG_VENUE', message: 'Cannot Create A League For A Different Venue' }
+    });
+  }
+  const venueList = [staffVenueId];
+
+  let parsedPrizePool = null;
+  if (prize_pool !== undefined && prize_pool !== null && prize_pool !== '') {
+    const num = Number(prize_pool);
+    if (!Number.isFinite(num) || num < 0) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Prize Pool Must Be Zero Or Greater' }
+      });
+    }
+    parsedPrizePool = num;
+  }
 
   try {
     // Use verified staff user_id when present (works on PIN-only terminals without calling getUser).
@@ -180,7 +210,7 @@ async function createLeague(req, res, staff) {
         scoring_system: scoring_system || 'points',
         season_start: season_start || null,
         season_end: season_end || null,
-        prize_pool: prize_pool !== undefined && prize_pool !== null && prize_pool !== '' ? Number(prize_pool) : null,
+        prize_pool: parsedPrizePool,
         venues: venueList,
         status: status || 'active'
       })

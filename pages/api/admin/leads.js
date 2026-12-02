@@ -9,7 +9,7 @@
  *  - Computes unfiltered global status counts before applying ?status= filter.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager, getUser } from '../../../src/lib/commander/auth';
+import { resolveAdminScope, isPlatformSuperAdmin } from '../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -36,52 +36,6 @@ const ALLOWED_STATUSES = new Set([
   'lost',
 ]);
 
-function parseAllowlist(raw) {
-  return new Set(
-    String(raw || '')
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean)
-  );
-}
-
-async function isPlatformSuperAdmin(supabase, req, res, staff) {
-  const user = await getUser(req, res).catch(() => null);
-  const emailAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_EMAILS || process.env.PLATFORM_ADMIN_EMAILS
-  );
-  const idAllowlist = parseAllowlist(
-    process.env.COMMANDER_PLATFORM_ADMIN_IDS || process.env.PLATFORM_ADMIN_IDS
-  );
-  const userId = user?.id || staff.user_id || staff.linked_user_id || null;
-  const appMeta = user?.app_metadata || {};
-
-  if (
-    staff.role === 'admin' ||
-    (user?.email && emailAllowlist.has(user.email.toLowerCase())) ||
-    (userId && idAllowlist.has(String(userId).toLowerCase())) ||
-    appMeta.role === 'super_admin' ||
-    appMeta.is_platform_admin === true ||
-    appMeta.platform_admin === true
-  ) {
-    return true;
-  }
-
-  if (userId) {
-    const { data: adminRow } = await supabase
-      .from('commander_staff')
-      .select('id')
-      .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
-      .eq('role', 'admin')
-      .eq('is_active', true)
-      .limit(1)
-      .maybeSingle();
-    if (adminRow) return true;
-  }
-
-  return false;
-}
-
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -92,12 +46,12 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff = await guardManager(req, res);
-    if (!staff) return;
-
     const supabase = getSupabase();
-    const isSuperAdmin = await isPlatformSuperAdmin(supabase, req, res, staff);
-    if (!isSuperAdmin) {
+    const scope = await resolveAdminScope(req, res, supabase);
+    if (!scope.ok) {
+      return res.status(scope.status || 401).json({ success: false, error: scope.error });
+    }
+    if (!scope.isSuperAdmin && !isPlatformSuperAdmin(scope.user, scope.staff)) {
       return res.status(403).json({ success: false, error: 'Platform Admin Access Required' });
     }
 

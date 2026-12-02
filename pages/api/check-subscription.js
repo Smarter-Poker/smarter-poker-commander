@@ -20,6 +20,55 @@ function getSupabase() {
     return _supabase;
 }
 
+async function resolveVenueSubscriptionForStaff(venueId) {
+  const { data: latestSub, error: subErr } = await getSupabase()
+    .from('commander_subscriptions')
+    .select('*, venue:poker_venues(*)')
+    .eq('venue_id', venueId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (subErr) {
+    console.warn('[check-subscription] venue subscription lookup error:', subErr.message || subErr);
+    return { error: subErr };
+  }
+
+  // If a subscription record exists, enforce its actual status (never synthesize active for cancelled/past_due venues)
+  if (latestSub) {
+    if (['active', 'trialing'].includes(latestSub.status)) {
+      return { subscription: latestSub };
+    }
+    return { subscription: null };
+  }
+
+  // Legacy fallback only when no commander_subscriptions row exists for this venue
+  const { data: venueRow, error: venueErr } = await getSupabase()
+    .from('poker_venues')
+    .select('*')
+    .eq('id', venueId)
+    .eq('commander_enabled', true)
+    .maybeSingle();
+
+  if (venueErr) {
+    console.warn('[check-subscription] legacy venue lookup error:', venueErr.message || venueErr);
+    return { error: venueErr };
+  }
+
+  if (venueRow) {
+    return {
+      subscription: {
+        venue_id: venueRow.id,
+        status: 'active',
+        tier: venueRow.commander_tier || 'club',
+        venue: venueRow,
+      },
+    };
+  }
+
+  return { subscription: null };
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -92,31 +141,9 @@ export default async function handler(req, res) {
                   .maybeSingle();
 
               if (prefStaff) {
-                  const { data: venueSub } = await getSupabase()
-                      .from('commander_subscriptions')
-                      .select('*, venue:poker_venues(*)')
-                      .eq('venue_id', prefStaff.venue_id)
-                      .in('status', ['active', 'trialing'])
-                      .order('created_at', { ascending: false })
-                      .limit(1)
-                      .maybeSingle();
-
-                  let resolvedSub = venueSub;
-                  if (!resolvedSub) {
-                      const { data: venueRow } = await getSupabase()
-                          .from('poker_venues')
-                          .select('*')
-                          .eq('id', prefStaff.venue_id)
-                          .eq('commander_enabled', true)
-                          .maybeSingle();
-                      if (venueRow) {
-                          resolvedSub = {
-                              venue_id: venueRow.id,
-                              status: 'active',
-                              tier: venueRow.commander_tier || 'club',
-                              venue: venueRow,
-                          };
-                      }
+                  const { subscription: resolvedSub, error: subLookupErr } = await resolveVenueSubscriptionForStaff(prefStaff.venue_id);
+                  if (subLookupErr) {
+                      return res.status(500).json({ error: 'Failed To Check Subscription' });
                   }
 
                   if (resolvedSub) {
@@ -182,31 +209,9 @@ export default async function handler(req, res) {
                   : activeStaffRows;
 
               for (const staffRow of orderedRows) {
-                  const { data: venueSub } = await getSupabase()
-                      .from('commander_subscriptions')
-                      .select('*, venue:poker_venues(*)')
-                      .eq('venue_id', staffRow.venue_id)
-                      .in('status', ['active', 'trialing'])
-                      .order('created_at', { ascending: false })
-                      .limit(1)
-                      .maybeSingle();
-
-                  let resolvedSub = venueSub;
-                  if (!resolvedSub) {
-                      const { data: venueRow } = await getSupabase()
-                          .from('poker_venues')
-                          .select('*')
-                          .eq('id', staffRow.venue_id)
-                          .eq('commander_enabled', true)
-                          .maybeSingle();
-                      if (venueRow) {
-                          resolvedSub = {
-                              venue_id: venueRow.id,
-                              status: 'active',
-                              tier: venueRow.commander_tier || 'club',
-                              venue: venueRow,
-                          };
-                      }
+                  const { subscription: resolvedSub, error: subLookupErr } = await resolveVenueSubscriptionForStaff(staffRow.venue_id);
+                  if (subLookupErr) {
+                      return res.status(500).json({ error: 'Failed To Check Subscription' });
                   }
 
                   if (resolvedSub) {

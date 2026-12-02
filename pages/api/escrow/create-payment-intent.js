@@ -2,84 +2,79 @@
  * Escrow Payment Intent API
  * POST /api/commander/escrow/create-payment-intent
  * Creates a Stripe payment intent for escrow deposit
+ *
+ * Security & Financial Hardening (Round 2A):
+ *  - Uses `guardUser` (player home-game escrow, not venue staff session)
+ *  - NEVER trusts client-supplied `req.body.amount`; charges the authoritative
+ *    DB `escrow.amount` and rejects any mismatched client amount
+ *  - Uses module-level Stripe singleton and checks `{ error }` on every query
+ *  - Applies `LIMITS.financial`, sets `Cache-Control: private, no-store`, and
+ *    never leaks raw Stripe/DB `error.message` in HTTP 500 responses
  */
+import Stripe from 'stripe';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+let _stripe = null;
+function getStripe() {
+  if (!_stripe && process.env.STRIPE_SECRET_KEY) {
+    _stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+  }
+  return _stripe;
+}
+
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
-
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
-
     if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
       return res.status(405).json({
         success: false,
-        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' }
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Only POST Allowed' },
       });
     }
 
-    // Check if Stripe is configured
-    const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
-    if (!stripeSecretKey) {
+    if (!applyRateLimit(req, res, LIMITS.financial)) return;
+
+    const user = await guardUser(req, res);
+    if (!user) return;
+
+    const stripe = getStripe();
+    if (!stripe) {
       return res.status(503).json({
         success: false,
         error: {
           code: 'PAYMENTS_NOT_CONFIGURED',
           message: 'Payment Processing Is Not Yet Configured. Please Contact Support.',
-          fallback: 'cash'
-        }
+          fallback: 'cash',
+        },
       });
     }
 
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'AUTH_REQUIRED', message: 'Authorization Required' }
-        });
-      }
+      const { escrow_id, amount: clientAmount } = req.body || {};
 
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-
-      if (authError || !user) {
-        return res.status(401).json({
-          success: false,
-          error: { code: 'INVALID_TOKEN', message: 'Invalid Token' }
-        });
-      }
-
-      const { escrow_id, amount } = req.body;
-
-      if (!escrow_id || !amount) {
+      if (!escrow_id) {
         return res.status(400).json({
           success: false,
-          error: { code: 'MISSING_FIELDS', message: 'escrow_id and amount required' }
+          error: { code: 'MISSING_FIELDS', message: 'Escrow ID Required' },
         });
       }
 
       // Verify escrow transaction exists and belongs to user
-      // 2026-07-29 fix: commander_home_games has no `name` column (the title column
-      // is `title`); the old embed `(id, name, host_id)` errored the whole query so
-      // every escrow deposit returned 404 and no Stripe PaymentIntent was created.
       const { data: escrow, error: escrowError } = await getSupabase()
         .from('commander_escrow_transactions')
         .select('*, commander_home_games!inner(id, title, host_id)')
@@ -88,23 +83,50 @@ export default async function handler(req, res) {
         .eq('status', 'pending')
         .maybeSingle();
 
-      if (escrowError || !escrow) {
+      if (escrowError) throw escrowError;
+      if (!escrow) {
         return res.status(404).json({
           success: false,
-          error: { code: 'NOT_FOUND', message: 'Escrow Transaction Not Found Or Not Pending' }
+          error: { code: 'NOT_FOUND', message: 'Escrow Transaction Not Found Or Not Pending' },
         });
       }
 
-      // Initialize Stripe
-      const stripe = require('stripe')(stripeSecretKey);
+      // Enforce authoritative DB escrow.amount (never trust client-supplied price)
+      const authoritativeAmount = Number(escrow.amount);
+      if (!Number.isFinite(authoritativeAmount) || authoritativeAmount <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_AMOUNT', message: 'Escrow Amount Is Invalid' },
+        });
+      }
+
+      if (clientAmount !== undefined && clientAmount !== null) {
+        const parsedClient = Number(clientAmount);
+        if (!Number.isFinite(parsedClient) || Math.abs(parsedClient - authoritativeAmount) > 0.005) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'AMOUNT_MISMATCH', message: 'Payment Amount Does Not Match Escrow Amount' },
+          });
+        }
+      }
+
+      const amountCents = Math.round(authoritativeAmount * 100);
+      if (amountCents < 50) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_AMOUNT', message: 'Minimum Card Payment Amount Not Met' },
+        });
+      }
 
       // Get or create Stripe customer
       let customerId;
-      const { data: profile } = await getSupabase()
+      const { data: profile, error: profileError } = await getSupabase()
         .from('profiles')
         .select('stripe_customer_id, email, username')
         .eq('id', user.id)
         .maybeSingle();
+
+      if (profileError) throw profileError;
 
       if (profile?.stripe_customer_id) {
         customerId = profile.stripe_customer_id;
@@ -113,62 +135,68 @@ export default async function handler(req, res) {
           email: profile?.email || user.email,
           metadata: {
             smarter_poker_id: user.id,
-            username: profile?.username
-          }
+            username: profile?.username || '',
+          },
         });
         customerId = customer.id;
 
-        // Save customer ID to profile
-        await getSupabase()
+        const { error: saveCustErr } = await getSupabase()
           .from('profiles')
           .update({ stripe_customer_id: customerId })
           .eq('id', user.id);
+
+        if (saveCustErr) {
+          console.warn('[escrow/create-payment-intent] failed to save stripe_customer_id:', saveCustErr.message);
+        }
       }
 
-      // Create payment intent
+      // Create payment intent strictly using authoritative DB amount
       const paymentIntent = await stripe.paymentIntents.create({
-        amount: Math.round(amount * 100), // Convert to cents
+        amount: amountCents,
         currency: 'usd',
         customer: customerId,
         metadata: {
-          escrow_id: escrow.id,
-          home_game_id: escrow.home_game_id,
-          player_id: user.id,
-          type: 'commander_escrow'
+          escrow_id: String(escrow.id),
+          home_game_id: String(escrow.home_game_id),
+          player_id: String(user.id),
+          type: 'commander_escrow',
         },
         description: `Escrow deposit for home game: ${escrow.commander_home_games?.title || 'Poker Game'}`,
         automatic_payment_methods: {
-          enabled: true
-        }
+          enabled: true,
+        },
       });
 
-      // Update escrow with payment intent ID
-      await getSupabase()
+      const { error: updateErr } = await getSupabase()
         .from('commander_escrow_transactions')
         .update({
           payment_reference: paymentIntent.id,
-          payment_method: 'stripe'
+          payment_method: 'stripe',
         })
-        .eq('id', escrow_id);
+        .eq('id', escrow.id)
+        .eq('player_id', user.id)
+        .eq('status', 'pending');
+
+      if (updateErr) throw updateErr;
 
       return res.status(200).json({
         success: true,
         data: {
           client_secret: paymentIntent.client_secret,
-          payment_intent_id: paymentIntent.id
-        }
+          payment_intent_id: paymentIntent.id,
+          amount: authoritativeAmount,
+        },
       });
     } catch (error) {
-      console.warn('Payment intent error:', error);
+      console.warn('Payment intent error:', error?.message || error);
       return res.status(500).json({
         success: false,
-        error: { code: 'PAYMENT_ERROR', message: error.message || 'Failed To Create Payment' }
+        error: { code: 'PAYMENT_ERROR', message: 'Failed To Create Payment' },
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
-    console.warn('[API Error]', err);
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error]', err?.message || err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

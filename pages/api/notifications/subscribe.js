@@ -4,7 +4,6 @@
  * DELETE /api/commander/notifications/subscribe - Unsubscribe from push notifications
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -18,7 +17,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: PLAYER (Bearer token) for both POST (subscribe) and DELETE (unsubscribe own device)
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -26,15 +25,9 @@ export default async function handler(req, res) {
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
+
     if (req.method === 'POST') {
       return subscribe(req, res);
-    }
-
-
-    // Auth guard
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      const _staff = await guardWriteStaff(req, res);
-      if (!_staff) return;
     }
 
     if (req.method === 'DELETE') {
@@ -74,12 +67,13 @@ async function subscribe(req, res) {
       });
     }
 
-    const { subscription, platform, device_id, venue_id, onesignal_player_id } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { subscription, platform, device_id, venue_id, onesignal_player_id } = body;
 
     if (!subscription && !onesignal_player_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'subscription object or onesignal_player_id required' }
+        error: { code: 'MISSING_FIELDS', message: 'Subscription Object Or OneSignal Player ID Required' }
       });
     }
 
@@ -87,15 +81,16 @@ async function subscribe(req, res) {
     const endpoint = subscription?.endpoint || onesignal_player_id;
     let query = getSupabase()
       .from('commander_push_subscriptions')
-      .select('id');
+      .select('id, user_id');
 
     if (subscription?.endpoint) {
-      query = query.eq('endpoint', subscription.endpoint)
+      query = query.eq('endpoint', subscription.endpoint);
     } else if (onesignal_player_id) {
-      query = query.eq('endpoint', onesignal_player_id)
+      query = query.eq('endpoint', onesignal_player_id);
     }
 
-    const { data: existing } = await query.maybeSingle();
+    const { data: existing, error: existingErr } = await query.maybeSingle();
+    if (existingErr) throw existingErr;
 
     // Build subscription data with OneSignal player ID
     const subscriptionData = subscription || {};
@@ -104,7 +99,15 @@ async function subscribe(req, res) {
     }
 
     if (existing) {
-      // Update existing subscription
+      // Prevent cross-user push subscription hijacking
+      if (existing.user_id && String(existing.user_id) !== String(user.id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Subscription Belongs To Another Account' }
+        });
+      }
+
+      // Update existing subscription owned by this user
       const { data: updated, error } = await getSupabase()
         .from('commander_push_subscriptions')
         .update({
@@ -117,6 +120,7 @@ async function subscribe(req, res) {
           updated_at: new Date().toISOString()
         })
         .eq('id', existing.id)
+        .eq('user_id', user.id)
         .select()
         .maybeSingle();
 
@@ -179,12 +183,13 @@ async function unsubscribe(req, res) {
       });
     }
 
-    const { endpoint, device_id } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { endpoint, device_id } = body;
 
     if (!endpoint && !device_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'endpoint or device_id required' }
+        error: { code: 'MISSING_FIELDS', message: 'Endpoint Or Device ID Required' }
       });
     }
 

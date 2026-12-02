@@ -13,6 +13,8 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 
 let _supabase = null;
 function getSupabase() {
@@ -129,6 +131,10 @@ export default async function handler(req, res) {
           const heartbeatStaleBefore = new Date(Date.now() - HEARTBEAT_MIN_INTERVAL_MS).toISOString();
 
           const withVenue = (q) => (resolvedVenueId ? q.eq('venue_id', resolvedVenueId) : q);
+          const venueTimeZone = resolvedVenueId
+              ? await fetchVenueTimeZone(getSupabase(), resolvedVenueId)
+              : undefined;
+          const todayStartIso = businessDayStartISO(new Date(), venueTimeZone);
 
           const [
               venueSettingsRes,
@@ -139,11 +145,8 @@ export default async function handler(req, res) {
               announcementRes,
               tournamentEntriesRes,
               highHandsRes,
-              waitlistRes
-              // The last element of the batch is the display heartbeat. It is
-              // deliberately not destructured: it rides along in the same batch
-              // instead of adding an extra serial round trip to the end of the
-              // request, and nothing in the response depends on its result.
+              waitlistRes,
+              heartbeatRes
           ] = await Promise.all([
               resolvedVenueId
                   ? getSupabase()
@@ -211,7 +214,7 @@ export default async function handler(req, res) {
                       .select('id, player_name, notes, cards, hand_rank, prize_amount, table_number, verified_at, created_at')
                       .eq('venue_id', resolvedVenueId)
                       .not('verified_at', 'is', null)
-                      .gte('created_at', businessDayStartISO(new Date()))
+                      .gte('created_at', todayStartIso)
                       .order('created_at', { ascending: false })
                       .limit(25)
                   : Promise.resolve(noRows),
@@ -233,7 +236,6 @@ export default async function handler(req, res) {
                           device_type: 'tablet',
                           is_online: true,
                           last_heartbeat: heartbeatNow,
-                          updated_at: heartbeatNow,
                       }, {
                           onConflict: 'device_id',
                           ignoreDuplicates: false,
@@ -244,7 +246,6 @@ export default async function handler(req, res) {
                           .update({
                               is_online: true,
                               last_heartbeat: heartbeatNow,
-                              updated_at: heartbeatNow,
                           })
                           .eq('device_id', heartbeatDeviceId)
                           .lt('last_heartbeat', heartbeatStaleBefore)
@@ -254,6 +255,10 @@ export default async function handler(req, res) {
               console.warn('[tablet-data] Sub-query failed:', e?.message || e);
               return { data: null, error: e };
           })));
+
+          if (heartbeatRes?.error) {
+              console.warn('[tablet-data] Heartbeat write failed:', heartbeatRes.error.message || heartbeatRes.error);
+          }
 
           // 1b. Venue settings for mode detection
           let venueType = 'texas'; // default
@@ -370,11 +375,18 @@ export default async function handler(req, res) {
               })
               .slice(0, 8);
 
-          // 6b. Current highest verified high hand today
-          const highHand = (highHandsRes.data || []).reduce(
-              (best, h) => ((Number(h.hand_rank) || 0) > (Number(best?.hand_rank) || 0) ? h : best),
+          // 6b. Current highest verified high hand today (single-source comparableHandScore)
+          const rawHighHand = (highHandsRes.data || []).reduce(
+              (best, h) => (comparableHandScore(h.hand_rank) > comparableHandScore(best?.hand_rank) ? h : best),
               null
           );
+          const highHand = rawHighHand
+              ? {
+                  ...rawHighHand,
+                  notes: stripPaidTag(rawHighHand.notes || ''),
+                  hand_description: stripPaidTag(rawHighHand.notes || '') || rawHighHand.hand_rank || '',
+              }
+              : null;
 
           // 6c. Waiting list count for this table's game_type + normalized stakes
           let waitlistCount = 0;

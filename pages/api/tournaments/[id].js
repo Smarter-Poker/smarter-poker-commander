@@ -236,6 +236,52 @@ async function updateTournament(req, res, id, staff) {
       return res.status(400).json({ success: false, error: blindRejection });
     }
 
+    // Guard privileged lifecycle & financial overrides on PUT/PATCH so generic
+    // updates cannot bypass DELETE's role/completed-event checks or let low-privilege
+    // staff rewrite final payouts or actual prize pools.
+    const MANAGER_ROLES = ['owner', 'manager'];
+    const CANCEL_PRE_START_ROLES = ['owner', 'manager', 'dualrate'];
+    const ACTIVE_STATUSES = ['running', 'paused', 'final_table'];
+    const isCancelling = req.body.status === 'cancelled';
+
+    if (isCancelling) {
+      if (existing.status === 'completed') {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Cannot Cancel A Completed Tournament' }
+        });
+      }
+      const requiredRoles = ACTIVE_STATUSES.includes(existing.status) ? MANAGER_ROLES : CANCEL_PRE_START_ROLES;
+      if (!requiredRoles.includes(staff.role)) {
+        return res.status(403).json({
+          success: false,
+          error: {
+            code: 'FORBIDDEN',
+            message: ACTIVE_STATUSES.includes(existing.status)
+              ? 'Only Owners And Managers Can Cancel An Active Tournament'
+              : 'Only Owners, Managers, And Dual Rate Staff Can Cancel Tournaments'
+          }
+        });
+      }
+    }
+
+    if (existing.status === 'completed' && req.body.status !== undefined && req.body.status !== 'completed') {
+      if (!MANAGER_ROLES.includes(staff.role)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Only Owners And Managers Can Change A Completed Tournament Status' }
+        });
+      }
+    }
+
+    if ((req.body.final_payouts !== undefined || req.body.actual_prizepool !== undefined) &&
+        !MANAGER_ROLES.includes(staff.role)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Only Owners And Managers Can Override Final Payouts Or Actual Prize Pool' }
+      });
+    }
+
     // 2026-08-20 audit fix: this spread the WHOLE request body into the UPDATE
     // and only removed four keys. The TD screen round-trips the tournament
     // object, which carries embedded relations (poker_venues,
@@ -260,6 +306,10 @@ async function updateTournament(req, res, id, staff) {
     const updates = { updated_at: new Date().toISOString() };
     for (const key of EDITABLE_COLUMNS) {
       if (req.body[key] !== undefined) updates[key] = req.body[key];
+    }
+
+    if (isCancelling && !updates.ended_at) {
+      updates.ended_at = new Date().toISOString();
     }
 
     // Persist the canonical key shape. A client sending the legacy
@@ -293,7 +343,7 @@ async function updateTournament(req, res, id, staff) {
     if (error) throw error;
 
     // Audit log (guard: .maybeSingle() can return null even without error)
-    await logAction({ action: 'update_tournament', category: 'tournament' }, {
+    await logAction({ action: isCancelling ? 'cancel_tournament' : 'update_tournament', category: 'tournament' }, {
       venueId: existing.venue_id,
       staffId: staff.id,
       targetId: id,

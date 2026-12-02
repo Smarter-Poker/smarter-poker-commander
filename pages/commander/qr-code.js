@@ -63,6 +63,15 @@ const QR_MODES = [
   },
 ];
 
+function escapeXml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function buildQrImageUrl(targetUrl, size = 300) {
   if (!targetUrl) return '';
   return `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(targetUrl)}&bgcolor=ffffff&color=040D18&margin=8`;
@@ -139,9 +148,9 @@ export default function VenueQRCodePage() {
       setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
       setToast({ type: 'success', text: 'QR Code Image Saved' });
     } catch {
-      // Fallback: generate local SVG data URL wrapper so download still succeeds offline/restricted
+      // Fallback: generate valid XML-escaped local SVG wrapper so download still succeeds offline/restricted
       try {
-        const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="680" viewBox="0 0 600 680"><rect width="600" height="680" fill="#ffffff"/><text x="300" y="52" text-anchor="middle" font-family="Arial,sans-serif" font-size="26" font-weight="bold" fill="#040D18">${displayName.replace(/[<>&]/g, '')}</text><text x="300" y="88" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" fill="#334155">${activeMode.headline}</text><image href="${buildQrImageUrl(qrUrl, 480)}" x="60" y="110" width="480" height="480"/><text x="300" y="635" text-anchor="middle" font-family="monospace" font-size="14" fill="#334155">${qrUrl}</text></svg>`;
+        const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="680" viewBox="0 0 600 680"><rect width="600" height="680" fill="#ffffff"/><text x="300" y="52" text-anchor="middle" font-family="Arial,sans-serif" font-size="26" font-weight="bold" fill="#040D18">${escapeXml(displayName)}</text><text x="300" y="88" text-anchor="middle" font-family="Arial,sans-serif" font-size="18" fill="#334155">${escapeXml(activeMode.headline)}</text><image href="${escapeXml(buildQrImageUrl(qrUrl, 480))}" x="60" y="110" width="480" height="480"/><text x="300" y="635" text-anchor="middle" font-family="monospace" font-size="14" fill="#334155">${escapeXml(qrUrl)}</text></svg>`;
         const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
         const objectUrl = URL.createObjectURL(svgBlob);
         const link = document.createElement('a');

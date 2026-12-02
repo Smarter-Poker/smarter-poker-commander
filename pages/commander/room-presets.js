@@ -226,8 +226,12 @@ export default function DailyPresetsPage() {
     return () => ctrl.abort();
   }, [staff]);
 
-  // RP-P0-2: Works on both PIN-terminal and owner sessions (no Bearer token gate)
+  // RP-P0-2: Works on both PIN-terminal and owner sessions (manager/owner role required by PUT /api/commander/settings)
   async function handleHardStopSave() {
+    if (staff?.role !== 'owner' && staff?.role !== 'manager') {
+      setError('Manager Or Owner Role Required To Save Settings');
+      return;
+    }
     setHardStopSaving(true);
     setError(null);
     try {
@@ -253,8 +257,12 @@ export default function DailyPresetsPage() {
     }
   }
 
-  // RP-P0-2: Works on both PIN-terminal and owner sessions (no Bearer token gate)
+  // RP-P0-2: Works on both PIN-terminal and owner sessions (manager/owner role required by PUT /api/commander/settings)
   async function handleAutoCompSave() {
+    if (staff?.role !== 'owner' && staff?.role !== 'manager') {
+      setError('Manager Or Owner Role Required To Save Settings');
+      return;
+    }
     setAutoCompSaving(true);
     setError(null);
     try {
