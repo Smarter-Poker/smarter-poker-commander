@@ -70,6 +70,49 @@ function levelDurationMs(tournament, clockState) {
   return Number.isFinite(mins) && mins > 0 ? mins * 60 * 1000 : 0;
 }
 
+/**
+ * True when the current playing level uses a Big Blind Ante (ante > 0 and ante === big_blind).
+ */
+export function isBigBlindAnte(row) {
+  if (!row || row.is_break) return false;
+  const ante = Number(row.ante || 0);
+  const bigBlind = Number(row.big_blind || 0);
+  return ante > 0 && bigBlind > 0 && ante === bigBlind;
+}
+
+/**
+ * Scan forward from currentIndex for the next break row that marks a color-up
+ * (via row.color_up or /color[\s-]*up/i in row.label).
+ * Returns { break_index, label, color_up, minutes_until } or null if none.
+ */
+export function findNextColorUp(structure, currentIndex, remainingSeconds) {
+  if (!Array.isArray(structure) || structure.length === 0) return null;
+  const startIdx = Math.max(0, Number(currentIndex) || 0);
+  let secs = Math.max(0, Number(remainingSeconds) || 0);
+  for (let i = startIdx; i < structure.length; i++) {
+    const row = structure[i];
+    if (!row) continue;
+    const isColorUpBreak = Boolean(
+      row.is_break && (row.color_up || /color[\s-]*up/i.test(String(row.label || '')))
+    );
+    if (isColorUpBreak) {
+      return {
+        break_index: i,
+        label: row.label || 'Color-Up Break',
+        color_up: row.color_up || null,
+        minutes_until: i === startIdx ? 0 : Math.max(0, Math.ceil(secs / 60))
+      };
+    }
+    if (i > startIdx) {
+      const mins = Number(row.duration ?? row.duration_minutes ?? 0);
+      if (Number.isFinite(mins) && mins > 0) {
+        secs += mins * 60;
+      }
+    }
+  }
+  return null;
+}
+
 // Fields inside settings.clock_state that this route does NOT own. They are
 // written by hand-for-hand.js, message.js and the break toggle, all of which
 // merge. Every timer action here rebuilds clockState from scratch, and
@@ -268,19 +311,23 @@ async function getClockState(req, res, tournamentId) {
       }
     }
 
-    // Calculate time remaining in level
+    // Calculate time remaining in level anchored to a single server timestamp
+    const serverNowMs = Date.now();
     let timeRemaining = 0;
     if (currentBlind && clockState) {
       const levelDuration = (currentBlind.duration ?? currentBlind.duration_minutes ?? 0) * 60 * 1000; // Convert to ms
       const elapsed = clockState.isRunning
-        ? Date.now() - new Date(clockState.levelStartedAt).getTime() - clockState.pausedDuration
+        ? serverNowMs - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
         : clockState.pausedAt
-          ? new Date(clockState.pausedAt).getTime() - new Date(clockState.levelStartedAt).getTime() - clockState.pausedDuration
+          ? new Date(clockState.pausedAt).getTime() - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
           : 0;
 
       timeRemaining = Math.max(0, levelDuration - elapsed);
     }
 
+    const remainingSeconds = Math.floor(timeRemaining / 1000);
+    const isBba = isBigBlindAnte(currentBlind);
+    const nextColorUp = findNextColorUp(blindStructure, currentLevel, remainingSeconds);
     const nextBlind = blindStructure[currentLevel + 1] || null;
 
     // Optional public live-event data (TableCaptain live page parity):
@@ -368,6 +415,10 @@ async function getClockState(req, res, tournamentId) {
     return res.status(200).json({
       success: true,
       data: {
+        server_now: new Date(serverNowMs).toISOString(),
+        server_now_ms: serverNowMs,
+        is_bba: isBba,
+        next_color_up: nextColorUp,
         tournament: {
           id: tournament.id,
           venue_id: tournament.venue_id,
@@ -382,7 +433,7 @@ async function getClockState(req, res, tournamentId) {
         clock: {
           isRunning: clockState?.isRunning || false,
           isPaused: tournament.status === 'paused',
-          timeRemaining: Math.floor(timeRemaining / 1000), // in seconds
+          timeRemaining: remainingSeconds, // in seconds
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
           levelStartedAt: clockState?.levelStartedAt
         },
@@ -654,36 +705,85 @@ async function handleClockAction(req, res, tournamentId, staff) {
             error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
           });
         }
-        const { level } = req.body;
-        // next_level and prev_level are both bounded by the structure;
-        // set_level was not, so POST {level: 999} was accepted. current_level
-        // then indexed past the end of blind_structure: currentBlind resolved
-        // to null, the timer branch was skipped so time froze at 0:00, and
-        // every display in the room showed no blinds. next_level could not
-        // recover it (it refuses to advance past the end), leaving prev_level,
-        // one step per call, as the only way back.
+        const { level, level_index } = req.body;
         const structureRows = parseBlindStructure(tournament.blind_structure);
         const maxLevel = Math.max(0, structureRows.length - 1);
-        if (typeof level !== 'number' || !Number.isInteger(level) || level < 0) {
-          return res.status(400).json({
-            success: false,
-            error: { code: 'VALIDATION_ERROR', message: 'Valid Level Required' }
-          });
+        let targetLevel;
+        if (level_index !== undefined && level_index !== null) {
+          const parsedIdx = Number(level_index);
+          if (!Number.isInteger(parsedIdx)) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Index Required' }
+            });
+          }
+          targetLevel = structureRows.length > 0
+            ? Math.min(maxLevel, Math.max(0, parsedIdx))
+            : Math.max(0, parsedIdx);
+        } else {
+          // Legacy { level } callers: keep strict bounds error behavior.
+          if (typeof level !== 'number' || !Number.isInteger(level) || level < 0) {
+            return res.status(400).json({
+              success: false,
+              error: { code: 'VALIDATION_ERROR', message: 'Valid Level Required' }
+            });
+          }
+          if (structureRows.length > 0 && level > maxLevel) {
+            return res.status(400).json({
+              success: false,
+              error: {
+                code: 'LEVEL_OUT_OF_RANGE',
+                message: `Level Must Be Between 0 And ${maxLevel.toLocaleString()}`
+              }
+            });
+          }
+          targetLevel = level;
         }
-        if (structureRows.length > 0 && level > maxLevel) {
-          return res.status(400).json({
-            success: false,
-            error: {
-              code: 'LEVEL_OUT_OF_RANGE',
-              message: `Level Must Be Between 0 And ${maxLevel.toLocaleString()}`
-            }
-          });
-        }
-        updates = { current_level: level };
+        const nowIso = new Date().toISOString();
+        updates = { current_level: targetLevel };
         clockState = {
           isRunning: isCurrentlyRunning,
-          levelStartedAt: new Date().toISOString(),
-          pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
+          levelStartedAt: nowIso,
+          pausedAt: tournament.status === 'paused' ? nowIso : null,
+          pausedDuration: 0
+        };
+        break;
+      }
+
+      case 'adjust_time': {
+        if (!ACTIVE_STATES.includes(tournament.status)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Tournament Is Not Active' }
+          });
+        }
+        const rawDelta = Number(req.body.delta_seconds);
+        if (!Number.isFinite(rawDelta) || !Number.isInteger(rawDelta)) {
+          return res.status(400).json({
+            success: false,
+            error: { code: 'VALIDATION_ERROR', message: 'Valid Delta Seconds Required' }
+          });
+        }
+        const clampedDelta = Math.min(3600, Math.max(-3600, rawDelta));
+        const nowMs = Date.now();
+        const levelMs = levelDurationMs(tournament, clockState);
+        const refMs = (!clockState.isRunning && clockState.pausedAt)
+          ? new Date(clockState.pausedAt).getTime()
+          : nowMs;
+        let currentRemainingMs = levelMs;
+        if (clockState.levelStartedAt) {
+          const startedMs = new Date(clockState.levelStartedAt).getTime();
+          const elapsedMs = refMs - startedMs - (clockState.pausedDuration || 0);
+          currentRemainingMs = Math.max(0, levelMs - elapsedMs);
+        }
+        const nextRemainingMs = Math.max(0, currentRemainingMs + clampedDelta * 1000);
+        const baseMs = levelMs > 0 ? levelMs : Math.max(nextRemainingMs, 60000);
+        const levelStartedAtMs = nowMs - baseMs + nextRemainingMs;
+        clockState = {
+          ...clockState,
+          isRunning: isCurrentlyRunning,
+          levelStartedAt: new Date(levelStartedAtMs).toISOString(),
+          pausedAt: tournament.status === 'paused' ? new Date(nowMs).toISOString() : null,
           pausedDuration: 0
         };
         break;
@@ -1019,9 +1119,29 @@ async function handleClockAction(req, res, tournamentId, staff) {
       req
     });
 
+    const postNowMs = Date.now();
+    const postBlindStructure = parseBlindStructure(updated?.blind_structure ?? tournament.blind_structure);
+    const postCurrentLevel = Number(updated?.current_level ?? updates.current_level ?? tournament.current_level ?? 0);
+    const postCurrentBlind = postBlindStructure[postCurrentLevel] || null;
+    let postRemainingMs = 0;
+    if (postCurrentBlind && clockState && clockState.levelStartedAt) {
+      const postLevelDuration = (postCurrentBlind.duration ?? postCurrentBlind.duration_minutes ?? 0) * 60 * 1000;
+      const postElapsed = clockState.isRunning
+        ? postNowMs - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
+        : clockState.pausedAt
+          ? new Date(clockState.pausedAt).getTime() - new Date(clockState.levelStartedAt).getTime() - (clockState.pausedDuration || 0)
+          : 0;
+      postRemainingMs = Math.max(0, postLevelDuration - postElapsed);
+    }
+    const postRemainingSeconds = Math.floor(postRemainingMs / 1000);
+
     return res.status(200).json({
       success: true,
       data: {
+        server_now: new Date(postNowMs).toISOString(),
+        server_now_ms: postNowMs,
+        is_bba: isBigBlindAnte(postCurrentBlind),
+        next_color_up: findNextColorUp(postBlindStructure, postCurrentLevel, postRemainingSeconds),
         tournament: updated,
         clock: clockState,
         message: `Tournament ${action} Successful`,

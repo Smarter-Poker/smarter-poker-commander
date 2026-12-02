@@ -26,9 +26,58 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 
 const extractErrorMessage = (err, fallback = 'Action Failed. Please Try Again.') =>
   typeof err === 'string' ? err : err?.message || fallback;
+
+function formatClock(seconds) {
+  const s = Number(seconds);
+  if (!Number.isFinite(s) || s < 0) return '--:--';
+  const m = Math.floor(s / 60);
+  const rem = Math.floor(s % 60);
+  return `${m}:${String(rem).padStart(2, '0')}`;
+}
+
+function findNextColorUpLocal(structure, currentIndex, remainingSeconds) {
+  if (!Array.isArray(structure) || structure.length === 0) return null;
+  const startIdx = Math.max(0, Number(currentIndex) || 0);
+  let secs = Math.max(0, Number(remainingSeconds) || 0);
+  for (let i = startIdx; i < structure.length; i++) {
+    const row = structure[i];
+    if (!row) continue;
+    if (row.is_break && (row.color_up || /color[\s-]*up/i.test(String(row.label || '')))) {
+      return {
+        break_index: i,
+        label: row.label || 'Color-Up Break',
+        color_up: row.color_up || null,
+        minutes_until: i === startIdx ? 0 : Math.max(0, Math.ceil(secs / 60))
+      };
+    }
+    if (i > startIdx) {
+      const mins = Number(row.duration ?? row.duration_minutes ?? 0);
+      if (Number.isFinite(mins) && mins > 0) secs += mins * 60;
+    }
+  }
+  return null;
+}
+
+function buildBlindsAnnouncement(row, displayLevel) {
+  if (!row) return 'Attention Players, Please Check The Tournament Clock For Current Blinds.';
+  if (row.is_break) {
+    return `Attention Players, The Tournament Is Currently On Break. ${row.label || 'Scheduled Break'}.`;
+  }
+  const sb = Number(row.small_blind || 0);
+  const bb = Number(row.big_blind || 0);
+  const ante = Number(row.ante || 0);
+  if (ante > 0 && bb > 0 && ante === bb) {
+    return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Big Blind Ante.`;
+  }
+  if (ante > 0) {
+    return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()} With A ${ante.toLocaleString()} Ante.`;
+  }
+  return `Attention Players, Level ${displayLevel}. Blinds Are ${sb.toLocaleString()} And ${bb.toLocaleString()}.`;
+}
 
 const PUSH_ALERT_TYPES = [
   { key: 'tournament_starting', label: 'Tournament Starting' },
@@ -146,6 +195,13 @@ export default function TDControlCenter() {
   const [multiDayAction, setMultiDayAction] = useState(null);
   const [multiDayBusy, setMultiDayBusy] = useState(false);
 
+  // ── Live synced clock state ──
+  const [clockMeta, setClockMeta] = useState(null);
+  const [clockSeconds, setClockSeconds] = useState(null);
+  const serverOffsetRef = useRef(0);
+  const targetEndServerMsRef = useRef(null);
+  const clockTimerRef = useRef(null);
+
   // ── Toast notification state ──
   const [toast, setToast] = useState(null);
 
@@ -158,13 +214,44 @@ export default function TDControlCenter() {
 
   const fetchFloor = useCallback(async (signal) => {
     if (!tournamentId) return;
+    const fetchOpts = signal ? { signal } : {};
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/floor-view`, { ...(signal ? { signal } : {}) });
+      const [res, clockRes] = await Promise.all([
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/floor-view`, fetchOpts),
+        commanderFetch(`/api/commander/tournaments/${tournamentId}/clock`, fetchOpts).catch(() => null)
+      ]);
       const json = await readJson(res);
-      const next = apiFailed(res, json) ? null : normaliseFloor(json.data);
+      const clockJson = clockRes && clockRes.ok ? await readJson(clockRes) : null;
+      const next = apiFailed(res, json) ? null : normaliseFloor(apiData(json));
+
+      if (clockJson?.success) {
+        const cData = apiData(clockJson);
+        const serverNowMs = cData.server_now_ms || Date.now();
+        serverOffsetRef.current = serverNowMs - Date.now();
+        setClockMeta({
+          is_bba: Boolean(cData.is_bba),
+          next_color_up: cData.next_color_up || null,
+          currentBlind: cData.currentBlind || null
+        });
+      }
+
       if (next) {
         setFloor(next);
         setError(null);
+        const cs = next.clock?.clock_state;
+        const cData = clockJson?.success ? apiData(clockJson) : null;
+        const authSecs = cData?.clock?.timeRemaining !== undefined
+          ? cData.clock.timeRemaining
+          : cs?.remaining_seconds;
+        if (authSecs !== undefined && authSecs !== null) {
+          const clamped = Math.max(0, Number(authSecs) || 0);
+          setClockSeconds(clamped);
+          if (cs?.status === 'running') {
+            targetEndServerMsRef.current = (Date.now() + serverOffsetRef.current) + clamped * 1000;
+          } else {
+            targetEndServerMsRef.current = null;
+          }
+        }
       } else {
         setError(apiFailed(res, json) ? apiError(res, json, 'Tournament Data') : 'Tournament Not Found');
       }
@@ -180,12 +267,26 @@ export default function TDControlCenter() {
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/tables`, { ...(signal ? { signal } : {}) });
       if (!res.ok) return;
-      const json = await res.json();
-      if (json.success) setTableSetup(json.data);
+      const json = await readJson(res);
+      if (!apiFailed(res, json)) setTableSetup(apiData(json));
     } catch (err) {
       if (err.name !== 'AbortError') console.warn('Table setup check failed:', err);
     }
   }, [tournamentId]);
+
+  // Keep the TD Overview clock display live and drift-free while running
+  useEffect(() => {
+    if (clockTimerRef.current) clearInterval(clockTimerRef.current);
+    const status = floor?.clock?.clock_state?.status;
+    if (status === 'running') {
+      clockTimerRef.current = setInterval(() => {
+        if (targetEndServerMsRef.current == null) return;
+        const nextSecs = Math.max(0, Math.round((targetEndServerMsRef.current - (Date.now() + serverOffsetRef.current)) / 1000));
+        setClockSeconds(prev => (prev === nextSecs ? prev : nextSecs));
+      }, 500);
+    }
+    return () => { if (clockTimerRef.current) clearInterval(clockTimerRef.current); };
+  }, [floor?.clock?.clock_state?.status]);
 
   // Initial load + Realtime subscription + adaptive fallback poll.
   // The Control Center is the one screen that genuinely reads every section
@@ -461,9 +562,9 @@ export default function TDControlCenter() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'registration' })
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Open Registration.' });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Open Registration.') });
         return;
       }
       setToast({ type: 'success', text: 'Registration Is Open.' });
@@ -493,9 +594,9 @@ export default function TDControlCenter() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'start' })
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Start The Tournament.' });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Start The Tournament.') });
         return;
       }
       setToast({ type: 'success', text: 'Tournament Started. Cards Are In The Air.' });
@@ -517,9 +618,9 @@ export default function TDControlCenter() {
     setLifecycleBusy(true);
     try {
       const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}`, { method: 'DELETE' });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) {
-        setToast({ type: 'error', text: json?.error?.message || 'Failed To Cancel The Tournament.' });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrorMessage(json?.error, 'Failed To Cancel The Tournament.') });
         return;
       }
       setToast({ type: 'success', text: 'Tournament Cancelled.' });
@@ -569,6 +670,27 @@ export default function TDControlCenter() {
   const { tournament, clock, stats, alerts, tables, alternates } = floor;
   const chipLeader = stats.player_stacks.reduce((top, p) => (!top || p.chips > top.chips) ? p : top, null);
   const statusConf = STATUS_CONFIG[tournament.status] || STATUS_CONFIG.scheduled;
+  const blindStructure = asArray(tournament.blind_structure);
+  const currentLevelIdx = clock?.current_level ?? 0;
+  const currentBlindRow = blindStructure[currentLevelIdx] || clock?.current_blinds || null;
+  const displayLevel = clock?.display_level || 1;
+  const liveClockSeconds = clockSeconds ?? clock?.clock_state?.remaining_seconds ?? null;
+  const isBba = Boolean(
+    clockMeta?.is_bba ||
+    (currentBlindRow && !currentBlindRow.is_break && Number(currentBlindRow.ante || 0) > 0 && Number(currentBlindRow.ante) === Number(currentBlindRow.big_blind))
+  );
+  const nextColorUp = clockMeta?.next_color_up !== undefined
+    ? clockMeta.next_color_up
+    : findNextColorUpLocal(blindStructure, currentLevelIdx, liveClockSeconds ?? 0);
+
+  const handleAnnounceBlinds = () => {
+    const msg = buildBlindsAnnouncement(currentBlindRow, displayLevel);
+    const spoken = announceCustom(msg, { force: true });
+    setToast({
+      type: spoken ? 'success' : 'error',
+      text: spoken ? 'Current Blinds Announced Over Room PA.' : 'Voice PA Is Unavailable On This Browser.'
+    });
+  };
 
   return (
     <CommanderLayout title="Commander - Control Center" backHref="/commander/tournament-controls">
@@ -606,6 +728,11 @@ export default function TDControlCenter() {
                 {alerts.on_break && (
                   <span className="px-2 py-0.5 rounded text-xs font-medium bg-[#22D3EE]/10 text-[#22D3EE]">
                     Break
+                  </span>
+                )}
+                {isBba && (
+                  <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
+                    BBA
                   </span>
                 )}
                 {/* Realtime health. Live means the channel is delivering and
@@ -653,14 +780,14 @@ export default function TDControlCenter() {
         {/* ===== ACTIVE FLOOR-WIDE ANNOUNCEMENT BANNER ===== */}
         {clock?.clock_state?.current_message?.text && (
           <div className="px-4 pt-3">
-            <div className="bg-[#0C55C0]/15 border border-[#00D4FF]/40 rounded-xl px-4 py-3 flex items-center gap-3">
-              <Megaphone className="w-5 h-5 text-[#00D4FF] flex-shrink-0" />
+            <div className="bg-[#132240] border border-[#22D3EE]/40 rounded-xl px-4 py-3 flex items-center gap-3">
+              <Megaphone className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold text-[#00D4FF] uppercase tracking-wider">Floor-Wide Announcement</p>
+                <p className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">Floor-Wide Announcement</p>
                 <p className="text-sm font-semibold text-white truncate">{clock.clock_state.current_message.text}</p>
               </div>
               <button onClick={() => setMessageModal(true)}
-                className="min-h-[36px] px-3 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-bold active:bg-[#1B3753] flex-shrink-0">
+                className="min-h-[36px] px-3 rounded-lg bg-[#0D192E] border border-[#445E77] text-[#86DAFF] text-xs font-bold active:bg-[#1E3A5F] flex-shrink-0">
                 Update
               </button>
             </div>
@@ -892,16 +1019,82 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== CLOCK DISPLAY LINK ===== */}
-        <div className="px-4 py-3">
-          <button onClick={() => navigateTo('clock')}
-            className="w-full bg-[#0C55C0] rounded-xl p-4 flex items-center justify-between active:scale-[0.98] transition-transform shadow-lg">
-            <div className="flex flex-col items-start gap-1">
-              <span className="text-white font-bold text-lg">Tournament Clock</span>
-              <span className="text-white/80 text-xs">Tap To Open Fullscreen Mirror Display</span>
+        {/* ===== LIVE CLOCK BAR, BBA, NEXT COLOR-UP & PA ANNOUNCE ===== */}
+        <div className="px-4 py-3 space-y-2">
+          <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-4 shadow-lg space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => navigateTo('clock')}
+                className="flex-1 min-w-0 text-left flex items-center justify-between gap-3 active:opacity-85"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center flex-wrap gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                      {currentBlindRow?.is_break
+                        ? (currentBlindRow.label || 'Scheduled Break')
+                        : `Level ${displayLevel}`}
+                    </span>
+                    {isBba && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE]">
+                        BBA
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-base font-bold text-[#F2F7FF] truncate mt-0.5">
+                    {currentBlindRow && !currentBlindRow.is_break
+                      ? `${Number(currentBlindRow.small_blind || 0).toLocaleString()} / ${Number(currentBlindRow.big_blind || 0).toLocaleString()}${Number(currentBlindRow.ante || 0) > 0 ? ` (${Number(currentBlindRow.ante).toLocaleString()} ${isBba ? 'BBA' : 'Ante'})` : ''}`
+                      : (currentBlindRow?.is_break ? 'Players On Break' : 'Tournament Clock')}
+                  </p>
+                  <p className="text-xs text-[#9FB3C8] mt-0.5">Tap To Open Fullscreen Clock Control</p>
+                </div>
+                <div className="text-right flex-shrink-0">
+                  <p className="text-2xl font-bold font-mono tabular-nums text-[#22D3EE] leading-none">
+                    {formatClock(liveClockSeconds)}
+                  </p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#9FB3C8] mt-1">
+                    {clock?.clock_state?.status === 'running'
+                      ? 'Running'
+                      : clock?.clock_state?.status === 'paused'
+                        ? 'Paused'
+                        : 'Ready'}
+                  </p>
+                </div>
+              </button>
             </div>
-            <Monitor className="w-8 h-8 text-white opacity-90" />
-          </button>
+
+            {nextColorUp && (
+              <div className="px-3 py-2 rounded-lg bg-[#132240] border border-[#22D3EE]/35 flex items-center gap-2 text-xs">
+                <Layers className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                <span className="font-bold text-[#22D3EE]">Next Color-Up:</span>
+                <span className="text-[#F2F7FF] font-medium truncate">
+                  {nextColorUp.color_up ? `${nextColorUp.color_up} Chips` : nextColorUp.label}
+                </span>
+                <span className="ml-auto flex-shrink-0 font-bold text-[#86DAFF]">
+                  {nextColorUp.minutes_until === 0 ? 'Now' : `In ${nextColorUp.minutes_until} Min`}
+                </span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => navigateTo('clock')}
+                className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold flex items-center justify-center gap-2 active:opacity-90"
+              >
+                <Monitor className="w-4 h-4" />
+                Open Clock
+              </button>
+              <button
+                type="button"
+                onClick={handleAnnounceBlinds}
+                className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+              >
+                <Volume2 className="w-4 h-4" />
+                Announce Blinds
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* ===== ADD PLAYER / REGISTER ===== */}
@@ -1197,7 +1390,7 @@ export default function TDControlCenter() {
                                     isActive ? `Seated T${e.table_number || '?'}-S${e.seat_number || '?'}` :
                                       'Registered'}
                               {e.rebuy_count > 0 ? ` • ${e.rebuy_count}R` : ''}
-                              {e.addon_taken ? ' • Add-on' : ''}
+                              {e.addon_taken ? ' • Add-On' : ''}
                             </p>
                           </div>
                           <span className="text-xs text-[#BDD0E2] flex-shrink-0">{timeStr}</span>
@@ -1482,7 +1675,7 @@ export default function TDControlCenter() {
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#10B981' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,

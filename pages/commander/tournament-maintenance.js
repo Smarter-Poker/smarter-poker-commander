@@ -71,6 +71,12 @@ function extractError(json, fallback) {
     return fallback;
 }
 
+function formatStatusLabel(status) {
+    return String(status || 'scheduled')
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 function formatVenueTime(iso, tz) {
     if (!iso) return '--';
     const d = new Date(iso);
@@ -381,7 +387,7 @@ export default function TournamentMaintenance() {
                 buyinStr,
                 t.starting_chips ? Number(t.starting_chips).toLocaleString() : '--',
                 t.guaranteed_pool ? `$${Number(t.guaranteed_pool).toLocaleString()}` : '--',
-                String(t.status || '').replace(/_/g, ' ')
+                formatStatusLabel(t.status)
             ];
         });
 
@@ -542,8 +548,8 @@ export default function TournamentMaintenance() {
                                                     <span className="text-xs font-bold text-[#86DAFF]">
                                                         {dk ? formatDateKey(dk, { weekday: 'short', month: 'short', day: 'numeric' }) : '--'} · {formatVenueTime(t.scheduled_start, venueTz)}
                                                     </span>
-                                                    <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
-                                                        {(t.status || '').replace(/_/g, ' ')}
+                                                    <span className={`px-2 py-0.5 rounded text-xs font-semibold ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
+                                                        {formatStatusLabel(t.status)}
                                                     </span>
                                                 </div>
                                                 <p className="text-sm font-semibold text-white truncate mt-1">{t.name || 'Tournament'}</p>
@@ -600,8 +606,8 @@ export default function TournamentMaintenance() {
                                                         </span>
                                                     </div>
                                                 </div>
-                                                <span className={`px-2 py-0.5 rounded text-xs font-semibold uppercase flex-shrink-0 ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
-                                                    {(t.status || '').replace(/_/g, ' ')}
+                                                <span className={`px-2 py-0.5 rounded text-xs font-semibold flex-shrink-0 ${STATUS_COLORS[t.status] || STATUS_COLORS.scheduled}`}>
+                                                    {formatStatusLabel(t.status)}
                                                 </span>
                                             </div>
 

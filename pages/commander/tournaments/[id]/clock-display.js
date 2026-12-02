@@ -24,6 +24,7 @@ import { normalizeClockPreset, normalizeSdColor } from '../../../../src/lib/comm
 import InlineStyle from '../../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
+import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -100,9 +101,22 @@ function formatOrdinal(n) {
   return num + (s[(v - 20) % 10] || s[v] || s[0]);
 }
 
-function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels, nowMs) {
+export function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lateRegLevels, nowMs) {
   if (!nowMs || !Array.isArray(blindStructure) || blindStructure.length === 0) return null;
-  const cutoff = Math.min(Number(lateRegLevels) || 0, blindStructure.length - 1);
+  const targetPlayLevels = Math.max(0, Number(lateRegLevels) || 0);
+  if (targetPlayLevels <= 0) return null;
+  let playCount = 0;
+  let cutoff = blindStructure.length - 1;
+  for (let i = 0; i < blindStructure.length; i++) {
+    if (!blindStructure[i]?.is_break) {
+      playCount += 1;
+      if (playCount === targetPlayLevels) {
+        cutoff = i;
+        break;
+      }
+    }
+  }
+  if (playCount === 0) return null;
   const idx = Number(currentLevelIdx) || 0;
   if (idx > cutoff) return null;
   let secs = Math.max(0, Number(remainingSeconds) || 0);
@@ -111,6 +125,89 @@ function lateRegCloseDate(blindStructure, currentLevelIdx, remainingSeconds, lat
     secs += (row?.duration ?? row?.duration_minutes ?? 0) * 60;
   }
   return new Date(nowMs + secs * 1000);
+}
+
+export function formatAnteLabel(row) {
+  const ante = Number(row?.ante) || 0;
+  if (ante <= 0) return '';
+  const bb = Number(row?.big_blind ?? row?.bigBlind) || 0;
+  return bb > 0 && ante === bb
+    ? `BBA ${ante.toLocaleString()}`
+    : `Ante ${ante.toLocaleString()}`;
+}
+
+export function formatColorUpLabel(raw) {
+  if (raw == null || raw === '') return null;
+  if (typeof raw === 'object') {
+    const denomVal = raw.color_up ?? raw.denomination ?? raw.chip ?? raw.value;
+    if (denomVal != null && denomVal !== '') return formatColorUpLabel(denomVal);
+    if (typeof raw.label === 'string' && raw.label.trim()) return raw.label.trim();
+    return null;
+  }
+  const num = Number(raw);
+  if (Number.isFinite(num) && num > 0) {
+    const suffix = num >= 1000 && num % 1000 === 0 ? `${num / 1000}Ks` : `${num}s`;
+    return `Color Up ${suffix}`;
+  }
+  const str = String(raw).trim();
+  if (!str) return null;
+  if (/^color[\s-]*up/i.test(str)) {
+    return str.replace(/^color[\s-]*up/i, 'Color Up');
+  }
+  return `Color Up ${str}`;
+}
+
+const COLOR_UP_THRESHOLDS = [100, 500, 1000, 5000, 25000];
+
+export function resolveNextColorUp(clock, clockState, blindStructure, currentLevelIdx, topLevelNextColorUp = null) {
+  const direct = topLevelNextColorUp ?? clock?.next_color_up ?? clockState?.next_color_up;
+  const directLabel = formatColorUpLabel(direct);
+  if (directLabel) return directLabel;
+
+  if (!Array.isArray(blindStructure) || blindStructure.length === 0) return null;
+  const startIdx = Math.max(0, Number(currentLevelIdx) || 0);
+  let nextBreakIdx = -1;
+  for (let i = startIdx + 1; i < blindStructure.length; i++) {
+    if (blindStructure[i]?.is_break) {
+      nextBreakIdx = i;
+      break;
+    }
+  }
+  if (nextBreakIdx < 0) return null;
+  const breakRow = blindStructure[nextBreakIdx];
+  if (breakRow?.color_up) return formatColorUpLabel(breakRow.color_up);
+  if (typeof breakRow?.label === 'string' && /color[\s-]*up/i.test(breakRow.label)) {
+    const match = breakRow.label.match(/color[\s-]*up\s+([0-9a-zA-Z,]+)/i);
+    return match ? `Color Up ${match[1]}` : 'Color Up';
+  }
+
+  let prevPlaying = null;
+  for (let i = nextBreakIdx - 1; i >= 0; i--) {
+    if (!blindStructure[i]?.is_break) { prevPlaying = blindStructure[i]; break; }
+  }
+  let nextPlaying = null;
+  for (let i = nextBreakIdx + 1; i < blindStructure.length; i++) {
+    if (!blindStructure[i]?.is_break) { nextPlaying = blindStructure[i]; break; }
+  }
+  if (!prevPlaying || !nextPlaying) return null;
+  const prevSb = Number(prevPlaying.small_blind) || 0;
+  const nextSb = Number(nextPlaying.small_blind) || 0;
+  for (const denom of COLOR_UP_THRESHOLDS) {
+    if (prevSb < denom && nextSb >= denom) {
+      const removed = denom === 100 ? 25 : denom === 500 ? 100 : denom === 1000 ? 500 : denom === 5000 ? 1000 : 5000;
+      return formatColorUpLabel(removed);
+    }
+  }
+  return null;
+}
+
+export function computeServerDrift(serverNowMs, reqStartMs, reqEndMs) {
+  const srv = Number(serverNowMs);
+  if (!Number.isFinite(srv) || srv <= 0) return null;
+  const clientMidMs = Math.round((reqStartMs + reqEndMs) / 2);
+  const offsetMs = srv - clientMidMs;
+  const oneWaySec = Math.max(0, (reqEndMs - clientMidMs) / 1000);
+  return { offsetMs, oneWaySec, serverNowMs: srv };
 }
 
 const DEFAULT_THEME = {
@@ -144,6 +241,7 @@ export default function ClockDisplay() {
   const { id } = router.query;
   const previewParam = router.query.preview === '1' || router.query.preview === 'true';
   const mutedParam = router.query.muted === '1' || router.query.muted === 'true';
+  const voiceParam = router.query.voice === '1' || router.query.voice === 'true';
   const presetQueryParam = typeof router.query.preset === 'string' ? router.query.preset : null;
 
   const [data, setData] = useState(null);
@@ -158,6 +256,8 @@ export default function ClockDisplay() {
   const [burnInOffset, setBurnInOffset] = useState({ x: 0, y: 0 });
   const [venueId, setVenueId] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
+  const [voiceOverride, setVoiceOverride] = useState(null);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [showQr, setShowQr] = useState(true);
   const [publicOrigin, setPublicOrigin] = useState('');
   const [isPublicMode, setIsPublicMode] = useState(false);
@@ -192,6 +292,9 @@ export default function ClockDisplay() {
   const lastBreakAlertKeyRef = useRef(null);
   const prevFinalTableRef = useRef(false);
   const mutedRef = useRef(false);
+  const voiceEnabledRef = useRef(false);
+  const serverOffsetRef = useRef(0);
+  const clockAnchorRef = useRef(null);
   const presetRef = useRef(null);
   const autoAdvanceRetryRef = useRef(null);
 
@@ -205,10 +308,15 @@ export default function ClockDisplay() {
     return () => clearTimeout(t);
   }, [actionError]);
 
-  // Sync mute state with query params
+  // Sync mute & optional Voice PA state with query params and preset options
   useEffect(() => {
-    mutedRef.current = isMuted || mutedParam || previewParam;
-  }, [isMuted, mutedParam, previewParam]);
+    const effectivelyMuted = isMuted || mutedParam || previewParam;
+    mutedRef.current = effectivelyMuted;
+    const wantsVoice = voiceOverride !== null
+      ? voiceOverride
+      : (voiceParam || Boolean(preset?.display_options?.voice_announcements));
+    voiceEnabledRef.current = Boolean(!effectivelyMuted && wantsVoice);
+  }, [isMuted, mutedParam, previewParam, voiceParam, voiceOverride, preset]);
 
   // Capture browser origin once mounted (hydration-safe for QR code URL)
   useEffect(() => {
@@ -306,7 +414,7 @@ export default function ClockDisplay() {
     try {
       const json = await commanderFetchJSON('/api/commander/clock-presets', {});
       if (json?.success) {
-        const list = asArray(json.data);
+        const list = Array.isArray(json?.data) ? json.data : asArray(apiData(json).presets);
         const found = list.find(p => p.id === presetId);
         // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
         if (found) setPreset(normalizeClockPreset(found));
@@ -327,12 +435,14 @@ export default function ClockDisplay() {
   const fetchData = useCallback(async (signal) => {
     if (!id) return;
     const fetchOpts = signal ? { signal } : {};
+    const reqStartMs = Date.now();
     try {
       const res = await commanderFetch(
         `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
         fetchOpts
       );
       const json = await res.json().catch(() => null);
+      let reqEndMs = Date.now();
       let payload = null;
       let publicFallbackUsed = false;
 
@@ -341,10 +451,12 @@ export default function ClockDisplay() {
         setIsPublicMode(false);
       } else if (res.status === 401 || res.status === 403) {
         // Unauthenticated wall/lobby TV fallback using public endpoints
+        const fallbackStartMs = Date.now();
         const [tRes, cRes] = await Promise.all([
           fetch(`/api/commander/tournaments/${id}`, fetchOpts).then(r => r.json()).catch(() => null),
           fetch(`/api/commander/tournaments/${id}/clock?include=chips,payouts`, fetchOpts).then(r => r.json()).catch(() => null),
         ]);
+        reqEndMs = Date.now();
         const tData = apiData(tRes);
         const cData = apiData(cRes);
         const tObj = asObject(tData.tournament);
@@ -363,10 +475,14 @@ export default function ClockDisplay() {
             : (clockInfo.isPaused ? 'paused' : 'not_started');
 
           payload = {
+            server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
+            _fallbackStartMs: fallbackStartMs,
             tournament: mergedTourney,
             clock: {
               current_level: mergedTourney.current_level ?? 0,
               display_level: curBlind?.level,
+              server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
+              next_color_up: cData.next_color_up ?? clockInfo.next_color_up ?? null,
               current_blinds: curBlind ? {
                 small_blind: curBlind.smallBlind,
                 big_blind: curBlind.bigBlind,
@@ -387,6 +503,8 @@ export default function ClockDisplay() {
                 status: clockStatus,
                 remaining_seconds: clockInfo.timeRemaining ?? 0,
                 levelStartedAt: clockInfo.levelStartedAt || null,
+                server_now_ms: cData.server_now_ms ?? clockInfo.server_now_ms ?? null,
+                next_color_up: cData.next_color_up ?? clockInfo.next_color_up ?? null,
               },
             },
             stats: {
@@ -429,13 +547,36 @@ export default function ClockDisplay() {
       if (tourney.venue_id) setVenueId(tourney.venue_id);
 
       const cs = asObject(clockObj.clock_state);
+      const effectiveReqStart = payload._fallbackStartMs || reqStartMs;
+      const rawServerNow = payload.server_now_ms ?? clockObj.server_now_ms ?? cs.server_now_ms;
+      const drift = computeServerDrift(rawServerNow, effectiveReqStart, reqEndMs);
+      if (drift) {
+        serverOffsetRef.current = drift.offsetMs;
+        setServerOffsetMs(drift.offsetMs);
+      }
+
       if (cs.remaining_seconds !== undefined && cs.remaining_seconds > 0) {
+        const adjustedSec = (cs.status === 'running' && drift)
+          ? Math.max(0, Math.round(cs.remaining_seconds - drift.oneWaySec))
+          : cs.remaining_seconds;
+        if (cs.status === 'running') {
+          clockAnchorRef.current = {
+            remainingSeconds: adjustedSec,
+            syncedServerMs: reqEndMs + serverOffsetRef.current,
+          };
+        } else {
+          clockAnchorRef.current = null;
+        }
         setSeconds(prev => {
           if (cs.status !== 'running') return cs.remaining_seconds;
+          if (drift) {
+            return (prev == null || Math.abs(prev - adjustedSec) >= 1) ? adjustedSec : prev;
+          }
           if (prev == null || Math.abs(prev - cs.remaining_seconds) > 3) return cs.remaining_seconds;
           return prev;
         });
       } else if (cs.remaining_seconds === 0 || cs.remaining_seconds === undefined) {
+        clockAnchorRef.current = null;
         if (cs.status !== 'running') {
           const blindStructure = parseBlinds(tourney.blind_structure);
           const currentLvl = clockObj.current_level || 0;
@@ -448,23 +589,51 @@ export default function ClockDisplay() {
       }
       isRunningRef.current = cs.status === 'running';
 
-      // Sound alerts - strictly edge-detected so break chime fires ONCE per break transition
+      // Sound & optional Voice PA alerts - strictly edge-detected so alerts fire ONCE per transition
       const currentLevel = clockObj.current_level;
       const displayOpts = presetRef.current?.display_options || {};
       const soundPack = displayOpts.sound_pack || 'classic';
-      const onBreakNow = Boolean(alertsObj.on_break) || tourney.status === 'break';
+      const blindRows = parseBlinds(tourney.blind_structure);
+      const currentRowObj = blindRows[currentLevel] || null;
+      const onBreakNow = Boolean(alertsObj.on_break) || tourney.status === 'break' || Boolean(currentRowObj?.is_break);
       const breakKey = buildBreakAlertKey(currentLevel, onBreakNow);
       const isFinalTableNow = Boolean(alertsObj.final_table) || tourney.status === 'final_table';
 
-      if (prevLevelRef.current !== null && currentLevel !== prevLevelRef.current) {
+      const levelChanged = prevLevelRef.current !== null && currentLevel !== prevLevelRef.current;
+      const enteringBreak = Boolean(breakKey && breakKey !== lastBreakAlertKeyRef.current && prevLevelRef.current !== null);
+
+      if (levelChanged) {
         if (displayOpts.sound_level_change !== false) {
           playAlert('level', soundPack);
+        }
+        if (voiceEnabledRef.current && !mutedRef.current && !onBreakNow) {
+          const curBlinds = asObject(clockObj.current_blinds);
+          const dispLevel = clockObj.display_level ?? (blindRows.length
+            ? blindRows.slice(0, (currentLevel || 0) + 1).filter(l => !l.is_break).length
+            : (currentLevel || 0) + 1);
+          const sbVal = Number(curBlinds.small_blind ?? currentRowObj?.small_blind) || 0;
+          const bbVal = Number(curBlinds.big_blind ?? currentRowObj?.big_blind) || 0;
+          const anteVal = Number(curBlinds.ante ?? currentRowObj?.ante) || 0;
+          const anteVoice = anteVal > 0
+            ? (bbVal > 0 && anteVal === bbVal ? `, Big Blind Ante ${anteVal}` : `, Ante ${anteVal}`)
+            : '';
+          const blindSpeech = bbVal > 0 ? ` Blinds Are Now ${sbVal} And ${bbVal}${anteVoice}.` : '';
+          announceCustom(`Level ${dispLevel}.${blindSpeech}`, { force: true, playChime: false });
         }
       }
       if (breakKey && breakKey !== lastBreakAlertKeyRef.current) {
         // Fire only when entering a break (after initial load or level transition)
-        if (prevLevelRef.current !== null && displayOpts.sound_break !== false) {
-          playAlert('break', soundPack);
+        if (enteringBreak) {
+          if (displayOpts.sound_break !== false) {
+            playAlert('break', soundPack);
+          }
+          if (voiceEnabledRef.current && !mutedRef.current) {
+            const breakMins = Number(currentRowObj?.duration ?? currentRowObj?.duration_minutes ?? 0);
+            const durSpeech = breakMins > 0 ? ` ${breakMins} Minute Break.` : '';
+            const curColorUp = formatColorUpLabel(currentRowObj?.color_up);
+            const colorSpeech = curColorUp ? ` ${curColorUp}.` : '';
+            announceCustom(`Break Time.${durSpeech}${colorSpeech}`, { force: true, playChime: false });
+          }
         }
         lastBreakAlertKeyRef.current = breakKey;
       } else if (!breakKey) {
@@ -473,6 +642,9 @@ export default function ClockDisplay() {
       if (isFinalTableNow && !prevFinalTableRef.current && prevLevelRef.current !== null) {
         if (displayOpts.sound_final_table !== false) {
           playAlert('final', soundPack);
+        }
+        if (voiceEnabledRef.current && !mutedRef.current) {
+          announceCustom('Final Table. Players Please Take Your Assigned Seats.', { force: true, playChime: false });
         }
       }
       prevFinalTableRef.current = isFinalTableNow;
@@ -505,17 +677,24 @@ export default function ClockDisplay() {
     poll: { fastMs: 3000, slowMs: 15000 }
   });
 
-  // Countdown tick
+  // Drift-corrected countdown tick (anchored to server_now_ms when available so multi-TV boards stay locked to the exact second)
   useEffect(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     const status = data?.clock?.clock_state?.status;
     isRunningRef.current = status === 'running';
     if (status === 'running') {
       timerRef.current = setInterval(() => {
-        if (isRunningRef.current) {
+        if (!isRunningRef.current) return;
+        const anchor = clockAnchorRef.current;
+        if (anchor && Number.isFinite(anchor.syncedServerMs)) {
+          const estServerNowMs = Date.now() + serverOffsetRef.current;
+          const elapsedSec = Math.max(0, Math.floor((estServerNowMs - anchor.syncedServerMs) / 1000));
+          const computed = Math.max(0, anchor.remainingSeconds - elapsedSec);
+          setSeconds(prev => (prev !== computed ? computed : prev));
+        } else {
           setSeconds(prev => (prev > 0 ? prev - 1 : 0));
         }
-      }, 1000);
+      }, 250);
     }
     return () => { if (timerRef.current) clearInterval(timerRef.current); };
   }, [data?.clock?.clock_state?.status]);
@@ -592,18 +771,35 @@ export default function ClockDisplay() {
         setActionLoading(false);
         return false;
       }
+      const refreshStartMs = Date.now();
       const res2 = await commanderFetch(
         `/api/commander/tournaments/${id}/floor-view?include=tournament,clock,stats,stacks,alerts,tables`,
         {}
       );
       if (res2.ok) {
         const json2 = await res2.json().catch(() => null);
+        const refreshEndMs = Date.now();
         if (json2?.success) {
           const payload2 = apiData(json2);
           setData(payload2);
-          const cs = asObject(asObject(payload2.clock).clock_state);
+          const clock2 = asObject(payload2.clock);
+          const cs = asObject(clock2.clock_state);
+          const rawSrv = payload2.server_now_ms ?? clock2.server_now_ms ?? cs.server_now_ms;
+          const drift2 = computeServerDrift(rawSrv, refreshStartMs, refreshEndMs);
+          if (drift2) {
+            serverOffsetRef.current = drift2.offsetMs;
+            setServerOffsetMs(drift2.offsetMs);
+          }
           if (!skipSecondsOverride && cs.remaining_seconds !== undefined && cs.remaining_seconds > 0) {
-            setSeconds(cs.remaining_seconds);
+            const adj = (cs.status === 'running' && drift2)
+              ? Math.max(0, Math.round(cs.remaining_seconds - drift2.oneWaySec))
+              : cs.remaining_seconds;
+            setSeconds(adj);
+            clockAnchorRef.current = cs.status === 'running'
+              ? { remainingSeconds: adj, syncedServerMs: refreshEndMs + serverOffsetRef.current }
+              : null;
+          } else if (cs.status !== 'running') {
+            clockAnchorRef.current = null;
           }
           isRunningRef.current = cs.status === 'running';
         }
@@ -733,11 +929,12 @@ export default function ClockDisplay() {
   const clockState = asObject(clock.clock_state);
 
   // Active staff floor announcement banner (from message.js)
+  const effectiveNowMs = nowMs ? nowMs + serverOffsetMs : nowMs;
   const currentMessage = data.currentMessage || clockState.current_message || null;
   const messageActive = Boolean(
     currentMessage &&
     currentMessage.text &&
-    (!currentMessage.expires_at || !nowMs || new Date(currentMessage.expires_at).getTime() > nowMs)
+    (!currentMessage.expires_at || !effectiveNowMs || new Date(currentMessage.expires_at).getTime() > effectiveNowMs)
   );
   const messageStyleMap = {
     alert: { bg: 'rgba(239, 68, 68, 0.28)', border: '#EF4444', badge: 'Alert' },
@@ -806,7 +1003,12 @@ export default function ClockDisplay() {
     ? `https://api.qrserver.com/v1/create-qr-code/?size=140x140&data=${encodeURIComponent(publicPageUrl)}&bgcolor=ffffff&color=040D18`
     : '';
 
+  const nextColorUpLabel = resolveNextColorUp(clock, clockState, blindStructure, currentLevelIdx, data.next_color_up);
+
   const effectiveMuted = isMuted || mutedParam || previewParam;
+  const effectiveVoiceOn = Boolean(
+    !effectiveMuted && (voiceOverride !== null ? voiceOverride : (voiceParam || displayOpts.voice_announcements))
+  );
 
   return (
     <>
@@ -1021,6 +1223,21 @@ export default function ClockDisplay() {
               </button>
               <button
                 type="button"
+                disabled={mutedParam || previewParam}
+                onClick={() => setVoiceOverride(prev => (prev === null ? !effectiveVoiceOn : !prev))}
+                style={{
+                  ...S.controlBtn,
+                  padding: '8px 12px',
+                  fontSize: 13,
+                  background: effectiveVoiceOn ? 'rgba(16, 185, 129, 0.28)' : 'rgba(255,255,255,0.1)',
+                  borderColor: effectiveVoiceOn ? '#10B981' : 'rgba(255,255,255,0.2)',
+                  opacity: mutedParam || previewParam ? 0.5 : 0.95,
+                }}
+              >
+                {effectiveVoiceOn ? 'Voice PA: On' : 'Voice PA: Off'}
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowQr(prev => !prev)}
                 style={{
                   ...S.controlBtn,
@@ -1135,8 +1352,8 @@ export default function ClockDisplay() {
                     {(blinds.small_blind || 0).toLocaleString()} / {(blinds.big_blind || 0).toLocaleString()}
                   </div>
                   {(blinds.ante || 0) > 0 && (
-                    <div style={{ ...S.blindsAnte, color: theme.accent }}>
-                      BB Ante: {(blinds.ante || 0).toLocaleString()}
+                    <div style={{ ...S.blindsAnte, color: Number(blinds.ante) === Number(blinds.big_blind) ? '#22D3EE' : theme.accent }}>
+                      {formatAnteLabel(blinds)}
                     </div>
                   )}
                 </div>
@@ -1145,7 +1362,7 @@ export default function ClockDisplay() {
                 {t.late_registration_levels > 0 && (
                   <div style={{ width: '100%', textAlign: 'center', padding: '5px 8px', fontSize: 19, fontWeight: 700, flexShrink: 0 }}>
                     {stats.late_reg_open ? (() => {
-                      const closeAt = lateRegCloseDate(blindStructure, currentLevelIdx, displaySeconds, t.late_registration_levels, nowMs);
+                      const closeAt = lateRegCloseDate(blindStructure, currentLevelIdx, displaySeconds, t.late_registration_levels, effectiveNowMs);
                       return (
                         <>
                           <span style={{ color: '#31A24C' }}>Late Reg Open</span>
@@ -1166,18 +1383,18 @@ export default function ClockDisplay() {
                   <div style={S.nextRound}>
                     {nextBlinds.is_break ? (
                       <>
-                        <div><strong>Next Round</strong> - BREAK ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min)</div>
+                        <div><strong>Next Round</strong> - Break ({nextBlinds.duration ?? nextBlinds.duration_minutes ?? 0} Min)</div>
                         {afterBreakBlinds && (
                           <div style={{ fontSize: '0.78em', opacity: 0.75, marginTop: 4 }}>
                             After Break: {(afterBreakBlinds.small_blind || 0).toLocaleString()} / {(afterBreakBlinds.big_blind || 0).toLocaleString()}
-                            {(afterBreakBlinds.ante || 0) > 0 && <> - BB Ante: {(afterBreakBlinds.ante || 0).toLocaleString()}</>}
+                            {(afterBreakBlinds.ante || 0) > 0 && <> - {formatAnteLabel(afterBreakBlinds)}</>}
                           </div>
                         )}
                       </>
                     ) : (
                       <>
                         <strong>Next Round</strong> - Blinds: {(nextBlinds.small_blind || 0).toLocaleString()} / {(nextBlinds.big_blind || 0).toLocaleString()}
-                        {(nextBlinds.ante || 0) > 0 && <> | BB Ante: {(nextBlinds.ante || 0).toLocaleString()}</>}
+                        {(nextBlinds.ante || 0) > 0 && <> | {formatAnteLabel(nextBlinds)}</>}
                       </>
                     )}
                   </div>
@@ -1215,6 +1432,9 @@ export default function ClockDisplay() {
                 <div style={S.nextBreakCompact}>
                   <div style={S.statLabel}>Next Break</div>
                   <div style={{ ...S.statValue, color: theme.text }}>{nextBreakSec ? formatClock(nextBreakSec) : '--:--'}</div>
+                  {nextColorUpLabel && (
+                    <div style={S.colorUpBadge}>{nextColorUpLabel}</div>
+                  )}
                 </div>
 
                 {/* Payouts - auto-scrolling ticker (reads both p.pct and p.percentage) */}
@@ -1430,7 +1650,9 @@ export default function ClockDisplay() {
                     </span>
                     <span style={{ color: isCurrent ? theme.accent : theme.text }}>{level.is_break ? '-' : (level.small_blind || 0).toLocaleString()}</span>
                     <span style={{ color: isCurrent ? theme.accent : theme.text }}>{level.is_break ? '-' : (level.big_blind || 0).toLocaleString()}</span>
-                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>{level.is_break ? '-' : (level.ante || 0).toLocaleString()}</span>
+                    <span style={{ color: isCurrent ? theme.accent : theme.text }}>
+                      {level.is_break ? '-' : (level.ante > 0 ? formatAnteLabel(level) : '-')}
+                    </span>
                     <span style={{ color: isCurrent ? theme.accent : theme.text }}>{(level.duration ?? level.duration_minutes) || '-'}m</span>
                   </React.Fragment>
                 );
@@ -1739,6 +1961,11 @@ const S = {
     background: 'rgba(255,255,255,0.06)', border: '2px solid rgba(255,255,255,0.15)',
     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
     padding: '8px', textAlign: 'center', flexShrink: 0,
+  },
+  colorUpBadge: {
+    marginTop: 6, padding: '3px 10px', borderRadius: 999,
+    background: 'rgba(34, 211, 238, 0.18)', border: '1px solid rgba(134, 218, 255, 0.55)',
+    color: '#86DAFF', fontSize: 13, fontWeight: 800, letterSpacing: 0.4,
   },
   qrCard: {
     display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px',

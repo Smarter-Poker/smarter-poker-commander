@@ -26,15 +26,15 @@ import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 
 /* ─── Status Config ─────────────────────────────────────────── */
 const STATUS_CONFIG = {
-  scheduled: { color: '#BDD0E2', bg: 'rgba(176,179,184,0.12)', label: 'Scheduled' },
+  scheduled: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.14)', label: 'Scheduled' },
   registration: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
   registering: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Registration' },
   running: { color: '#31A24C', bg: 'rgba(49,162,76,0.12)', label: 'Running' },
   paused: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'Paused' },
   break: { color: '#22D3EE', bg: 'rgba(34, 211, 238,0.12)', label: 'On Break' },
-  hand_for_hand: { color: '#EF4444', bg: 'rgba(239,68,68,0.14)', label: 'Hand For Hand' },
+  hand_for_hand: { color: '#EF4444', bg: 'rgba(239,68,68,0.14)', label: 'Hand-For-Hand' },
   final_table: { color: '#1981EC', bg: 'rgba(25, 129, 236,0.12)', label: 'Final Table' },
-  completed: { color: '#BDD0E2', bg: 'rgba(176,179,184,0.10)', label: 'Completed' },
+  completed: { color: '#BDD0E2', bg: 'rgba(159,179,200,0.10)', label: 'Completed' },
   cancelled: { color: '#EF4444', bg: 'rgba(239,68,68,0.10)', label: 'Cancelled' }
 };
 
@@ -104,10 +104,25 @@ function formatBuyinSummary(t) {
   return fee > 0 ? `$${buyin}+$${fee}` : `$${buyin}`;
 }
 
-function levelLabel(t) {
-  let bs = t?.blind_structure;
+function parseBlindStructure(raw) {
+  let bs = raw;
   if (typeof bs === 'string') { try { bs = JSON.parse(bs); } catch { bs = []; } }
-  if (!Array.isArray(bs)) bs = [];
+  return Array.isArray(bs) ? bs : [];
+}
+
+function getStructureBadges(t) {
+  const bs = parseBlindStructure(t?.blind_structure);
+  const playLevels = bs.filter(l => l && !l.is_break);
+  const firstBb = Number(playLevels[0]?.big_blind) || 0;
+  const startingChips = Number(t?.starting_chips) || 0;
+  const startingBB = firstBb > 0 && startingChips > 0 ? Math.round(startingChips / firstBb) : 0;
+  const anteLevels = playLevels.filter(l => Number(l.ante) > 0);
+  const isBba = anteLevels.length > 0 && anteLevels.every(l => Number(l.ante) === Number(l.big_blind));
+  return { isBba, startingBB };
+}
+
+function levelLabel(t) {
+  const bs = parseBlindStructure(t?.blind_structure);
   const idx = t?.current_level || 0;
   if (!bs.length) return `Level ${idx + 1}`;
   const row = bs[idx];
@@ -729,6 +744,7 @@ export default function CommanderTournamentsPage() {
                 const tDateKey = t.scheduled_start && venueTz ? businessDateKey(t.scheduled_start, venueTz) : null;
                 const isTodayEvt = Boolean(tDateKey && businessToday && tDateKey === businessToday);
                 const remainingCount = t.players_remaining ?? t.current_entries ?? 0;
+                const { isBba, startingBB } = getStructureBadges(t);
 
                 return (
                   <button
@@ -752,6 +768,16 @@ export default function CommanderTournamentsPage() {
                           <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, letterSpacing: 0.4, background: st.bg, color: st.color }}>
                             {st.label}
                           </span>
+                          {isBba && (
+                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 800, letterSpacing: 0.4, background: 'rgba(16,185,129,0.14)', border: '1px solid rgba(16,185,129,0.35)', color: '#10B981' }}>
+                              BBA
+                            </span>
+                          )}
+                          {startingBB > 0 && (
+                            <span style={{ flexShrink: 0, padding: '2px 7px', borderRadius: 6, fontSize: 11, fontWeight: 700, background: 'rgba(34,211,238,0.12)', border: '1px solid rgba(34,211,238,0.3)', color: '#22D3EE' }}>
+                              {startingBB} BB
+                            </span>
+                          )}
                           {(t.is_multi_day || t.flight_label) && (
                             <span style={{ flexShrink: 0, padding: '2px 8px', borderRadius: 6, fontSize: 12, fontWeight: 700, background: 'rgba(34,211,238,0.12)', color: '#86DAFF', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                               <Layers size={12} /> {t.flight_label || `Day ${t.current_day || 1}/${t.total_days || 2}`}
@@ -822,7 +848,7 @@ export default function CommanderTournamentsPage() {
                         { icon: Calendar, label: isTodayEvt ? 'Today' : formatDate(t.scheduled_start, venueTz), sub: formatTime(t.scheduled_start, venueTz), color: '#BDD0E2' },
                         { icon: Users, label: `${t.current_entries || 0}${t.max_entries ? `/${t.max_entries}` : ''}`, sub: 'Entries', color: '#1981EC' },
                         { icon: DollarSign, label: `$${(prize || 0).toLocaleString()}`, sub: 'Prize Pool', color: '#31A24C' },
-                        { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: 'Chips', color: '#BDD0E2' },
+                        { icon: Clock, label: t.starting_chips ? `${(t.starting_chips / 1000).toFixed(0)}K` : '--', sub: startingBB > 0 ? `${startingBB} BB Start` : 'Chips', color: '#BDD0E2' },
                       ].map(({ icon: Icon, label, sub, color }, idx) => (
                         <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <Icon size={14} style={{ color: '#93A9C0', flexShrink: 0 }} />

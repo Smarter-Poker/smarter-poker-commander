@@ -16,10 +16,11 @@ import { busEmit } from '../../../../src/engine/EventBus';
 import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor,
     Save, RefreshCw, Loader2, FileText,
-    ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink
+    ChevronDown, AlertTriangle, Handshake, X, Coins, Ticket, Printer, ExternalLink,
+    Copy, Check, CheckCircle2, Plus, Trash2, RotateCcw
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
-import { calculateICM } from '../../../../src/lib/commander/icm-utils';
+import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -80,6 +81,7 @@ export default function TDPayouts() {
     const [tournamentStatus, setTournamentStatus] = useState(null);
     const [overrides, setOverrides] = useState({});
     const [showDealCalc, setShowDealCalc] = useState(false);
+    const [dealPanelOpen, setDealPanelOpen] = useState(false);
     const [denomination, setDenomination] = useState(null);
     const [savingDenom, setSavingDenom] = useState(false);
 
@@ -333,6 +335,20 @@ export default function TDPayouts() {
     const seatValue = Number(calcData?.seat_value) || 0;
     const seatsAwarded = Number(calcData?.seats_awarded) || 0;
     const bountyPool = Number(calcData?.bounty_pool) || 0;
+    const tournamentType = String(calcData?.tournament_type || tournamentInfo?.tournament_type || '').toLowerCase();
+    const isPKO = tournamentType === 'pko';
+    const isMysteryBounty = tournamentType === 'mystery_bounty' || Boolean(tournamentInfo?.settings?.mystery_bounty);
+    const bountyPerEntry = Number(calcData?.bounty_per_entry ?? tournamentInfo?.bounty_amount) || 0;
+    const effectiveBountyPool = bountyPool > 0
+        ? bountyPool
+        : ((isPKO || isMysteryBounty || tournamentType === 'bounty') && bountyPerEntry > 0
+            ? bountyPerEntry * ((Number(calcData?.total_entries) || 0) + (Number(calcData?.total_rebuys) || 0))
+            : 0);
+    const isBountyEvent = effectiveBountyPool > 0 || isPKO || isMysteryBounty || tournamentType === 'bounty';
+    const totalBountiesPaid = useMemo(
+        () => (entries || []).reduce((sum, e) => sum + (Number(e.bounty_winnings ?? e.metadata?.bounty_winnings) || 0), 0),
+        [entries]
+    );
     const backHref = tournamentId ? `/commander/td/${tournamentId}` : '/commander/tournaments';
 
     if (loading || !router.isReady) {
@@ -452,17 +468,44 @@ export default function TDPayouts() {
                         </div>
                     )}
 
-                    {bountyPool > 0 && (
-                        <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl px-4 py-3 flex items-center gap-3">
-                            <Coins className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
-                            <div>
-                                <p className="text-sm font-medium text-[#22D3EE]">
-                                    Bounty Pool {formatMoney(bountyPool)}
-                                </p>
-                                <p className="text-xs text-[#BDD0E2]">
-                                    Held Out Of The Prize Pool And Paid On Knockouts, {formatMoney(calcData.bounty_per_entry)} Per Entry.
-                                </p>
+                    {isBountyEvent && (
+                        <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-4 space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                    <Coins className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                                    <h3 className="text-sm font-bold text-[#22D3EE]">
+                                        Prize Pool Vs Bounty Pool Separation
+                                    </h3>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#86DAFF] text-xs font-bold">
+                                    {isPKO ? 'Progressive Knockout (PKO)' : isMysteryBounty ? 'Mystery Bounty' : 'Bounty Event'}
+                                </span>
                             </div>
+                            <div className="grid grid-cols-3 gap-2 text-center">
+                                <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                                    <p className="text-xs text-[#9FB3C8]">Regular Prize Pool</p>
+                                    <p className="text-base font-bold text-[#10B981] mt-0.5">{formatMoney(prizePool)}</p>
+                                </div>
+                                <div className="rounded-lg bg-[#0D192E] border border-[#22D3EE]/35 p-2.5">
+                                    <p className="text-xs text-[#9FB3C8]">Bounty Pool</p>
+                                    <p className="text-base font-bold text-[#22D3EE] mt-0.5">{formatMoney(effectiveBountyPool)}</p>
+                                </div>
+                                <div className="rounded-lg bg-[#0D192E] border border-[#1E3A5F] p-2.5">
+                                    <p className="text-xs text-[#9FB3C8]">Combined Total</p>
+                                    <p className="text-base font-bold text-[#F2F7FF] mt-0.5">{formatMoney(prizePool + effectiveBountyPool)}</p>
+                                </div>
+                            </div>
+                            <div className="flex items-center justify-between text-xs text-[#A9BDD1] pt-1 border-t border-[#1E3A5F]">
+                                <span>Bounties Paid: <strong className="text-[#22D3EE]">{formatMoney(totalBountiesPaid)}</strong></span>
+                                <span>Bounty Pool Remaining: <strong className="text-[#F2F7FF]">{formatMoney(Math.max(0, effectiveBountyPool - totalBountiesPaid))}</strong></span>
+                            </div>
+                            <p className="text-xs text-[#9FB3C8]">
+                                {isPKO
+                                    ? `Starting Head Bounty ${formatMoney(calcData.pko_starting_bounty || bountyPerEntry)} Held Out Of Main Ladder (50% Cash Knockout, 50% Added To Eliminator Head).`
+                                    : isMysteryBounty
+                                        ? 'Mystery Bounty Pool Is Held Separately From The Regular Payout Ladder And Paid Via Envelope Draws.'
+                                        : `Held Out Of The Regular Prize Pool And Paid On Knockouts (${formatMoney(bountyPerEntry)} Per Entry).`}
+                            </p>
                         </div>
                     )}
 
@@ -647,20 +690,37 @@ export default function TDPayouts() {
                         onRefresh={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
 
-                    {/* Consolidated Deal & ICM Chop Calculator */}
-                    <button onClick={() => setShowDealCalc(true)}
-                        className="w-full min-h-[52px] bg-[#0A1829] rounded-xl border border-[#445E77] px-4 py-3 flex items-center justify-between active:bg-[#132A42]">
-                        <div className="flex items-center gap-3 text-left">
-                            <div className="w-9 h-9 rounded-full bg-[#31A24C]/20 flex items-center justify-center flex-shrink-0">
-                                <Handshake className="w-5 h-5 text-[#31A24C]" />
+                    {/* Collapsible ICM & Chip-Chop Deal Calculator */}
+                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                        <button
+                            type="button"
+                            onClick={() => setDealPanelOpen(prev => !prev)}
+                            aria-expanded={dealPanelOpen}
+                            className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between active:bg-[#132240]"
+                        >
+                            <div className="flex items-center gap-3 text-left">
+                                <div className="w-9 h-9 rounded-full bg-[#10B981]/20 flex items-center justify-center flex-shrink-0">
+                                    <Handshake className="w-5 h-5 text-[#10B981]" />
+                                </div>
+                                <div>
+                                    <span className="block text-sm font-bold text-[#F2F7FF]">ICM &amp; Chip-Chop Deal Calculator</span>
+                                    <span className="block text-xs text-[#9FB3C8]">Side-By-Side ICM Equity, Chip-Chop Share &amp; Even Split</span>
+                                </div>
                             </div>
-                            <div>
-                                <span className="block text-sm font-bold text-[#F2F7FF]">ICM &amp; Chip-Chop Deal Calculator</span>
-                                <span className="block text-xs text-[#BDD0E2]">Even Chop, Chip Chop, Exact ICM &amp; Printable Deal Agreement</span>
-                            </div>
-                        </div>
-                        <ChevronDown className="w-4 h-4 text-[#BDD0E2] rotate-[-90deg] flex-shrink-0" />
-                    </button>
+                            <ChevronDown className={`w-5 h-5 text-[#86DAFF] transition-transform flex-shrink-0 ${dealPanelOpen ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {dealPanelOpen && (
+                            <InlineDealCalculatorPanel
+                                tournamentName={tournamentInfo?.name || 'Tournament'}
+                                entries={entries}
+                                calcData={calcData}
+                                overrides={overrides}
+                                setToast={setToast}
+                                onOpenOfficialDealModal={() => setShowDealCalc(true)}
+                            />
+                        )}
+                    </div>
                 </div>
 
                 {/* ===== DEAL CALCULATOR SHEET ===== */}
@@ -794,7 +854,9 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
         if (mode === 'even') {
             raw = players.map(() => chopAmount / n);
         } else if (mode === 'chip') {
-            raw = chips.map(c => totalChips > 0 ? (c / totalChips) * chopAmount : chopAmount / n);
+            raw = totalChips > 0
+                ? calculateChipChop(chips, chopAmount).map(r => r.chop || 0)
+                : players.map(() => chopAmount / n);
         } else {
             const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= n);
             let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? overrides[p.position] : (p.amount || 0)));
@@ -1052,6 +1114,307 @@ td.date { width: 14%; }
                         </button>
                     </div>
                 </div>
+            </div>
+        </div>
+    );
+}
+
+function reconcileEvenSplit(count, totalPool, stacks) {
+    if (count <= 0 || totalPool <= 0) return Array(Math.max(0, count)).fill(0);
+    const targetCents = Math.round(totalPool * 100);
+    const baseCents = Math.floor(targetCents / count);
+    const cents = Array(count).fill(baseCents);
+    let drift = targetCents - (baseCents * count);
+    if (drift > 0) {
+        const order = stacks
+            .map((s, i) => ({ s: Number(s) || 0, i }))
+            .sort((a, b) => b.s - a.s)
+            .map(x => x.i);
+        for (let k = 0; k < drift; k++) {
+            cents[order[k % order.length]] += 1;
+        }
+    }
+    return cents.map(c => c / 100);
+}
+
+function InlineDealCalculatorPanel({ tournamentName, entries, calcData, overrides, setToast, onOpenOfficialDealModal }) {
+    const buildLivePlayers = useCallback(() => {
+        const live = asArray(entries)
+            .filter(e => !e.finish_position && ['active', 'seated', 'bagged'].includes(e.status))
+            .map((e, idx) => ({
+                id: String(e.id || `live-${idx}`),
+                name: e.profiles?.display_name || e.player_name || `Player ${idx + 1}`,
+                chips: Math.max(0, Number(e.current_chips) || 0)
+            }))
+            .sort((a, b) => b.chips - a.chips);
+        if (live.length > 0) return live;
+        return [
+            { id: 'custom-1', name: 'Player 1', chips: 100000 },
+            { id: 'custom-2', name: 'Player 2', chips: 100000 },
+        ];
+    }, [entries]);
+
+    const computeDefaultPool = useCallback((playerCount) => {
+        const slots = asArray(calcData?.calculated_payouts).filter(p => p.position <= Math.max(1, playerCount));
+        const slotSum = slots.reduce((sum, p) => sum + (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)), 0);
+        if (slotSum > 0) return Math.round(slotSum);
+        return Math.round(Number(calcData?.prize_pool) || 0);
+    }, [calcData, overrides]);
+
+    const [rows, setRows] = useState(() => buildLivePlayers());
+    const [poolInput, setPoolInput] = useState(() => String(computeDefaultPool(buildLivePlayers().length) || ''));
+    const [copied, setCopied] = useState(false);
+
+    const handleResetToLive = () => {
+        const live = buildLivePlayers();
+        setRows(live);
+        const defPool = computeDefaultPool(live.length);
+        setPoolInput(defPool > 0 ? String(defPool) : '');
+    };
+
+    const handleUpdateRow = (idx, field, val) => {
+        setRows(prev => prev.map((r, i) => {
+            if (i !== idx) return r;
+            if (field === 'chips') {
+                const clean = Math.max(0, parseInt(String(val || '').replace(/[^0-9]/g, ''), 10) || 0);
+                return { ...r, chips: clean };
+            }
+            return { ...r, [field]: val };
+        }));
+    };
+
+    const handleAddPlayer = () => {
+        setRows(prev => [...prev, { id: `custom-${Date.now()}`, name: `Player ${prev.length + 1}`, chips: 0 }]);
+    };
+
+    const handleRemovePlayer = (idx) => {
+        setRows(prev => (prev.length <= 2 ? prev : prev.filter((_, i) => i !== idx)));
+    };
+
+    const remainingPool = Math.max(0, Number(poolInput) || 0);
+    const stacks = useMemo(() => rows.map(r => Math.max(0, Number(r.chips) || 0)), [rows]);
+    const totalChips = useMemo(() => stacks.reduce((s, c) => s + c, 0), [stacks]);
+
+    const comparison = useMemo(() => {
+        const n = rows.length;
+        if (n === 0 || remainingPool <= 0) {
+            return { items: [], icmSum: 0, chopSum: 0, evenSum: 0, verified: false };
+        }
+        const baseSlots = asArray(calcData?.calculated_payouts).filter(p => p.position <= n);
+        let prizes = baseSlots.map(p => (overrides?.[p.position] !== undefined ? Number(overrides[p.position]) || 0 : (Number(p.amount) || 0)));
+        const baseSum = prizes.reduce((s, a) => s + a, 0);
+        if (baseSum > 0) {
+            prizes = prizes.map(a => (a / baseSum) * remainingPool);
+        } else {
+            prizes = [remainingPool];
+        }
+
+        const evenShares = reconcileEvenSplit(n, remainingPool, stacks);
+        const icmResults = totalChips > 0
+            ? calculateICM(stacks, prizes)
+            : evenShares.map((val, i) => ({ stack: stacks[i], equity: val, percentage: Math.round((val / remainingPool) * 10000) / 100 }));
+        const chopResults = totalChips > 0
+            ? calculateChipChop(stacks, remainingPool)
+            : evenShares.map((val, i) => ({ stack: stacks[i], chop: val, percentage: Math.round((val / remainingPool) * 10000) / 100 }));
+
+        const items = rows.map((r, i) => ({
+            ...r,
+            chipPct: totalChips > 0 ? ((stacks[i] / totalChips) * 100) : (100 / n),
+            icm: icmResults[i]?.equity ?? 0,
+            chop: chopResults[i]?.chop ?? 0,
+            even: evenShares[i] ?? 0,
+        }));
+
+        const icmSum = Math.round(items.reduce((s, x) => s + x.icm, 0) * 100) / 100;
+        const chopSum = Math.round(items.reduce((s, x) => s + x.chop, 0) * 100) / 100;
+        const evenSum = Math.round(items.reduce((s, x) => s + x.even, 0) * 100) / 100;
+        const targetCents = Math.round(remainingPool * 100);
+        const verified = targetCents > 0
+            && Math.round(icmSum * 100) === targetCents
+            && Math.round(chopSum * 100) === targetCents
+            && Math.round(evenSum * 100) === targetCents;
+
+        return { items, icmSum, chopSum, evenSum, verified };
+    }, [rows, stacks, totalChips, remainingPool, calcData, overrides]);
+
+    const handleCopyOfficialDealSummary = async () => {
+        if (comparison.items.length === 0 || remainingPool <= 0) return;
+        const header = [
+            `Official Deal Summary - ${tournamentName}`,
+            `Remaining Prize Pool: ${formatPrize(remainingPool)} | Total Chips: ${totalChips.toLocaleString()} | Players: ${rows.length}`,
+            ''
+        ];
+        const playerLines = comparison.items.map((item, idx) =>
+            `${idx + 1}. ${item.name} (${item.chips.toLocaleString()} Chips, ${item.chipPct.toFixed(1)}%) -> ICM: ${formatPrize(item.icm)} | Chip-Chop: ${formatPrize(item.chop)} | Even Split: ${formatPrize(item.even)}`
+        );
+        const footer = [
+            '',
+            `Verified Totals (100% Pool): ICM ${formatPrize(comparison.icmSum)} | Chip-Chop ${formatPrize(comparison.chopSum)} | Even Split ${formatPrize(comparison.evenSum)}`
+        ];
+        const text = [...header, ...playerLines, ...footer].join('\n');
+        try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else if (typeof document !== 'undefined') {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+            }
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2500);
+            setToast({ type: 'success', text: 'Official Deal Summary Copied To Clipboard.' });
+        } catch {
+            setToast({ type: 'error', text: 'Could Not Copy Official Deal Summary.' });
+        }
+    };
+
+    return (
+        <div className="border-t border-[#445E77] p-4 space-y-4 bg-[#0D192E]">
+            {/* Pool Input + Reset Controls */}
+            <div className="flex items-end gap-2 flex-wrap">
+                <div className="flex-1 min-w-[160px]">
+                    <label className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider block mb-1">
+                        Remaining Prize Pool ($)
+                    </label>
+                    <input
+                        type="number"
+                        value={poolInput}
+                        onChange={e => setPoolInput(e.target.value)}
+                        aria-label="Remaining Prize Pool"
+                        className="w-full h-11 rounded-xl bg-[#132240] border border-[#445E77] px-3 text-base font-bold text-[#F2F7FF] focus:outline-none focus:border-[#22D3EE]"
+                    />
+                </div>
+                <button
+                    type="button"
+                    onClick={handleResetToLive}
+                    className="h-11 px-3 rounded-xl bg-[#132240] border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
+                >
+                    <RotateCcw className="w-3.5 h-3.5" /> Live Stacks
+                </button>
+                <button
+                    type="button"
+                    onClick={handleAddPlayer}
+                    className="h-11 px-3 rounded-xl bg-[#132240] border border-[#445E77] text-[#F2F7FF] text-xs font-bold flex items-center gap-1.5 active:bg-[#1E3A5F]"
+                >
+                    <Plus className="w-3.5 h-3.5 text-[#22D3EE]" /> Add Player
+                </button>
+            </div>
+
+            {/* Editable Players & Side-By-Side Equity Comparison */}
+            <div className="rounded-xl border border-[#1E3A5F] bg-[#0A1829] overflow-hidden">
+                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2 border-b border-[#1E3A5F] text-xs font-bold text-[#9FB3C8] uppercase tracking-wider">
+                    <span>Player &amp; Stack</span>
+                    <span className="text-right text-[#10B981]">ICM Equity</span>
+                    <span className="text-right text-[#22D3EE]">Chip-Chop</span>
+                    <span className="text-right text-[#86DAFF]">Even Split</span>
+                </div>
+
+                <div className="divide-y divide-[#1E3A5F]">
+                    {comparison.items.map((item, idx) => (
+                        <div key={item.id} className="px-3 py-2.5 space-y-2">
+                            <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 items-center">
+                                <div className="min-w-0 flex items-center gap-1.5">
+                                    <input
+                                        type="text"
+                                        value={item.name}
+                                        onChange={e => handleUpdateRow(idx, 'name', e.target.value)}
+                                        aria-label={`Deal Player ${idx + 1} Name`}
+                                        className="w-full min-w-0 bg-transparent text-sm font-semibold text-[#F2F7FF] focus:outline-none border-b border-transparent focus:border-[#22D3EE] truncate"
+                                    />
+                                    {rows.length > 2 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemovePlayer(idx)}
+                                            aria-label={`Remove ${item.name}`}
+                                            className="p-1 text-[#9FB3C8] active:text-[#EF4444] flex-shrink-0"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
+                                </div>
+                                <span className="text-xs font-bold text-[#10B981] text-right tabular-nums">
+                                    {formatPrize(item.icm)}
+                                </span>
+                                <span className="text-xs font-bold text-[#22D3EE] text-right tabular-nums">
+                                    {formatPrize(item.chop)}
+                                </span>
+                                <span className="text-xs font-bold text-[#86DAFF] text-right tabular-nums">
+                                    {formatPrize(item.even)}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="number"
+                                    value={item.chips}
+                                    onChange={e => handleUpdateRow(idx, 'chips', e.target.value)}
+                                    aria-label={`Inline Chip Stack For ${item.name}`}
+                                    className="w-28 h-9 px-2.5 rounded-lg bg-[#132240] border border-[#445E77] text-xs font-bold text-white text-right font-mono focus:outline-none focus:border-[#22D3EE]"
+                                />
+                                <span className="text-xs text-[#9FB3C8]">
+                                    Chips ({item.chipPct.toFixed(1)}% Share)
+                                </span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+
+                {/* Totals Verification Row */}
+                <div className="grid grid-cols-[1fr_5.5rem_5.5rem_5.5rem] gap-2 px-3 py-2.5 border-t border-[#445E77] bg-[#132240]/60 items-center">
+                    <span className="text-xs font-bold text-[#F2F7FF] uppercase tracking-wider">
+                        Total (100%)
+                    </span>
+                    <span className="text-xs font-bold text-[#10B981] text-right tabular-nums">
+                        {formatPrize(comparison.icmSum)}
+                    </span>
+                    <span className="text-xs font-bold text-[#22D3EE] text-right tabular-nums">
+                        {formatPrize(comparison.chopSum)}
+                    </span>
+                    <span className="text-xs font-bold text-[#86DAFF] text-right tabular-nums">
+                        {formatPrize(comparison.evenSum)}
+                    </span>
+                </div>
+            </div>
+
+            {/* Pool Integrity Pill */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+                {comparison.verified ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> 100% Pool Verified (Zero Rounding Drift)
+                    </span>
+                ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-bold">
+                        Enter Remaining Prize Pool And Stacks
+                    </span>
+                )}
+                <span className="text-xs text-[#9FB3C8] font-mono">
+                    {totalChips.toLocaleString()} Total Chips
+                </span>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="grid grid-cols-2 gap-2">
+                <button
+                    type="button"
+                    onClick={handleCopyOfficialDealSummary}
+                    disabled={comparison.items.length === 0 || remainingPool <= 0}
+                    className="min-h-[44px] px-3 rounded-xl bg-[#132240] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-1.5 active:bg-[#1E3A5F] disabled:opacity-40"
+                >
+                    {copied ? <Check className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4" />}
+                    {copied ? 'Summary Copied' : 'Copy Official Deal Summary'}
+                </button>
+                <button
+                    type="button"
+                    onClick={onOpenOfficialDealModal}
+                    className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold flex items-center justify-center gap-1.5 active:opacity-90"
+                >
+                    <Printer className="w-4 h-4" /> Apply / Print Agreement
+                </button>
             </div>
         </div>
     );

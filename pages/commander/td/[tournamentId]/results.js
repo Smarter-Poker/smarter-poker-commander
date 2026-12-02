@@ -19,7 +19,7 @@ import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync'
 import {
     Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
     Download, Loader2, Printer, CheckCircle2, AlertTriangle, Clock, Ticket, Coins,
-    FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink
+    FileJson, FileSpreadsheet, Scale, X, Share2, ExternalLink, ClipboardCheck
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -128,6 +128,38 @@ export default function TDResults() {
     const [confirmFinalize, setConfirmFinalize] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
     const [toast, setToast] = useState(null);
+    const [closeoutChecks, setCloseoutChecks] = useState({
+        entries: false,
+        payouts: false,
+        chips: false,
+        hendonMob: false
+    });
+
+    useEffect(() => {
+        if (!tournamentId || typeof window === 'undefined') return;
+        try {
+            const raw = localStorage.getItem(`commander_closeout_${tournamentId}`);
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed === 'object') {
+                    setCloseoutChecks(prev => ({ ...prev, ...parsed }));
+                }
+            }
+        } catch { /* ignore storage errors */ }
+    }, [tournamentId]);
+
+    const updateCloseoutCheck = useCallback((key, value) => {
+        setCloseoutChecks(prev => {
+            const nextVal = typeof value === 'boolean' ? value : !prev[key];
+            const next = { ...prev, [key]: nextVal };
+            if (tournamentId && typeof window !== 'undefined') {
+                try {
+                    localStorage.setItem(`commander_closeout_${tournamentId}`, JSON.stringify(next));
+                } catch { /* ignore storage errors */ }
+            }
+            return next;
+        });
+    }, [tournamentId]);
 
     useEffect(() => {
         if (!toast) return;
@@ -522,6 +554,7 @@ export default function TDResults() {
             a.click();
             document.body.removeChild(a);
             setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1000);
+            updateCloseoutCheck('hendonMob', true);
             setToast({ type: 'success', text: 'Hendon Mob CSV Downloaded.' });
         } catch (err) {
             console.warn('Hendon Mob export error:', err);
@@ -593,6 +626,43 @@ export default function TDResults() {
 
     const allRanked = playersRemaining <= 1 && !hasProjected && standings.length > 0;
     const drawerBalanced = reconciliation?.balanced === true;
+
+    const closeoutStatus = useMemo(() => {
+        const paidCageCount = cageRows.filter(r => r.paid).length;
+        const autoEntriesOk = drawerBalanced;
+        const autoPayoutsOk = cageRows.length > 0 && paidCageCount === cageRows.length;
+
+        const startingChips = Number(tournament?.starting_chips) || 0;
+        const rebuyChips = Number(tournament?.rebuy_chips) || startingChips;
+        const addonChips = Number(tournament?.addon_chips) || startingChips;
+        const totalEntriesCount = Number(payoutData?.total_entries ?? liveEntries.length) || 0;
+        const totalRebuysCount = Number(payoutData?.total_rebuys) || liveEntries.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0);
+        const totalAddonsCount = Number(payoutData?.total_addons) || liveEntries.filter(e => e.addon_taken).length;
+        const expectedChips = startingChips > 0
+            ? (totalEntriesCount * startingChips) + (totalRebuysCount * rebuyChips) + (totalAddonsCount * addonChips)
+            : null;
+        const activeChipSum = liveEntries
+            .filter(e => ACTIVE_STATUSES.includes(e.status))
+            .reduce((s, e) => s + (Number(e.current_chips) || 0), 0);
+        const autoChipsOk = expectedChips !== null && expectedChips > 0 && activeChipSum === expectedChips;
+
+        const entriesOk = autoEntriesOk || Boolean(closeoutChecks.entries);
+        const payoutsOk = autoPayoutsOk || Boolean(closeoutChecks.payouts);
+        const chipsOk = autoChipsOk || Boolean(closeoutChecks.chips);
+        const hendonMobOk = Boolean(closeoutChecks.hendonMob);
+        const completedCount = [entriesOk, payoutsOk, chipsOk, hendonMobOk].filter(Boolean).length;
+
+        return {
+            entriesOk,
+            payoutsOk,
+            chipsOk,
+            hendonMobOk,
+            paidCageCount,
+            expectedChips,
+            activeChipSum,
+            completedCount
+        };
+    }, [cageRows, drawerBalanced, tournament, payoutData, liveEntries, closeoutChecks]);
 
     if (loading || !router.isReady) {
         return (
@@ -878,6 +948,63 @@ export default function TDResults() {
                         </div>
                     </div>
 
+                    {/* Post-Tournament Closeout Checklist */}
+                    <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3 no-print">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                                <ClipboardCheck className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                                <h3 className="text-sm font-bold text-[#F2F7FF]">Post-Tournament Closeout Checklist</h3>
+                            </div>
+                            <span
+                                className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${closeoutStatus.completedCount === 4
+                                    ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                                    : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'}`}
+                            >
+                                {closeoutStatus.completedCount} / 4 Complete
+                            </span>
+                        </div>
+                        <div className="space-y-2">
+                            <CloseoutChecklistRow
+                                checked={closeoutStatus.entriesOk}
+                                title="Entries Reconciled"
+                                detail={drawerBalanced ? 'Drawer And Entries Balanced' : 'Verify Entries In Cash Drawer'}
+                                onToggle={() => updateCloseoutCheck('entries')}
+                                actionLabel="Reports"
+                                onAction={() => navigateTo('/reports')}
+                            />
+                            <CloseoutChecklistRow
+                                checked={closeoutStatus.payoutsOk}
+                                title="Prize Pool Paid"
+                                detail={cageRows.length > 0
+                                    ? `${closeoutStatus.paidCageCount} Of ${cageRows.length} Paid Places Settled`
+                                    : 'Confirm All Cage Payouts Settled'}
+                                onToggle={() => updateCloseoutCheck('payouts')}
+                                actionLabel="Payouts"
+                                onAction={() => navigateTo('/payouts')}
+                            />
+                            <CloseoutChecklistRow
+                                checked={closeoutStatus.chipsOk}
+                                title="Chip Count Verified"
+                                detail={closeoutStatus.expectedChips !== null
+                                    ? (closeoutStatus.activeChipSum === closeoutStatus.expectedChips
+                                        ? `Balanced (${closeoutStatus.expectedChips.toLocaleString()} Chips)`
+                                        : `Expected ${closeoutStatus.expectedChips.toLocaleString()} Chips`)
+                                    : 'Verify Final Chip Inventory'}
+                                onToggle={() => updateCloseoutCheck('chips')}
+                                actionLabel="Chip Counts"
+                                onAction={() => navigateTo('/chips')}
+                            />
+                            <CloseoutChecklistRow
+                                checked={closeoutStatus.hendonMobOk}
+                                title="Hendon Mob Exported"
+                                detail={closeoutStatus.hendonMobOk ? 'Hendon Mob CSV Exported' : 'Export Official Hendon Mob CSV'}
+                                onToggle={() => updateCloseoutCheck('hendonMob')}
+                                actionLabel={closeoutStatus.hendonMobOk ? 'Re-Export' : 'Export CSV'}
+                                onAction={exportHendonMobCSV}
+                            />
+                        </div>
+                    </div>
+
                     {/* P1-23: Pre-Close Checklist & Finalize */}
                     {!isCompleted && (
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3 no-print">
@@ -1041,6 +1168,42 @@ export default function TDResults() {
                 </nav>
             </div>
         </CommanderLayout>
+    );
+}
+
+function CloseoutChecklistRow({ checked, title, detail, onToggle, actionLabel, onAction }) {
+    return (
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg bg-[#0D192E] border border-[#1E3A5F]">
+            <button
+                type="button"
+                onClick={onToggle}
+                aria-pressed={checked}
+                className="flex-1 min-w-0 flex items-center gap-2.5 text-left min-h-[36px]"
+            >
+                <span
+                    className={`w-5 h-5 rounded-md flex items-center justify-center border flex-shrink-0 transition-colors ${checked
+                        ? 'bg-[#10B981] border-[#10B981] text-[#040D18]'
+                        : 'bg-[#132240] border-[#445E77] text-transparent'}`}
+                >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                </span>
+                <span className="min-w-0">
+                    <span className={`block text-xs font-bold truncate ${checked ? 'text-[#10B981]' : 'text-[#F2F7FF]'}`}>
+                        {title}
+                    </span>
+                    <span className="block text-xs text-[#9FB3C8] truncate">{detail}</span>
+                </span>
+            </button>
+            {actionLabel && onAction && (
+                <button
+                    type="button"
+                    onClick={onAction}
+                    className="min-h-[36px] px-2.5 py-1 rounded-lg bg-[#132240] border border-[#445E77] text-[#86DAFF] text-xs font-semibold flex-shrink-0 active:bg-[#1E3A5F]"
+                >
+                    {actionLabel}
+                </button>
+            )}
+        </div>
     );
 }
 

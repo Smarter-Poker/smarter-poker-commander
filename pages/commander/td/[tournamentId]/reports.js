@@ -21,7 +21,7 @@ import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, readJson } from '../../../../src/lib/commander/apiShape';
 
 const REPORT_ARRAYS = ['entries', 'cashiers', 'activities', 'discrepancies', 'unpaid_itm', 'w2g_candidates', 'bounty_leaderboard'];
 const REPORT_OBJECTS = ['summary', 'tournament', 'counts', 'variance', 'expected_in', 'actual_in', 'expected_out', 'actual_out', 'derivation'];
@@ -246,11 +246,12 @@ export default function TDReports() {
                 : `/api/commander/tournaments/${tournamentId}/reports?type=${apiType}`;
             const res = await commanderFetch(url, safeOpts);
             const json = await readJson(res);
-            if (apiFailed(res, json) || !isPlainObject(json?.data)) {
+            const payload = apiData(json);
+            if (apiFailed(res, json) || Object.keys(payload).length === 0) {
                 setReportData(null);
                 setLoadError(apiError(res, json, 'This Report'));
             } else {
-                setReportData(normaliseReport(json.data));
+                setReportData(normaliseReport(payload));
                 setLoadError('');
             }
         } catch (err) {
@@ -552,8 +553,8 @@ td.num, th.num { text-align: right; }
                                                         }`} />
                                                     <div className="flex-1 min-w-0">
                                                         <p className="text-sm text-[#F2F7FF] truncate">{e.profiles?.display_name || e.player_name || 'Unknown'}</p>
-                                                        <p className="text-xs text-[#BDD0E2]">
-                                                            T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'unknown'} | {e.rebuy_count || 0}R
+                                                        <p className="text-xs text-[#BDD0E2] capitalize">
+                                                            T{e.table_number || '?'}-S{e.seat_number || '?'} | {e.payment_method || 'Unknown'} | {e.rebuy_count || 0}R
                                                             {e.addon_taken ? ' +A' : ''}
                                                         </p>
                                                     </div>

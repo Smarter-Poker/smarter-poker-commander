@@ -11,13 +11,13 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { busEmit } from '../../../../src/engine/EventBus';
 import {
   Trophy, Users, DollarSign, LayoutGrid, Monitor, FileText,
   Loader2, RefreshCw, AlertTriangle, Layers, Printer, Plus, X, Coins,
-  CheckCircle2, XCircle, Zap, Award, Sparkles
+  CheckCircle2, XCircle, Zap, Award, Sparkles, Calculator, Copy, Check
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { getStaffData } from '../../../../src/lib/commander/clientAuth';
@@ -46,6 +46,8 @@ const NAV_ITEMS = [
 ];
 
 const DEFAULT_DENOMS = [25, 100, 500, 1000, 5000];
+const TDA_REMOVE_DENOMS = [25, 100, 500, 1000, 5000];
+const TDA_REPLACE_DENOMS = [100, 500, 1000, 5000, 25000];
 const MAX_CHIPS = 2000000000;
 
 function digitsOnly(v) {
@@ -88,6 +90,13 @@ export default function TDColorUp() {
   const [appliedSignature, setAppliedSignature] = useState({});
   const [toast, setToast] = useState(null);
 
+  // ── TDA Rule 27 Odd-Chip Race Calculator ──
+  const [calcRemoveDenom, setCalcRemoveDenom] = useState(25);
+  const [calcReplaceDenom, setCalcReplaceDenom] = useState(100);
+  const [calcInputMode, setCalcInputMode] = useState('count');
+  const [calcOddInput, setCalcOddInput] = useState('');
+  const [calcCopied, setCalcCopied] = useState(false);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6000);
@@ -125,7 +134,8 @@ export default function TDColorUp() {
         safeOpts
       );
       const json = await readJson(res);
-      const next = apiFailed(res, json) ? null : normalise(json.data);
+      const payload = apiData(json);
+      const next = apiFailed(res, json) || Object.keys(payload).length === 0 ? null : normalise(payload);
       if (next) {
         setFloor(next);
         setError(null);
@@ -161,6 +171,61 @@ export default function TDColorUp() {
     () => denoms.find(d => d > raceDenom) || 0,
     [denoms, raceDenom]
   );
+
+  // TDA Rule 27 Odd-Chip Race Calculator
+  const tdaCalc = useMemo(() => {
+    const raw = Number(calcOddInput) || 0;
+    const safeRaw = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const oddTotalValue = calcInputMode === 'count' ? safeRaw * calcRemoveDenom : safeRaw;
+    const oddCount = calcInputMode === 'count'
+      ? safeRaw
+      : (calcRemoveDenom > 0 ? Math.floor(safeRaw / calcRemoveDenom) : 0);
+    const raceChipsAwarded = oddTotalValue > 0 && calcReplaceDenom > 0
+      ? Math.ceil(oddTotalValue / calcReplaceDenom)
+      : 0;
+    const totalAwardedValue = raceChipsAwarded * calcReplaceDenom;
+    const hasRemainderWarning = calcInputMode === 'value' && safeRaw > 0 && calcRemoveDenom > 0 && (safeRaw % calcRemoveDenom !== 0);
+    return { oddTotalValue, oddCount, raceChipsAwarded, totalAwardedValue, hasRemainderWarning };
+  }, [calcOddInput, calcInputMode, calcRemoveDenom, calcReplaceDenom]);
+
+  const handleSelectRemoveDenom = (denom) => {
+    setCalcRemoveDenom(denom);
+    if (calcReplaceDenom <= denom) {
+      const next = TDA_REPLACE_DENOMS.find(d => d > denom) || 25000;
+      setCalcReplaceDenom(next);
+    }
+  };
+
+  const handleCopyRaceInstructions = async () => {
+    const tName = floor?.tournament?.name || 'Tournament';
+    const text = [
+      `TDA Rule 27 Odd-Chip Race Instructions - ${tName}`,
+      `Denomination Removed: ${calcRemoveDenom.toLocaleString()} -> Replacement Chip: ${calcReplaceDenom.toLocaleString()}`,
+      `Table Odd Chips: ${tdaCalc.oddCount.toLocaleString()} (${tdaCalc.oddTotalValue.toLocaleString()} Total Odd Value)`,
+      `Race-Up Chips Awarded: ${tdaCalc.raceChipsAwarded.toLocaleString()} x ${calcReplaceDenom.toLocaleString()} (${tdaCalc.totalAwardedValue.toLocaleString()} Total Value)`,
+      'Rule 27 Procedure: Round Up To The Next Whole Higher-Denomination Chip; One Card Per Odd Chip, Highest Card Wins, Max One Chip Won Per Player (Suit Order: Spades, Hearts, Diamonds, Clubs).'
+    ].join('\n');
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCalcCopied(true);
+      setTimeout(() => setCalcCopied(false), 2500);
+      setToast({ type: 'success', text: 'Race Instructions Copied To Clipboard.' });
+    } catch {
+      setToast({ type: 'error', text: 'Could Not Copy Race Instructions.' });
+    }
+  };
 
   // P1-20: Auto-suggest next color-up denomination from blind_structure
   const suggestedColorUp = useMemo(() => {
@@ -720,6 +785,131 @@ ${raceOrder.map(r => `<tr>
 
         {/* ===== RACE SETUP ===== */}
         <div className="px-4 pt-3 space-y-3">
+          {/* ===== TDA RULE 27 ODD-CHIP RACE CALCULATOR ===== */}
+          <div className="bg-[#0A1829] rounded-xl border border-[#1E3A5F] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Calculator className="w-4 h-4 text-[#22D3EE]" />
+                <h2 className="text-xs font-bold text-[#86DAFF] uppercase tracking-wider">
+                  TDA Rule 27 Odd-Chip Race Calculator
+                </h2>
+              </div>
+              <span className="px-2 py-0.5 rounded-md bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold">
+                Round Up Rule
+              </span>
+            </div>
+
+            <div>
+              <p className="text-xs text-[#9FB3C8] font-semibold mb-1.5">Denomination Removed</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {TDA_REMOVE_DENOMS.map(d => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => handleSelectRemoveDenom(d)}
+                    className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors ${calcRemoveDenom === d
+                      ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                      : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
+                  >
+                    {d.toLocaleString()}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-xs text-[#9FB3C8] font-semibold mb-1.5">Replacement Chip</p>
+              <div className="grid grid-cols-5 gap-1.5">
+                {TDA_REPLACE_DENOMS.map(d => {
+                  const invalid = d <= calcRemoveDenom;
+                  return (
+                    <button
+                      key={d}
+                      type="button"
+                      disabled={invalid}
+                      onClick={() => setCalcReplaceDenom(d)}
+                      className={`min-h-[44px] rounded-lg text-xs font-bold border transition-colors disabled:opacity-30 ${calcReplaceDenom === d
+                        ? 'bg-[#10B981] border-[#31A24C] text-[#040D18]'
+                        : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] active:bg-[#1E3A5F]'}`}
+                    >
+                      {d.toLocaleString()}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <span className="text-xs text-[#9FB3C8] font-semibold">
+                  {calcInputMode === 'count' ? 'Table Odd-Chip Count' : 'Table Total Odd-Chip Value'}
+                </span>
+                <div className="flex rounded-lg overflow-hidden border border-[#445E77]">
+                  <button
+                    type="button"
+                    onClick={() => setCalcInputMode('count')}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'count' ? 'bg-[#1981EC] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                  >
+                    By Count
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCalcInputMode('value')}
+                    className={`px-2.5 py-1 text-xs font-semibold ${calcInputMode === 'value' ? 'bg-[#1981EC] text-white' : 'bg-[#132240] text-[#9FB3C8]'}`}
+                  >
+                    By Value
+                  </button>
+                </div>
+              </div>
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={calcOddInput}
+                onChange={e => setCalcOddInput(digitsOnly(e.target.value))}
+                onFocus={e => e.target.select()}
+                placeholder={calcInputMode === 'count' ? 'Enter Odd Chip Count (Example: 7)' : 'Enter Odd Total Value (Example: 175)'}
+                aria-label="Table Odd-Chip Count Or Value"
+                className="w-full h-12 rounded-xl bg-[#132240] border border-[#445E77] px-4 text-lg font-bold text-white placeholder-[#9FB3C8]/50 focus:outline-none focus:border-[#22D3EE]"
+              />
+              {tdaCalc.hasRemainderWarning && (
+                <p className="mt-1 text-xs text-[#22D3EE]">
+                  Value Is Not An Exact Multiple Of {calcRemoveDenom.toLocaleString()}. Race Award Still Rounds Up Per TDA Rule 27.
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#0D192E] border border-[#1E3A5F] p-3 text-center">
+              <div>
+                <p className="text-base font-bold text-white">{tdaCalc.oddCount.toLocaleString()}</p>
+                <p className="text-xs text-[#9FB3C8]">Odd Chips</p>
+              </div>
+              <div>
+                <p className="text-base font-bold text-[#86DAFF]">{tdaCalc.oddTotalValue.toLocaleString()}</p>
+                <p className="text-xs text-[#9FB3C8]">Odd Value</p>
+              </div>
+              <div>
+                <p className="text-base font-bold text-[#10B981]">
+                  {tdaCalc.raceChipsAwarded.toLocaleString()} x {calcReplaceDenom.toLocaleString()}
+                </p>
+                <p className="text-xs text-[#9FB3C8]">Race-Up Awarded</p>
+              </div>
+            </div>
+
+            <p className="text-xs text-[#A9BDD1] leading-relaxed">
+              TDA Rule 27: Round Up To The Next Whole Higher-Denomination Chip; One Card Per Odd Chip, Highest Card Wins, Max One Chip Won Per Player.
+            </p>
+
+            <button
+              type="button"
+              onClick={handleCopyRaceInstructions}
+              className="w-full min-h-[44px] rounded-xl bg-[#132240] border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#1E3A5F]"
+            >
+              {calcCopied ? <Check className="w-4 h-4 text-[#10B981]" /> : <Copy className="w-4 h-4" />}
+              {calcCopied ? 'Race Instructions Copied' : 'Copy Race Instructions'}
+            </button>
+          </div>
+
           {/* P1-20: Auto-Suggest Next Color-Up from Blind Structure */}
           {suggestedColorUp && (
             <div className="bg-[#0C55C0]/15 border border-[#1981EC]/40 rounded-xl px-4 py-3 flex items-center justify-between gap-3">

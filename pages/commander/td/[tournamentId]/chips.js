@@ -11,7 +11,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
-import { apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -123,7 +123,8 @@ export default function TDChipCounts() {
         safeOpts
       );
       const json = await readJson(res);
-      const next = apiFailed(res, json) ? null : normalise(json.data);
+      const payload = apiData(json);
+      const next = apiFailed(res, json) || Object.keys(payload).length === 0 ? null : normalise(payload);
       if (next) {
         setFloor(next);
         setError(null);
@@ -228,22 +229,35 @@ export default function TDChipCounts() {
 
     const t = floor?.tournament || {};
     const s = floor?.stats || {};
+    const nonCancelledEntries = (floor?.entries || []).filter(e => e.status !== 'cancelled');
+    const entriesCount = s.total_entries != null ? (Number(s.total_entries) || 0) : nonCancelledEntries.length;
+    const rebuysCount = s.total_rebuys != null
+      ? (Number(s.total_rebuys) || 0)
+      : nonCancelledEntries.reduce((sum, e) => sum + (Number(e.rebuy_count) || 0), 0);
+    const addonsCount = s.total_addons != null
+      ? (Number(s.total_addons) || 0)
+      : nonCancelledEntries.filter(e => e.addon_taken).length;
+
     const startingChips = Number(t.starting_chips) || 0;
     // Match rebuy.js & addon.js fallback to starting_chips when null/0
     const rebuyChips = Number(t.rebuy_chips) || startingChips;
     const addonChips = Number(t.addon_chips) || startingChips;
     const hasExpected = startingChips > 0;
     const expected = hasExpected
-      ? (Number(s.total_entries) || 0) * startingChips
-        + (Number(s.total_rebuys) || 0) * rebuyChips
-        + (Number(s.total_addons) || 0) * addonChips
+      ? (entriesCount * startingChips) + (rebuysCount * rebuyChips) + (addonsCount * addonChips)
       : null;
 
     return {
       entered,
       recorded: Number(s.total_chips) || 0,
       expected,
-      variance: expected === null ? null : entered - expected
+      variance: expected === null ? null : entered - expected,
+      entriesCount,
+      rebuysCount,
+      addonsCount,
+      startingChips,
+      rebuyChips,
+      addonChips
     };
   }, [allPlayers, parsedValue, floor]);
 
@@ -469,10 +483,12 @@ ${unseatedBlock}
     : tables.filter(t => t.table_number === selectedTable);
 
   const varianceColor = accounting.variance === null
-    ? '#BDD0E2'
+    ? '#9FB3C8'
     : accounting.variance === 0
-      ? '#31A24C'
-      : '#EF4444';
+      ? '#10B981'
+      : accounting.variance > 0
+        ? '#22D3EE'
+        : '#EF4444';
 
   return (
     <CommanderLayout title="Commander - Chip Counts" backHref={`/commander/td/${tournamentId}`}>
@@ -550,11 +566,34 @@ ${unseatedBlock}
               </div>
             </div>
             {accounting.variance !== null && (
-              <div className="mt-3 pt-3 border-t border-[#445E77] flex items-center justify-between">
-                <span className="text-xs text-[#BDD0E2]">Variance Vs Expected</span>
-                <span className="text-sm font-bold" style={{ color: varianceColor }}>
-                  {accounting.variance > 0 ? '+' : ''}{accounting.variance.toLocaleString()}
-                </span>
+              <div className="mt-3 pt-3 border-t border-[#445E77] space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-[#9FB3C8] uppercase tracking-wider">Chip Audit Variance</span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold border ${accounting.variance === 0
+                      ? 'bg-[#10B981]/15 border-[#10B981]/40 text-[#10B981]'
+                      : accounting.variance > 0
+                        ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                        : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'}`}
+                  >
+                    {accounting.variance === 0 ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" /> Balanced
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        {accounting.variance > 0 ? '+' : ''}{accounting.variance.toLocaleString()} Chips Variance
+                      </>
+                    )}
+                  </span>
+                </div>
+                <p className="text-xs text-[#9FB3C8]">
+                  Formula: {accounting.entriesCount.toLocaleString()} Entries × {accounting.startingChips.toLocaleString()}
+                  {accounting.rebuysCount > 0 ? ` + ${accounting.rebuysCount.toLocaleString()} Rebuys × ${accounting.rebuyChips.toLocaleString()}` : ''}
+                  {accounting.addonsCount > 0 ? ` + ${accounting.addonsCount.toLocaleString()} Add-Ons × ${accounting.addonChips.toLocaleString()}` : ''}
+                  {' = '}<span className="font-semibold text-[#F2F7FF]" style={{ color: varianceColor }}>{accounting.expected.toLocaleString()}</span>
+                </p>
               </div>
             )}
             {accounting.expected === null && (

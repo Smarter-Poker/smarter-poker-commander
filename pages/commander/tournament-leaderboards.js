@@ -567,7 +567,7 @@ export default function TournamentLeaderboards() {
                                         <div className="flex items-center gap-2 flex-wrap">
                                             <h3 className="text-base font-semibold text-white truncate">{board.name}</h3>
                                             <span className={`text-xs font-bold px-2 py-0.5 rounded-full flex-shrink-0 ${board.is_active ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                                                {board.is_active ? 'ACTIVE' : 'INACTIVE'}
+                                                {board.is_active ? 'Active' : 'Inactive'}
                                             </span>
                                         </div>
                                         <p className="text-xs text-[#BDD0E2] mt-0.5">
