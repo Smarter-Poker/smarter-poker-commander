@@ -200,7 +200,6 @@ describe('GET /api/responsible-gaming/check/[playerId] (RG-P0-1 & RG-P0-2)', () 
     expect(res.statusCode).toBe(200);
     expect(res.headers['cache-control']).toBe('private, no-store');
     expect(seenExclusionIds).toContain('member-uuid-1');
-    expect(seenExclusionIds).toContain('auth-user-99');
     expect(res.body.success).toBe(true);
     expect(res.body.data.is_excluded).toBe(true);
     expect(res.body.data.can_play).toBe(false);
@@ -359,9 +358,9 @@ describe('/api/responsible-gaming/exclusion (RG-P0-3 & P1 Registry)', () => {
             error: null
           });
         }
-        // Name enrichment query
+        // Name enrichment query (commander_members has id, no user_id column)
         return makeV2Builder({
-          data: [{ id: 'm-act', user_id: 'u-active', first_name: 'Jordan', last_name: 'Ace', member_number: '1002' }],
+          data: [{ id: 'u-active', first_name: 'Jordan', last_name: 'Ace', member_number: '1002' }],
           error: null
         });
       }
@@ -498,7 +497,7 @@ describe('/api/responsible-gaming/limits (PIN Staff Auth & Validation)', () => {
     await handler(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(upserted.player_id).toBe('u-77');
+    expect(upserted.player_id).toBe('m-77');
     expect(upserted.daily_limit).toBe(500);
     expect(upserted.weekly_limit).toBe(1500);
   });
@@ -717,7 +716,7 @@ describe('/api/reputation (RP-P0-4 Venue Scoping & Club Member Resolution)', () 
     await handler(ok.req, ok.res);
 
     expect(ok.res.statusCode).toBe(201);
-    expect(inserted.player_id).toBe('usr-9');
+    expect(inserted.player_id).toBe('mem-9');
     expect(inserted.reviewer_id).toBe('staff-1111');
     expect(inserted.reviewer_type).toBe('staff');
     expect(inserted.venue_id).toBe(42);

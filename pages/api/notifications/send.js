@@ -114,15 +114,15 @@ async function resolveBroadcastRecipients(venueId, target, gameType) {
       if (memberIds.length > 0) {
         const { data: seatedMembers, error: memErr } = await getSupabase()
           .from('commander_members')
-          .select('id, user_id, phone')
+          .select('id, phone')
           .eq('venue_id', venueId)
           .in('id', memberIds);
         if (memErr) {
           console.warn('Announcement seated members lookup error:', memErr.message || memErr);
         } else {
           for (const m of seatedMembers || []) {
-            if (m.user_id || m.phone) {
-              addRecipient(m.user_id || null, m.phone || null, 'seated');
+            if (m.phone) {
+              addRecipient(null, m.phone, 'seated');
             }
           }
         }

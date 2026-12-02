@@ -60,12 +60,13 @@ export default async function handler(req, res) {
         // If tournament mode, fetch tournament info
         let tournament = null;
         if (table.tournament_id) {
-          const { data: t } = await getSupabase()
+          const { data: t, error: tErr } = await getSupabase()
             .from('commander_tournaments')
-            .select('id, name, status, game_type, buyin_amount')
+            .select('id, name, status, tournament_type, variant, buyin_amount')
             .eq('id', table.tournament_id)
             .maybeSingle();
-          tournament = t;
+          if (tErr) console.warn('[tables/by-number] tournament lookup error:', tErr.message);
+          tournament = t ? { ...t, game_type: t.variant || t.tournament_type || null } : null;
         }
 
         // If cash mode, fetch active game info (must-move status)

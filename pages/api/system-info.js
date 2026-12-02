@@ -83,7 +83,7 @@ export default async function handler(req, res) {
           .limit(50),
         supabase
           .from('commander_print_jobs')
-          .select('id, status, created_at, updated_at')
+          .select('id, status, created_at, printed_at')
           .eq('venue_id', venueId)
           .order('created_at', { ascending: false })
           .limit(50),
@@ -202,7 +202,7 @@ export default async function handler(req, res) {
           print_queue: {
             pending: pendingPrints,
             failed: failedPrints,
-            last_printed_at: lastCompletedPrint?.updated_at || lastCompletedPrint?.created_at || null,
+            last_printed_at: lastCompletedPrint?.printed_at || lastCompletedPrint?.created_at || null,
           },
           recent_log: recentLogRes.data || [],
           server_time: new Date().toISOString(),

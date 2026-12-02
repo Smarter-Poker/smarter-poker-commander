@@ -484,7 +484,7 @@ async function calculateAllEntries(req, res, leaderboard) {
       for (let offset = 0; offset < 20000; offset += PAGE_SIZE) {
         let playerSessQuery = getSupabase()
           .from('commander_player_sessions')
-          .select('player_id, total_time_minutes, check_in_at, check_out_at, status, game_type')
+          .select('player_id, total_time_minutes, check_in_at, check_out_at, status, games_played')
           .eq('venue_id', leaderboard.venue_id)
           .eq('status', 'completed')
           .range(offset, offset + PAGE_SIZE - 1);
@@ -504,7 +504,8 @@ async function calculateAllEntries(req, res, leaderboard) {
 
       const matchesGame = (row, fallbackGameType = '') => {
         if (eligibleGames.length === 0) return true;
-        const g = normalizeGameName(row.game_type || fallbackGameType);
+        const rowGame = row.game_type || (Array.isArray(row.games_played) && row.games_played[0]) || fallbackGameType;
+        const g = normalizeGameName(rowGame);
         if (!g) return true;
         return eligibleGames.some(eg => g.includes(eg) || eg.includes(g));
       };

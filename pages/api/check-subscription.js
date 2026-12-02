@@ -131,7 +131,7 @@ export default async function handler(req, res) {
           // Preferred venue no longer valid for owner - check if user is staff at preferred venue
           // before falling back to another owned venue.
           if (!subs?.length && hasPreferred) {
-              const { data: prefStaff } = await getSupabase()
+              const { data: prefStaff, error: prefStaffErr } = await getSupabase()
                   .from('commander_staff')
                   .select('id, venue_id, role, display_name, permissions, is_active')
                   .or(`user_id.eq.${userId},linked_user_id.eq.${userId}`)
@@ -139,6 +139,11 @@ export default async function handler(req, res) {
                   .eq('is_active', true)
                   .limit(1)
                   .maybeSingle();
+
+              if (prefStaffErr) {
+                  console.warn('[check-subscription] preferred staff lookup error:', prefStaffErr.message);
+                  return res.status(500).json({ error: 'Failed To Check Subscription' });
+              }
 
               if (prefStaff) {
                   const { subscription: resolvedSub, error: subLookupErr } = await resolveVenueSubscriptionForStaff(prefStaff.venue_id);

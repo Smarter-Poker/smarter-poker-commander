@@ -183,6 +183,9 @@ export async function runLoginBridgeProbe(opts = {}) {
     const guarded = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify({ user_id: 'x', venue_id: 1, role: 'owner', session_ts: Date.now() }) } });
     record(leg, 'guarded API rejects an UNSIGNED staff session (401)', guarded.status === 401, `status=${guarded.status}`);
 
+    const verifyUnsigned = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify({ user_id: 'x', venue_id: 1, role: 'owner', session_ts: Date.now() }) } });
+    record(leg, 'staff-session/verify rejects an UNSIGNED staff session (401)', verifyUnsigned.status === 401, `status=${verifyUnsigned.status}`);
+
     const renewNoAuth = await http(`${CMD}/api/commander/staff-session/renew`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     record(leg, 'staff-session/renew requires a Bearer token (401)', renewNoAuth.status === 401, `status=${renewNoAuth.status}`);
 
@@ -284,13 +287,28 @@ export async function runLoginBridgeProbe(opts = {}) {
     const okSub = cs.status === 200 && !!cs.json?.subscription && !!staff?.sig && !!staff?.session_ts;
     if (!record(leg, 'check-subscription issues a SIGNED owner staff session', okSub, `status=${cs.status}${cs.status === 404 ? ' (probe account has no Commander subscription)' : ''}`)) return;
 
+    // Dedicated auth-only check (isolates HMAC/session validity from settings DB queries)
+    const verifyOk = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
+    const verifyErrDetail = verifyOk.status !== 200 ? ` error=${String(verifyOk.json?.error?.message || verifyOk.json?.error || verifyOk.text || '').slice(0, 80)}` : '';
+    record(leg, 'staff-session/verify accepts the signed session (200)', verifyOk.status === 200 && verifyOk.json?.success === true && verifyOk.json?.data?.authenticated === true, `status=${verifyOk.status}${verifyErrDetail}`);
+
     // Guarded API accepts it...
     const ok = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
     const okErrDetail = ok.status !== 200 ? ` error=${String(ok.json?.error?.message || ok.json?.error || ok.text || '').slice(0, 80)}` : '';
     record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}${okErrDetail}`);
 
+    // Read-only system-info check (ensures venue + print queue DB health checks stay green)
+    const sysInfo = await http(`${CMD}/api/commander/system-info`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
+    const sysDbStatus = sysInfo.json?.data?.health?.database?.status || 'unknown';
+    const sysErrDetail = sysInfo.status !== 200 || sysDbStatus !== 'healthy'
+      ? ` db=${sysDbStatus} error=${String(sysInfo.json?.data?.health?.database?.error || sysInfo.json?.error?.message || sysInfo.json?.error || '').slice(0, 80)}`
+      : '';
+    record(leg, 'system-info reports healthy database (200)', sysInfo.status === 200 && sysInfo.json?.success === true && sysDbStatus === 'healthy', `status=${sysInfo.status}${sysErrDetail}`);
+
     // ...and rejects the same session with venue_id edited (the club-switcher bug)
     const tampered = { ...staff, venue_id: Number(staff.venue_id) + 1 };
+    const verifyBad = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(tampered), authorization: `Bearer ${accessToken}` } });
+    record(leg, 'staff-session/verify rejects a hand-edited session (401)', verifyBad.status === 401, `status=${verifyBad.status}`);
     const bad = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(tampered), authorization: `Bearer ${accessToken}` } });
     record(leg, 'guarded API rejects a hand-edited session (401)', bad.status === 401, `status=${bad.status}`);
 
@@ -305,6 +323,8 @@ export async function runLoginBridgeProbe(opts = {}) {
     });
     record(leg, 'staff-session/renew refuses a hand-edited session (401)', renewBad.status === 401, `status=${renewBad.status}`);
     if (renewed?.sig) {
+      const verifyRenewed = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(renewed), authorization: `Bearer ${accessToken}` } });
+      record(leg, 'staff-session/verify accepts the RENEWED session (200)', verifyRenewed.status === 200 && verifyRenewed.json?.success === true, `status=${verifyRenewed.status}`);
       const okRenewed = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(renewed), authorization: `Bearer ${accessToken}` } });
       const okRenewedErrDetail = okRenewed.status !== 200 ? ` error=${String(okRenewed.json?.error?.message || okRenewed.json?.error || okRenewed.text || '').slice(0, 80)}` : '';
       record(leg, 'guarded API accepts the RENEWED session (200)', okRenewed.status === 200 && okRenewed.json?.success === true, `status=${okRenewed.status}${okRenewedErrDetail}`);

@@ -97,8 +97,8 @@ async function resolveTargetPlayerIds(supabase, rawTargetId, venueId) {
 
   let memberQuery = supabase
     .from('commander_members')
-    .select('id, user_id, venue_id')
-    .or(`id.eq.${safeId},user_id.eq.${safeId}`)
+    .select('id, venue_id')
+    .eq('id', safeId)
     .limit(5);
 
   if (venueId !== null && venueId !== undefined) {
@@ -109,7 +109,6 @@ async function resolveTargetPlayerIds(supabase, rawTargetId, venueId) {
   if (error) throw error;
 
   const member = (members || []).find((m) => String(m.id) === safeId)
-    || (members || []).find((m) => String(m.user_id) === safeId)
     || (members || [])[0]
     || null;
 
@@ -118,9 +117,9 @@ async function resolveTargetPlayerIds(supabase, rawTargetId, venueId) {
   }
 
   const candidateIds = Array.from(
-    new Set([member.id, member.user_id].filter(Boolean).map(String))
+    new Set([member.id].filter(Boolean).map(String))
   );
-  const canonicalId = member.user_id || member.id;
+  const canonicalId = member.id;
 
   return { canonicalId, candidateIds, member };
 }

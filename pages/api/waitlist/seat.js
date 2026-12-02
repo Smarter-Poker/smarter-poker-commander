@@ -203,7 +203,7 @@ export default async function handler(req, res) {
           .maybeSingle(),
         getSupabase()
           .from('commander_table_seats')
-          .select('id, status, player_name')
+          .select('seat_number, status, player_name')
           .eq('venue_id', entry.venue_id)
           .eq('table_number', resolvedTableNumber)
           .eq('seat_number', seatNum)

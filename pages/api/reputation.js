@@ -94,23 +94,15 @@ async function resolvePlayerNames(supabase, venueId, playerIds) {
   const uniqueIds = Array.from(new Set(playerIds.filter(Boolean).map(String)));
   if (uniqueIds.length === 0) return { nameMap, memberMetaMap };
 
-  // Query BOTH commander_members (id + user_id at this venue) AND profiles so
+  // Query commander_members (by id at this venue) AND profiles so
   // club-only members never appear as "Unknown" (RP-P0-4).
-  const [membersByIdRes, membersByUserRes, profilesRes] = await Promise.all([
+  const [membersByIdRes, profilesRes] = await Promise.all([
     venueId !== null && venueId !== undefined
       ? supabase
           .from('commander_members')
-          .select('id, user_id, first_name, last_name, member_number, phone')
+          .select('id, first_name, last_name, member_number, phone')
           .eq('venue_id', venueId)
           .in('id', uniqueIds)
-          .limit(500)
-      : Promise.resolve({ data: [] }),
-    venueId !== null && venueId !== undefined
-      ? supabase
-          .from('commander_members')
-          .select('id, user_id, first_name, last_name, member_number, phone')
-          .eq('venue_id', venueId)
-          .in('user_id', uniqueIds)
           .limit(500)
       : Promise.resolve({ data: [] }),
     supabase
@@ -125,7 +117,7 @@ async function resolvePlayerNames(supabase, venueId, playerIds) {
     if (label) nameMap[String(p.id)] = label;
   }
 
-  for (const m of [...(membersByIdRes?.data || []), ...(membersByUserRes?.data || [])]) {
+  for (const m of membersByIdRes?.data || []) {
     const full = `${m.first_name || ''} ${m.last_name || ''}`.trim();
     const meta = {
       member_id: m.id,
@@ -135,10 +127,6 @@ async function resolvePlayerNames(supabase, venueId, playerIds) {
     if (m.id) {
       if (full) nameMap[String(m.id)] = full;
       memberMetaMap[String(m.id)] = meta;
-    }
-    if (m.user_id) {
-      if (full && !nameMap[String(m.user_id)]) nameMap[String(m.user_id)] = full;
-      memberMetaMap[String(m.user_id)] = meta;
     }
   }
 
@@ -168,12 +156,12 @@ async function getReputation(req, res, staff) {
         });
       }
 
-      // S2-P1-15: Dual member.id <-> user_id resolution scoped to this venue
+      // S2-P1-15: Member resolution scoped to this venue
       const { data: memberMatches, error: memberErr } = await supabase
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, member_number, phone')
+        .select('id, first_name, last_name, member_number, phone')
         .eq('venue_id', venueId)
-        .or(`id.eq.${rawPlayerId},user_id.eq.${rawPlayerId}`)
+        .eq('id', rawPlayerId)
         .limit(5);
 
       if (memberErr) throw memberErr;
@@ -181,7 +169,6 @@ async function getReputation(req, res, staff) {
       const candidateSet = new Set([rawPlayerId]);
       for (const m of memberMatches || []) {
         if (m.id) candidateSet.add(String(m.id));
-        if (m.user_id) candidateSet.add(String(m.user_id));
       }
       const candidateIds = Array.from(candidateSet);
 
@@ -360,9 +347,9 @@ async function submitReview(req, res, staff) {
     // S2-P1-15: Require the target player to belong to this venue's member roster (no arbitrary non-member UUIDs)
     const { data: members, error: memberLookupErr } = await supabase
       .from('commander_members')
-      .select('id, user_id')
+      .select('id')
       .eq('venue_id', staffVenueId)
-      .or(`id.eq.${rawTarget},user_id.eq.${rawTarget}`)
+      .eq('id', rawTarget)
       .limit(5);
 
     if (memberLookupErr) throw memberLookupErr;
@@ -375,7 +362,7 @@ async function submitReview(req, res, staff) {
       });
     }
 
-    const canonicalPlayerId = matched.user_id || matched.id;
+    const canonicalPlayerId = matched.id;
 
     const { data: review, error: reviewErr } = await supabase
       .from('commander_player_reputation')

@@ -11,27 +11,12 @@
       "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
       "since": "2026-09-04"
     },
-    "components/commander/tournaments/BlindStructureEditor.jsx": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "components/commander/tournaments/tournamentTemplates.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
     "components/seo/SEOHead.js": {
       "kind": "differs",
       "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
       "since": "2026-09-04"
     },
     "engine/EventBus.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
-      "since": "2026-09-04"
-    },
-    "hooks/useTournamentRealtime.js": {
       "kind": "differs",
       "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
       "since": "2026-09-04"
@@ -59,11 +44,6 @@
     "lib/commander/auth.js": {
       "kind": "differs",
       "reason": "vendor: dedicated signing-secret chain, TTLs, owner renew. Direction: VENDOR -> upstream.",
-      "since": "2026-09-04"
-    },
-    "lib/commander/tournamentAutoBreak.js": {
-      "kind": "differs",
-      "reason": "historical drift, pre-2026-09-04 (untriaged). Reconcile upstream-first when next touched.",
       "since": "2026-09-04"
     },
     "lib/commander/useCommanderSync.js": {

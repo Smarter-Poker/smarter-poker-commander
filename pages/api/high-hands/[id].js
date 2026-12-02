@@ -195,43 +195,25 @@ async function updateHighHand(req, res, id, staff) {
         baseUpdates.prize_amount = finalPrize;
       }
 
-      // Atomic transition: only update if paid_at IS NULL (prevents concurrent double-payout)
+      const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
+      const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
+
+      // Atomic optimistic transition on notes (handles SQL NULL cleanly to prevent concurrent double-payout)
       let paidQuery = getSupabase()
         .from('commander_high_hands')
-        .update({ ...baseUpdates, paid_at: nowIso })
+        .update({ ...baseUpdates, notes: taggedNotes, updated_at: nowIso })
         .eq('id', id)
         .eq('venue_id', existing.venue_id);
-      if (typeof paidQuery.is === 'function') {
-        paidQuery = paidQuery.is('paid_at', null);
+      if (existing.notes === null || existing.notes === undefined) {
+        paidQuery = paidQuery.is('notes', null);
+      } else {
+        paidQuery = paidQuery.eq('notes', existing.notes);
       }
-      const { data: paidRow, error: paidErr } = await paidQuery
+      const { data: finalRow, error: paidErr } = await paidQuery
         .select('*')
         .maybeSingle();
-
-      let finalRow = paidRow;
-      if (paidErr) {
-        const msg = String(paidErr.message || paidErr.details || '');
-        if (paidErr.code === 'PGRST204' || paidErr.code === '42703' || msg.includes('paid_at')) {
-          const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
-          const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
-          // Atomic guard on notes matching existingNotes to prevent concurrent double-pay
-          const { data: fallbackRow, error: fallbackErr } = await getSupabase()
-            .from('commander_high_hands')
-            .update({ ...baseUpdates, notes: taggedNotes })
-            .eq('id', id)
-            .eq('venue_id', existing.venue_id)
-            .eq('notes', existingNotes)
-            .select('*')
-            .maybeSingle();
-          if (fallbackErr) throw fallbackErr;
-          if (!fallbackRow) {
-            return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
-          }
-          finalRow = fallbackRow;
-        } else {
-          throw paidErr;
-        }
-      } else if (!paidRow) {
+      if (paidErr) throw paidErr;
+      if (!finalRow) {
         return res.status(409).json({ success: false, error: 'High Hand Already Marked Paid' });
       }
 

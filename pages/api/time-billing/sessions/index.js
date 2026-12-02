@@ -138,7 +138,7 @@ export default async function handler(req, res) {
           }
           const { data: memberRow, error: memberErr } = await getSupabase()
             .from('commander_members')
-            .select('id, user_id, venue_id, member_number, membership_tier, membership_status, time_balance_minutes')
+            .select('id, venue_id, member_number, membership_tier, membership_status, time_balance_minutes')
             .eq('id', member_id)
             .maybeSingle();
 

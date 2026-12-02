@@ -83,13 +83,12 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
 
     try {
-      // 1. Resolve member record at this venue so BOTH commander_members.id and
-      //    auth user_id are checked (RG-P0-1: /api/members/search omits user_id).
+      // 1. Resolve member record at this venue by commander_members.id.
       let memberRecord = null;
       let memberQuery = supabase
         .from('commander_members')
-        .select('id, user_id, first_name, last_name, membership_status, venue_id')
-        .or(`id.eq.${safePlayerId},user_id.eq.${safePlayerId}`)
+        .select('id, first_name, last_name, membership_status, venue_id')
+        .eq('id', safePlayerId)
         .limit(5);
 
       if (venueId !== null && venueId !== undefined) {
@@ -101,13 +100,12 @@ export default async function handler(req, res) {
 
       if (Array.isArray(matchedMembers) && matchedMembers.length > 0) {
         memberRecord = matchedMembers.find((m) => String(m.id) === safePlayerId)
-          || matchedMembers.find((m) => String(m.user_id) === safePlayerId)
           || matchedMembers[0];
       }
 
       const candidateIds = Array.from(
         new Set(
-          [safePlayerId, memberRecord?.id, memberRecord?.user_id]
+          [safePlayerId, memberRecord?.id]
             .filter(Boolean)
             .map((v) => String(v))
         )

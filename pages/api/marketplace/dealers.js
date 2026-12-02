@@ -274,6 +274,15 @@ async function registerDealer(req, res, staff) {
       });
     }
 
+    const bioParts = [bio ? String(bio).trim() : ''];
+    if (experience_years != null && Number.isFinite(Number(experience_years))) {
+      bioParts.push(`Experience: ${Number(experience_years)} yrs`);
+    }
+    if (available_days) {
+      bioParts.push(`Availability: ${Array.isArray(available_days) ? available_days.join(', ') : String(available_days)}`);
+    }
+    const mergedBio = bioParts.filter(Boolean).join(' | ') || null;
+
     const { data: dealer, error } = await getSupabase()
       .from('commander_dealer_marketplace')
       .insert({
@@ -282,11 +291,7 @@ async function registerDealer(req, res, staff) {
         service_area: Array.isArray(service_area) ? service_area : [String(service_area)],
         hourly_rate: hourly_rate != null ? Number(hourly_rate) : null,
         games_offered: Array.isArray(games_offered) ? games_offered : [String(games_offered)],
-        experience_years: experience_years != null ? Number(experience_years) : null,
-        bio: bio || null,
-        available_days: available_days || null,
-        contact_email: contact_email || null,
-        contact_phone: contact_phone || null,
+        bio: mergedBio,
         status: 'active',
         verified: false
       })

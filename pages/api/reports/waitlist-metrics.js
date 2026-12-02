@@ -75,11 +75,11 @@ export default async function handler(req, res) {
     const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
     const { start, end } = getDateRange(range, customStart, customEnd, timeZone);
 
-    // Real columns on commander_waitlist: player_phone, last_called_at, seated_at, updated_at, signup_method, pass_count
+    // Real columns on commander_waitlist: player_phone, last_called_at, seated_at, signup_method, pass_count
     const [entriesRes, historyRes] = await Promise.all([
       getSupabase()
         .from('commander_waitlist')
-        .select('id, player_name, game_type, stakes, status, position, created_at, last_called_at, seated_at, updated_at, player_phone, signup_method, pass_count')
+        .select('id, player_name, game_type, stakes, status, position, created_at, last_called_at, seated_at, player_phone, signup_method, pass_count')
         .eq('venue_id', venueId)
         .gte('created_at', start)
         .lte('created_at', end)

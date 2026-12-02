@@ -81,7 +81,7 @@ async function handleGet(req, res, venueId) {
 
   const { data: tournaments, error: tournErr } = await getSupabase()
     .from('commander_tournaments')
-    .select('id, name, status, game_type, buyin_amount, max_entries')
+    .select('id, name, status, tournament_type, variant, buyin_amount, max_entries')
     .eq('venue_id', venueId)
     .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'hand_for_hand', 'late_registration'])
     .order('created_at', { ascending: false });
