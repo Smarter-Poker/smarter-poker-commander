@@ -40,6 +40,11 @@ const DashboardPulseBar = dynamic(
   { ssr: false }
 );
 
+const OpenRoomWizardModal = dynamic(
+  () => import('../../src/components/commander/ops/OpenRoomWizardModal'),
+  { ssr: false }
+);
+
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function isValidPinStaffSession(sessionData) {
@@ -235,6 +240,7 @@ export default function CommanderDashboard() {
   const [hardStop, setHardStop] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [tileBadges, setTileBadges] = useState({});
+  const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
 
   // Old ?card=<id> links (and bookmarks) land on that section.
   useEffect(() => {
@@ -365,6 +371,7 @@ export default function CommanderDashboard() {
   }, [currentTier, router]);
 
   const staffRole = staff?.role || 'dealer';
+  const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staffRole).toLowerCase());
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredCards = useMemo(() => {
@@ -435,6 +442,20 @@ export default function CommanderDashboard() {
             <span>Hard Stop Armed: {hardStop.timeFormatted}</span>
           </div>
         ) : null}
+
+        {/* Compact Morning Pre-Flight Action Trigger */}
+        {staff.venue_id && canOpenRoom && (
+          <div className="cmd-ops-bar">
+            <button
+              type="button"
+              className="sd-button cmd-open-wizard-btn"
+              onClick={() => setShowOpenRoomWizard(true)}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Open Room Wizard</span>
+            </button>
+          </div>
+        )}
 
         {/* Lazy-loaded Live Room Pulse Bar, Quick-Launch Console & '/' Feature Search */}
         <DashboardPulseBar
@@ -518,9 +539,20 @@ export default function CommanderDashboard() {
             </div>
           </div>
         )}
+        {/* ── OPEN ROOM PRE-FLIGHT WIZARD (LAZY) ── */}
+        {showOpenRoomWizard && (
+          <OpenRoomWizardModal
+            venueId={staff.venue_id || null}
+            onClose={() => setShowOpenRoomWizard(false)}
+            onOpened={() => fetchHardStop()}
+          />
+        )}
       </div>
       <InlineStyle css={`
         .cmd-dashboard { max-width: 1600px; margin: 0 auto; padding: 0 clamp(8px, 2vw, 24px) 96px; }
+        .cmd-ops-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 0 10px; }
+        .cmd-open-wizard-btn.sd-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 5px 12px; font-size: 12px; font-weight: 700; border-color: #22D3EE66; background: #0D192E; color: #86DAFF; }
+        .cmd-open-wizard-btn.sd-button:hover { border-color: #22D3EE; background: #132240; color: #F2F7FF; }
         .cmd-hardstop { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 0 0 10px; padding: 10px 16px; border: 1px solid #22D3EE55; border-radius: 10px; background: #22D3EE14; color: #86DAFF; font-weight: 700; font-size: 13px; }
         .cmd-hardstop.is-armed { border-color: #445E77; background: #0A1829; color: #BDD0E2; font-weight: 600; padding: 7px 14px; }
         .cmd-hardstop.is-urgent { border-color: #EF444466; background: #EF44441a; color: #FCA5A5; }

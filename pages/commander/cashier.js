@@ -29,6 +29,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
+import { supabase } from '../../src/lib/supabase';
 import useDebounce from '../../src/hooks/useDebounce';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -185,6 +186,8 @@ export default function Cashier() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const successTimerRef = useRef(null);
+  const mirrorRtRef = useRef(null);
+  const mirrorBcRef = useRef(null);
 
   // Selected player (persistent strip)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -249,6 +252,71 @@ export default function Cashier() {
 
   const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
+
+  // Dual-layer customer display mirror: same-browser BroadcastChannel/localStorage + cross-device Supabase Realtime
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    let bc = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try { bc = new BroadcastChannel('commander_cashier_customer_display'); } catch { bc = null; }
+    }
+    mirrorBcRef.current = bc;
+    let rt = null;
+    if (venueId) {
+      try {
+        rt = supabase.channel(`commander-cashier-mirror-${venueId}`);
+        rt.subscribe();
+      } catch { rt = null; }
+    }
+    mirrorRtRef.current = rt;
+    return () => {
+      if (bc) { try { bc.close(); } catch { /* ignore */ } }
+      mirrorBcRef.current = null;
+      if (rt) { try { supabase.removeChannel(rt); } catch { /* ignore */ } }
+      mirrorRtRef.current = null;
+    };
+  }, [venueId]);
+
+  const emitCustomerDisplay = useCallback((snapshot) => {
+    if (typeof window === 'undefined') return;
+    const payload = snapshot?.clear
+      ? { clear: true, status: 'idle' }
+      : { venueName, ...snapshot };
+    try {
+      if (payload.clear) window.localStorage.removeItem('commander_cashier_customer_snapshot');
+      else window.localStorage.setItem('commander_cashier_customer_snapshot', JSON.stringify(payload));
+    } catch { /* ignore storage errors */ }
+    try { mirrorBcRef.current?.postMessage(payload); } catch { /* ignore */ }
+    try {
+      mirrorRtRef.current?.send({ type: 'broadcast', event: 'cashier_snapshot', payload });
+    } catch { /* ignore */ }
+  }, [venueName]);
+
+  useEffect(() => {
+    if (!showBuyIn) return;
+    const amt = parseFloat(buyInAmount);
+    emitCustomerDisplay({
+      title: 'Buy-In Preview',
+      playerName: selectedPlayer?.player_name || 'Walk-Up',
+      compBalance: selectedPlayer?.comp_balance,
+      timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
+      items: Number.isFinite(amt) && amt > 0 ? [{ label: 'Chip Buy-In', amount: amt }] : [],
+      total: Number.isFinite(amt) && amt > 0 ? amt : '',
+      status: 'pending',
+    });
+  }, [showBuyIn, buyInAmount, selectedPlayer, emitCustomerDisplay]);
+
+  useEffect(() => {
+    if (!receiptPreviewTx) return;
+    const meta = getTxDisplayMeta(receiptPreviewTx);
+    emitCustomerDisplay({
+      title: 'Receipt Preview',
+      playerName: receiptPreviewTx.player_name || 'Player',
+      items: [{ label: meta.label, amount: receiptPreviewTx.amount }],
+      total: receiptPreviewTx.amount,
+      status: receiptPreviewTx.voided_at ? 'voided' : 'completed',
+    });
+  }, [receiptPreviewTx, emitCustomerDisplay]);
 
   // Auth & venue bootstrap (C-P0-6: never spin forever when unauthenticated)
   useEffect(() => {
@@ -697,6 +765,14 @@ export default function Cashier() {
       member_number: member.member_number,
       phone: member.phone,
     });
+    emitCustomerDisplay({
+      title: 'Player Account Ready',
+      playerName: name,
+      compBalance: member.comp_balance || 0,
+      timeRemainingMinutes: member.time_balance_minutes || 0,
+      items: [],
+      status: 'active',
+    });
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
@@ -884,6 +960,15 @@ export default function Cashier() {
         playSuccessSound();
         busEmit.celebration('confetti');
         showSuccessPopup({ title: 'Buy-In Recorded', amount: formatCurrency(amt), detail: playerName });
+        emitCustomerDisplay({
+          title: 'Buy-In Complete',
+          playerName,
+          compBalance: selectedPlayer?.comp_balance,
+          timeRemainingMinutes: selectedPlayer?.time_balance_minutes ?? null,
+          items: [{ label: 'Chip Buy-In', amount: amt }],
+          total: amt,
+          status: 'completed',
+        });
         setBuyInAmount('');
         fetchData();
         broadcastChange('members');
@@ -944,6 +1029,13 @@ export default function Cashier() {
         }
         playSuccessSound();
         showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
+        emitCustomerDisplay({
+          title: `${meta.label} Complete`,
+          playerName: payload.player_name,
+          items: [{ label: meta.label, amount: amt }],
+          total: amt,
+          status: 'completed',
+        });
         fetchData();
         broadcastChange('members');
       } else {
@@ -1057,6 +1149,15 @@ export default function Cashier() {
         detail: `${timeLabel} - ${selectedPlayer.player_name}`,
         balance: `New Balance: ${newHrs}h ${newRm > 0 ? `${newRm}m` : ''}`.trim(),
       });
+      emitCustomerDisplay({
+        title: 'Table Time Purchase',
+        playerName: selectedPlayer.player_name,
+        compBalance: selectedPlayer?.comp_balance,
+        timeRemainingMinutes: newBalance,
+        items: [{ label: `Table Time (${timeLabelPkg})`, amount: price }],
+        total: price,
+        status: 'completed',
+      });
       setMessage({
         type: txLogged ? 'success' : 'warning',
         text: txLogged
@@ -1164,6 +1265,13 @@ export default function Cashier() {
         amount: formatCurrency(price),
         detail: `${tierInfo?.label || selectedTier} Membership - ${selectedPlayer.player_name}`,
         balance: `Expires: ${expires.toLocaleDateString()}`,
+      });
+      emitCustomerDisplay({
+        title: 'Membership Updated',
+        playerName: selectedPlayer.player_name,
+        items: [{ label: `${tierInfo?.label || selectedTier} Membership`, amount: price }],
+        total: price,
+        status: 'completed',
       });
       setMessage({
         type: txLogged ? 'success' : 'warning',
@@ -1337,6 +1445,13 @@ export default function Cashier() {
             title: `${actionLabel} Processed`,
             amount: formatCurrency(voidAmount),
             detail: details.player_name || 'Unknown',
+          });
+          emitCustomerDisplay({
+            title: `${actionLabel} Processed`,
+            playerName: details.player_name || 'Player',
+            items: [{ label: `${actionLabel} Adjustment`, amount: voidAmount }],
+            total: voidAmount,
+            status: 'voided',
           });
           fetchData();
           broadcastChange('members');
@@ -1562,7 +1677,7 @@ export default function Cashier() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSelectedPlayer(null)}
+                      onClick={() => { setSelectedPlayer(null); emitCustomerDisplay({ clear: true }); }}
                       aria-label="Clear Selected Player"
                       className="p-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753]"
                     >

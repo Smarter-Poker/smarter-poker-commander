@@ -5,6 +5,7 @@
  * activates promotions, creates tournaments, and configures Hard Stop & Hourly Comp Rate.
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -22,6 +23,11 @@ import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAut
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+
+const OpenRoomWizardModal = dynamic(
+  () => import('../../src/components/commander/ops/OpenRoomWizardModal'),
+  { ssr: false }
+);
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -156,6 +162,7 @@ export default function DailyPresetsPage() {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [launchNotice, setLaunchNotice] = useState(null);
+  const [showOpenRoomWizard, setShowOpenRoomWizard] = useState(false);
   const [staff, setStaff] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentTier, setCurrentTier] = useState('home_game');
@@ -745,6 +752,7 @@ export default function DailyPresetsPage() {
   }
 
   const canManage = staff?.role === 'owner' || staff?.role === 'manager';
+  const canOpenRoom = ['owner', 'manager', 'dualrate', 'floor', 'admin'].includes(String(staff?.role || '').toLowerCase());
   const canHardStop = hasFeature(currentTier, 'close_day');
   const availableTablesCount = venueTables.filter((t) => t.status === 'available').length;
   const openTablesCount = venueTables.filter((t) => t.status === 'in_use').length;
@@ -769,6 +777,15 @@ export default function DailyPresetsPage() {
                 <span className="text-xs px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] font-medium">
                   {openTablesCount} Open / {availableTablesCount} Available
                 </span>
+              )}
+              {canOpenRoom && !showForm && (
+                <button
+                  type="button"
+                  onClick={() => setShowOpenRoomWizard(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#0D192E] border border-[#22D3EE]/60 text-[#86DAFF] rounded-xl text-xs font-semibold hover:bg-[#132240]"
+                >
+                  <Sun className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" /> Open Room Wizard
+                </button>
               )}
               {canManage && !showForm && (
                 <>
@@ -1628,6 +1645,17 @@ export default function DailyPresetsPage() {
       </>
 
       <ConfirmDialog />
+      {showOpenRoomWizard && (
+        <OpenRoomWizardModal
+          venueId={staff?.venue_id || null}
+          onClose={() => setShowOpenRoomWizard(false)}
+          onOpened={() => {
+            fetchData();
+            setSuccess('Poker Room Opened');
+            setTimeout(() => setSuccess(null), 4000);
+          }}
+        />
+      )}
     </CommanderLayout>
   );
 }

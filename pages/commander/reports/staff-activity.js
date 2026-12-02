@@ -11,7 +11,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   Activity, Loader2, Shield, RefreshCw, Download, Printer,
-  Search, Clock, Users
+  Search, Clock, Users, Award
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import AuditLogViewer from '../../../src/components/commander/admin/AuditLogViewer';
@@ -56,6 +56,31 @@ function fmtMoney(v) {
   return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+function fmtSlaDuration(sec) {
+  if (sec === null || sec === undefined) return 'No Calls';
+  const n = Number(sec);
+  if (!Number.isFinite(n) || n < 0) return 'No Calls';
+  const rounded = Math.round(n);
+  if (rounded < 60) return `${rounded} Sec`;
+  const mins = Math.floor(rounded / 60);
+  const rem = rounded % 60;
+  return rem > 0 ? `${mins} Min ${rem} Sec` : `${mins} Min`;
+}
+
+const SLA_GRADE_STYLES = {
+  A: { bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(16, 185, 129, 0.45)', color: '#10B981', label: 'Grade A' },
+  B: { bg: 'rgba(34, 211, 238, 0.16)', border: 'rgba(34, 211, 238, 0.45)', color: '#22D3EE', label: 'Grade B' },
+  C: { bg: 'rgba(90, 169, 255, 0.16)', border: 'rgba(90, 169, 255, 0.45)', color: '#5AA9FF', label: 'Grade C' },
+  D: { bg: 'rgba(239, 68, 68, 0.16)', border: 'rgba(239, 68, 68, 0.45)', color: '#EF4444', label: 'Grade D' },
+  'N/A': { bg: 'rgba(68, 94, 119, 0.25)', border: 'rgba(68, 94, 119, 0.55)', color: '#9FB3C8', label: 'No Grade' },
+};
+
+const SLA_WINDOW_OPTIONS = [
+  { days: 7, label: '7 Days' },
+  { days: 30, label: '30 Days' },
+  { days: 90, label: '90 Days' },
+];
+
 export default function StaffActivity() {
   useEffect(() => { busEmit.sessionStart('commander-reports-staff-activity'); }, []);
   const today = useBusinessToday();
@@ -89,6 +114,13 @@ export default function StaffActivity() {
   const [shiftEnd, setShiftEnd] = useState('');
   const [shiftLoading, setShiftLoading] = useState(false);
   const [shiftError, setShiftError] = useState('');
+
+  // Staff And Floor SLA Scorecards state
+  const [slaScorecards, setSlaScorecards] = useState([]);
+  const [slaSummary, setSlaSummary] = useState(null);
+  const [slaWindowDays, setSlaWindowDays] = useState(30);
+  const [slaLoading, setSlaLoading] = useState(false);
+  const [slaError, setSlaError] = useState('');
 
   useEffect(() => {
     try {
@@ -209,6 +241,42 @@ export default function StaffActivity() {
     }
   }, [venueId, shiftStart, shiftEnd]);
 
+  const fetchSlaScorecards = useCallback(async (signal) => {
+    if (!venueId) return;
+    setSlaLoading(true);
+    try {
+      const params = new URLSearchParams({
+        venue_id: String(venueId),
+        days: String(slaWindowDays),
+      });
+      const res = await commanderFetch(`/api/commander/reports/staff-sla?${params.toString()}`, signal ? { signal } : {});
+      const json = await readJson(res);
+      if (signal?.aborted) return;
+      if (apiFailed(res, json)) {
+        setSlaScorecards([]);
+        setSlaSummary(null);
+        setSlaError(apiError(res, json, 'Staff SLA Scorecards'));
+        return;
+      }
+      const payload = apiData(json);
+      setSlaScorecards(asArray(payload.scorecards));
+      setSlaSummary(asObject(payload.summary));
+      setSlaError('');
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setSlaError('Could Not Load Staff SLA Scorecards');
+    } finally {
+      if (!signal?.aborted) setSlaLoading(false);
+    }
+  }, [venueId, slaWindowDays]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const controller = new AbortController();
+    fetchSlaScorecards(controller.signal);
+    return () => controller.abort();
+  }, [venueId, fetchSlaScorecards]);
+
   useEffect(() => {
     if (activeTab === 'audit' && venueId && !auditLoaded) {
       fetchAuditLogs(auditFilters, 1, false);
@@ -228,8 +296,9 @@ export default function StaffActivity() {
       if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
       else if (activeTab === 'shifts') fetchShiftSummary();
       else fetchIncidents();
+      fetchSlaScorecards();
     },
-    { entities: ['tables', 'waitlist', 'cashier', 'tournaments'] }
+    { entities: ['tables', 'waitlist', 'cashier', 'tournaments', 'floor_calls', 'dealers', 'staff'] }
   );
 
   const handleAuditFilterChange = (nextFilters) => {
@@ -258,6 +327,7 @@ export default function StaffActivity() {
     if (activeTab === 'incidents') fetchIncidents();
     else if (activeTab === 'audit') fetchAuditLogs(auditFilters, 1, false);
     else fetchShiftSummary();
+    fetchSlaScorecards();
   };
 
   const handleExportCsv = () => {
@@ -658,6 +728,157 @@ export default function StaffActivity() {
               )}
             </div>
           )}
+
+          {/* Staff And Floor SLA Scorecards Section */}
+          <section
+            aria-label="Staff And Floor SLA Scorecards"
+            className="mt-6 bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3.5 bg-[#0D192E] border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[#132240] border border-[#1E3A5F] flex items-center justify-center shrink-0">
+                  <Award className="w-5 h-5 text-[#22D3EE]" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-white">Staff And Floor SLA Scorecards</h2>
+                  <p className="text-xs text-[#9FB3C8]">
+                    Floor Call Response Speed, Dealer Downs Dealt, Shift Punctuality, And Cage Accuracy
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {SLA_WINDOW_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.days}
+                    type="button"
+                    onClick={() => setSlaWindowDays(opt.days)}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold border transition-colors ${
+                      slaWindowDays === opt.days
+                        ? 'bg-[#1981EC] border-[#5AA9FF] text-white'
+                        : 'bg-[#132240] border-[#445E77] text-[#A9BDD1] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-4 space-y-4">
+              {slaLoading ? (
+                <div className="py-10 text-center">
+                  <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" />
+                </div>
+              ) : slaError ? (
+                <LoadError message={slaError} onRetry={() => fetchSlaScorecards()} />
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
+                      <p className="text-xs text-[#9FB3C8]">Avg Response Time</p>
+                      <p className="text-lg font-bold text-[#22D3EE] mt-0.5">
+                        {fmtSlaDuration(slaSummary?.avg_floor_call_sla_sec)}
+                      </p>
+                    </div>
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
+                      <p className="text-xs text-[#9FB3C8]">Venue SLA Grade</p>
+                      <div className="mt-1 flex justify-center">
+                        {(() => {
+                          const g = SLA_GRADE_STYLES[slaSummary?.venue_sla_grade] || SLA_GRADE_STYLES['N/A'];
+                          return (
+                            <span
+                              className="px-2.5 py-0.5 rounded-full text-xs font-bold"
+                              style={{ background: g.bg, border: `1px solid ${g.border}`, color: g.color }}
+                            >
+                              {g.label}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
+                      <p className="text-xs text-[#9FB3C8]">Total Downs Dealt</p>
+                      <p className="text-lg font-bold text-[#86DAFF] mt-0.5">
+                        {asNumber(slaSummary?.total_downs_dealt, 0)}
+                      </p>
+                    </div>
+                    <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl p-3 text-center">
+                      <p className="text-xs text-[#9FB3C8]">Avg Cage Accuracy</p>
+                      <p className="text-lg font-bold text-[#10B981] mt-0.5">
+                        {asNumber(slaSummary?.avg_cage_accuracy_pct, 100)}%
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#0D192E] border border-[#1E3A5F] rounded-xl overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-[#132240] text-[#A9BDD1]">
+                            <th className="p-3 font-semibold">Staff Member</th>
+                            <th className="p-3 font-semibold">Role</th>
+                            <th className="p-3 font-semibold text-right">Avg Response Time</th>
+                            <th className="p-3 font-semibold text-center">SLA Grade</th>
+                            <th className="p-3 font-semibold text-right">Downs Dealt</th>
+                            <th className="p-3 font-semibold text-right">Shifts Worked</th>
+                            <th className="p-3 font-semibold text-right">Punctuality</th>
+                            <th className="p-3 font-semibold text-right">Cage Accuracy</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1E3A5F]">
+                          {slaScorecards.map((row) => {
+                            const gradeMeta = SLA_GRADE_STYLES[row.sla_grade] || SLA_GRADE_STYLES['N/A'];
+                            const acc = asNumber(row.cage_accuracy_pct, 100);
+                            const accColor = acc >= 98 ? '#10B981' : acc >= 90 ? '#22D3EE' : '#EF4444';
+                            return (
+                              <tr key={row.staff_id} className="hover:bg-[#132240]/60">
+                                <td className="p-3 font-semibold text-white">{row.display_name}</td>
+                                <td className="p-3 text-[#86DAFF] capitalize">{row.role}</td>
+                                <td className="p-3 text-right font-mono text-[#F2F7FF]">
+                                  {fmtSlaDuration(row.avg_floor_call_sla_sec)}
+                                </td>
+                                <td className="p-3 text-center">
+                                  <span
+                                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold"
+                                    style={{
+                                      background: gradeMeta.bg,
+                                      border: `1px solid ${gradeMeta.border}`,
+                                      color: gradeMeta.color,
+                                    }}
+                                  >
+                                    {gradeMeta.label}
+                                  </span>
+                                </td>
+                                <td className="p-3 text-right font-semibold text-[#86DAFF]">
+                                  {asNumber(row.downs_dealt, 0)}
+                                </td>
+                                <td className="p-3 text-right text-[#A9BDD1]">
+                                  {asNumber(row.shifts_worked, 0)}
+                                </td>
+                                <td className="p-3 text-right text-[#A9BDD1]">
+                                  {asNumber(row.punctuality_pct, 100)}%
+                                </td>
+                                <td className="p-3 text-right font-semibold" style={{ color: accColor }}>
+                                  {acc}%
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {slaScorecards.length === 0 && (
+                            <tr>
+                              <td colSpan={8} className="p-8 text-center text-[#9FB3C8]">
+                                No Staff SLA Scorecards Recorded Yet
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
         </div>
       </div>
     </CommanderLayout>
