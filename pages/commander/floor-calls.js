@@ -21,7 +21,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import {
   Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX,
   Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight,
-  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen
+  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle, BookOpen, Coins
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -36,6 +36,10 @@ import useClientNow from '../../src/hooks/useClientNow';
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
+  { ssr: false }
+);
+const ChipFillRunnerDrawer = dynamic(
+  () => import('../../src/components/commander/cashier/ChipFillRunnerDrawer'),
   { ssr: false }
 );
 
@@ -151,6 +155,7 @@ export default function FloorCalls() {
   const [resolveModal, setResolveModal] = useState(null);
   const [resolveNote, setResolveNote] = useState('');
   const [rulebookMode, setRulebookMode] = useState(null);
+  const [showChipFills, setShowChipFills] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState(null);
   const [urgentFlashBanner, setUrgentFlashBanner] = useState(null);
@@ -502,6 +507,18 @@ export default function FloorCalls() {
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => setShowChipFills(true)}
+              style={{
+                height: 44, padding: '0 14px', borderRadius: 10,
+                background: '#132240', color: '#22D3EE', border: '1px solid #445E77',
+                fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}
+            >
+              <Coins size={16} /> Chip Runner / Fills
+            </button>
             <button
               type="button"
               onClick={() => setRulebookMode('browse')}
@@ -1316,6 +1333,15 @@ export default function FloorCalls() {
       </div>
 
       <ConfirmDialog />
+
+      {showChipFills && (
+        <ChipFillRunnerDrawer
+          venueId={venueId}
+          tables={tables}
+          onClose={() => setShowChipFills(false)}
+          onNotify={setToast}
+        />
+      )}
 
       {rulebookMode && (
         <RulebookLookupModal

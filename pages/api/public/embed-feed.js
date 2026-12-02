@@ -44,6 +44,44 @@ function safeNullableNumber(val) {
   return Number.isFinite(n) ? n : null;
 }
 
+const PUBLIC_HOUSE_RULE_LABELS = {
+  mississippi_straddle: 'Mississippi Straddle',
+  double_board_bomb_pot: 'Double-Board Bomb Pot',
+  seven_two_game: '7-2 Bounty Game',
+  ante_rock: 'Button Ante Or Rock',
+};
+
+function sanitizePublicHouseRuleKeys(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const key = String(item || '').trim().toLowerCase();
+    if (PUBLIC_HOUSE_RULE_LABELS[key] && !seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+function sanitizeTableHouseRulesMap(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return {};
+  const out = {};
+  for (const [rawTable, rawRules] of Object.entries(rawMap)) {
+    const tableNum = Number(rawTable);
+    if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > 500) continue;
+    const keys = sanitizePublicHouseRuleKeys(rawRules);
+    if (keys.length > 0) {
+      out[String(tableNum)] = keys.map((key) => ({
+        key,
+        label: PUBLIC_HOUSE_RULE_LABELS[key],
+      }));
+    }
+  }
+  return out;
+}
+
 /**
  * Pure serializer that strips every non-allowlisted field so zero PII can ever
  * leak to public embed widgets (never exposes phone, email, player_name,
@@ -55,6 +93,8 @@ export function sanitizePublicEmbedPayload({
   waitlist = [],
   tournaments = [],
   promotions = [],
+  tables = [],
+  tableHouseRules = {},
   updatedAt = null,
 } = {}) {
   const safeVenue = venue && typeof venue === 'object'
@@ -96,6 +136,14 @@ export function sanitizePublicEmbedPayload({
     waitlistByKey.set(key, existing);
   }
 
+  const safeTableHouseRules = sanitizeTableHouseRulesMap(tableHouseRules);
+  const tableNumberById = new Map();
+  for (const t of Array.isArray(tables) ? tables : []) {
+    if (t && t.id != null && t.table_number != null) {
+      tableNumberById.set(String(t.id), Number(t.table_number));
+    }
+  }
+
   const rawGames = Array.isArray(games) ? games : [];
   const activeGames = rawGames.filter(
     (g) => g && typeof g === 'object' && ['running', 'waiting'].includes(String(g.status || 'running').toLowerCase())
@@ -109,9 +157,18 @@ export function sanitizePublicEmbedPayload({
     const openSeats = Math.max(0, maxPlayers - currentPlayers);
     const key = `${gameType}::${normalizeStakesKey(stakes)}`;
     const wl = waitlistByKey.get(key);
+    const resolvedTableNumber = g.table_number != null
+      ? safeNullableNumber(g.table_number)
+      : (g.table_id != null ? (tableNumberById.get(String(g.table_id)) ?? null) : null);
+    const tableRuleObjects = resolvedTableNumber != null
+      ? (safeTableHouseRules[String(resolvedTableNumber)] || [])
+      : [];
+    const houseRuleKeys = tableRuleObjects.map((r) => r.key);
+    const houseRuleLabels = tableRuleObjects.map((r) => r.label);
 
     return {
       id: g.id ?? null,
+      table_number: resolvedTableNumber,
       game_type: gameType,
       stakes,
       status: String(g.status || 'running').toLowerCase(),
@@ -122,6 +179,8 @@ export function sanitizePublicEmbedPayload({
       max_buyin: safeNullableNumber(g.max_buyin),
       is_must_move: Boolean(g.is_must_move),
       waitlist_count: wl ? wl.waiting_count : 0,
+      house_rules: houseRuleKeys,
+      house_rule_labels: houseRuleLabels,
     };
   });
 
@@ -140,6 +199,8 @@ export function sanitizePublicEmbedPayload({
       min_buyin: g.min_buyin,
       max_buyin: g.max_buyin,
       waitlist_count: g.waitlist_count,
+      house_rules: [],
+      house_rule_labels: [],
     };
     if (g.status === 'running') {
       group.tables_running += 1;
@@ -148,6 +209,12 @@ export function sanitizePublicEmbedPayload({
       group.max_players += g.max_players;
     } else {
       group.tables_forming += 1;
+    }
+    for (const ruleKey of g.house_rules) {
+      if (!group.house_rules.includes(ruleKey)) {
+        group.house_rules.push(ruleKey);
+        group.house_rule_labels.push(PUBLIC_HOUSE_RULE_LABELS[ruleKey]);
+      }
     }
     groupedMap.set(key, group);
   }
@@ -165,6 +232,8 @@ export function sanitizePublicEmbedPayload({
         min_buyin: null,
         max_buyin: null,
         waitlist_count: wl.waiting_count,
+        house_rules: [],
+        house_rule_labels: [],
       });
     }
   }
@@ -232,6 +301,7 @@ export function sanitizePublicEmbedPayload({
     },
     games: sanitizedGames,
     cash_games: cashGames,
+    table_house_rules: safeTableHouseRules,
     waitlist_summary: waitlistSummary,
     tournaments: sanitizedTournaments,
     promotions: sanitizedPromotions,
@@ -264,7 +334,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes] = await Promise.all([
+    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, logo_url, timezone')
@@ -272,7 +342,7 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('commander_games')
-        .select('id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
+        .select('id, table_id, game_type, stakes, status, current_players, max_players, min_buyin, max_buyin, is_must_move')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'running'])
         .order('created_at', { ascending: false })
@@ -298,6 +368,16 @@ export default async function handler(req, res) {
         .eq('status', 'active')
         .order('is_featured', { ascending: false })
         .limit(25),
+      supabase
+        .from('commander_tables')
+        .select('id, table_number, status')
+        .eq('venue_id', venueId)
+        .limit(200),
+      supabase
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venueId)
+        .maybeSingle(),
     ]);
 
     const { data: venue, error: venueError } = venueRes;
@@ -305,6 +385,8 @@ export default async function handler(req, res) {
     const { data: waitlist, error: waitlistError } = waitlistRes;
     const { data: tournaments, error: tournamentsError } = tournamentsRes;
     const { data: promotions, error: promotionsError } = promotionsRes;
+    const { data: tables, error: tablesError } = tablesRes;
+    const { data: settingsRow, error: settingsError } = settingsRes;
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
@@ -321,6 +403,14 @@ export default async function handler(req, res) {
     if (promotionsError) {
       console.warn('[public/embed-feed] Promotions query warning:', promotionsError?.message || promotionsError);
     }
+    if (tablesError) {
+      console.warn('[public/embed-feed] Tables query warning:', tablesError?.message || tablesError);
+    }
+    if (settingsError) {
+      console.warn('[public/embed-feed] Settings query warning:', settingsError?.message || settingsError);
+    }
+
+    const rawTableHouseRules = settingsRow?.desk_customization?.tc_config?.table_house_rules || {};
 
     const payload = sanitizePublicEmbedPayload({
       venue,
@@ -328,6 +418,8 @@ export default async function handler(req, res) {
       waitlist: waitlist || [],
       tournaments: tournaments || [],
       promotions: promotions || [],
+      tables: tables || [],
+      tableHouseRules: rawTableHouseRules,
     });
 
     res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');

@@ -16,7 +16,7 @@ import {
   CheckCircle2, XCircle, AlertTriangle, Loader2, Lock, Unlock,
   FileText, ChevronRight, ChevronLeft, Printer, History, ChevronDown,
   ChevronUp, Users, Trophy, Bell, ArrowRightLeft, DollarSign, RefreshCw,
-  FileSpreadsheet, Send
+  FileSpreadsheet, Send, Eye, EyeOff, ShieldCheck, Plus, Minus, RotateCcw
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -33,6 +33,14 @@ import {
   buildXeroJournalCsv,
   triggerTextDownload,
 } from '../../src/lib/commander/accountingExport';
+import {
+  CHIP_DENOMINATIONS,
+  BILL_DENOMINATIONS,
+  calculateDenominationTotal,
+  evaluateBlindCageCount,
+} from '../../src/components/commander/cashier/CageComplianceDrawer';
+
+export { evaluateBlindCageCount };
 
 const CLOSE_DAY_STEPS = [
   {
@@ -110,6 +118,16 @@ export default function CloseDay() {
   const [cageStats, setCageStats] = useState({});
   const [actualCashCount, setActualCashCount] = useState('');
   const [notes, setNotes] = useState('');
+
+  // Casino Blind Cage Count Mode state (Step 2 Cashier Closeout)
+  const [blindMode, setBlindMode] = useState(false);
+  const [blindDenomCounts, setBlindDenomCounts] = useState({});
+  const [blindSubmitted, setBlindSubmitted] = useState(false);
+  const [blindResult, setBlindResult] = useState(null);
+  const [blindManagerPin, setBlindManagerPin] = useState('');
+  const [blindManagerError, setBlindManagerError] = useState('');
+  const [blindManagerBusy, setBlindManagerBusy] = useState(false);
+  const [blindManagerCoSign, setBlindManagerCoSign] = useState(null);
 
   // PIN sign-off & action state
   const [pin, setPin] = useState('');
@@ -292,6 +310,129 @@ export default function CloseDay() {
   const hasActualCash = parsedActualCash !== null && Number.isFinite(parsedActualCash);
   const expectedDrawer = asNumber(cageStats.expected_cash_drawer, 0);
   const cashVariance = hasActualCash ? Math.round((parsedActualCash - expectedDrawer) * 100) / 100 : null;
+  const blindPhysicalTotal = calculateDenominationTotal(blindDenomCounts);
+  const blindBlocked = blindMode && (
+    !blindSubmitted || (Boolean(blindResult?.requiresManagerSignoff) && !blindManagerCoSign)
+  );
+
+  const adjustBlindDenom = (key, delta) => {
+    setBlindDenomCounts((prev) => ({
+      ...prev,
+      [key]: Math.max(0, (Number(prev[key]) || 0) + delta),
+    }));
+    if (blindSubmitted) {
+      setBlindSubmitted(false);
+      setBlindResult(null);
+      setBlindManagerCoSign(null);
+      setBlindManagerPin('');
+      setBlindManagerError('');
+    }
+  };
+
+  const setBlindDenomExact = (key, raw) => {
+    const parsed = parseInt(raw, 10);
+    setBlindDenomCounts((prev) => ({
+      ...prev,
+      [key]: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+    }));
+    if (blindSubmitted) {
+      setBlindSubmitted(false);
+      setBlindResult(null);
+      setBlindManagerCoSign(null);
+      setBlindManagerPin('');
+      setBlindManagerError('');
+    }
+  };
+
+  const handleToggleBlindMode = () => {
+    setBlindMode((prev) => !prev);
+    setBlindSubmitted(false);
+    setBlindResult(null);
+    setBlindManagerPin('');
+    setBlindManagerError('');
+    setBlindManagerCoSign(null);
+  };
+
+  const handleResetBlindCount = () => {
+    setBlindDenomCounts({});
+    setBlindSubmitted(false);
+    setBlindResult(null);
+    setBlindManagerPin('');
+    setBlindManagerError('');
+    setBlindManagerCoSign(null);
+    setActualCashCount('');
+  };
+
+  const handleSubmitBlindCount = () => {
+    const totalPhysical = blindPhysicalTotal > 0
+      ? blindPhysicalTotal
+      : (hasActualCash ? parsedActualCash : 0);
+    const evaluated = evaluateBlindCageCount({
+      physicalTotal: totalPhysical,
+      expectedTotal: expectedDrawer,
+      toleranceDollars: 0,
+    });
+    setActualCashCount(String(evaluated.physicalTotal));
+    setBlindResult(evaluated);
+    setBlindSubmitted(true);
+    setBlindManagerPin('');
+    setBlindManagerError('');
+    setBlindManagerCoSign(null);
+    if (evaluated.status === 'balanced') {
+      setToast({ type: 'success', text: 'Blind Count Submitted: Drawer Balanced' });
+    } else {
+      setToast({
+        type: 'error',
+        text: `Blind Count Variance (${evaluated.variance > 0 ? '+' : ''}${formatMoney(evaluated.variance)}). Manager PIN Co-Sign Required.`,
+      });
+    }
+  };
+
+  const handleVerifyBlindManagerPin = async (e) => {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    if (blindManagerBusy) return;
+    const cleanPin = blindManagerPin.replace(/\D/g, '');
+    if (cleanPin.length !== 4) {
+      setBlindManagerError('Enter A 4-Digit Manager Or Owner PIN');
+      return;
+    }
+    setBlindManagerBusy(true);
+    setBlindManagerError('');
+    try {
+      const res = await commanderFetch('/api/commander/staff/verify-pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin_code: cleanPin, venue_id: venueId }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setBlindManagerError(extractErrorMessage(json, `Manager PIN Verification Failed (${res.status})`));
+        setBlindManagerPin('');
+        return;
+      }
+      const verifyPayload = apiData(json);
+      const pinStaff = asObject(verifyPayload.staff);
+      if (!json?.success || !verifyPayload.valid || !pinStaff.id) {
+        setBlindManagerError(extractErrorMessage(json, 'Invalid PIN. Please Try Again.'));
+        setBlindManagerPin('');
+        return;
+      }
+      const pinRole = String(pinStaff.role || '').toLowerCase();
+      if (!['owner', 'manager'].includes(pinRole)) {
+        setBlindManagerError('Owner Or Manager PIN Required For Variance Co-Sign');
+        setBlindManagerPin('');
+        return;
+      }
+      const signerName = pinStaff.display_name || pinStaff.name || 'Manager';
+      setBlindManagerCoSign({ name: signerName, role: pinRole });
+      setBlindManagerPin('');
+      setToast({ type: 'success', text: `Variance Co-Signed By ${signerName}` });
+    } catch {
+      setBlindManagerError('Connection Error. Please Try Again.');
+    } finally {
+      setBlindManagerBusy(false);
+    }
+  };
 
   const forceCloseAll = async () => {
     const parts = [];
@@ -499,6 +640,8 @@ export default function CloseDay() {
             clocked_in_staff: clockedInStaff.length,
             open_floor_calls: openFloorCalls.length,
             pending_handoffs: pendingHandoffs.length,
+            blind_count_mode: blindMode,
+            blind_cosign_by: blindManagerCoSign?.name || null,
           },
           totals: mergedTotals,
         }),
@@ -536,7 +679,8 @@ export default function CloseDay() {
     pin, verifying, venueId, todayClose, dayStats, cageStats, expectedDrawer,
     hasActualCash, parsedActualCash, cashVariance, notes, openTables.length,
     activeSessions.length, waitlistCount, activeTournaments.length,
-    clockedInStaff.length, openFloorCalls.length, pendingHandoffs.length, fetchStatus
+    clockedInStaff.length, openFloorCalls.length, pendingHandoffs.length,
+    blindMode, blindManagerCoSign, fetchStatus
   ]);
 
   // Physical keyboard support for Step 3 PIN Entry
@@ -968,56 +1112,272 @@ export default function CloseDay() {
 
               {/* Cage Reconciliation Card */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-4">
-                <div className="flex items-center gap-2">
-                  <DollarSign className="w-5 h-5 text-[#31A24C]" />
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider">Cage Summary &amp; Cash Drop</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <DollarSign className="w-5 h-5 text-[#31A24C]" />
+                    <h3 className="text-sm font-bold text-white uppercase tracking-wider">Cage Summary &amp; Cash Drop</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleBlindMode}
+                    aria-pressed={blindMode}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
+                      blindMode
+                        ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                        : 'bg-[#132A42] text-[#86DAFF] border-[#445E77] hover:border-[#22D3EE]'
+                    }`}
+                  >
+                    {blindMode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    Blind Count Mode
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  <StatCard label={`Buy-Ins (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
-                  <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
-                  <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
-                  <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
-                </div>
-
-                <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Cash In Minus Cash Out)</span>
-                    <span className="text-white font-bold">{formatMoney(expectedDrawer)}</span>
+                {(!blindMode || blindSubmitted) ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <StatCard label={`Buy-Ins (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
+                    <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
+                    <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
+                    <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
                   </div>
-
-                  <div>
-                    <label htmlFor="actual-cash-count" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
-                      Actual Cash Drawer Count ($)
-                    </label>
-                    <input
-                      id="actual-cash-count"
-                      type="number"
-                      step="0.01"
-                      value={actualCashCount}
-                      onChange={(e) => setActualCashCount(e.target.value)}
-                      placeholder="Enter Physical Cash Count..."
-                      className="w-full px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
-                    />
+                ) : (
+                  <div className="p-3 rounded-xl bg-[#040D18] border border-[#22D3EE]/40 flex items-center gap-2.5">
+                    <EyeOff className="w-4 h-4 text-[#22D3EE] shrink-0" />
+                    <p className="text-xs text-[#BDD0E2]">
+                      Blind Count Mode Active: System Expected Cage Balance Is Hidden Until Physical Count Is Submitted.
+                    </p>
                   </div>
+                )}
 
-                  {hasActualCash && (
-                    <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
-                      cashVariance === 0
-                        ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
-                        : cashVariance > 0
-                          ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
-                          : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
-                    }`}>
-                      <span>
-                        {cashVariance === 0 ? 'Drawer Balanced' : cashVariance > 0 ? 'Cash Over' : 'Cash Short'}
-                      </span>
-                      <span>
-                        {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
-                      </span>
+                {!blindMode ? (
+                  <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Cash In Minus Cash Out)</span>
+                      <span className="text-white font-bold">{formatMoney(expectedDrawer)}</span>
                     </div>
-                  )}
-                </div>
+
+                    <div>
+                      <label htmlFor="actual-cash-count" className="block text-xs text-[#BDD0E2] font-semibold uppercase tracking-wider mb-1.5">
+                        Actual Cash Drawer Count ($)
+                      </label>
+                      <input
+                        id="actual-cash-count"
+                        type="number"
+                        step="0.01"
+                        value={actualCashCount}
+                        onChange={(e) => setActualCashCount(e.target.value)}
+                        placeholder="Enter Physical Cash Count..."
+                        className="w-full px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                      />
+                    </div>
+
+                    {hasActualCash && (
+                      <div className={`flex items-center justify-between px-3 py-2 rounded-lg border text-sm font-bold ${
+                        cashVariance === 0
+                          ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                          : cashVariance > 0
+                            ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                            : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                      }`}>
+                        <span>
+                          {cashVariance === 0 ? 'Drawer Balanced' : cashVariance > 0 ? 'Cash Over' : 'Cash Short'}
+                        </span>
+                        <span>
+                          {cashVariance > 0 ? '+' : ''}{formatMoney(cashVariance)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : !blindSubmitted ? (
+                  <div className="bg-[#040D18] border border-[#22D3EE]/40 rounded-xl p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                          Physical Bill &amp; Chip Denomination Count
+                        </p>
+                        <p className="text-lg font-black text-white mt-0.5">
+                          {formatMoney(blindPhysicalTotal > 0 ? blindPhysicalTotal : (hasActualCash ? parsedActualCash : 0))}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleResetBlindCount}
+                        className="px-3 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Reset Count
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="p-2.5 rounded-xl bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#10B981]">Cash Bills</p>
+                        {BILL_DENOMINATIONS.map((d) => {
+                          const qty = Number(blindDenomCounts[d.key]) || 0;
+                          return (
+                            <div key={d.key} className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-semibold text-[#F2F7FF] w-16">{d.label}</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Decrease ${d.label}`}
+                                  onClick={() => adjustBlindDenom(d.key, -1)}
+                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  aria-label={`${d.label} Count`}
+                                  value={qty === 0 ? '' : qty}
+                                  placeholder="0"
+                                  onChange={(e) => setBlindDenomExact(d.key, e.target.value)}
+                                  className="w-16 bg-[#132A42] border border-[#445E77] rounded px-1.5 py-1 text-center text-xs font-bold text-white outline-none focus:border-[#1981EC]"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Increase ${d.label}`}
+                                  onClick={() => adjustBlindDenom(d.key, 1)}
+                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <span className="text-xs font-bold text-[#10B981] w-16 text-right">
+                                {formatMoney(qty * d.value)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="p-2.5 rounded-xl bg-[#0A1829] border border-[#2A4560] space-y-1.5">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[#22D3EE]">Poker Chips</p>
+                        {CHIP_DENOMINATIONS.map((d) => {
+                          const qty = Number(blindDenomCounts[d.key]) || 0;
+                          return (
+                            <div key={d.key} className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-semibold text-[#F2F7FF] w-20">{d.label}</span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  aria-label={`Decrease ${d.label}`}
+                                  onClick={() => adjustBlindDenom(d.key, -1)}
+                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  aria-label={`${d.label} Count`}
+                                  value={qty === 0 ? '' : qty}
+                                  placeholder="0"
+                                  onChange={(e) => setBlindDenomExact(d.key, e.target.value)}
+                                  className="w-16 bg-[#132A42] border border-[#445E77] rounded px-1.5 py-1 text-center text-xs font-bold text-white outline-none focus:border-[#1981EC]"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Increase ${d.label}`}
+                                  onClick={() => adjustBlindDenom(d.key, 1)}
+                                  className="w-7 h-7 rounded bg-[#132A42] border border-[#445E77] text-white flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                              <span className="text-xs font-bold text-[#22D3EE] w-16 text-right">
+                                {formatMoney(qty * d.value)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSubmitBlindCount}
+                      className="w-full py-3 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-bold flex items-center justify-center gap-2"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Submit Blind Count
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-[#040D18] border border-[#22D3EE]/50 rounded-xl p-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-[#86DAFF]">
+                        Blind Count Reveal: Expected Vs Physical
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleResetBlindCount}
+                        className="px-2.5 py-1 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#BDD0E2] inline-flex items-center gap-1"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Recount
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <StatCard label="Expected Balance" value={formatMoney(blindResult?.expectedTotal ?? 0)} color="#F2F7FF" />
+                      <StatCard label="Physical Count" value={formatMoney(blindResult?.physicalTotal ?? 0)} color="#22D3EE" />
+                      <StatCard
+                        label={blindResult?.status === 'balanced' ? 'Balanced' : blindResult?.status === 'over' ? 'Cash Over' : 'Cash Short'}
+                        value={`${(blindResult?.variance || 0) > 0 ? '+' : ''}${formatMoney(blindResult?.variance ?? 0)}`}
+                        color={blindResult?.status === 'balanced' ? '#31A24C' : blindResult?.status === 'over' ? '#22D3EE' : '#EF4444'}
+                      />
+                    </div>
+
+                    {blindResult?.requiresManagerSignoff && (
+                      <div className="p-3 rounded-xl bg-[#0A1829] border border-[#EF4444]/45 space-y-2.5">
+                        {blindManagerCoSign ? (
+                          <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#31A24C]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <ShieldCheck className="w-4 h-4 shrink-0" />
+                              Manager PIN Co-Sign Verified: {blindManagerCoSign.name}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#31A24C]/15 border border-[#31A24C]/40 uppercase">
+                              {blindManagerCoSign.role}
+                            </span>
+                          </div>
+                        ) : (
+                          <form onSubmit={handleVerifyBlindManagerPin} className="space-y-2">
+                            <div className="flex items-center gap-2 text-xs font-bold text-[#EF4444]">
+                              <Lock className="w-4 h-4 shrink-0" />
+                              <span>Manager PIN Co-Sign Required For Non-Zero Variance</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="password"
+                                inputMode="numeric"
+                                maxLength={4}
+                                value={blindManagerPin}
+                                onChange={(e) => {
+                                  setBlindManagerError('');
+                                  setBlindManagerPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                                }}
+                                placeholder="4-Digit Manager PIN"
+                                aria-label="Manager Co-Sign PIN"
+                                autoComplete="off"
+                                className="flex-1 min-w-[160px] bg-[#132A42] border border-[#5A7590] rounded-lg px-3 py-2 text-xs font-bold tracking-widest text-center text-white focus:outline-none focus:border-[#22D3EE]"
+                              />
+                              <button
+                                type="submit"
+                                disabled={blindManagerBusy || blindManagerPin.length !== 4}
+                                className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                              >
+                                {blindManagerBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
+                                Co-Sign Variance
+                              </button>
+                            </div>
+                            {blindManagerError && (
+                              <p className="text-xs font-semibold text-[#EF4444]">{blindManagerError}</p>
+                            )}
+                          </form>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Revenue Breakdown (PIN-safe) */}
@@ -1063,9 +1423,12 @@ export default function CloseDay() {
 
               <button
                 onClick={() => { setPin(''); setPinError(''); setStep(3); }}
-                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8]"
+                disabled={blindBlocked}
+                className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 hover:bg-[#0A4AA8] disabled:opacity-40"
               >
-                Next: Manager Sign-Off <ChevronRight className="w-5 h-5" />
+                {blindBlocked
+                  ? (!blindSubmitted ? 'Submit Blind Count To Continue' : 'Manager PIN Co-Sign Required To Continue')
+                  : <>Next: Manager Sign-Off <ChevronRight className="w-5 h-5" /></>}
               </button>
             </div>
           )}

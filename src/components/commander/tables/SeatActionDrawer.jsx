@@ -88,6 +88,8 @@ export default function SeatActionDrawer({
   const [confirmUnseatInline, setConfirmUnseatInline] = useState(false);
   const [holdName, setHoldName] = useState('');
   const [holdMinutes, setHoldMinutes] = useState(10);
+  const [matchingTableChanges, setMatchingTableChanges] = useState([]);
+  const [completingTcId, setCompletingTcId] = useState(null);
 
   const tableNum = table?.table_number ?? table?.number ?? null;
   const maxSeats = table?.max_seats || game?.max_players || 9;
@@ -106,10 +108,32 @@ export default function SeatActionDrawer({
     setHoldName('');
     setHoldMinutes(10);
     setSeatingId(null);
+    setMatchingTableChanges([]);
+    setCompletingTcId(null);
     if (open) {
       setOpenedAt(Date.now());
     }
   }, [open, seatNumber, table?.id]);
+
+  // Fetch matching Table-Change Seat-Preference requests when opening an empty seat
+  useEffect(() => {
+    if (!open || isOccupied || !venueId || tableNum == null || seatNumber == null) {
+      setMatchingTableChanges([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    commanderFetchJSON(
+      `/api/commander/waitlist/table-changes?venue_id=${encodeURIComponent(venueId)}&table_number=${encodeURIComponent(tableNum)}&seat_number=${encodeURIComponent(seatNumber)}&max_seats=${encodeURIComponent(maxSeats)}`,
+      { signal: controller.signal }
+    )
+      .then((json) => {
+        if (!json || json.success === false) return;
+        const d = apiData(json);
+        setMatchingTableChanges(asArray(d.matches));
+      })
+      .catch(() => { /* ignore abort/network */ });
+    return () => controller.abort();
+  }, [open, isOccupied, venueId, tableNum, seatNumber, maxSeats]);
 
   // Fetch waitlist on demand when opening an empty seat without external waitlist
   useEffect(() => {
@@ -365,12 +389,64 @@ export default function SeatActionDrawer({
         emitError(extractApiError(json, 'Failed To Request Table Change'));
         return;
       }
-      emitSuccess(`Added ${session.player_name} To Table Change Queue`, ['waitlist']);
+      // Also record on the Table-Change Seat-Preference Board (non-blocking)
+      commanderFetch('/api/commander/waitlist/table-changes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'add',
+          player_name: session.player_name,
+          from_table: tableNum,
+          from_seat: seatNumber,
+          target_table: 'any',
+          seat_preference: 'any',
+          game_type: tableGameType || 'NLH',
+          stakes: tableStakes || '$1/$3',
+        }),
+      }).catch(() => {});
+      emitSuccess(`Added ${session.player_name} To Table Change Queue`, ['waitlist', 'settings']);
       onClose();
     } catch {
       emitError('Network Error Requesting Table Change');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCompleteTableChange = async (tcReq) => {
+    if (!tcReq?.id || !venueId) return;
+    setBusy(true);
+    setCompletingTcId(tcReq.id);
+    try {
+      const res = await commanderFetch('/api/commander/waitlist/table-changes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          action: 'complete',
+          id: tcReq.id,
+          seated_table: tableNum,
+          seated_seat: seatNumber,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        emitError(extractApiError(json, 'Failed To Complete Table Change'));
+        return;
+      }
+      playSuccess();
+      setMatchingTableChanges((prev) => prev.filter((item) => item.id !== tcReq.id));
+      emitSuccess(
+        `Completed Table Change For ${tcReq.player_name || 'Player'} To Table ${tableNum} Seat ${seatNumber}`,
+        ['tables', 'waitlist', 'settings']
+      );
+      onClose();
+    } catch {
+      emitError('Network Error Completing Table Change');
+    } finally {
+      setBusy(false);
+      setCompletingTcId(null);
     }
   };
 
@@ -723,6 +799,90 @@ export default function SeatActionDrawer({
                 >
                   <Unlock size={13} /> Release Hold
                 </button>
+              </div>
+            )}
+
+            {/* Pre-Waitlist Priority Table Change Match Banner */}
+            {matchingTableChanges.length > 0 && (
+              <div
+                role="status"
+                aria-label="Priority Table Change Match"
+                style={{
+                  background: 'rgba(34, 211, 238, 0.14)',
+                  border: '2px solid #22D3EE',
+                  borderRadius: 12,
+                  padding: 12,
+                  boxShadow: '0 0 20px rgba(34, 211, 238, 0.25)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                  <span
+                    className="animate-pulse"
+                    style={{
+                      fontSize: 13, fontWeight: 800, color: '#22D3EE',
+                      display: 'inline-flex', alignItems: 'center', gap: 6,
+                    }}
+                  >
+                    <ArrowRightLeft size={15} color="#22D3EE" /> Priority Table Change Match
+                  </span>
+                  <span style={{
+                    padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 800,
+                    background: '#22D3EE', color: '#040D18',
+                  }}>
+                    Ahead Of Waitlist
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {matchingTableChanges.slice(0, 3).map((tc, idx) => {
+                    const isCompleting = busy && completingTcId === tc.id;
+                    const prefRaw = String(tc.seat_preference || 'any').toLowerCase();
+                    const prefLabel = prefRaw === 'end_seats'
+                      ? 'End Seats'
+                      : prefRaw === 'middle'
+                        ? 'Middle Seats'
+                        : prefRaw === 'any'
+                          ? 'Any Seat'
+                          : `Seat ${prefRaw}`;
+                    const originLabel = tc.from_table
+                      ? `From Table ${tc.from_table}${tc.from_seat ? ` Seat ${tc.from_seat}` : ''}`
+                      : 'Seated Mover';
+                    return (
+                      <div
+                        key={tc.id}
+                        style={{
+                          padding: '9px 10px', borderRadius: 9,
+                          background: '#0A1829', border: '1px solid #22D3EE70',
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 800, color: '#F2F7FF', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            #{idx + 1} {tc.player_name}
+                          </div>
+                          <div style={{ fontSize: 12, color: '#86DAFF', marginTop: 2 }}>
+                            {originLabel} · {prefLabel}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleCompleteTableChange(tc)}
+                          style={{
+                            minHeight: 40, padding: '0 12px', borderRadius: 8,
+                            background: '#22D3EE', border: '1px solid #22D3EE',
+                            color: '#040D18', fontSize: 12, fontWeight: 800,
+                            cursor: busy ? 'not-allowed' : 'pointer',
+                            opacity: busy ? 0.6 : 1,
+                            display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0,
+                          }}
+                        >
+                          {isCompleting ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          Move Here
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
