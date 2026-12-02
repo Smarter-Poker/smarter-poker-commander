@@ -166,7 +166,7 @@ export default async function handler(req, res) {
       }
 
       // Clear the seat
-      await getSupabase()
+      const { error: seatClearErr } = await getSupabase()
         .from('commander_table_seats')
         .update({
           status: 'empty',
@@ -177,6 +177,9 @@ export default async function handler(req, res) {
         .eq('venue_id', session.venue_id)
         .eq('table_number', session.table_number)
         .eq('seat_number', session.seat_number);
+      if (seatClearErr) {
+        console.error('[dealer/sessions/end] seat clear warning:', seatClearErr.message || seatClearErr);
+      }
 
       return res.status(200).json({
         success: true,
@@ -188,8 +191,9 @@ export default async function handler(req, res) {
         }
       });
     } catch (err) {
-      console.warn('End session error:', err);
-      return res.status(500).json({ success: false, error: err.message });
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[dealer/sessions/end] error:', err);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 
   } catch (err) {

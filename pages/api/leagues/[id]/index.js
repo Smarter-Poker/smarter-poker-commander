@@ -209,7 +209,8 @@ async function updateLeague(req, res, staff) {
 
     return res.status(200).json({ success: true, data: { league: updated } });
   } catch (error) {
-    console.warn('Update league error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[leagues/[id]] Update league error:', error);
     return res.status(500).json({
       success: false,
       error: { code: 'SERVER_ERROR', message: 'Failed To Update League' }

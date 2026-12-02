@@ -51,6 +51,11 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
+    if (!['GET', 'POST', 'PUT'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, POST, PUT');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
     try {
       // GET - List floor calls with filters
       if (req.method === 'GET') {
@@ -300,8 +305,6 @@ export default async function handler(req, res) {
           data: { ...data, responded_by_name: responderName },
         });
       }
-
-      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
       console.warn('Floor calls error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });

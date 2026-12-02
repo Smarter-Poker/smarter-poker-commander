@@ -38,6 +38,11 @@ const FloorHeatmapBar = dynamic(
   { ssr: false }
 );
 
+const TableDemandAdvisorPanel = dynamic(
+  () => import('../../src/components/commander/floor/TableDemandAdvisorPanel'),
+  { ssr: false }
+);
+
 const STATUS_CONFIG = {
   in_use: { color: '#31A24C', glow: '0 0 12px rgba(49,162,76,0.45)', label: 'Active' },
   available: { color: '#1981EC', glow: '0 0 8px rgba(25, 129, 236,0.3)', label: 'Open' },
@@ -113,6 +118,7 @@ export default function FloorMap() {
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [zoom, setZoom] = useState(1);
   const [heatmapMode, setHeatmapMode] = useState('normal');
+  const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -647,6 +653,26 @@ export default function FloorMap() {
               </span>
             )}
 
+            <button
+              type="button"
+              onClick={() => setShowDemandAdvisor((v) => !v)}
+              aria-expanded={showDemandAdvisor}
+              aria-label="Toggle Demand Advisor"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                background: showDemandAdvisor ? 'rgba(34,211,238,0.18)' : '#0A1829',
+                border: `1px solid ${showDemandAdvisor ? '#22D3EE' : '#2A4560'}`,
+                color: showDemandAdvisor ? '#22D3EE' : '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              <Activity size={14} aria-hidden="true" /> Demand Advisor
+            </button>
+
             <button type="button" onClick={() => fetchAll()} style={btnStyle} aria-label="Refresh Floor Map">
               <RefreshCw size={15} color="#BDD0E2" />
             </button>
@@ -686,6 +712,17 @@ export default function FloorMap() {
           onModeChange={setHeatmapMode}
           summary={heatmapSummary}
         />
+
+        {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
+        {showDemandAdvisor && venueId && (
+          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+            <TableDemandAdvisorPanel
+              venueId={venueId}
+              compact
+              onClose={() => setShowDemandAdvisor(false)}
+            />
+          </div>
+        )}
 
         {/* Error banner */}
         {loadError && (

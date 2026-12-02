@@ -13,7 +13,7 @@ import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Users, Plus, Clock, Search, Loader2, Edit2, RotateCw, Star, Check, X,
   History, ArrowRight, AlertCircle, Coffee, RotateCcw, Power, ArrowRightLeft,
-  ShieldAlert, Archive, Trash2, DollarSign
+  ShieldAlert, Archive, Trash2, DollarSign, Scale
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -29,6 +29,10 @@ import useClientNow, { formatClientTime, formatClientDate } from '../../src/hook
 
 const TokePoolModal = dynamic(
   () => import('../../src/components/commander/dealers/TokePoolModal'),
+  { ssr: false }
+);
+const DealerFairnessOptimizerPanel = dynamic(
+  () => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'),
   { ssr: false }
 );
 
@@ -596,6 +600,7 @@ export default function DealersPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showTokePoolModal, setShowTokePoolModal] = useState(false);
+  const [showFairnessOptimizer, setShowFairnessOptimizer] = useState(false);
   const [editingDealer, setEditingDealer] = useState(null);
   const [rotatingDealer, setRotatingDealer] = useState(null);
   const [activeTab, setActiveTab] = useState('dealers');
@@ -953,6 +958,19 @@ export default function DealersPage() {
           <div className="flex items-center gap-2 ml-auto flex-wrap">
             <button
               type="button"
+              onClick={() => setShowFairnessOptimizer((prev) => !prev)}
+              aria-pressed={showFairnessOptimizer}
+              className={`flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg border text-sm font-semibold transition-colors ${
+                showFairnessOptimizer
+                  ? 'bg-[#132A42] border-[#1981EC] text-[#86DAFF]'
+                  : 'bg-[#0A1829] border-[#2A4560] text-[#22D3EE] hover:border-[#22D3EE]'
+              }`}
+            >
+              <Scale className="w-4 h-4" />
+              Fairness Optimizer
+            </button>
+            <button
+              type="button"
               onClick={() => setShowTokePoolModal(true)}
               className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#1E3A5F] text-[#22D3EE] hover:border-[#22D3EE] text-sm font-semibold"
             >
@@ -1006,6 +1024,17 @@ export default function DealersPage() {
         </div>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
+          {showFairnessOptimizer && venueId && (
+            <DealerFairnessOptimizerPanel
+              venueId={venueId}
+              requestConfirm={requestConfirm}
+              onClose={() => setShowFairnessOptimizer(false)}
+              onApplied={(msg) => {
+                fetchAll();
+                setToast({ type: 'success', text: msg || 'Fair Rotation Applied' });
+              }}
+            />
+          )}
           {loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll()} />
           ) : activeTab === 'dealers' ? (

@@ -74,7 +74,8 @@ export default async function handler(req, res) {
 
       if (action === 'pause') {
         if (session.status === 'paused') {
-          return res.status(200).json({ success: true, data: session });
+          const pausedBody = { success: true, data: session };
+          return res.status(200).json(pausedBody);
         }
         if (session.status === 'meal_break') {
           return res.status(400).json({ success: false, error: 'Player Is On Meal Break - Resume First' });

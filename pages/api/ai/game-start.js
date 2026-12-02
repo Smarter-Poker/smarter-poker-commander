@@ -29,6 +29,7 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -219,8 +220,9 @@ export default async function handler(req, res) {
         }
       });
     } catch (error) {
-      console.warn('Game start intelligence error:', error);
-      return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: error.message } });
+      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[ai/game-start] error:', error);
+      return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
     }
 
   } catch (err) {

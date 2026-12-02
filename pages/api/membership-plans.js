@@ -129,6 +129,11 @@ export default async function handler(req, res) {
 
     res.setHeader('Cache-Control', 'private, no-store');
 
+    if (!['GET', 'POST', 'PUT', 'DELETE'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, POST, PUT, DELETE');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
     // GET - List plans (auto-seeds defaults if none exist) + active subscriber counts
     if (req.method === 'GET') {
       let query = getSupabase()
@@ -403,7 +408,8 @@ export default async function handler(req, res) {
       if (!data) {
         return res.status(404).json({ success: false, error: 'Membership Plan Not Found' });
       }
-      return res.status(200).json({ success: true, data: { plan: data } });
+      const updatedPlanResponse = { success: true, data: { plan: data } };
+      return res.status(200).json(updatedPlanResponse);
     }
 
     // DELETE - Soft deactivate (manager/owner only)
@@ -428,8 +434,6 @@ export default async function handler(req, res) {
       }
       return res.status(200).json({ success: true, data: { plan: data } });
     }
-
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[pages/api/commander/membership-plans.js]', err);

@@ -467,7 +467,8 @@ async function updateMembership(req, res, groupId) {
 
     return res.status(200).json({ member: toMemberDto(updated) });
   } catch (error) {
-    console.warn('Update membership error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[home-games/groups/[id]/members] Update membership error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

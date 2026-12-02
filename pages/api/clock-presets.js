@@ -57,6 +57,8 @@ export default async function handler(req, res) {
 
               return res.status(200).json({ success: true, data: data || [] });
           } catch (err) {
+              try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+              console.error('[clock-presets] GET error:', err);
               return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Clock Presets' } });
           }
       }
@@ -70,11 +72,12 @@ export default async function handler(req, res) {
 
               // If setting as default, unset other defaults for this venue
               if (is_default) {
-                  await getSupabase()
+                  const { error: clearErr } = await getSupabase()
                       .from('commander_clock_presets')
                       .update({ is_default: false })
                       .eq('venue_id', venueId)
                       .eq('is_default', true);
+                  if (clearErr) throw clearErr;
               }
 
               const { data, error } = await getSupabase()
@@ -92,6 +95,8 @@ export default async function handler(req, res) {
               if (error) throw error;
               return res.status(201).json({ success: true, data });
           } catch (err) {
+              try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+              console.error('[clock-presets] POST error:', err);
               return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Save Clock Preset' } });
           }
       }
@@ -155,6 +160,8 @@ export default async function handler(req, res) {
               }
               return res.status(200).json({ success: true, data });
           } catch (err) {
+              try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+              console.error('[clock-presets] PUT error:', err);
               return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Update Clock Preset' } });
           }
       }
@@ -180,6 +187,8 @@ export default async function handler(req, res) {
               }
               return res.status(200).json({ success: true, data: { deleted_id: presetId } });
           } catch (err) {
+              try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+              console.error('[clock-presets] DELETE error:', err);
               return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Delete Clock Preset' } });
           }
       }

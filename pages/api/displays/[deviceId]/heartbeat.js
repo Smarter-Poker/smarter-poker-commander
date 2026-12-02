@@ -82,7 +82,8 @@ export default async function handler(req, res) {
       // Minimum the screen needs - no config, no rotation settings.
       return res.status(200).json({ success: true, timestamp: now });
     } catch (error) {
-      console.warn('Heartbeat error:', error);
+      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('[displays/deviceId/heartbeat] Heartbeat error:', error);
       return res.status(500).json({
         success: false,
         error: { code: 'SERVER_ERROR', message: 'Heartbeat Failed' }

@@ -286,7 +286,8 @@ async function updateGroup(req, res, id) {
 
     return res.status(200).json({ success: true, group: toStaffGroup(updated) });
   } catch (error) {
-    console.warn('Update group error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[home-games/groups/[id]] Update group error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

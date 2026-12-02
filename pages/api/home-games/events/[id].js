@@ -335,7 +335,8 @@ async function updateEvent(req, res, id) {
 
     return res.status(200).json({ event: updated });
   } catch (error) {
-    console.warn('Update event error:', error);
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.error('[home-games/events/[id]] Update event error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

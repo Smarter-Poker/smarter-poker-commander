@@ -83,7 +83,8 @@ export default async function handler(req, res) {
             .select()
             .maybeSingle();
           if (acceptError) throw acceptError;
-          return res.status(200).json({ success: true, data: { member } });
+          const acceptedBody = { success: true, data: { member } };
+          return res.status(200).json(acceptedBody);
         }
         return res.status(400).json({
           success: false,

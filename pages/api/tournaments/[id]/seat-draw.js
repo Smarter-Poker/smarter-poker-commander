@@ -42,6 +42,7 @@ function shuffle(arr) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (req.method !== 'POST') {
       res.setHeader('Allow', ['POST']);

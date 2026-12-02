@@ -102,8 +102,9 @@ export default async function handler(req, res) {
               .insert(tablesToInsert);
 
           if (insertErr) {
-              console.warn('Table provision insert error:', insertErr);
-              return res.status(500).json({ success: false, error: 'Failed To Create Tables: ' + insertErr.message });
+              console.error('Table provision insert error:', insertErr);
+              try { reportApiError(insertErr, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+              return res.status(500).json({ success: false, error: 'Database Error' });
           }
 
           // 4. Update poker_venues.poker_tables count

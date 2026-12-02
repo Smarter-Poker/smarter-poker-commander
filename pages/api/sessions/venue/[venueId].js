@@ -24,6 +24,7 @@ function getSupabase() {
 // returns `true` for GET without verifying anything - every active player
 // session at any venue (names, buy-ins, comps, notes) was public.
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 

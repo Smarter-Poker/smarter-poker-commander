@@ -143,7 +143,8 @@ export default async function handler(req, res) {
 
           return res.status(200).json({ success: true, data: result });
       } catch (err) {
-          console.warn('Batch dealer sessions error:', err);
+          try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+          console.error('[dealer/sessions-batch] Batch dealer sessions error:', err);
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
       }
 

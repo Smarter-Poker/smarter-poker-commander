@@ -50,6 +50,11 @@ const AnomalyRadarPanel = dynamic(
   { ssr: false }
 );
 
+const DashboardUpgradeModal = dynamic(
+  () => import('../../src/components/commander/dashboard/DashboardUpgradeModal'),
+  { ssr: false }
+);
+
 const PIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 export function isValidPinStaffSession(sessionData) {
@@ -264,16 +269,6 @@ export default function CommanderDashboard() {
       }
     }
   }, [router.isReady, router.query.card]);
-
-  // Close upgrade modal on Escape
-  useEffect(() => {
-    if (!showUpgradeModal) return undefined;
-    const onKey = (e) => {
-      if (e.key === 'Escape') setShowUpgradeModal(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showUpgradeModal]);
 
   // Auth guard - validate localStorage AND Supabase session
   useEffect(() => {
@@ -540,26 +535,16 @@ export default function CommanderDashboard() {
           ))}
         </div>
 
-        {/* ── UPGRADE DIALOG ── */}
+        {/* ── UPGRADE DIALOG (LAZY) ── */}
         {showUpgradeModal && (
-          <div className="cmd-upgrade" role="presentation">
-            <div className="cmd-upgrade__scrim" onClick={() => setShowUpgradeModal(null)} />
-            <div className="sd-panel cmd-upgrade__card" role="dialog" aria-modal="true" aria-labelledby="cmd-upgrade-title">
-              <h2 id="cmd-upgrade-title" className="sd-section-title">Upgrade Required</h2>
-              <p className="cmd-upgrade__body">
-                {showUpgradeModal.label} Requires The <strong>{showUpgradeModal.upgradeTierName}</strong> Plan
-                {showUpgradeModal.freeMode ? (
-                  <> ({showUpgradeModal.freeTagline})</>
-                ) : showUpgradeModal.priceLabel ? (
-                  <> At {showUpgradeModal.priceLabel}{showUpgradeModal.periodLabel}</>
-                ) : null}.
-              </p>
-              <div className="cmd-upgrade__actions">
-                <button type="button" className="sd-button" onClick={() => setShowUpgradeModal(null)}>Maybe Later</button>
-                <button type="button" className="sd-button sd-primary" autoFocus onClick={() => { setShowUpgradeModal(null); router.push('/commander/settings?tab=subscription'); }}>View Plans</button>
-              </div>
-            </div>
-          </div>
+          <DashboardUpgradeModal
+            modalInfo={showUpgradeModal}
+            onClose={() => setShowUpgradeModal(null)}
+            onViewPlans={() => {
+              setShowUpgradeModal(null);
+              router.push('/commander/settings?tab=subscription');
+            }}
+          />
         )}
         {/* ── OPEN ROOM PRE-FLIGHT WIZARD (LAZY) ── */}
         {showOpenRoomWizard && (
@@ -627,12 +612,6 @@ export default function CommanderDashboard() {
         .cmd-feature__badge.is-alert { background: #EF4444; color: #FFFFFF; }
         .cmd-feature.is-locked { opacity: .62; }
         .cmd-feature__lock { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 1px 7px; border: 1px solid #22D3EE66; border-radius: 999px; color: #86DAFF; font-size: 12px; letter-spacing: .04em; }
-        .cmd-upgrade { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 16px; }
-        .cmd-upgrade__scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .7); }
-        .cmd-upgrade__card { position: relative; width: min(100%, 460px); display: grid; gap: 12px; }
-        .cmd-upgrade__body { margin: 0; color: #BDD0E2; line-height: 1.55; }
-        .cmd-upgrade__body strong { color: #86DAFF; }
-        .cmd-upgrade__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
         @media (prefers-reduced-motion: reduce) { .cmd-hardstop.is-pulsing, .cmd-pulse-card.is-alert { animation: none; } }
       `} />
     </CommanderLayout>

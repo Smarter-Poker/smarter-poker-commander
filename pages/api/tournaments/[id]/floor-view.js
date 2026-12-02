@@ -775,9 +775,11 @@ export default async function handler(req, res) {
               payout_amount: e.payout_amount
             }));
 
-      return res.status(200).json({ success: true, data });
+      const responseBody = { success: true, data };
+      return res.status(200).json(responseBody);
     } catch (err) {
-      console.warn('Floor view error:', err);
+      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+      console.error('Floor view error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
 

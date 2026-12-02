@@ -123,6 +123,11 @@ export default async function handler(req, res) {
       return res.status(403).json({ success: false, error: 'Not Authorized For This Venue' });
     }
 
+    if (!['GET', 'PATCH'].includes(req.method)) {
+      res.setHeader('Allow', 'GET, PATCH');
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
     if (req.method === 'GET') {
       const { data, error } = await supabase
         .from('commander_venue_settings')
@@ -220,8 +225,6 @@ export default async function handler(req, res) {
       if (!data) return res.status(500).json({ success: false, error: 'Failed To Update Settings' });
       return res.status(200).json({ success: true, data: { settings: redactVenueSettingsRow(data) } });
     }
-
-    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try {
       reportApiError(err, req);

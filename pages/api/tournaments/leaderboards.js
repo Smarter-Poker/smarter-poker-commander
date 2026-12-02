@@ -148,9 +148,11 @@ async function listLeaderboards(req, res, staff) {
             standings: aggregateStandings(byBoard[lb.id] || [])
         }));
 
-        return res.status(200).json({ success: true, data: { leaderboards } });
+        const responseBody = { success: true, data: { leaderboards } };
+        return res.status(200).json(responseBody);
     } catch (error) {
-        console.warn('List leaderboards error:', error);
+        try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+        console.error('List leaderboards error:', error);
         return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Leaderboards' } });
     }
 }
