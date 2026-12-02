@@ -30,10 +30,10 @@ describe('Commander client version-skew & stale-chunk recovery', () => {
     expect(isChunkLoadError(null)).toBe(false);
   });
 
-  it('detects real SHA skew while ignoring local/dev or empty versions', () => {
+  it('detects real SHA skew while ignoring dev or empty versions', () => {
     expect(isVersionSkewed('10d5a480', '78db5d63')).toBe(true);
     expect(isVersionSkewed('78db5d63', '78db5d63')).toBe(false);
-    expect(isVersionSkewed('local', '78db5d63')).toBe(false);
+    expect(isVersionSkewed('dev', '78db5d63')).toBe(false);
     expect(isVersionSkewed('78db5d63', 'dev')).toBe(false);
     expect(isVersionSkewed('', '78db5d63')).toBe(false);
   });
@@ -47,7 +47,7 @@ describe('Commander client version-skew & stale-chunk recovery', () => {
     expect(storage.getItem(RELOAD_STORAGE_KEY)).toBe('100000');
 
     // Within cooldown window -> blocked
-    expect(triggerSafeReload(storage, reload, 130_000, 60_000)).toEqual({ reloaded: false, reason: 'cooldown' });
+    expect(triggerSafeReload(storage, reload, 130_000, 60_000)).toEqual({ reloaded: false, reason: 'cooldown_active' });
     expect(reload).toHaveBeenCalledTimes(1);
 
     // After cooldown window -> allowed again
