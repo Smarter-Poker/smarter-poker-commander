@@ -4,35 +4,41 @@
  *
  * Each physical table gets assigned to:
  *   - Inactive (table not in use)
- *   - Cash Game (game type + stakes)
- *   - Tournament (linked to active tournament)
- *
- * Pulls real tables from commander_tables + commander_games JOIN.
- * Uses x-staff-session header for Commander PIN auth.
+ *   - Cash Game (dynamic Game Type + Stakes from /api/commander/game-types)
+ *   - Tournament (linked to active tournament, with bulk table allocation)
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Loader2, RefreshCw, Table2, Trophy, DollarSign,
-  Power, X, Check, AlertTriangle, Users
+  Power, X, Check, AlertTriangle, Users, ExternalLink, Layers, CheckSquare, Square,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getStaffData } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
 const MODE_COLORS = {
   inactive: { bg: '#2A4560', border: '#3A5873', text: '#BDD0E2', label: 'Inactive', icon: Power },
   cash: { bg: '#31A24C', border: '#28883F', text: '#fff', label: 'Cash Game', icon: DollarSign },
-  tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: 'Tournament', icon: Trophy }
+  tournament: { bg: '#22D3EE', border: '#0EA5C6', text: '#fff', label: 'Tournament', icon: Trophy },
 };
 
-/* Page Help tour (Dan, 2026-10-17: the header words moved behind the "?"). */
+const FALLBACK_GAME_TYPES = [
+  { id: 'fb-nlh-13', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$1/$3', color: '#1981EC' },
+  { id: 'fb-nlh-25', name: "No Limit Hold'em", short_code: 'NLH', stakes: '$2/$5', color: '#1981EC' },
+  { id: 'fb-plo-12', name: 'Pot Limit Omaha', short_code: 'PLO', stakes: '$1/$2', color: '#31A24C' },
+  { id: 'fb-plo8-24', name: 'Omaha Hi-Lo', short_code: 'PLO8', stakes: '$2/$4', color: '#EF4444' },
+  { id: 'fb-mixed-48', name: 'Mixed Game', short_code: 'MIXED', stakes: '$4/$8', color: '#22D3EE' },
+];
+
+const QUICK_GAME_CODES = ['NLH', 'PLO', 'PLO8', 'PLO5', 'LHE', 'MIXED', 'STUD', 'BIGO'];
+
 const ASSIGN_STEPS = [
   {
     title: 'Mode Summary',
@@ -46,9 +52,20 @@ const ASSIGN_STEPS = [
   },
   {
     title: 'Assign A Table',
-    body: 'Tap Assign On A Table To Switch It To A Cash Game Or Tie It To A Tournament. You Are Warned First If Players Are Seated.',
+    body: 'Tap Assign On A Table To Switch It To A Cash Game With Game Type And Stakes Or Tie It To A Tournament. You Are Warned First If Players Are Seated.',
   },
 ];
+
+function parseApiError(json, fallback) {
+  if (!json) return { code: null, message: fallback, tournamentId: null };
+  const errObj = json.error;
+  const code = typeof errObj === 'object' && errObj ? errObj.code : null;
+  const message = typeof errObj === 'string' && errObj.trim()
+    ? errObj.trim()
+    : (typeof errObj === 'object' && errObj?.message ? errObj.message : fallback);
+  const tournamentId = apiData(json).tournament_id || null;
+  return { code, message, tournamentId };
+}
 
 export default function TableAssignments() {
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
@@ -57,121 +74,249 @@ export default function TableAssignments() {
   const router = useRouter();
   const [tables, setTables] = useState([]);
   const [tournaments, setTournaments] = useState([]);
+  const [gameTypesCatalog, setGameTypesCatalog] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [errorInfo, setErrorInfo] = useState(null); // { message, code, tournamentId }
   const [success, setSuccess] = useState(null);
 
   // Assignment modal state
   const [selectedTable, setSelectedTable] = useState(null);
   const [assignMode, setAssignMode] = useState('inactive');
   const [selectedTournament, setSelectedTournament] = useState(null);
+  const [cashGameType, setCashGameType] = useState('NLH');
+  const [cashStakes, setCashStakes] = useState('$1/$3');
   const [saving, setSaving] = useState(false);
   const [closing, setClosing] = useState(null);
+
+  // Bulk tournament / release selection state
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
+  const [bulkTournamentId, setBulkTournamentId] = useState('');
+  const [bulkWorking, setBulkWorking] = useState(false);
 
   // Filter
   const [filterMode, setFilterMode] = useState('all');
 
-  const getHeaders = () => {
-return {
-      'Content-Type': 'application/json'
-    };
-  };
+  useEffect(() => {
+    if (!success) return;
+    const t = setTimeout(() => setSuccess(null), 3500);
+    return () => clearTimeout(t);
+  }, [success]);
 
-  const fetchData = useCallback(async(signal) => {
+  const fetchData = useCallback(async (signal) => {
     try {
-      const res = await commanderFetch('/api/commander/table-assignments', { headers: getHeaders() });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        setTables(asArray(apiData(json).tables));
-        setTournaments(asArray(apiData(json).tournaments));
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const [assignRes, catalogRes] = await Promise.all([
+        commanderFetch('/api/commander/table-assignments', fetchOpts),
+        commanderFetch('/api/commander/game-types', fetchOpts).catch(() => null),
+      ]);
+
+      const assignJson = await assignRes.json().catch(() => ({}));
+      if (!assignRes.ok || !assignJson.success) {
+        setErrorInfo(parseApiError(assignJson, `Failed To Load Tables (${assignRes.status})`));
       } else {
-        const errMsg = typeof json.error === 'object' ? json.error.message : (json.error || 'Failed To Load Tables');
-        setError(errMsg);
+        const payload = apiData(assignJson);
+        setTables(asArray(payload.tables));
+        const tList = asArray(payload.tournaments);
+        setTournaments(tList);
+        if (tList.length > 0) {
+          setBulkTournamentId(prev => prev || tList[0].id);
+        }
+      }
+
+      if (catalogRes && catalogRes.ok) {
+        const catJson = await catalogRes.json().catch(() => ({}));
+        if (catJson.success) {
+          setGameTypesCatalog(asArray(catJson.data));
+        }
       }
     } catch (err) {
-      console.warn(err);
-      setError('Failed To Load Table Data');
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+        setErrorInfo({ code: null, message: 'Failed To Load Table Data', tournamentId: null });
+      }
+    } finally {
+      setLoading(false);
     }
-    finally { setLoading(false); }
   }, []);
 
-  useEffect(() => {    const _c = new AbortController();
-
+  useEffect(() => {
+    const controller = new AbortController();
     const stored = getStaffSession();
-    if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
-    fetchData();
-    return () => _c.abort();
+    if (!stored) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return () => controller.abort();
+    }
+    fetchData(controller.signal);
+    return () => controller.abort();
   }, [fetchData, router]);
 
-  // Commander Data Bus - sync when tables are changed from other tabs
   const venueId = (() => { try { return getStaffData().venue_id || ''; } catch { return ''; } })();
-  useCommanderSync(venueId, fetchData, { entities: ['tables'] });
+  useCommanderSync(venueId, () => fetchData(), { entities: ['tables', 'games'] });
+
+  const effectiveCatalog = gameTypesCatalog.length > 0 ? gameTypesCatalog : FALLBACK_GAME_TYPES;
 
   const openAssign = (table) => {
+    const defaultEntry = effectiveCatalog[0] || FALLBACK_GAME_TYPES[0];
     setSelectedTable(table);
     setAssignMode(table.mode || 'inactive');
-    setSelectedTournament(table.tournament_id || null);
-    setError(null);
+    setSelectedTournament(table.tournament_id || (tournaments[0]?.id || null));
+    setCashGameType(table.game_type ? String(table.game_type).toUpperCase() : defaultEntry.short_code);
+    setCashStakes(table.stakes || defaultEntry.stakes);
+    setErrorInfo(null);
   };
 
   const saveAssignment = async () => {
     if (!selectedTable) return;
+
+    if (assignMode === 'cash') {
+      if (!String(cashGameType || '').trim() || !String(cashStakes || '').trim()) {
+        setErrorInfo({ code: 'VALIDATION_ERROR', message: 'Game Type And Stakes Are Required For Cash Mode', tournamentId: null });
+        return;
+      }
+    }
+
     setSaving(true);
-    setError(null);
+    setErrorInfo(null);
     try {
       const body = { table_id: selectedTable.id, mode: assignMode };
+      if (assignMode === 'cash') {
+        body.game_type = String(cashGameType).trim().toLowerCase();
+        body.stakes = String(cashStakes).trim();
+      }
       if (assignMode === 'tournament' && selectedTournament) {
         body.tournament_id = selectedTournament;
       }
 
       const res = await commanderFetch('/api/commander/table-assignments', {
         method: 'PUT',
-        headers: getHeaders(),
-        body: JSON.stringify(body)
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        broadcastChange('tables');
-        setSuccess(`Table ${selectedTable.table_number} → ${assignMode === 'inactive' ? 'Inactive' : assignMode === 'cash' ? 'Cash Game' : 'Tournament'}`);
-        setTimeout(() => setSuccess(null), 3000);
-        setSelectedTable(null);
-        await fetchData();
-      } else {
-        const errMsg = typeof json.error === 'object' ? json.error.message : (json.error || 'Failed To Save Assignment');
-        setError(errMsg);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const parsed = parseApiError(json, `Failed To Save Assignment (${res.status})`);
+        setErrorInfo({
+          ...parsed,
+          tournamentId: parsed.tournamentId || selectedTable.tournament_id || null,
+        });
+        return;
       }
+
+      broadcastChange('tables');
+      broadcastChange('games');
+      const modeText = assignMode === 'inactive'
+        ? 'Inactive'
+        : assignMode === 'cash'
+          ? `${String(cashGameType).toUpperCase()} ${cashStakes}`
+          : 'Tournament';
+      setSuccess(`Table ${selectedTable.table_number} Assigned To ${modeText}`);
+      setSelectedTable(null);
+      await fetchData();
     } catch (err) {
       console.warn(err);
-      setError('Failed To Save Assignment');
+      setErrorInfo({ code: null, message: 'Failed To Save Assignment', tournamentId: null });
+    } finally {
+      setSaving(false);
     }
-    finally { setSaving(false); }
   };
 
-  const closeTable = async (table) => {
-    // Safety check: warn if players are still seated
-    if ((table.active_players || 0) > 0) {
-      const confirmed = confirm(`Table ${table.table_number} Has ${table.active_players} Player${table.active_players !== 1 ? 's' : ''} Seated. Close Anyway?`);
-      if (!confirmed) return;
-    }
+  const executeCloseTable = async (table) => {
     setClosing(table.id);
+    setErrorInfo(null);
     try {
       const res = await commanderFetch('/api/commander/table-assignments', {
         method: 'POST',
-        headers: getHeaders(),
-        body: JSON.stringify({ table_id: table.id })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table_id: table.id }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success) {
-        broadcastChange('tables');
-        setSuccess(`Table ${table.table_number} Closed`);
-        setTimeout(() => setSuccess(null), 3000);
-        await fetchData();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        const parsed = parseApiError(json, `Failed To Close Table (${res.status})`);
+        setErrorInfo({
+          ...parsed,
+          tournamentId: parsed.tournamentId || table.tournament_id || null,
+        });
+        return;
       }
-    } catch (err) { console.warn(err); setError('Action Failed. Please Check Your Connection And Try Again.'); }
-    finally { setClosing(null); }
+
+      broadcastChange('tables');
+      broadcastChange('games');
+      setSuccess(`Table ${table.table_number} Closed`);
+      await fetchData();
+    } catch (err) {
+      console.warn(err);
+      setErrorInfo({ code: null, message: 'Action Failed. Please Check Your Connection And Try Again.', tournamentId: null });
+    } finally {
+      setClosing(null);
+    }
+  };
+
+  const closeTable = (table) => {
+    if ((table.active_players || 0) > 0) {
+      requestConfirm(
+        `Table ${table.table_number} Has ${table.active_players} Player${table.active_players !== 1 ? 's' : ''} Seated. Close This Table And End Active Sessions?`,
+        () => executeCloseTable(table),
+        { confirmLabel: 'Close Table', cancelLabel: 'Cancel', variant: 'danger' }
+      );
+      return;
+    }
+    executeCloseTable(table);
+  };
+
+  const toggleBulkSelect = (tableId) => {
+    setBulkSelectedIds(prev => (prev.includes(tableId) ? prev.filter(id => id !== tableId) : [...prev, tableId]));
+  };
+
+  const runBulkAction = async (mode) => {
+    if (bulkSelectedIds.length === 0) return;
+    setBulkWorking(true);
+    setErrorInfo(null);
+    try {
+      const body = { table_ids: bulkSelectedIds, mode };
+      if (mode === 'tournament' && bulkTournamentId) {
+        body.tournament_id = bulkTournamentId;
+      }
+      const res = await commanderFetch('/api/commander/table-assignments', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setErrorInfo(parseApiError(json, `Bulk Update Failed (${res.status})`));
+        return;
+      }
+      const payload = apiData(json);
+      const updatedCount = asArray(payload.updated).length;
+      const conflictList = asArray(payload.conflicts);
+      broadcastChange('tables');
+      broadcastChange('games');
+      setBulkSelectedIds([]);
+      setBulkMode(false);
+
+      if (conflictList.length > 0) {
+        const firstConflict = conflictList[0];
+        const msg = firstConflict?.error?.message || `${conflictList.length} Table(s) Could Not Be Updated`;
+        setErrorInfo({
+          code: firstConflict?.error?.code || 'TABLE_OCCUPIED',
+          message: `Updated ${updatedCount} Table(s). Skipped ${conflictList.length}: ${msg}`,
+          tournamentId: firstConflict?.data?.tournament_id || null,
+        });
+      } else {
+        setSuccess(
+          mode === 'tournament'
+            ? `Assigned ${updatedCount} Table${updatedCount !== 1 ? 's' : ''} To Tournament`
+            : `Released ${updatedCount} Table${updatedCount !== 1 ? 's' : ''} To Inactive`
+        );
+      }
+      await fetchData();
+    } catch (err) {
+      console.warn(err);
+      setErrorInfo({ code: null, message: 'Bulk Action Failed. Please Try Again.', tournamentId: null });
+    } finally {
+      setBulkWorking(false);
+    }
   };
 
   // Stats
@@ -180,125 +325,265 @@ return {
   const inactive = tables.filter(t => t.mode === 'inactive' || !t.mode).length;
   const totalPlayers = tables.reduce((s, t) => s + (t.active_players || 0), 0);
 
-  // Filter
   const filteredTables = filterMode === 'all'
     ? tables
     : tables.filter(t => (t.mode || 'inactive') === filterMode);
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
-      <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-    </div>
-  );
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <CommanderLayout title="Table Assignments" backHref="/commander/dashboard?card=floor">
       <SEOHead
         title="Commander - Table Assignments"
-        description="Assign tables to cash games or tournaments."
+        description="Manage Table Mode Assignments For Cash And Tournament Play."
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-
-        {/* Header: refresh on the left, page help top right */}
         <PageBar
           title="Table Assignments"
           summary="Assign Tables To Cash Games Or Tournaments."
           steps={ASSIGN_STEPS}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
-          <button onClick={fetchData} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh">
-            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setBulkMode(v => !v); setBulkSelectedIds([]); }}
+              className={`px-3 min-h-[44px] rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
+                bulkMode
+                  ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
+                  : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
+              }`}
+            >
+              <Layers className="w-4 h-4" />
+              {bulkMode ? 'Done Bulk' : 'Bulk Assign'}
+            </button>
+            <button
+              type="button"
+              onClick={() => fetchData()}
+              className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]"
+              aria-label="Refresh Tables"
+            >
+              <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+            </button>
+          </div>
         </PageBar>
 
-        {/* Success/Error toast */}
+        {/* Success Banner */}
         {success && (
-          <div className="mx-4 mt-3 p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl flex items-center gap-2">
-            <Check className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
-            <span className="text-xs text-[#31A24C] font-medium">{success}</span>
-          </div>
-        )}
-        {error && !selectedTable && (
-          <div className="mx-4 mt-3 p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
-            <span className="text-xs text-[#EF4444] font-medium">{error}</span>
+          <div className="mx-4 mt-3 p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Check className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+              <span className="text-xs text-[#31A24C] font-medium">{success}</span>
+            </div>
+            <button type="button" onClick={() => setSuccess(null)} aria-label="Dismiss Message" className="p-1 text-[#31A24C]">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
-        {/* Summary bar */}
+        {/* Actionable Error Banner (including 409 TABLE_OCCUPIED with TD Console link) */}
+        {errorInfo && !selectedTable && (
+          <div className="mx-4 mt-3 p-3.5 bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+              <span className="text-xs text-[#F2F7FF] font-medium">{errorInfo.message}</span>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              {errorInfo.code === 'TABLE_OCCUPIED' && errorInfo.tournamentId && (
+                <button
+                  type="button"
+                  onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
+                  className="px-3 py-2 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Open TD Console
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setErrorInfo(null)}
+                aria-label="Dismiss Error"
+                className="p-1.5 rounded-lg hover:bg-[#EF4444]/20 text-[#EF4444]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Bulk Tournament Allocation Toolbar */}
+        {bulkMode && (
+          <div className="mx-4 mt-3 p-4 bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-bold text-[#22D3EE]">Bulk Table Allocation</p>
+                <p className="text-xs text-[#BDD0E2]">
+                  {bulkSelectedIds.length} Table{bulkSelectedIds.length !== 1 ? 's' : ''} Selected
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkSelectedIds(tables.filter(t => t.mode === 'inactive' || !t.mode).map(t => t.id))}
+                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF]"
+                >
+                  Select All Idle
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkSelectedIds([])}
+                  className="px-3 py-2 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {tournaments.length > 0 && (
+                <select
+                  value={bulkTournamentId}
+                  onChange={e => setBulkTournamentId(e.target.value)}
+                  aria-label="Select Tournament For Bulk Assignment"
+                  className="flex-1 min-w-[180px] px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-xs text-white"
+                >
+                  {tournaments.map(t => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={bulkSelectedIds.length === 0 || bulkWorking}
+                onClick={() => runBulkAction('tournament')}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
+              >
+                {bulkWorking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trophy className="w-3.5 h-3.5" />}
+                Assign To Tournament ({bulkSelectedIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={bulkSelectedIds.length === 0 || bulkWorking}
+                onClick={() => runBulkAction('inactive')}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold disabled:opacity-40 flex items-center gap-1.5"
+              >
+                <Power className="w-3.5 h-3.5" /> Release To Inactive
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Summary Bar */}
         <div className="px-4 py-3 flex gap-2" data-tour="ta-summary">
-          <div className="flex-1 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl px-3 py-2 text-center cursor-pointer"
-            onClick={() => setFilterMode(filterMode === 'cash' ? 'all' : 'cash')}>
+          <button
+            type="button"
+            className="flex-1 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl px-3 py-2 text-center"
+            onClick={() => setFilterMode(filterMode === 'cash' ? 'all' : 'cash')}
+          >
             <p className="text-lg font-bold text-[#31A24C]">{activeCash}</p>
-            <p className="text-[10px] text-[#31A24C]/80">Cash</p>
-          </div>
-          <div className="flex-1 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl px-3 py-2 text-center cursor-pointer"
-            onClick={() => setFilterMode(filterMode === 'tournament' ? 'all' : 'tournament')}>
+            <p className="text-xs text-[#31A24C]/80">Cash</p>
+          </button>
+          <button
+            type="button"
+            className="flex-1 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl px-3 py-2 text-center"
+            onClick={() => setFilterMode(filterMode === 'tournament' ? 'all' : 'tournament')}
+          >
             <p className="text-lg font-bold text-[#22D3EE]">{activeTournament}</p>
-            <p className="text-[10px] text-[#22D3EE]/80">Tournament</p>
-          </div>
-          <div className="flex-1 bg-[#132A42]/50 border border-[#445E77] rounded-xl px-3 py-2 text-center cursor-pointer"
-            onClick={() => setFilterMode(filterMode === 'inactive' ? 'all' : 'inactive')}>
+            <p className="text-xs text-[#22D3EE]/80">Tournament</p>
+          </button>
+          <button
+            type="button"
+            className="flex-1 bg-[#132A42]/50 border border-[#445E77] rounded-xl px-3 py-2 text-center"
+            onClick={() => setFilterMode(filterMode === 'inactive' ? 'all' : 'inactive')}
+          >
             <p className="text-lg font-bold text-[#BDD0E2]">{inactive}</p>
-            <p className="text-[10px] text-[#BDD0E2]/80">Inactive</p>
-          </div>
-          <div className="flex-1 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl px-3 py-2 text-center cursor-pointer"
-            onClick={() => setFilterMode('all')}>
+            <p className="text-xs text-[#BDD0E2]/80">Inactive</p>
+          </button>
+          <button
+            type="button"
+            className="flex-1 bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl px-3 py-2 text-center"
+            onClick={() => setFilterMode('all')}
+          >
             <p className="text-lg font-bold text-[#86DAFF]">{totalPlayers}</p>
-            <p className="text-[10px] text-[#86DAFF]/80">Players</p>
-          </div>
+            <p className="text-xs text-[#86DAFF]/80">Players</p>
+          </button>
         </div>
 
-        {/* Filter indicator */}
+        {/* Filter Indicator */}
         {filterMode !== 'all' && (
           <div className="mx-4 mb-2 flex items-center justify-between">
             <span className="text-xs text-[#BDD0E2]">
-              Showing: <strong className="text-white capitalize">{filterMode}</strong> ({filteredTables.length} tables)
+              Showing: <strong className="text-white capitalize">{filterMode}</strong> ({filteredTables.length} Tables)
             </span>
-            <button onClick={() => setFilterMode('all')} className="text-xs text-[#86DAFF]">Show All</button>
+            <button type="button" onClick={() => setFilterMode('all')} className="text-xs text-[#86DAFF] font-semibold">
+              Show All
+            </button>
           </div>
         )}
 
         {/* Table Grid */}
-        <div data-tour="ta-grid" className="px-4 pb-4 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div data-tour="ta-grid" className="px-4 pb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
           {filteredTables.map(table => {
             const mode = table.mode || 'inactive';
             const mc = MODE_COLORS[mode] || MODE_COLORS.inactive;
             const Icon = mc.icon;
             const isClosing = closing === table.id;
+            const isBulkChecked = bulkSelectedIds.includes(table.id);
 
             return (
-              <div key={table.id}
-                className="rounded-2xl border-2 overflow-hidden transition-all hover:shadow-lg"
-                style={{ borderColor: mc.border, background: '#0A1829' }}>
-
-                {/* Mode badge bar */}
-                <div className="px-3 py-1.5 flex items-center gap-1.5"
-                  style={{ background: mode === 'inactive' ? '#2A4560' : mc.bg + '20' }}>
-                  <Icon className="w-3.5 h-3.5" style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }} />
-                  <span className="text-[10px] font-bold uppercase tracking-wider"
-                    style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }}>
-                    {mc.label}
-                  </span>
+              <div
+                key={table.id}
+                onClick={bulkMode ? () => toggleBulkSelect(table.id) : undefined}
+                className={`rounded-2xl border-2 overflow-hidden transition-all hover:shadow-lg ${bulkMode ? 'cursor-pointer' : ''}`}
+                style={{
+                  borderColor: isBulkChecked ? '#22D3EE' : mc.border,
+                  background: '#0A1829',
+                }}
+              >
+                {/* Mode Badge Bar */}
+                <div
+                  className="px-3 py-1.5 flex items-center justify-between gap-1.5"
+                  style={{ background: mode === 'inactive' ? '#2A4560' : `${mc.bg}20` }}
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Icon className="w-3.5 h-3.5" style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }} />
+                    <span
+                      className="text-xs font-bold uppercase tracking-wider"
+                      style={{ color: mode === 'inactive' ? '#BDD0E2' : mc.bg }}
+                    >
+                      {mc.label}
+                    </span>
+                  </div>
+                  {bulkMode && (
+                    isBulkChecked
+                      ? <CheckSquare className="w-4 h-4 text-[#22D3EE]" />
+                      : <Square className="w-4 h-4 text-[#93A9C0]" />
+                  )}
                 </div>
 
-                {/* Table info */}
+                {/* Table Info */}
                 <div className="px-3 py-3">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-xl font-bold text-white">T{table.table_number}</span>
                     {table.table_name && table.table_name !== `Table ${table.table_number}` && (
-                      <span className="text-[10px] text-[#BDD0E2] truncate ml-1">{table.table_name}</span>
+                      <span className="text-xs text-[#BDD0E2] truncate ml-1">{table.table_name}</span>
                     )}
                   </div>
 
-                  <div className="mb-2 min-h-[28px]">
+                  <div className="mb-3 min-h-[36px]">
                     {mode === 'cash' && (
                       <>
-                        <p className="text-sm font-semibold text-[#31A24C]">{table.game_type} {table.stakes}</p>
-                        <p className="text-[10px] text-[#BDD0E2]">
-                          <Users className="w-3 h-3 inline mr-0.5" />
-                          {table.active_players || 0}/{table.max_seats} seated
+                        <p className="text-sm font-semibold text-[#31A24C]">
+                          {(table.game_type || 'NLH').toUpperCase()} {table.stakes || ''}
+                        </p>
+                        <p className="text-xs text-[#BDD0E2]">
+                          <Users className="w-3 h-3 inline mr-1" />
+                          {table.active_players || 0}/{table.max_seats} Seated
                         </p>
                       </>
                     )}
@@ -308,31 +593,60 @@ return {
                         <p className="text-xs font-semibold text-[#22D3EE] truncate">
                           {tournaments.find(t => t.id === table.tournament_id)?.name || 'Tournament'}
                         </p>
-                        <p className="text-[10px] text-[#BDD0E2]">
-                          {table.active_players || 0}/{table.max_seats} seated
+                        <p className="text-xs text-[#BDD0E2]">
+                          {table.active_players || 0}/{table.max_seats} Seated
                         </p>
                       </>
                     )}
 
                     {mode === 'inactive' && (
-                      <p className="text-[10px] text-[#93A9C0]">{table.max_seats} Seats - Not Assigned</p>
+                      <p className="text-xs text-[#93A9C0]">{table.max_seats} Seats - Not Assigned</p>
                     )}
                   </div>
 
-                  {/* Action buttons */}
-                  <div className="flex gap-1.5">
-                    <button onClick={() => openAssign(table)}
-                      className="flex-1 py-1.5 rounded-lg bg-[#0C55C0] text-white text-[10px] font-semibold flex items-center justify-center gap-1 active:bg-[#0A4AA8]">
-                      <Table2 className="w-3 h-3" /> Assign
+                  {/* Quick-Link to Seats or TD Console */}
+                  {!bulkMode && mode === 'cash' && (
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/commander/table/${table.id}`)}
+                      className="w-full mb-2 py-2 rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#1B3753]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Manage Seats
                     </button>
-                    {mode !== 'inactive' && (
-                      <button onClick={() => closeTable(table)} disabled={isClosing}
-                        className="py-1.5 px-2 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-[10px] font-semibold flex items-center gap-1 active:bg-[#EF4444]/20 disabled:opacity-50">
-                        {isClosing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Power className="w-3 h-3" />}
-                        Close
+                  )}
+                  {!bulkMode && mode === 'tournament' && table.tournament_id && (
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/commander/td/${table.tournament_id}/tables`)}
+                      className="w-full mb-2 py-2 rounded-lg bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#22D3EE]/20"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Open TD Console
+                    </button>
+                  )}
+
+                  {/* Action Buttons */}
+                  {!bulkMode && (
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openAssign(table)}
+                        className="flex-1 min-h-[40px] py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
+                      >
+                        <Table2 className="w-3.5 h-3.5" /> Assign
                       </button>
-                    )}
-                  </div>
+                      {mode !== 'inactive' && (
+                        <button
+                          type="button"
+                          onClick={() => closeTable(table)}
+                          disabled={isClosing}
+                          className="min-h-[40px] py-2 px-3 rounded-lg bg-[#EF4444]/10 text-[#EF4444] text-xs font-semibold flex items-center gap-1 active:bg-[#EF4444]/20 disabled:opacity-50"
+                        >
+                          {isClosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Power className="w-3.5 h-3.5" />}
+                          Close
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -347,39 +661,55 @@ return {
           )}
         </div>
 
-        {/* ===== ASSIGNMENT MODAL ===== */}
+        {/* Assignment Modal */}
         {selectedTable && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setSelectedTable(null)}>
-            <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-
-              {/* Modal header */}
+          <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setSelectedTable(null)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="bg-[#0A1829] rounded-t-2xl sm:rounded-2xl w-full max-w-lg max-h-[88vh] overflow-y-auto border border-[#445E77]"
+              onClick={e => e.stopPropagation()}
+            >
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-5 py-4 flex items-center justify-between z-10">
                 <div>
                   <h3 className="text-lg font-bold text-white">Assign Table {selectedTable.table_number}</h3>
                   <p className="text-xs text-[#BDD0E2]">{selectedTable.table_name} · {selectedTable.max_seats} Seats</p>
                 </div>
-                <button onClick={() => setSelectedTable(null)} className="p-2 rounded-lg active:bg-[#132A42]">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTable(null)}
+                  aria-label="Close Modal"
+                  className="p-2 rounded-lg active:bg-[#132A42]"
+                >
                   <X className="w-5 h-5 text-[#BDD0E2]" />
                 </button>
               </div>
 
               <div className="p-5 space-y-4">
-                {/* Warning if players seated */}
                 {(selectedTable.active_players || 0) > 0 && selectedTable.mode !== 'inactive' && assignMode !== selectedTable.mode && (
                   <div className="p-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl flex items-start gap-2">
                     <AlertTriangle className="w-4 h-4 text-[#22D3EE] mt-0.5 flex-shrink-0" />
                     <p className="text-xs text-[#22D3EE]">
-                      {selectedTable.active_players} player{selectedTable.active_players !== 1 ? 's are' : ' is'} currently at this table.
-                      Changing mode will affect active sessions.
+                      {selectedTable.active_players} Player{selectedTable.active_players !== 1 ? 's Are' : ' Is'} Currently Seated At This Table. Changing Mode Will Affect Active Sessions.
                     </p>
                   </div>
                 )}
 
-                {/* Error in modal */}
-                {error && (
-                  <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0" />
-                    <span className="text-xs text-[#EF4444]">{error}</span>
+                {errorInfo && (
+                  <div className="p-3.5 bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                      <span className="text-xs text-[#F2F7FF] font-medium">{errorInfo.message}</span>
+                    </div>
+                    {errorInfo.code === 'TABLE_OCCUPIED' && errorInfo.tournamentId && (
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/commander/td/${errorInfo.tournamentId}/tables`)}
+                        className="w-full py-2.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> Break Table In TD Console
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -392,21 +722,84 @@ return {
                       { mode: 'cash', label: 'Cash Game', icon: DollarSign, color: '#31A24C' },
                       { mode: 'tournament', label: 'Tournament', icon: Trophy, color: '#22D3EE' },
                     ].map(opt => (
-                      <button key={opt.mode} onClick={() => setAssignMode(opt.mode)}
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => { setAssignMode(opt.mode); setErrorInfo(null); }}
                         className="py-4 rounded-xl border-2 flex flex-col items-center gap-2 transition-all"
                         style={assignMode === opt.mode
-                          ? { borderColor: opt.color, background: opt.color + '15' }
-                          : { borderColor: '#2A4560', background: '#2A456030' }
-                        }>
+                          ? { borderColor: opt.color, background: `${opt.color}15` }
+                          : { borderColor: '#2A4560', background: '#2A456030' }}
+                      >
                         <opt.icon className="w-6 h-6" style={{ color: assignMode === opt.mode ? opt.color : '#BDD0E2' }} />
-                        <span className="text-xs font-semibold"
-                          style={{ color: assignMode === opt.mode ? opt.color : '#BDD0E2' }}>
+                        <span className="text-xs font-semibold" style={{ color: assignMode === opt.mode ? opt.color : '#BDD0E2' }}>
                           {opt.label}
                         </span>
                       </button>
                     ))}
                   </div>
                 </div>
+
+                {/* Cash Game Type & Stakes Picker (Dynamic from /api/commander/game-types) */}
+                {assignMode === 'cash' && (
+                  <div className="space-y-3 p-4 bg-[#132A42]/50 border border-[#445E77] rounded-xl">
+                    <p className="text-xs text-[#31A24C] font-semibold uppercase tracking-wider">
+                      Select Cash Game & Stakes
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {effectiveCatalog.map(gt => {
+                        const code = String(gt.short_code || 'NLH').toUpperCase();
+                        const isPicked = String(cashGameType).toUpperCase() === code && String(cashStakes).trim() === String(gt.stakes || '').trim();
+                        return (
+                          <button
+                            key={gt.id || `${code}-${gt.stakes}`}
+                            type="button"
+                            onClick={() => {
+                              setCashGameType(code);
+                              setCashStakes(gt.stakes || '$1/$3');
+                            }}
+                            className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                              isPicked
+                                ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                                : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                            }`}
+                          >
+                            {code} {gt.stakes}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="text-xs text-[#BDD0E2] block mb-1">Game Type *</label>
+                        <select
+                          value={QUICK_GAME_CODES.includes(String(cashGameType).toUpperCase()) ? String(cashGameType).toUpperCase() : cashGameType}
+                          onChange={e => setCashGameType(e.target.value)}
+                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white focus:outline-none focus:border-[#1981EC]"
+                        >
+                          {Array.from(new Set([
+                            ...QUICK_GAME_CODES,
+                            ...effectiveCatalog.map(g => String(g.short_code || '').toUpperCase()).filter(Boolean),
+                            String(cashGameType || '').toUpperCase(),
+                          ].filter(Boolean))).map(code => (
+                            <option key={code} value={code}>{code}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-xs text-[#BDD0E2] block mb-1">Stakes *</label>
+                        <input
+                          type="text"
+                          value={cashStakes}
+                          onChange={e => setCashStakes(e.target.value)}
+                          placeholder="$1/$3"
+                          className="w-full px-3 py-2.5 bg-[#0A1829] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Tournament Selection */}
                 {assignMode === 'tournament' && (
@@ -421,17 +814,20 @@ return {
                     ) : (
                       <div className="space-y-2">
                         {tournaments.map(t => (
-                          <button key={t.id} onClick={() => setSelectedTournament(t.id)}
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setSelectedTournament(t.id)}
                             className="w-full text-left px-4 py-3 rounded-xl border-2 transition-all"
                             style={selectedTournament === t.id
                               ? { borderColor: '#22D3EE', background: '#22D3EE15' }
-                              : { borderColor: '#2A4560', background: '#2A456030' }
-                            }>
+                              : { borderColor: '#2A4560', background: '#2A456030' }}
+                          >
                             <p className={`text-sm font-semibold ${selectedTournament === t.id ? 'text-[#22D3EE]' : 'text-white'}`}>
                               {t.name}
                             </p>
                             <p className="text-xs text-[#BDD0E2]">
-                              {t.game_type || 'NLH'} - {t.status} - ${t.buyin_amount || 0} buy-in
+                              {t.game_type || 'NLH'} · {t.status} · ${t.buyin_amount || 0} Buy-In
                             </p>
                           </button>
                         ))}
@@ -440,14 +836,21 @@ return {
                   </div>
                 )}
 
-                {/* Save button */}
+                {/* Save Button */}
                 <div className="flex gap-3 pt-2">
-                  <button onClick={() => { setSelectedTable(null); setError(null); }}
-                    className="flex-1 py-3.5 rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]">
+                  <button
+                    type="button"
+                    onClick={() => { setSelectedTable(null); setErrorInfo(null); }}
+                    className="flex-1 py-3.5 min-h-[44px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold active:bg-[#1B3753]"
+                  >
                     Cancel
                   </button>
-                  <button onClick={saveAssignment} disabled={saving}
-                    className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={saveAssignment}
+                    disabled={saving || (assignMode === 'cash' && (!String(cashGameType || '').trim() || !String(cashStakes || '').trim()))}
+                    className="flex-1 py-3.5 min-h-[44px] rounded-xl bg-[#0C55C0] text-white font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                     {saving ? 'Saving...' : 'Save Assignment'}
                   </button>
@@ -457,7 +860,7 @@ return {
           </div>
         )}
       </div>
-    
+
       <ConfirmDialog />
     </CommanderLayout>
   );

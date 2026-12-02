@@ -1,59 +1,193 @@
 /**
- * Staff Dealer Management Page
- * Manage dealers, rotations, and schedules
- * Dark industrial sci-fi gaming theme
- * Per DATABASE_SCHEMA.sql: commander_dealers, commander_dealer_rotations
+ * Staff Dealer Management Page - Table Captain 1:1+ Edition
+ * /commander/dealers
+ *
+ * Manage dealer roster, certifications, live status (On Break / Return / Clock Off),
+ * per-shift down counts, 30-min push-due alerts, table rotations, and shift rotation history.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-import { Users, Plus, Clock, Search, Loader2, Edit2, RotateCw, Star, Check, X, History, ArrowRight, AlertCircle } from 'lucide-react';
+import Link from 'next/link';
+import SEOHead from '../../src/components/seo/SEOHead';
+import {
+  Users, Plus, Clock, Search, Loader2, Edit2, RotateCw, Star, Check, X,
+  History, ArrowRight, AlertCircle, Coffee, RotateCcw, Power, ArrowRightLeft,
+  ShieldAlert, Archive, Trash2
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import useDebounce from '../../src/hooks/useDebounce';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import useClientNow, { formatClientTime, formatClientDate } from '../../src/hooks/useClientNow';
+
+const PUSH_THRESHOLD = 30;
+const PUSH_WARNING = 25;
 
 const GAME_CERTIFICATIONS = [
-  { value: 'nlhe', label: 'No Limit Hold\'em' },
+  { value: 'nlh', label: "No Limit Hold'em" },
   { value: 'plo', label: 'Pot Limit Omaha' },
   { value: 'mixed', label: 'Mixed Games' },
   { value: 'stud', label: 'Stud' },
-  { value: 'limit', label: 'Limit Hold\'em' }
+  { value: 'limit', label: "Limit Hold'em" },
 ];
 
-function DealerCard({ dealer, onEdit, onRotate }) {
+/* ─── Pure Helpers ───────────────────────────────────────────── */
+
+function normalizeGameFamily(gameType) {
+  const raw = String(gameType || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw === 'nlh' || raw === 'nlhe' || raw.includes('no limit') || raw.includes('hold')) {
+    if (raw.includes('limit') && !raw.includes('no limit')) return 'limit';
+    return 'nlh';
+  }
+  if (raw.startsWith('plo') || raw === 'o8' || raw === 'omaha' || raw === 'bigo' || raw.includes('omaha')) {
+    return 'plo';
+  }
+  if (raw.includes('mix') || raw === 'horse' || raw === '8game' || raw === '8-game') return 'mixed';
+  if (raw.includes('stud') || raw === 'razz') return 'stud';
+  if (raw === 'limit' || raw === 'lhe' || raw === 'flhe') return 'limit';
+  return raw;
+}
+
+function normalizeCertList(certs) {
+  if (!Array.isArray(certs)) return ['nlh'];
+  const mapped = certs.map(c => normalizeGameFamily(c)).filter(Boolean);
+  return [...new Set(mapped)];
+}
+
+function isDealerCertifiedForGame(dealer, gameType) {
+  const family = normalizeGameFamily(gameType);
+  if (!family) return true;
+  const certs = Array.isArray(dealer?.certified_games) ? dealer.certified_games : [];
+  if (certs.length === 0) return true;
+  return new Set(certs.map(normalizeGameFamily)).has(family);
+}
+
+function getTableActiveGame(table) {
+  if (!table) return null;
+  if (Array.isArray(table.commander_games)) {
+    const active = table.commander_games.find(g => g && g.status !== 'closed');
+    if (active) return active;
+  }
+  if (table.game_type || table.stakes) {
+    return { game_type: table.game_type, stakes: table.stakes, status: table.status };
+  }
+  return null;
+}
+
+function isTableActive(table) {
+  if (!table) return false;
+  if (table.status === 'in_use') return true;
+  return Array.isArray(table.commander_games) && table.commander_games.some(g => g && g.status !== 'closed');
+}
+
+function minutesSince(dateStr, nowMs) {
+  if (!dateStr || !nowMs) return 0;
+  const diff = Math.floor((nowMs - new Date(dateStr).getTime()) / 60000);
+  return diff > 0 ? diff : 0;
+}
+
+function durationMinutes(startedAt, endedAt) {
+  if (!startedAt || !endedAt) return 0;
+  return Math.max(0, Math.round((new Date(endedAt).getTime() - new Date(startedAt).getTime()) / 60000));
+}
+
+function extractErrorMsg(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  return fallback;
+}
+
+/* ─── Sub-Components ─────────────────────────────────────────── */
+
+function DealerCard({
+  dealer,
+  downsCount,
+  nowMs,
+  busy,
+  onEdit,
+  onRotate,
+  onBreak,
+  onReturn,
+  onClockOff,
+  onToggleArchive,
+  onDelete,
+}) {
+  const minsInDown = dealer.current_table && dealer.rotation_started
+    ? minutesSince(dealer.rotation_started, nowMs)
+    : 0;
+  const isOverdue = Boolean(dealer.current_table && minsInDown >= PUSH_THRESHOLD);
+  const isWarning = Boolean(dealer.current_table && minsInDown >= PUSH_WARNING && minsInDown < PUSH_THRESHOLD);
+  const isOnBreak = !dealer.current_table && dealer.current_status === 'on_break';
+  const isOffDuty = !dealer.current_table && dealer.current_status === 'off_duty';
+  const isArchived = dealer.is_active === false;
+
   return (
-    <div className="cmd-panel p-4">
-      <div className="flex items-start justify-between mb-3">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-[#0C55C0]/10 rounded-full flex items-center justify-center">
+    <div className={`cmd-panel p-4 ${isOverdue ? 'border-[#EF4444]' : isWarning ? 'border-[#22D3EE]' : ''}`}>
+      <div className="flex items-start justify-between gap-2 mb-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-12 h-12 bg-[#0C55C0]/15 rounded-full flex items-center justify-center flex-shrink-0">
             <Users className="w-6 h-6 text-[#86DAFF]" />
           </div>
-          <div>
-            <h3 className="font-semibold text-white">{dealer.name}</h3>
-            <p className="text-sm text-[#BDD0E2]">ID: {dealer.employee_id || 'N/A'}</p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h3 className="font-semibold text-white truncate">{dealer.name}</h3>
+              {isOverdue && (
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#EF4444]/20 text-[#EF4444] border border-[#EF4444]/40">
+                  Push Due
+                </span>
+              )}
+              {isWarning && (
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                  Push Soon
+                </span>
+              )}
+              {isOnBreak && (
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40">
+                  On Break
+                </span>
+              )}
+              {isOffDuty && (
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#132A42] text-[#9FB3C8] border border-[#2A4560]">
+                  Off Duty
+                </span>
+              )}
+              {isArchived && (
+                <span className="px-2 py-0.5 rounded text-xs font-bold bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40">
+                  Archived
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#BDD0E2] mt-0.5">
+              ID: {dealer.employee_id || 'N/A'} · {downsCount} {downsCount === 1 ? 'Down' : 'Downs'} Today
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 flex-shrink-0" aria-label={`Skill Level ${dealer.skill_level || 3} Of 5`}>
           {[1, 2, 3, 4, 5].map(level => (
             <Star
               key={level}
               className={`w-4 h-4 ${level <= (dealer.skill_level || 3)
                 ? 'text-[#22D3EE] fill-[#22D3EE]'
-                : 'text-[#7F97B0]'
+                : 'text-[#445E77]'
                 }`}
             />
           ))}
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1 mb-3">
-        {(dealer.certified_games || []).map(game => (
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {normalizeCertList(dealer.certified_games).map(game => (
           <span
             key={game}
-            className="px-2 py-1 bg-[#31A24C]/10 text-[#31A24C] text-xs font-medium rounded"
+            className="px-2 py-0.5 bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30 text-xs font-semibold rounded"
           >
             {game.toUpperCase()}
           </span>
@@ -61,30 +195,111 @@ function DealerCard({ dealer, onEdit, onRotate }) {
       </div>
 
       {dealer.current_table && (
-        <div className="bg-[#0C55C0]/5 rounded-lg p-2 mb-3">
-          <p className="text-sm text-[#86DAFF] font-medium">
-            Currently At Table {dealer.current_table}
-          </p>
-          <p className="text-xs text-[#BDD0E2]">
-            Since {new Date(dealer.rotation_started).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-          </p>
+        <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-lg p-2.5 mb-3 flex items-center justify-between gap-2">
+          <div>
+            <p className="text-sm text-[#86DAFF] font-semibold">
+              Table {dealer.current_table}{dealer.current_game_label ? ` · ${dealer.current_game_label}` : ''}
+            </p>
+            <p className="text-xs text-[#BDD0E2]">
+              Since {formatClientTime(dealer.rotation_started, { hour: 'numeric', minute: '2-digit' })}
+            </p>
+          </div>
+          <span className={`text-sm font-bold ${isOverdue ? 'text-[#EF4444]' : isWarning ? 'text-[#22D3EE]' : 'text-[#F2F7FF]'}`}>
+            {minsInDown}m
+          </span>
         </div>
       )}
 
-      <div className="flex gap-2">
+      {isOnBreak && dealer.break_started_at && (
+        <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-lg p-2.5 mb-3 text-xs text-[#22D3EE] font-medium">
+          On Break For {minutesSince(dealer.break_started_at, nowMs)}m
+        </div>
+      )}
+
+      {/* Primary Unified Status & Rotation Controls */}
+      <div className="flex flex-wrap gap-2">
+        {!isArchived && (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onRotate(dealer)}
+              className="flex-1 min-h-[40px] py-2 px-3 cmd-btn cmd-btn-primary text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              <RotateCw className="w-4 h-4" />
+              {dealer.current_table ? 'Push / Rotate' : 'Assign Table'}
+            </button>
+
+            {isOnBreak || isOffDuty ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onReturn(dealer)}
+                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40 hover:bg-[#31A24C]/25 flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                {isOffDuty ? 'Clock On' : 'Return'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onBreak(dealer)}
+                className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold bg-[#22D3EE]/10 text-[#22D3EE] border border-[#22D3EE]/35 hover:bg-[#22D3EE]/20 flex items-center gap-1"
+              >
+                <Coffee className="w-3.5 h-3.5" />
+                Break
+              </button>
+            )}
+
+            {!isOffDuty && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onClockOff(dealer)}
+                title="Clock Off Shift"
+                aria-label={`Clock Off ${dealer.name}`}
+                className="min-h-[40px] px-2.5 py-2 cmd-btn cmd-btn-secondary text-xs flex items-center justify-center"
+              >
+                <Power className="w-4 h-4" />
+              </button>
+            )}
+          </>
+        )}
+
         <button
-          onClick={() => onRotate(dealer)}
-          className="flex-1 py-2 cmd-btn cmd-btn-primary text-sm flex items-center justify-center gap-1"
-        >
-          <RotateCw className="w-4 h-4" />
-          Rotate
-        </button>
-        <button
+          type="button"
+          disabled={busy}
           onClick={() => onEdit(dealer)}
-          className="px-4 py-2 cmd-btn cmd-btn-secondary"
+          aria-label={`Edit ${dealer.name}`}
+          className="min-h-[40px] px-3 py-2 cmd-btn cmd-btn-secondary flex items-center justify-center"
         >
           <Edit2 className="w-4 h-4" />
         </button>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onToggleArchive(dealer)}
+          title={isArchived ? 'Restore Dealer' : 'Deactivate Dealer'}
+          aria-label={isArchived ? `Restore ${dealer.name}` : `Archive ${dealer.name}`}
+          className="min-h-[40px] px-3 py-2 cmd-btn cmd-btn-secondary flex items-center justify-center"
+        >
+          <Archive className="w-4 h-4" />
+        </button>
+
+        {isArchived && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onDelete(dealer)}
+            title="Delete Dealer"
+            aria-label={`Delete ${dealer.name}`}
+            className="min-h-[40px] px-3 py-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40 hover:bg-[#EF4444]/25 flex items-center justify-center"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </div>
   );
@@ -95,7 +310,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
     name: dealer?.name || '',
     employee_id: dealer?.employee_id || '',
     skill_level: dealer?.skill_level || 3,
-    certified_games: dealer?.certified_games || ['nlhe']
+    certified_games: dealer ? normalizeCertList(dealer.certified_games) : ['nlh'],
   });
   const [loading, setLoading] = useState(false);
 
@@ -104,28 +319,29 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
       ...prev,
       certified_games: prev.certified_games.includes(game)
         ? prev.certified_games.filter(g => g !== game)
-        : [...prev.certified_games, game]
+        : [...prev.certified_games, game],
     }));
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!formData.name) return;
-
+    if (!formData.name.trim() || loading) return;
     setLoading(true);
-    await onSubmit(formData);
+    await onSubmit({ ...formData, name: formData.name.trim() });
     setLoading(false);
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6">
+    <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
         <div className="flex items-center justify-between mb-6">
           <h2 className="text-xl font-bold text-white">
             {dealer ? 'Edit Dealer' : 'Add Dealer'}
           </h2>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close Modal"
             className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
@@ -134,9 +350,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Name *
-            </label>
+            <label className="block text-sm font-medium text-white mb-2">Name *</label>
             <input
               type="text"
               value={formData.name}
@@ -148,9 +362,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Employee ID
-            </label>
+            <label className="block text-sm font-medium text-white mb-2">Employee ID</label>
             <input
               type="text"
               value={formData.employee_id}
@@ -161,9 +373,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Skill Level
-            </label>
+            <label className="block text-sm font-medium text-white mb-2">Skill Level</label>
             <div className="flex gap-2">
               {[1, 2, 3, 4, 5].map(level => (
                 <button
@@ -171,7 +381,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
                   type="button"
                   onClick={() => setFormData(prev => ({ ...prev, skill_level: level }))}
                   className={`flex-1 py-3 rounded-lg border text-sm font-medium transition-colors ${formData.skill_level === level
-                    ? 'border-[#22D3EE] bg-[#22D3EE]/10 text-[#22D3EE]'
+                    ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
@@ -182,9 +392,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Certified Games
-            </label>
+            <label className="block text-sm font-medium text-white mb-2">Certified Games</label>
             <div className="flex flex-wrap gap-2">
               {GAME_CERTIFICATIONS.map(cert => (
                 <button
@@ -192,7 +400,7 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
                   type="button"
                   onClick={() => toggleCertification(cert.value)}
                   className={`px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${formData.certified_games.includes(cert.value)
-                    ? 'border-[#31A24C] bg-[#31A24C]/10 text-[#31A24C]'
+                    ? 'border-[#31A24C] bg-[#31A24C]/15 text-[#31A24C]'
                     : 'border-[#445E77] text-[#BDD0E2]'
                     }`}
                 >
@@ -203,19 +411,15 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
           </div>
 
           <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 h-12 cmd-btn cmd-btn-secondary"
-            >
+            <button type="button" onClick={onClose} className="flex-1 h-12 cmd-btn cmd-btn-secondary">
               Cancel
             </button>
             <button
               type="submit"
-              disabled={loading || !formData.name}
+              disabled={loading || !formData.name.trim()}
               className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : dealer ? 'Update' : 'Add Dealer'}
+              {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : dealer ? 'Update Dealer' : 'Add Dealer'}
             </button>
           </div>
         </form>
@@ -225,23 +429,37 @@ function AddDealerModal({ onSubmit, onClose, dealer = null }) {
 }
 
 function RotateModal({ dealer, tables, onSubmit, onClose }) {
-  const [selectedTable, setSelectedTable] = useState('');
+  const [selectedTableId, setSelectedTableId] = useState('');
+  const [showAllTables, setShowAllTables] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const sortedTables = useMemo(
+    () => [...tables].sort((a, b) => Number(a.table_number || 0) - Number(b.table_number || 0)),
+    [tables]
+  );
+  const activeOnly = useMemo(() => sortedTables.filter(isTableActive), [sortedTables]);
+  const visibleTables = showAllTables || activeOnly.length === 0 ? sortedTables : activeOnly;
+
+  const selectedTable = visibleTables.find(t => String(t.id) === String(selectedTableId)) || null;
+  const selectedGame = getTableActiveGame(selectedTable);
+  const selectedCertOk = selectedTable ? isDealerCertifiedForGame(dealer, selectedGame?.game_type) : true;
+
   async function handleSubmit() {
-    if (!selectedTable) return;
+    if (!selectedTableId || loading) return;
     setLoading(true);
-    await onSubmit(dealer.id, selectedTable);
+    await onSubmit(dealer.id, selectedTableId);
     setLoading(false);
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6">
-        <div className="flex items-center justify-between mb-6">
+    <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4" onClick={onClose}>
+      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6" onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="flex items-center justify-between mb-4">
           <h2 className="text-xl font-bold text-white">Rotate Dealer</h2>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="Close Modal"
             className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
@@ -251,49 +469,100 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
         <div className="mb-4">
           <p className="text-[#BDD0E2]">Moving: <strong className="text-white">{dealer.name}</strong></p>
           {dealer.current_table && (
-            <p className="text-sm text-[#7F97B0]">From Table {dealer.current_table}</p>
+            <p className="text-sm text-[#86DAFF]">From Table {dealer.current_table}</p>
           )}
         </div>
 
-        <div className="space-y-2 mb-6">
+        <div className="flex items-center justify-between mb-2">
           <label className="block text-sm font-medium text-white">
-            Select New Table
+            Select New Table ({visibleTables.length})
           </label>
-          {tables.map(table => (
+          {activeOnly.length > 0 && activeOnly.length < sortedTables.length && (
             <button
-              key={table.id}
-              onClick={() => setSelectedTable(table.id)}
-              className={`w-full p-3 rounded-lg border text-left transition-colors ${selectedTable === table.id
-                ? 'border-[#1981EC] bg-[#0C55C0]/5'
-                : 'border-[#445E77] hover:border-[#1981EC]'
-                }`}
+              type="button"
+              onClick={() => setShowAllTables(!showAllTables)}
+              className="text-xs font-semibold text-[#86DAFF] hover:underline"
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium text-white">Table {table.table_number}</p>
-                  <p className="text-sm text-[#BDD0E2]">{table.current_game || 'No Game'}</p>
-                </div>
-                {selectedTable === table.id && (
-                  <Check className="w-5 h-5 text-[#86DAFF]" />
-                )}
-              </div>
+              {showAllTables ? 'Active Tables Only' : 'Show All Tables'}
             </button>
-          ))}
+          )}
         </div>
 
+        {visibleTables.length === 0 ? (
+          <div className="p-4 rounded-lg border border-[#2A4560] bg-[#040D18] text-center text-sm text-[#9FB3C8] mb-5">
+            No Tables Found For This Venue
+          </div>
+        ) : (
+          <div className="space-y-2 mb-4 max-h-72 overflow-y-auto pr-1">
+            {visibleTables.map(table => {
+              const game = getTableActiveGame(table);
+              const gameLabel = game?.game_type ? String(game.game_type).toUpperCase() : '';
+              const stakesLabel = game?.stakes || '';
+              const certOk = isDealerCertifiedForGame(dealer, game?.game_type);
+              const isCurrent = dealer.current_table != null && String(table.table_number) === String(dealer.current_table);
+              const isSelected = String(selectedTableId) === String(table.id);
+
+              return (
+                <button
+                  type="button"
+                  key={table.id}
+                  disabled={isCurrent}
+                  onClick={() => setSelectedTableId(table.id)}
+                  className={`w-full p-3 rounded-lg border text-left transition-colors ${isCurrent
+                    ? 'border-[#2A4560] opacity-40 cursor-not-allowed'
+                    : isSelected
+                      ? 'border-[#1981EC] bg-[#0C55C0]/15'
+                      : !certOk
+                        ? 'border-[#EF4444]/50 hover:border-[#EF4444]'
+                        : 'border-[#445E77] hover:border-[#1981EC]'
+                    }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-white">
+                        Table {table.table_number}{isCurrent ? ' (Current)' : ''}
+                      </p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {gameLabel || stakesLabel ? `${gameLabel} ${stakesLabel}`.trim() : 'Open Table'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!certOk && (
+                        <span className="px-2 py-0.5 rounded text-xs font-semibold bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40 inline-flex items-center gap-1">
+                          <ShieldAlert className="w-3.5 h-3.5" /> Uncertified
+                        </span>
+                      )}
+                      {isSelected && <Check className="w-5 h-5 text-[#86DAFF]" />}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {!selectedCertOk && selectedGame && (
+          <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 flex items-start gap-2.5 text-xs text-[#F2F7FF]">
+            <ShieldAlert className="w-4 h-4 text-[#EF4444] flex-shrink-0 mt-0.5" />
+            <span>
+              Certification Warning: {dealer.name} Is Not Certified For {String(selectedGame.game_type).toUpperCase()}.
+            </span>
+          </div>
+        )}
+
         <div className="flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 h-12 cmd-btn cmd-btn-secondary"
-          >
+          <button type="button" onClick={onClose} className="flex-1 h-12 cmd-btn cmd-btn-secondary">
             Cancel
           </button>
           <button
+            type="button"
             onClick={handleSubmit}
-            disabled={loading || !selectedTable}
+            disabled={loading || !selectedTableId}
             className="flex-1 h-12 cmd-btn cmd-btn-primary disabled:opacity-50 flex items-center justify-center gap-2"
           >
-            {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Confirm Rotation'}
+            {loading
+              ? <Loader2 className="w-5 h-5 animate-spin" />
+              : !selectedCertOk ? 'Assign Anyway' : 'Confirm Rotation'}
           </button>
         </div>
       </div>
@@ -301,44 +570,48 @@ function RotateModal({ dealer, tables, onSubmit, onClose }) {
   );
 }
 
+/* ─── Page ───────────────────────────────────────────────────── */
+
 export default function DealersPage() {
   const router = useRouter();
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-dealers'); }, []);
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [dealers, setDealers] = useState([]);
   const [tables, setTables] = useState([]);
   const [rotations, setRotations] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const debouncedSearchQuery = useDebounce(searchQuery, 300);
+  const debouncedSearchQuery = useDebounce(searchQuery, 250);
+  const [showArchived, setShowArchived] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingDealer, setEditingDealer] = useState(null);
   const [rotatingDealer, setRotatingDealer] = useState(null);
   const [activeTab, setActiveTab] = useState('dealers');
-
-  // ── Toast notification state ──
+  const [busyDealerId, setBusyDealerId] = useState(null);
+  const [now, setNow] = useClientNow({ asNumber: true });
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Auth guard
   useEffect(() => {
     const storedStaff = getStaffSession();
     if (!storedStaff) {
       router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
       return;
     }
-
     try {
       const staffData = JSON.parse(storedStaff);
-      if (!staffData.venue_id) {
+      if (!staffData || !staffData.venue_id) {
         router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
         return;
       }
@@ -349,80 +622,84 @@ export default function DealersPage() {
     }
   }, [router]);
 
-  useEffect(() => {
-    if (venueId) {
-      const controller = new AbortController();
-      fetchDealers(controller.signal);
-      fetchTables(controller.signal);
-      fetchRotations(controller.signal);
-      return () => controller.abort();
-    }
-  }, [venueId]);
-
-  // Commander Data Bus - sync dealers and tables across tabs
-  useCommanderSync(venueId, () => { fetchDealers(); fetchTables(); fetchRotations(); }, { entities: ['dealers', 'tables'] });
-
-  async function fetchDealers(signal) {
-    setLoading(true);
+  const fetchAll = useCallback(async (signal) => {
+    if (!venueId) return;
+    const sigOpt = signal instanceof AbortSignal ? { signal } : {};
     try {
-const res = await commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, { ...(signal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Dealers Fetch Failed (${res.status})`);
-      const data = await res.json();
-      if (data.success) {
-        setDealers(Array.isArray(data.data) ? data.data : data.data?.dealers || []);
+      const [dealersResp, tablesResp, rotationsResp] = await Promise.all([
+        commanderFetch(`/api/commander/dealers?venue_id=${venueId}`, sigOpt),
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
+        // P0-47 FIX: Include ended rotations so Rotation History & per-shift down counts populate
+        commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}&include_ended=1&limit=100`, sigOpt),
+      ]);
+
+      const [dealersJson, tablesJson, rotationsJson] = await Promise.all([
+        readJson(dealersResp),
+        readJson(tablesResp),
+        readJson(rotationsResp),
+      ]);
+
+      if (apiFailed(dealersResp, dealersJson)) {
+        setLoadError(apiError(dealersResp, dealersJson, 'Dealers'));
+        setDealers([]);
+      } else {
+        setLoadError(null);
+        const dPayload = apiData(dealersJson);
+        const dList = asArray(dPayload.dealers).length > 0 ? asArray(dPayload.dealers) : asArray(dealersJson?.data);
+        setDealers(dList);
+      }
+
+      if (!apiFailed(tablesResp, tablesJson)) {
+        const tPayload = apiData(tablesJson);
+        const tList = asArray(tPayload.tables).length > 0 ? asArray(tPayload.tables) : asArray(tablesJson?.data);
+        setTables(tList);
+      }
+
+      if (!apiFailed(rotationsResp, rotationsJson)) {
+        const rPayload = apiData(rotationsJson);
+        const rList = asArray(rPayload.rotations).length > 0 ? asArray(rPayload.rotations) : asArray(rotationsJson?.data);
+        setRotations(rList);
       }
     } catch (err) {
-      console.warn('Fetch dealers failed:', err);
-      setDealers([]);
+      if (err?.name === 'AbortError') return;
+      console.warn('Fetch dealers data failed:', err);
+      setLoadError('Could Not Load Dealer Management');
     } finally {
       setLoading(false);
     }
-  }
+  }, [venueId]);
 
-  async function fetchTables(signal) {
-    try {
-const res = await commanderFetch(`/api/commander/tables?venue_id=${venueId}`, { ...(signal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Tables Fetch Failed (${res.status})`);
-      const data = await res.json();
-      if (data.success) {
-        setTables(Array.isArray(data.data) ? data.data : data.data?.tables || []);
-      }
-    } catch (err) {
-      setLoading(false);
-      console.warn('Fetch tables failed:', err);
-      setTables([]);
-    }
-  }
+  useEffect(() => {
+    if (!venueId) return;
+    const controller = new AbortController();
+    fetchAll(controller.signal);
+    const clock = setInterval(() => setNow(Date.now()), 15000);
+    return () => {
+      controller.abort();
+      clearInterval(clock);
+    };
+  }, [venueId, fetchAll, setNow]);
 
-  async function fetchRotations(signal) {
-    try {
-const res = await commanderFetch(`/api/commander/dealers/rotations?venue_id=${venueId}&limit=50`, { ...(signal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Rotations Fetch Failed (${res.status})`);
-      const data = await res.json();
-      if (data.success) {
-        setRotations(Array.isArray(data.data) ? data.data : data.data?.rotations || []);
-      }
-    } catch (err) {
-      console.warn('Fetch rotations failed:', err);
-      setRotations([]);
-    }
-  }
+  useCommanderSync(venueId, () => fetchAll(), { entities: ['dealers', 'tables'] });
+
+  /* ─── Write Handlers (All Parse Error JSON Before Checking !res.ok) ─── */
 
   async function handleAddDealer(data) {
     try {
-const res = await commanderFetch('/api/commander/dealers', {
+      const res = await commanderFetch('/api/commander/dealers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, ...data })
+        body: JSON.stringify({ venue_id: venueId, ...data }),
       });
-      if (res.ok) {
-        const result = await res.json();
-        if (result.success) {
-          setShowAddModal(false);
-          fetchDealers();
-          broadcastChange('dealers');
-        }
+      const result = await readJson(res);
+      if (!res.ok || result?.success === false) {
+        setToast({ type: 'error', text: extractErrorMsg(result, `Failed To Add Dealer (${res.status})`) });
+        return;
       }
+      setShowAddModal(false);
+      await fetchAll();
+      broadcastChange('dealers');
+      setToast({ type: 'success', text: `Added Dealer ${data.name}` });
     } catch (err) {
       console.warn('Add dealer failed:', err);
       setToast({ type: 'error', text: 'Failed To Add Dealer. Please Try Again.' });
@@ -430,20 +707,22 @@ const res = await commanderFetch('/api/commander/dealers', {
   }
 
   async function handleEditDealer(data) {
+    if (!editingDealer) return;
     try {
-const res = await commanderFetch(`/api/commander/dealers/${editingDealer.id}`, {
+      const res = await commanderFetch(`/api/commander/dealers/${editingDealer.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
+        body: JSON.stringify(data),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          setEditingDealer(null);
-          fetchDealers();
-          broadcastChange('dealers');
-        }
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: extractErrorMsg(json, `Failed To Update Dealer (${res.status})`) });
+        return;
       }
+      setEditingDealer(null);
+      await fetchAll();
+      broadcastChange('dealers');
+      setToast({ type: 'success', text: `Updated ${data.name}` });
     } catch (err) {
       console.warn('Edit dealer failed:', err);
       setToast({ type: 'error', text: 'Failed To Update Dealer. Please Try Again.' });
@@ -452,48 +731,199 @@ const res = await commanderFetch(`/api/commander/dealers/${editingDealer.id}`, {
 
   async function handleRotate(dealerId, tableId) {
     try {
-const res = await commanderFetch('/api/commander/dealers/rotations', {
+      const res = await commanderFetch('/api/commander/dealers/rotations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dealer_id: dealerId, table_id: tableId, venue_id: venueId })
+        body: JSON.stringify({ dealer_id: dealerId, table_id: tableId, venue_id: venueId, action: 'push' }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          setRotatingDealer(null);
-          fetchDealers();
-          fetchRotations();
-          broadcastChange('dealers');
-        }
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: extractErrorMsg(json, `Failed To Rotate Dealer (${res.status})`) });
+        return;
       }
+      setRotatingDealer(null);
+      await fetchAll();
+      broadcastChange('dealers');
+      broadcastChange('tables');
+      const payload = apiData(json);
+      setToast({ type: 'success', text: payload.message || 'Dealer Rotated' });
     } catch (err) {
       console.warn('Rotate dealer failed:', err);
       setToast({ type: 'error', text: 'Failed To Rotate Dealer. Please Try Again.' });
     }
   }
 
-  // commander_dealers has no current_table/rotation_started columns - derive
-  // the active table from the open rotation rows (ended_at null) returned by
-  // the rotations API, otherwise every dealer always showed as "Available".
-  const activeRotationByDealer = {};
-  rotations.forEach(r => {
-    if (!r.ended_at && activeRotationByDealer[r.dealer_id] === undefined) {
-      activeRotationByDealer[r.dealer_id] = r;
+  async function handleStatusAction(dealer, action) {
+    if (busyDealerId) return;
+    setBusyDealerId(dealer.id);
+    try {
+      const res = await commanderFetch('/api/commander/dealers/rotations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, dealer_id: dealer.id, action }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: extractErrorMsg(json, `Action Failed (${res.status})`) });
+        return;
+      }
+      await fetchAll();
+      broadcastChange('dealers');
+      broadcastChange('tables');
+      const payload = apiData(json);
+      setToast({ type: 'success', text: payload.message || 'Dealer Status Updated' });
+    } catch (err) {
+      console.warn('Dealer status action failed:', err);
+      setToast({ type: 'error', text: 'Action Failed. Please Try Again.' });
+    } finally {
+      setBusyDealerId(null);
     }
-  });
+  }
 
-  const filteredDealers = dealers
-    .map(d => {
-      const rot = activeRotationByDealer[d.id];
-      return rot ? { ...d, current_table: rot.table_number, rotation_started: rot.started_at } : d;
-    })
-    .filter(d =>
-      (d.name || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase()) ||
-      d.employee_id?.toLowerCase().includes(debouncedSearchQuery.toLowerCase())
+  function handleClockOff(dealer) {
+    requestConfirm(
+      `Clock Off ${dealer.name}? Any Active Table Assignment Will End.`,
+      () => handleStatusAction(dealer, 'clock_off'),
+      { confirmLabel: 'Clock Off', cancelLabel: 'Cancel', variant: 'danger' }
     );
+  }
 
-  const activeDealers = filteredDealers.filter(d => d.current_table);
-  const availableDealers = filteredDealers.filter(d => !d.current_table);
+  function handleToggleArchive(dealer) {
+    const nextActive = dealer.is_active === false;
+    requestConfirm(
+      nextActive
+        ? `Restore ${dealer.name} To The Active Dealer Roster?`
+        : `Deactivate ${dealer.name}? They Will Be Removed From Active Rotations.`,
+      async () => {
+        setBusyDealerId(dealer.id);
+        try {
+          const res = await commanderFetch(`/api/commander/dealers/${dealer.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ is_active: nextActive }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || json?.success === false) {
+            setToast({ type: 'error', text: extractErrorMsg(json, `Update Failed (${res.status})`) });
+            return;
+          }
+          await fetchAll();
+          broadcastChange('dealers');
+          setToast({ type: 'success', text: nextActive ? `${dealer.name} Restored` : `${dealer.name} Archived` });
+        } catch (err) {
+          console.warn('Archive dealer failed:', err);
+          setToast({ type: 'error', text: 'Failed To Update Dealer. Please Try Again.' });
+        } finally {
+          setBusyDealerId(null);
+        }
+      },
+      {
+        confirmLabel: nextActive ? 'Restore' : 'Deactivate',
+        cancelLabel: 'Cancel',
+        variant: nextActive ? 'info' : 'warning',
+      }
+    );
+  }
+
+  function handleDeleteDealer(dealer) {
+    requestConfirm(
+      `Delete ${dealer.name} From The Roster? This Cannot Be Undone.`,
+      async () => {
+        setBusyDealerId(dealer.id);
+        try {
+          const res = await commanderFetch(`/api/commander/dealers/${dealer.id}`, { method: 'DELETE' });
+          const json = await readJson(res);
+          if (!res.ok || json?.success === false) {
+            setToast({ type: 'error', text: extractErrorMsg(json, `Delete Failed (${res.status})`) });
+            return;
+          }
+          await fetchAll();
+          broadcastChange('dealers');
+          setToast({ type: 'success', text: `${dealer.name} Deleted` });
+        } catch (err) {
+          console.warn('Delete dealer failed:', err);
+          setToast({ type: 'error', text: 'Failed To Delete Dealer. Please Try Again.' });
+        } finally {
+          setBusyDealerId(null);
+        }
+      },
+      { confirmLabel: 'Delete Dealer', cancelLabel: 'Cancel', variant: 'danger' }
+    );
+  }
+
+  /* ─── Derived Data ─────────────────────────────────────────── */
+
+  const activeRotationByDealer = useMemo(() => {
+    const map = {};
+    for (const r of rotations) {
+      if (!r || r.ended_at) continue;
+      const did = r.commander_dealers?.id || r.dealer_id;
+      if (did && map[did] === undefined) {
+        map[did] = r;
+      }
+    }
+    return map;
+  }, [rotations]);
+
+  const downsTodayByDealer = useMemo(() => {
+    const counts = {};
+    for (const r of rotations) {
+      const did = r?.commander_dealers?.id || r?.dealer_id;
+      if (did) counts[did] = (counts[did] || 0) + 1;
+    }
+    return counts;
+  }, [rotations]);
+
+  // Compute previous table per rotation for accurate Rotation History (Table X -> Table Y)
+  const historyWithPrev = useMemo(() => {
+    const chronological = [...rotations].sort(
+      (a, b) => new Date(a.started_at || 0).getTime() - new Date(b.started_at || 0).getTime()
+    );
+    const prevByDealer = {};
+    const prevTableMap = {};
+    for (const r of chronological) {
+      const did = r.commander_dealers?.id || r.dealer_id;
+      const tblNum = r.commander_tables?.table_number ?? r.table_number ?? null;
+      prevTableMap[r.id] = prevByDealer[did] ?? null;
+      if (did && tblNum != null) {
+        prevByDealer[did] = tblNum;
+      }
+    }
+    return [...rotations]
+      .sort((a, b) => new Date(b.started_at || 0).getTime() - new Date(a.started_at || 0).getTime())
+      .map(r => ({ ...r, _prevTableNumber: prevTableMap[r.id] ?? null }));
+  }, [rotations]);
+
+  const enrichedDealers = useMemo(() => {
+    return dealers
+      .filter(d => (showArchived ? d.is_active === false : d.is_active !== false))
+      .map(d => {
+        const rot = activeRotationByDealer[d.id];
+        const tableNum = rot ? (rot.commander_tables?.table_number ?? rot.table_number) : null;
+        const matchedTable = tableNum != null
+          ? tables.find(t => String(t.table_number) === String(tableNum))
+          : null;
+        const activeGame = getTableActiveGame(matchedTable || rot?.commander_tables);
+        const gameLabel = activeGame?.game_type
+          ? `${String(activeGame.game_type).toUpperCase()}${activeGame.stakes ? ` ${activeGame.stakes}` : ''}`
+          : '';
+        return rot
+          ? { ...d, current_table: tableNum, rotation_started: rot.started_at, current_game_label: gameLabel }
+          : d;
+      })
+      .filter(d =>
+        (d.name || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase()) ||
+        (d.employee_id || '').toLowerCase().includes(debouncedSearchQuery.toLowerCase())
+      );
+  }, [dealers, showArchived, activeRotationByDealer, tables, debouncedSearchQuery]);
+
+  const activeDealers = enrichedDealers.filter(d => d.current_table != null);
+  const breakDealers = enrichedDealers.filter(d => d.current_table == null && d.current_status === 'on_break');
+  const availableDealers = enrichedDealers.filter(
+    d => d.current_table == null && d.current_status !== 'on_break' && d.current_status !== 'off_duty'
+  );
+  const offDutyDealers = enrichedDealers.filter(d => d.current_table == null && d.current_status === 'off_duty');
+  const archivedCount = dealers.filter(d => d.is_active === false).length;
 
   if (!staff) {
     return (
@@ -505,28 +935,39 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
 
   return (
     <CommanderLayout title="Dealer Management" backHref="/commander/dashboard?card=floor">
+      <SEOHead title="Commander - Dealer Management" description="Club Commander Dealer Roster And Rotation Management." noindex={true} />
       <div className="cmd-page">
-        {/* Action Bar + Tabs */}
         <PageBar
           title="Dealer Management"
-          summary="Your Dealer Roster And Rotation. The Line Shows Who Is Dealing And Who Is Available. The Dealers Tab Manages The Roster And Add Dealer; The Rotations Tab Sets Up And Confirms Table Rotations."
-          status={`${activeDealers.length} Active, ${availableDealers.length} Available`}
+          summary="Manage Your Dealer Roster, Certifications, Break Status, And Table Rotations. Jump To The Live Rotation Board For One-Tap String Pushing."
+          status={`${activeDealers.length} Dealing · ${breakDealers.length} Break · ${availableDealers.length} Available`}
           className="max-w-4xl mx-auto px-4 py-1.5"
         >
-          {activeTab === 'dealers' && (
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="flex items-center gap-2 px-4 py-2 cmd-btn cmd-btn-primary ml-auto"
+          <div className="flex items-center gap-2 ml-auto">
+            <Link
+              href="/commander/dealer-rotation"
+              className="flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-[#0A1829] border border-[#2A4560] text-[#86DAFF] hover:border-[#1981EC] text-sm font-semibold"
             >
-              <Plus className="w-4 h-4" />
-              Add Dealer
-            </button>
-          )}
+              <ArrowRightLeft className="w-4 h-4" />
+              Live Rotation Board
+            </Link>
+            {activeTab === 'dealers' && (
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="flex items-center gap-2 px-4 py-2 min-h-[44px] cmd-btn cmd-btn-primary"
+              >
+                <Plus className="w-4 h-4" />
+                Add Dealer
+              </button>
+            )}
+          </div>
         </PageBar>
 
         {/* Tabs */}
         <div className="max-w-4xl mx-auto px-4 flex gap-1 border-b border-[#445E77]">
           <button
+            type="button"
             onClick={() => setActiveTab('dealers')}
             className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'dealers'
               ? 'border-[#1981EC] text-[#86DAFF]'
@@ -537,6 +978,7 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
             Dealers
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('rotations')}
             className={`px-4 py-3 text-sm font-medium border-b-2 transition-colors ${activeTab === 'rotations'
               ? 'border-[#31A24C] text-[#31A24C]'
@@ -544,32 +986,75 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
               }`}
           >
             <History className="w-4 h-4 inline-block mr-2" />
-            Rotation History
+            Rotation History ({rotations.length})
           </button>
         </div>
 
         <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-          {activeTab === 'dealers' ? (
+          {loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchAll()} />
+          ) : activeTab === 'dealers' ? (
             <>
-              {/* Search */}
-              <div className="relative">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search Dealers..."
-                  className="w-full h-12 pl-12 pr-4 cmd-input"
-                />
+              {/* Search + Active/Archived Filter */}
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="relative flex-1">
+                  <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-[#7F97B0]" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Search Dealers..."
+                    className="w-full h-12 pl-12 pr-4 cmd-input"
+                  />
+                </div>
+                {archivedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived(!showArchived)}
+                    className={`h-12 px-4 rounded-lg border text-sm font-semibold flex items-center justify-center gap-2 ${showArchived
+                      ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
+                      : 'border-[#445E77] bg-[#0A1829] text-[#BDD0E2]'
+                      }`}
+                  >
+                    <Archive className="w-4 h-4" />
+                    {showArchived ? 'Showing Archived' : `Archived (${archivedCount})`}
+                  </button>
+                )}
               </div>
 
               {loading ? (
                 <div className="flex justify-center py-12">
                   <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
                 </div>
+              ) : showArchived ? (
+                enrichedDealers.length === 0 ? (
+                  <div className="cmd-panel p-8 text-center text-[#BDD0E2]">No Archived Dealers</div>
+                ) : (
+                  <section>
+                    <h2 className="font-semibold text-white mb-3">Archived Dealers ({enrichedDealers.length})</h2>
+                    <div className="grid md:grid-cols-2 gap-4">
+                      {enrichedDealers.map(dealer => (
+                        <DealerCard
+                          key={dealer.id}
+                          dealer={dealer}
+                          downsCount={downsTodayByDealer[dealer.id] || 0}
+                          nowMs={now}
+                          busy={busyDealerId === dealer.id}
+                          onEdit={setEditingDealer}
+                          onRotate={setRotatingDealer}
+                          onBreak={(d) => handleStatusAction(d, 'break')}
+                          onReturn={(d) => handleStatusAction(d, 'return')}
+                          onClockOff={handleClockOff}
+                          onToggleArchive={handleToggleArchive}
+                          onDelete={handleDeleteDealer}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )
               ) : (
                 <>
-                  {/* Active Dealers */}
+                  {/* On Tables */}
                   {activeDealers.length > 0 && (
                     <section>
                       <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
@@ -581,15 +1066,51 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
                           <DealerCard
                             key={dealer.id}
                             dealer={dealer}
+                            downsCount={downsTodayByDealer[dealer.id] || 0}
+                            nowMs={now}
+                            busy={busyDealerId === dealer.id}
                             onEdit={setEditingDealer}
                             onRotate={setRotatingDealer}
+                            onBreak={(d) => handleStatusAction(d, 'break')}
+                            onReturn={(d) => handleStatusAction(d, 'return')}
+                            onClockOff={handleClockOff}
+                            onToggleArchive={handleToggleArchive}
+                            onDelete={handleDeleteDealer}
                           />
                         ))}
                       </div>
                     </section>
                   )}
 
-                  {/* Available Dealers */}
+                  {/* On Break */}
+                  {breakDealers.length > 0 && (
+                    <section>
+                      <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
+                        <Coffee className="w-5 h-5 text-[#22D3EE]" />
+                        On Break ({breakDealers.length})
+                      </h2>
+                      <div className="grid md:grid-cols-2 gap-4">
+                        {breakDealers.map(dealer => (
+                          <DealerCard
+                            key={dealer.id}
+                            dealer={dealer}
+                            downsCount={downsTodayByDealer[dealer.id] || 0}
+                            nowMs={now}
+                            busy={busyDealerId === dealer.id}
+                            onEdit={setEditingDealer}
+                            onRotate={setRotatingDealer}
+                            onBreak={(d) => handleStatusAction(d, 'break')}
+                            onReturn={(d) => handleStatusAction(d, 'return')}
+                            onClockOff={handleClockOff}
+                            onToggleArchive={handleToggleArchive}
+                            onDelete={handleDeleteDealer}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {/* Available */}
                   {availableDealers.length > 0 && (
                     <section>
                       <h2 className="font-semibold text-white mb-3">
@@ -600,19 +1121,56 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
                           <DealerCard
                             key={dealer.id}
                             dealer={dealer}
+                            downsCount={downsTodayByDealer[dealer.id] || 0}
+                            nowMs={now}
+                            busy={busyDealerId === dealer.id}
                             onEdit={setEditingDealer}
                             onRotate={setRotatingDealer}
+                            onBreak={(d) => handleStatusAction(d, 'break')}
+                            onReturn={(d) => handleStatusAction(d, 'return')}
+                            onClockOff={handleClockOff}
+                            onToggleArchive={handleToggleArchive}
+                            onDelete={handleDeleteDealer}
                           />
                         ))}
                       </div>
                     </section>
                   )}
 
-                  {filteredDealers.length === 0 && (
+                  {/* Off Duty */}
+                  {offDutyDealers.length > 0 && (
+                    <section>
+                      <h2 className="font-semibold text-[#BDD0E2] mb-3 flex items-center gap-2">
+                        <Power className="w-5 h-5 text-[#9FB3C8]" />
+                        Off Duty ({offDutyDealers.length})
+                      </h2>
+                      <div className="grid md:grid-cols-2 gap-4">
+                        {offDutyDealers.map(dealer => (
+                          <DealerCard
+                            key={dealer.id}
+                            dealer={dealer}
+                            downsCount={downsTodayByDealer[dealer.id] || 0}
+                            nowMs={now}
+                            busy={busyDealerId === dealer.id}
+                            onEdit={setEditingDealer}
+                            onRotate={setRotatingDealer}
+                            onBreak={(d) => handleStatusAction(d, 'break')}
+                            onReturn={(d) => handleStatusAction(d, 'return')}
+                            onClockOff={handleClockOff}
+                            onToggleArchive={handleToggleArchive}
+                            onDelete={handleDeleteDealer}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {enrichedDealers.length === 0 && (
                     <div className="cmd-panel p-8 text-center">
                       <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                       <p className="text-[#BDD0E2]">No Dealers Found</p>
                       <button
+                        type="button"
                         onClick={() => setShowAddModal(true)}
                         className="mt-4 px-6 py-2 cmd-btn cmd-btn-primary"
                       >
@@ -628,11 +1186,11 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
               {/* Rotation History */}
               <div className="cmd-panel">
                 <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
-                  <h2 className="font-semibold text-white">Recent Rotations</h2>
-                  <span className="text-sm text-[#BDD0E2]">{rotations.length} Total</span>
+                  <h2 className="font-semibold text-white">Today&apos;s Rotation History</h2>
+                  <span className="text-sm text-[#BDD0E2]">{historyWithPrev.length} Total</span>
                 </div>
 
-                {rotations.length === 0 ? (
+                {historyWithPrev.length === 0 ? (
                   <div className="p-8 text-center">
                     <RotateCw className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
                     <p className="text-[#BDD0E2]">No Rotation History Yet</p>
@@ -642,44 +1200,51 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
                   </div>
                 ) : (
                   <div className="divide-y divide-[#445E77]">
-                    {rotations.map((rotation) => {
+                    {historyWithPrev.map((rotation) => {
                       const dealer = dealers.find(d => d.id === rotation.dealer_id);
-                      // Rotation rows store table_number/table_id (no from/to columns)
-                      const fromTable = null;
-                      const toTable = rotation.table_number != null
-                        ? { table_number: rotation.table_number }
-                        : tables.find(t => t.id === rotation.table_id);
+                      const toTableNum = rotation.commander_tables?.table_number ?? rotation.table_number
+                        ?? tables.find(t => t.id === rotation.table_id)?.table_number ?? null;
+                      const fromLabel = rotation._prevTableNumber != null
+                        ? `Table ${rotation._prevTableNumber}`
+                        : 'Start';
+                      const toLabel = toTableNum != null ? `Table ${toTableNum}` : 'Off';
+                      const isActive = !rotation.ended_at;
+                      const mins = isActive
+                        ? minutesSince(rotation.started_at, now)
+                        : durationMinutes(rotation.started_at, rotation.ended_at);
 
                       return (
                         <div key={rotation.id} className="p-4 flex items-center gap-4">
-                          <div className="w-10 h-10 rounded-full bg-[#31A24C]/10 flex items-center justify-center">
-                            <RotateCw className="w-5 h-5 text-[#31A24C]" />
+                          <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isActive ? 'bg-[#1981EC]/15' : 'bg-[#31A24C]/15'}`}>
+                            <RotateCw className={`w-5 h-5 ${isActive ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`} />
                           </div>
 
-                          <div className="flex-1">
-                            <p className="font-medium text-white">
-                              {dealer?.name || rotation.dealer_name || 'Unknown Dealer'}
-                            </p>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="font-semibold text-white truncate">
+                                {dealer?.name || rotation.commander_dealers?.name || rotation.dealer_name || 'Unknown Dealer'}
+                              </p>
+                              {isActive && (
+                                <span className="px-2 py-0.5 rounded text-xs font-semibold bg-[#1981EC]/15 text-[#86DAFF]">
+                                  Active
+                                </span>
+                              )}
+                            </div>
                             <div className="flex items-center gap-2 text-sm text-[#BDD0E2]">
-                              <span>
-                                {fromTable ? `Table ${fromTable.table_number}` : rotation.from_table_id ? 'Previous Table' : 'Off'}
-                              </span>
+                              <span>{fromLabel}</span>
                               <ArrowRight className="w-4 h-4" />
-                              <span>
-                                {toTable ? `Table ${toTable.table_number}` : rotation.to_table_id ? 'New Table' : 'Off'}
-                              </span>
+                              <span>{toLabel}</span>
+                              <span className="text-[#86DAFF] font-semibold">· {mins}m</span>
                             </div>
                           </div>
 
-                          <div className="text-right">
+                          <div className="text-right flex-shrink-0">
                             <p className="text-sm text-white">
-                              {new Date(rotation.started_at || rotation.rotated_at || rotation.created_at).toLocaleTimeString('en-US', {
-                                hour: 'numeric',
-                                minute: '2-digit'
-                              })}
+                              {formatClientTime(rotation.started_at, { hour: 'numeric', minute: '2-digit' })}
+                              {rotation.ended_at ? ` – ${formatClientTime(rotation.ended_at, { hour: 'numeric', minute: '2-digit' })}` : ''}
                             </p>
                             <p className="text-xs text-[#BDD0E2]">
-                              {new Date(rotation.started_at || rotation.rotated_at || rotation.created_at).toLocaleDateString()}
+                              {formatClientDate(rotation.started_at)}
                             </p>
                           </div>
                         </div>
@@ -689,8 +1254,8 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
                 )}
               </div>
 
-              {/* Rotation Tips */}
-              <div className="bg-[#0C55C0]/10 rounded-xl p-4 flex items-start gap-3">
+              {/* Rotation Best Practices */}
+              <div className="bg-[#0C55C0]/10 border border-[#2A4560] rounded-xl p-4 flex items-start gap-3">
                 <AlertCircle className="w-5 h-5 text-[#86DAFF] flex-shrink-0 mt-0.5" />
                 <div>
                   <p className="font-medium text-[#86DAFF]">Rotation Best Practices</p>
@@ -724,13 +1289,15 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
         {rotatingDealer && (
           <RotateModal
             dealer={rotatingDealer}
-            tables={tables.filter(t => t.current_game)}
+            tables={tables}
             onSubmit={handleRotate}
             onClose={() => setRotatingDealer(null)}
           />
         )}
       </div>
-    
+
+      <ConfirmDialog />
+
       {/* TOAST */}
       {toast && (
         <div style={{
@@ -740,14 +1307,20 @@ const res = await commanderFetch('/api/commander/dealers/rotations', {
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', padding: 0, marginLeft: 8, display: 'flex', alignItems: 'center',
+            }}
+          >
+            <X size={16} />
+          </button>
         </div>
       )}
     </CommanderLayout>

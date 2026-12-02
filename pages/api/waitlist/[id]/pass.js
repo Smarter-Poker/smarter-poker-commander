@@ -10,17 +10,23 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+// Auth: STAFF_WRITE - requires staff write access
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -35,6 +41,12 @@ export default async function handler(req, res) {
     }
 
     const { id } = req.query;
+    if (!id) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Waitlist Entry ID Required' }
+      });
+    }
 
     try {
       // Get current entry
@@ -51,24 +63,41 @@ export default async function handler(req, res) {
         });
       }
 
-      // Track pass count for informational purposes
+      // Fail-closed cross-venue ownership check (P0-7)
+      if (
+        staff.venue_id === undefined || staff.venue_id === null ||
+        entry.venue_id === undefined || entry.venue_id === null ||
+        String(staff.venue_id) !== String(entry.venue_id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+        });
+      }
+
+      // Track pass count using post-increment value (P0-7 off-by-one fix)
       const maxPasses = 3;
       const currentPassCount = entry.pass_count || 0;
+      const newPassCount = currentPassCount + 1;
 
-      // Move player to bottom of list: get max position for same game at this venue
+      // Move player to bottom of list: get max position for same normalized game+stakes at this venue
       let newPosition = (entry.position || 0) + 1;
       try {
-        const { data: maxEntry } = await getSupabase()
+        const { data: sameGameEntries } = await getSupabase()
           .from('commander_waitlist')
-          .select('position')
+          .select('position, stakes')
           .eq('venue_id', entry.venue_id)
-          .eq('game_type', entry.game_type)
-          .eq('stakes', entry.stakes)
+          .ilike('game_type', entry.game_type || '')
           .in('status', ['waiting', 'called'])
           .order('position', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (maxEntry?.position) newPosition = maxEntry.position + 1;
+          .limit(200);
+
+        const targetStakes = normalizeStakes(entry.stakes);
+        const matched = (sameGameEntries || []).filter(e => normalizeStakes(e.stakes) === targetStakes);
+        if (matched.length > 0) {
+          const maxPos = Math.max(...matched.map(e => Number(e.position) || 0));
+          if (maxPos >= newPosition) newPosition = maxPos + 1;
+        }
       } catch { /* use fallback */ }
 
       // Set status back to waiting, move to bottom position
@@ -77,7 +106,7 @@ export default async function handler(req, res) {
         .update({
           last_called_at: new Date().toISOString(),
           status: 'waiting',
-          pass_count: (entry.pass_count || 0) + 1,
+          pass_count: newPassCount,
           position: newPosition
         })
         .eq('id', id)
@@ -87,20 +116,24 @@ export default async function handler(req, res) {
       if (error) throw error;
 
       // Audit log
-      await logAction({ action: 'pass', category: 'waitlist' }, {
-        venueId: staff.venue_id,
-        staffId: staff.id,
-        targetId: id,
-        targetType: 'commander_waitlist',
-        targetName: entry.player_name || 'Player',
-        req
-      });
+      try {
+        await logAction({ action: 'pass', category: 'waitlist' }, {
+          venueId: staff.venue_id,
+          staffId: staff.id,
+          targetId: id,
+          targetType: 'commander_waitlist',
+          targetName: entry.player_name || 'Player',
+          metadata: { pass_count: newPassCount, new_position: newPosition },
+          req
+        });
+      } catch { /* audit non-blocking */ }
 
       return res.status(200).json({
         success: true,
         data: {
           entry: updated,
-          passes_remaining: maxPasses - currentPassCount
+          pass_count: newPassCount,
+          passes_remaining: Math.max(0, maxPasses - newPassCount)
         }
       });
     } catch (error) {
@@ -112,8 +145,8 @@ export default async function handler(req, res) {
     }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
   }
 }

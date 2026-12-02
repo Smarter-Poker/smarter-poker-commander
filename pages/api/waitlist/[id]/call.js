@@ -1,6 +1,6 @@
 /**
  * Commander Call Player API - POST /api/commander/waitlist/:id/call [Staff]
- * Call a player from the waitlist
+ * Call or re-call a player from the waitlist
  * Reference: API_REFERENCE.md - Waitlist section
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -11,12 +11,12 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 // Twilio SMS Integration
@@ -46,14 +46,12 @@ async function sendTwilioSMS(to, message) {
       }
     );
 
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (response.ok) {
       return { success: true, sid: data.sid };
-    } else {
-      console.warn('Twilio error:', data);
-      return { success: false, error: data.message };
     }
+    console.warn('Twilio error:', data);
+    return { success: false, error: data.message || `Request Failed (${response.status})` };
   } catch (error) {
     console.warn('Twilio SMS error:', error);
     return { success: false, error: error.message };
@@ -87,23 +85,23 @@ async function sendOneSignalPush(userId, title, message, data = {}) {
       })
     });
 
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
-    const result = await response.json();
+    const result = await response.json().catch(() => ({}));
     if (response.ok && !result.errors) {
       return { success: true, id: result.id };
-    } else {
-      console.warn('OneSignal error:', result);
-      return { success: false, error: result.errors?.[0] || 'Push Failed' };
     }
+    console.warn('OneSignal error:', result);
+    return { success: false, error: result.errors?.[0] || `Push Failed (${response.status})` };
   } catch (error) {
     console.warn('OneSignal push error:', error);
     return { success: false, error: error.message };
   }
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF_WRITE - requires staff write access
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -127,11 +125,10 @@ export default async function handler(req, res) {
     }
 
     try {
-      const staff = _g; // from guardWriteStaff
+      const staff = _g;
+      const { notify_sms = true, notify_push = true, message } = req.body || {};
 
-      const { notify_sms = true, notify_push = true, message } = req.body;
-
-      // Verify entry exists and is waiting
+      // Verify entry exists
       const { data: entry, error: fetchError } = await getSupabase()
         .from('commander_waitlist')
         .select(`
@@ -152,28 +149,37 @@ export default async function handler(req, res) {
         });
       }
 
-      // Verify staff belongs to the same venue as the waitlist entry
-      if (staff.venue_id !== entry.venue_id) {
+      // Fail-closed venue ownership verification
+      if (
+        staff.venue_id === undefined || staff.venue_id === null ||
+        entry.venue_id === undefined || entry.venue_id === null ||
+        String(staff.venue_id) !== String(entry.venue_id)
+      ) {
         return res.status(403).json({
           success: false,
           error: { code: 'FORBIDDEN', message: 'Staff Is Not Authorized For This Venue' }
         });
       }
 
-      if (entry.status !== 'waiting') {
+      // P0-8: Allow calling both 'waiting' AND re-calling already 'called' players
+      if (!['waiting', 'called'].includes(entry.status)) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'Entry Is Not In Waiting Status' }
+          error: { code: 'VALIDATION_ERROR', message: 'Entry Is Not Eligible To Be Called' }
         });
       }
 
-      // Update entry status to called
+      const isRecall = entry.status === 'called';
+      const nextCallCount = (entry.call_count || 0) + 1;
+      const now = new Date().toISOString();
+
+      // Update entry status to called and increment call_count
       const { data: updatedEntry, error: updateError } = await getSupabase()
         .from('commander_waitlist')
         .update({
           status: 'called',
-          call_count: (entry.call_count || 0) + 1,
-          last_called_at: new Date().toISOString()
+          call_count: nextCallCount,
+          last_called_at: now
         })
         .eq('id', id)
         .select()
@@ -187,24 +193,38 @@ export default async function handler(req, res) {
         });
       }
 
+      // Lookup venue call timeout setting (non-blocking)
+      let timeoutMinutes = 5;
+      try {
+        const { data: venueSettings } = await getSupabase()
+          .from('commander_venue_settings')
+          .select('call_timeout_minutes')
+          .eq('venue_id', entry.venue_id)
+          .maybeSingle();
+        if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
+          timeoutMinutes = Number(venueSettings.call_timeout_minutes);
+        }
+      } catch { /* fallback to default */ }
+
       // Send notifications
       const notifications = [];
       const notificationMessage = message ||
-        `Your seat is ready at ${entry.poker_venues?.name || 'the venue'} for ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please check in within 5 minutes.`;
+        `${isRecall ? 'Reminder: ' : ''}Your seat is ready at ${entry.poker_venues?.name || 'the venue'} for ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please check in within ${timeoutMinutes} minutes.`;
 
-      // Create notification record
       if (entry.player_id || entry.player_phone) {
         const notificationData = {
           venue_id: entry.venue_id,
           player_id: entry.player_id || null,
           notification_type: 'called_for_seat',
-          title: 'Seat Available',
+          title: isRecall ? 'Seat Reminder' : 'Seat Available',
           message: notificationMessage,
           status: 'pending',
           metadata: {
             waitlist_id: entry.id,
             game_type: entry.game_type,
-            stakes: entry.stakes
+            stakes: entry.stakes,
+            call_count: nextCallCount,
+            is_recall: isRecall
           }
         };
 
@@ -219,13 +239,11 @@ export default async function handler(req, res) {
             .select()
             .maybeSingle();
 
-          if (!smsError) {
+          if (!smsError && smsNotification) {
             notifications.push(smsNotification);
 
-            // Send SMS via Twilio
             const smsResult = await sendTwilioSMS(entry.player_phone, notificationMessage);
 
-            // Update notification status
             await getSupabase()
               .from('commander_notifications')
               .update({
@@ -252,24 +270,23 @@ export default async function handler(req, res) {
             .select()
             .maybeSingle();
 
-          if (!pushError) {
+          if (!pushError && pushNotification) {
             notifications.push(pushNotification);
 
-            // Send push via OneSignal
             const pushResult = await sendOneSignalPush(
               entry.player_id,
-              'Seat Available',
+              isRecall ? 'Seat Reminder' : 'Seat Available',
               notificationMessage,
               {
                 type: 'seat_ready',
                 waitlist_id: entry.id,
                 venue_id: entry.venue_id,
                 game_type: entry.game_type,
-                stakes: entry.stakes
+                stakes: entry.stakes,
+                call_count: nextCallCount
               }
             );
 
-            // Update notification status
             await getSupabase()
               .from('commander_notifications')
               .update({
@@ -304,19 +321,25 @@ export default async function handler(req, res) {
       }
 
       // Audit log
-      await logAction(AuditActions.WAITLIST_CALL, {
-        venueId: staff.venue_id,
-        staffId: staff.id,
-        targetId: id,
-        targetType: 'commander_waitlist',
-        targetName: entry.player_name || 'Player',
-        req
-      });
+      try {
+        await logAction(AuditActions.WAITLIST_CALL, {
+          venueId: staff.venue_id,
+          staffId: staff.id,
+          targetId: id,
+          targetType: 'commander_waitlist',
+          targetName: entry.player_name || 'Player',
+          metadata: { call_count: nextCallCount, is_recall: isRecall },
+          req
+        });
+      } catch { /* audit non-blocking */ }
 
       return res.status(200).json({
         success: true,
         data: {
           entry: updatedEntry,
+          is_recall: isRecall,
+          call_count: nextCallCount,
+          timeout_minutes: timeoutMinutes,
           notifications_sent: notifications.length
         }
       });
@@ -329,8 +352,8 @@ export default async function handler(req, res) {
     }
 
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) return res.status(500).json({ success: false, error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' } });
   }
 }

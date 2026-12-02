@@ -1,81 +1,124 @@
 /**
  * Game Types Configuration API
- * GET    /api/commander/game-types - List game types for venue
- * POST   /api/commander/game-types - Create new game type
- * PUT    /api/commander/game-types?id=X - Update game type
- * DELETE /api/commander/game-types?id=X - Deactivate game type
+ * GET    /api/commander/game-types - List game types for venue (any authenticated staff)
+ * POST   /api/commander/game-types - Create new game type (manager/owner)
+ * PUT    /api/commander/game-types?id=X - Update game type or batch reorder (manager/owner)
+ * DELETE /api/commander/game-types?id=X[&hard=true] - Archive or permanently delete game type (manager/owner)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardManager } from '../../src/lib/commander/auth';
+import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function validateGameTypeNumbers({ min_buyin, max_buyin, max_players, rake_percent, rake_cap, time_rate }) {
+  if (min_buyin !== undefined && (Number.isNaN(Number(min_buyin)) || Number(min_buyin) < 0)) {
+    return 'Min Buy-In Must Be Zero Or Greater';
+  }
+  if (max_buyin !== undefined && (Number.isNaN(Number(max_buyin)) || Number(max_buyin) < 0)) {
+    return 'Max Buy-In Must Be Zero Or Greater';
+  }
+  const minVal = min_buyin !== undefined ? Number(min_buyin) : 0;
+  const maxVal = max_buyin !== undefined ? Number(max_buyin) : 0;
+  if (maxVal > 0 && minVal > 0 && maxVal < minVal) {
+    return 'Max Buy-In Must Be At Least Min Buy-In';
+  }
+  if (max_players !== undefined) {
+    const mp = Number(max_players);
+    if (!Number.isInteger(mp) || mp < 2 || mp > 10) {
+      return 'Max Seats Must Be Between 2 And 10';
     }
-    return _supabase;
+  }
+  if (rake_percent !== undefined && (Number.isNaN(Number(rake_percent)) || Number(rake_percent) < 0 || Number(rake_percent) > 100)) {
+    return 'Rake Percent Must Be Between 0 And 100';
+  }
+  if (rake_cap !== undefined && (Number.isNaN(Number(rake_cap)) || Number(rake_cap) < 0)) {
+    return 'Rake Cap Must Be Zero Or Greater';
+  }
+  if (time_rate !== undefined && (Number.isNaN(Number(time_rate)) || Number(time_rate) < 0)) {
+    return 'Time Rate Must Be Zero Or Greater';
+  }
+  return null;
 }
 
 export default async function handler(req, res) {
   try {
+    // Venue-scoped catalog varies by staff session and mutates via CRUD:
+    // NEVER allow public CDN caching (prevents cross-venue cache leak & stale edits).
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardManager(req, res); if (!_g) return;
+    // GET is readable by any authenticated staff at the venue (Open Game, Table Assignments, Tables, Waitlist);
+    // mutations require owner or manager role. Both PIN sessions and Owner sessions are accepted by guardStaff/guardManager.
+    const _g = req.method === 'GET'
+      ? await guardStaff(req, res)
+      : await guardManager(req, res);
+    if (!_g) return;
 
     try {
-      const authHeader = req.headers.authorization;
-      if (!authHeader) return res.status(401).json({ success: false, error: 'Authorization Required' });
-      const token = authHeader.replace('Bearer ', '');
-      const { data: authData } = await getSupabase().auth.getUser(token);
-      const user = authData?.user;
-      if (!user) return res.status(401).json({ success: false, error: 'Invalid Token' });
+      let staff = {
+        id: _g.id || _g.user_id || _g.linked_user_id || null,
+        venue_id: _g.venue_id,
+        role: _g.role,
+        name: _g.display_name || _g.name || 'Staff',
+      };
 
-      // MULTI-CLUB FIX (2026-08-20): the ACTIVE venue comes from the
-      // HMAC-verified staff session guardManager already validated (_g) —
-      // never from "the user's first staff row". The old unscoped
-      // .eq('user_id').maybeSingle() lookup ERRORED for anyone with staff
-      // rows at 2+ venues (every multi-club owner) and could resolve the
-      // wrong venue for staff working at several rooms.
-      let staff = { venue_id: _g.venue_id, role: _g.role, name: _g.display_name || 'Staff' };
-
-      if (!staff.venue_id) {
-        // Legacy fallback (sessions without venue_id): scoped, deterministic
-        const { data: staffRow } = await getSupabase()
-          .from('commander_staff')
-          .select('venue_id, role, name:display_name')
-          .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
-          .eq('is_active', true)
-          .limit(1)
-          .maybeSingle();
-        if (staffRow) {
-          staff = staffRow;
-        } else {
-          const { data: sub } = await getSupabase()
-            .from('commander_subscriptions')
-            .select('id, venue_id, owner_id')
-            .eq('owner_id', user.id)
-            .in('status', ['active', 'trialing'])
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (sub) staff = { venue_id: sub.venue_id, role: 'owner', name: 'Owner' };
+      // Optional legacy Bearer fallback ONLY when the verified session carries no venue_id
+      if (!staff.venue_id && req.headers.authorization) {
+        try {
+          const token = String(req.headers.authorization).replace(/^Bearer\s+/i, '').trim();
+          if (token) {
+            const { data: authData } = await getSupabase().auth.getUser(token);
+            const user = authData?.user;
+            if (user) {
+              const { data: staffRow } = await getSupabase()
+                .from('commander_staff')
+                .select('id, venue_id, role, name:display_name')
+                .or(`user_id.eq.${user.id},linked_user_id.eq.${user.id}`)
+                .eq('is_active', true)
+                .limit(1)
+                .maybeSingle();
+              if (staffRow) {
+                staff = { ...staffRow, id: staffRow.id || user.id };
+              } else {
+                const { data: sub } = await getSupabase()
+                  .from('commander_subscriptions')
+                  .select('id, venue_id, owner_id')
+                  .eq('owner_id', user.id)
+                  .in('status', ['active', 'trialing'])
+                  .order('created_at', { ascending: false })
+                  .limit(1)
+                  .maybeSingle();
+                if (sub) staff = { id: user.id, venue_id: sub.venue_id, role: 'owner', name: 'Owner' };
+              }
+            }
+          }
+        } catch (fallbackErr) {
+          console.warn('[game-types] Bearer fallback error:', fallbackErr?.message || fallbackErr);
         }
       }
-      if (!staff?.venue_id) return res.status(403).json({ success: false, error: 'Staff Access Required' });
+
+      if (!staff?.venue_id) {
+        return res.status(403).json({ success: false, error: 'Staff Access Required' });
+      }
 
       const venueId = staff.venue_id;
 
-      // GET - List all game types
+      // GET - List all game types for this venue
       if (req.method === 'GET') {
-        // Game type catalog changes rarely - safe to cache 5 minutes at edge
-        res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
         const showInactive = req.query.include_inactive === 'true';
         let query = getSupabase()
           .from('commander_game_types')
@@ -83,11 +126,10 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId)
           .order('sort_order', { ascending: true })
           .order('name', { ascending: true })
-          .limit(100);
+          .limit(200);
 
         if (!showInactive) {
-          query = query.eq('is_active', true)
-            .limit(100);
+          query = query.eq('is_active', true);
         }
 
         const { data, error } = await query;
@@ -101,28 +143,50 @@ export default async function handler(req, res) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
 
-        const { name, short_code, stakes, min_buyin, max_buyin, max_players,
-          rake_type, rake_percent, rake_cap, time_rate, color, notes, sort_order } = req.body;
+        const body = req.body || {};
+        const { color } = body;
+        const name = String(body.name || '').trim();
+        const short_code = String(body.short_code || '').trim().toUpperCase();
+        const stakes = String(body.stakes || '').trim();
 
         if (!name || !short_code || !stakes) {
           return res.status(400).json({ success: false, error: 'Name, Short Code, And Stakes Are Required' });
+        }
+
+        const min_buyin = body.min_buyin !== undefined ? Number(body.min_buyin) : 100;
+        const max_buyin = body.max_buyin !== undefined ? Number(body.max_buyin) : 0;
+        const max_players = body.max_players !== undefined ? Number(body.max_players) : 9;
+        const rake_type = ['pot', 'time', 'none'].includes(body.rake_type) ? body.rake_type : 'pot';
+        const rake_percent = body.rake_percent !== undefined ? Number(body.rake_percent) : 5.00;
+        const rake_cap = body.rake_cap !== undefined ? Number(body.rake_cap) : 15.00;
+        const time_rate = body.time_rate !== undefined ? Number(body.time_rate) : 0;
+        const sort_order = body.sort_order !== undefined ? Number(body.sort_order) : 0;
+
+        const validationErr = validateGameTypeNumbers({
+          min_buyin, max_buyin, max_players, rake_percent, rake_cap, time_rate,
+        });
+        if (validationErr) {
+          return res.status(400).json({ success: false, error: validationErr });
         }
 
         const { data, error } = await getSupabase()
           .from('commander_game_types')
           .insert({
             venue_id: venueId,
-            name, short_code: short_code.toUpperCase(), stakes,
-            min_buyin: min_buyin || 100,
-            max_buyin: max_buyin || 0,
-            max_players: max_players || 9,
-            rake_type: rake_type || 'pot',
-            rake_percent: rake_percent || 5.00,
-            rake_cap: rake_cap || 15.00,
-            time_rate: time_rate || 0,
+            name,
+            short_code,
+            stakes,
+            min_buyin,
+            max_buyin,
+            max_players,
+            rake_type,
+            rake_percent,
+            rake_cap,
+            time_rate,
             color: normalizeSdColor(color, '#1981EC'),
-            notes: notes || null,
-            sort_order: sort_order || 0
+            notes: body.notes ? String(body.notes).trim() : null,
+            sort_order: Number.isFinite(sort_order) ? sort_order : 0,
+            is_active: true,
           })
           .select()
           .maybeSingle();
@@ -130,35 +194,81 @@ export default async function handler(req, res) {
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
         if (!data) return res.status(500).json({ success: false, error: 'Failed To Create Game Type' });
 
-        // Log
-        await getSupabase().from('commander_system_log').insert({
-          venue_id: venueId,
-          action: 'game_type_created',
-          details: { game_type_id: data.id, name, stakes },
-          performed_by: user.id,
-          performed_by_name: staff.name
-        });
+        // Non-blocking audit log (safe for PIN sessions without Supabase user_id)
+        try {
+          await getSupabase().from('commander_system_log').insert({
+            venue_id: venueId,
+            action: 'game_type_created',
+            details: { game_type_id: data.id, name, short_code, stakes },
+            performed_by: staff.id || null,
+            performed_by_name: staff.name,
+          });
+        } catch (logErr) {
+          console.warn('[game-types] system log warning:', logErr?.message || logErr);
+        }
 
         return res.status(201).json({ success: true, data });
       }
 
-      // PUT - Update game type
+      // PUT - Update game type or batch reorder
       if (req.method === 'PUT') {
         if (!['owner', 'manager'].includes(staff.role)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
         }
 
+        const body = req.body || {};
+
+        // Batch reorder: { action: 'reorder', order: [{ id, sort_order }, ...] }
+        if (body.action === 'reorder' || Array.isArray(body.order)) {
+          const items = Array.isArray(body.order) ? body.order : [];
+          if (items.length === 0) {
+            return res.status(400).json({ success: false, error: 'Order List Is Required' });
+          }
+          const now = new Date().toISOString();
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (!item?.id) continue;
+            const orderVal = Number.isFinite(Number(item.sort_order)) ? Number(item.sort_order) : i;
+            const { error: reorderErr } = await getSupabase()
+              .from('commander_game_types')
+              .update({ sort_order: orderVal, updated_at: now })
+              .eq('id', item.id)
+              .eq('venue_id', venueId);
+            if (reorderErr) {
+              return res.status(500).json({ success: false, error: 'Failed To Reorder Game Types' });
+            }
+          }
+          return res.status(200).json({ success: true, data: { reordered: items.length } });
+        }
+
         const id = req.query.id;
         if (!id) return res.status(400).json({ success: false, error: 'Game Type ID Required' });
 
+        const validationErr = validateGameTypeNumbers({
+          min_buyin: body.min_buyin,
+          max_buyin: body.max_buyin,
+          max_players: body.max_players,
+          rake_percent: body.rake_percent,
+          rake_cap: body.rake_cap,
+          time_rate: body.time_rate,
+        });
+        if (validationErr) {
+          return res.status(400).json({ success: false, error: validationErr });
+        }
+
         const updates = {};
-        const allowed = ['name', 'short_code', 'stakes', 'min_buyin', 'max_buyin', 'max_players',
+        const allowed = [
+          'name', 'short_code', 'stakes', 'min_buyin', 'max_buyin', 'max_players',
           'rake_type', 'rake_percent', 'rake_cap', 'time_rate', 'color', 'notes',
-          'sort_order', 'is_active'];
+          'sort_order', 'is_active',
+        ];
         for (const key of allowed) {
-          if (req.body[key] !== undefined) {
-            updates[key] = key === 'short_code' ? req.body[key].toUpperCase()
+          if (req.body && req.body[key] !== undefined) {
+            updates[key] = key === 'short_code'
+              ? String(req.body[key]).trim().toUpperCase()
               : key === 'color' ? normalizeSdColor(req.body[key], '#1981EC')
+              : (key === 'name' || key === 'stakes') ? String(req.body[key]).trim()
+              : key === 'notes' ? (req.body[key] ? String(req.body[key]).trim() : null)
               : req.body[key];
           }
         }
@@ -177,7 +287,7 @@ export default async function handler(req, res) {
         return res.status(200).json({ success: true, data });
       }
 
-      // DELETE - Soft delete (deactivate)
+      // DELETE - Archive (soft delete) by default, or hard delete with ?hard=true
       if (req.method === 'DELETE') {
         if (!['owner', 'manager'].includes(staff.role)) {
           return res.status(403).json({ success: false, error: 'Manager Access Required' });
@@ -185,6 +295,22 @@ export default async function handler(req, res) {
 
         const id = req.query.id;
         if (!id) return res.status(400).json({ success: false, error: 'Game Type ID Required' });
+
+        const hardDelete = req.query.hard === 'true';
+
+        if (hardDelete) {
+          const { data, error } = await getSupabase()
+            .from('commander_game_types')
+            .delete()
+            .eq('id', id)
+            .eq('venue_id', venueId)
+            .select()
+            .maybeSingle();
+
+          if (error) return res.status(500).json({ success: false, error: 'Failed To Delete Game Type' });
+          if (!data) return res.status(404).json({ success: false, error: 'Game Type Not Found' });
+          return res.status(200).json({ success: true, data, deleted: true });
+        }
 
         const { data, error } = await getSupabase()
           .from('commander_game_types')
@@ -196,7 +322,7 @@ export default async function handler(req, res) {
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
         if (!data) return res.status(404).json({ success: false, error: 'Game Type Not Found' });
-        return res.status(200).json({ success: true, data });
+        return res.status(200).json({ success: true, data, archived: true });
       }
 
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -204,9 +330,8 @@ export default async function handler(req, res) {
       console.warn('Game types API error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

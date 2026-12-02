@@ -1,16 +1,15 @@
 /**
- * Floor Calls - Complete Rebuild
+ * Floor Calls - Complete Table Captain 1:1+ Queue
  * /commander/floor-calls
  *
  * Floor managers see:
- * - Live queue sorted by priority → time
- * - Category filter pills
- * - One-tap acknowledge → on-my-way → resolve
- * - New Call creation modal
- * - History with response time metrics
- * - Sound/vibration alerts for urgent calls
- *
- * Designed for quick triage on mobile.
+ * - Live queue sorted by priority -> elapsed time
+ * - Category & Priority filter pills
+ * - Instant sound/visual alert on new urgent/pending floor calls
+ * - SLA escalation timers (>3m cyan warning, >5m crimson critical)
+ * - Claim/Acknowledge, On My Way, Release/Unclaim, Resolve (with notes), Cancel
+ * - New Call modal with live tappable active table grid + manual fallback
+ * - History with response time metrics & CSV export
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { busEmit } from '../../src/engine/EventBus';
@@ -18,28 +17,37 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
-import { Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX, Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight, CheckCircle2, Timer } from 'lucide-react';
+import {
+  Check, Clock, Loader2, RefreshCw, Bell, Plus, X, Volume2, VolumeX,
+  Users, Shield, Wrench, DollarSign, Gavel, Coffee, HelpCircle, ArrowRight,
+  CheckCircle2, Timer, Utensils, ArrowLeftRight, Undo2, Download, AlertTriangle
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
-import { getToken, getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
 
 /* ─── Constants ──────────────────────────────────────────────── */
 
 const PRIORITY_CONFIG = {
-  urgent: { color: '#EF4444', label: 'URGENT', bg: 'rgba(239,68,68,0.12)', border: 'rgba(239,68,68,0.4)' },
-  high: { color: '#22D3EE', label: 'HIGH', bg: 'rgba(34, 211, 238,0.10)', border: 'rgba(34, 211, 238,0.3)' },
-  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236,0.08)', border: 'rgba(25, 129, 236,0.2)' },
-  low: { color: '#9FB3C8', label: 'Low', bg: 'rgba(138,141,145,0.08)', border: 'rgba(138,141,145,0.2)' } };
+  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.14)', border: 'rgba(239,68,68,0.45)' },
+  high: { color: '#22D3EE', label: 'High', bg: 'rgba(34,211,238,0.12)', border: 'rgba(34,211,238,0.35)' },
+  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25,129,236,0.10)', border: 'rgba(25,129,236,0.28)' },
+  low: { color: '#9FB3C8', label: 'Low', bg: 'rgba(159,179,200,0.08)', border: 'rgba(159,179,200,0.24)' },
+};
 
 const STATUS_CONFIG = {
   pending: { color: '#EF4444', label: 'Pending', icon: Bell },
-  acknowledged: { color: '#22D3EE', label: 'Acknowledged', icon: Check },
+  acknowledged: { color: '#22D3EE', label: 'Claimed', icon: Check },
   en_route: { color: '#1981EC', label: 'En Route', icon: ArrowRight },
   resolved: { color: '#31A24C', label: 'Resolved', icon: CheckCircle2 },
-  cancelled: { color: '#6B7280', label: 'Cancelled', icon: X } };
+  cancelled: { color: '#9FB3C8', label: 'Cancelled', icon: X },
+};
 
 const REASON_CONFIG = {
   dispute: { icon: Gavel, label: 'Dispute', color: '#EF4444' },
@@ -47,21 +55,36 @@ const REASON_CONFIG = {
   buyin: { icon: DollarSign, label: 'Buy-In / Cash', color: '#31A24C' },
   player_issue: { icon: Users, label: 'Player Issue', color: '#38BDF8' },
   security: { icon: Shield, label: 'Security', color: '#EF4444' },
-  maintenance: { icon: Wrench, label: 'Maintenance', color: '#6B7280' },
+  food_beverage: { icon: Utensils, label: 'Food & Drink', color: '#86DAFF' },
+  table_change: { icon: ArrowLeftRight, label: 'Table Change', color: '#5AA9FF' },
   dealer_relief: { icon: Coffee, label: 'Dealer Relief', color: '#5AA9FF' },
   floor_assistance: { icon: Bell, label: 'Floor Assist', color: '#1981EC' },
-  other: { icon: HelpCircle, label: 'Other', color: '#BDD0E2' } };
+  maintenance: { icon: Wrench, label: 'Maintenance', color: '#9FB3C8' },
+  other: { icon: HelpCircle, label: 'Other', color: '#BDD0E2' },
+};
 
 const PRIORITY_ORDER = { urgent: 0, high: 1, normal: 2, low: 3 };
+const SLA_WARN_SEC = 180; // 3 minutes
+const SLA_CRIT_SEC = 300; // 5 minutes
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /* ─── Helpers ────────────────────────────────────────────────── */
 
-function timeAgo(dateStr) {
-  if (!dateStr) return '';
-  const diff = Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000);
-  if (diff < 0) return 'Now';
+function elapsedSeconds(dateStr, nowMs) {
+  if (!dateStr || !nowMs) return 0;
+  const diff = Math.floor((nowMs - new Date(dateStr).getTime()) / 1000);
+  return diff > 0 ? diff : 0;
+}
+
+function formatElapsed(dateStr, nowMs) {
+  if (!dateStr || !nowMs) return '--';
+  const diff = elapsedSeconds(dateStr, nowMs);
   if (diff < 60) return `${diff}s`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`;
+  if (diff < 3600) {
+    const m = Math.floor(diff / 60);
+    const s = diff % 60;
+    return `${m}m ${s < 10 ? '0' : ''}${s}s`;
+  }
   return `${Math.floor(diff / 3600)}h ${Math.floor((diff % 3600) / 60)}m`;
 }
 
@@ -72,8 +95,6 @@ function formatDuration(seconds) {
   return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
 }
 
-// 2026-08-04 audit fix: commander_floor_calls has no response_time_seconds
-// column - derive it from responded_at/created_at.
 function responseSeconds(call) {
   if (call?.response_time_seconds != null) return call.response_time_seconds;
   if (call?.responded_at && call?.created_at) {
@@ -83,18 +104,37 @@ function responseSeconds(call) {
   return 0;
 }
 
+function getResponderDisplay(call) {
+  if (call?.responded_by_name) return call.responded_by_name;
+  if (call?.responded_by && !UUID_RE.test(String(call.responded_by))) {
+    return String(call.responded_by);
+  }
+  return call?.responded_by ? 'Floor Staff' : '';
+}
+
+function extractErrorMsg(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  return fallback;
+}
+
 /* ─── Page ───────────────────────────────────────────────────── */
 
 export default function FloorCalls() {
   const router = useRouter();
-
-  // ── EventBus: Commander session telemetry ──
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-floor-calls'); }, []);
+
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
   const [calls, setCalls] = useState([]);
   const [resolved, setResolved] = useState([]);
+  const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState('active'); // active | history
+  const [loadError, setLoadError] = useState(null);
+  const [tab, setTab] = useState('active');
   const [now, setNow] = useClientNow({ asNumber: true });
   const [reasonFilter, setReasonFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -103,7 +143,10 @@ export default function FloorCalls() {
   const [resolveModal, setResolveModal] = useState(null);
   const [resolveNote, setResolveNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const prevPendingRef = useRef(0);
+  const [actionLoadingId, setActionLoadingId] = useState(null);
+  const [urgentFlashBanner, setUrgentFlashBanner] = useState(null);
+  const prevPendingIdsRef = useRef(new Set());
+  const hasHydratedRef = useRef(false);
   const audioRef = useRef(null);
 
   // New call form state
@@ -112,151 +155,277 @@ export default function FloorCalls() {
   const [newPriority, setNewPriority] = useState('normal');
   const [newDesc, setNewDesc] = useState('');
 
-  // Auth
-  const getAuth = () => {
-    const token = typeof window !== 'undefined'
-      ? getToken() : null;
-    const staffSession = typeof window !== 'undefined'
-      ? getStaffSession() || '' : '';
-    let venueId = '';
-    try { venueId = JSON.parse(staffSession).venue_id || ''; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-    return { token, staffSession, venueId };
-  };
-
-  const [venueId] = useState(() => {
-    return getVenueId();
-  });
-
-  // ── Toast notification state ──
+  // Toast notification state
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  /* ─── API ──────────────────────────────────────────────────── */
-
-  const fetchCalls = useCallback(async () => {
-    try {
-      const { token, staffSession, venueId: vid } = getAuth();
-      const headers = { };
-
-      const [activeRes, resolvedRes] = await Promise.all([
-        commanderFetch(`/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${vid}`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/floor-calls?status=resolved&venue_id=${vid}&limit=30`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-      ]);
-
-      const allActive = (activeRes.data || []).sort((a, b) => {
-        const pA = PRIORITY_ORDER[a.priority] ?? 2;
-        const pB = PRIORITY_ORDER[b.priority] ?? 2;
-        if (pA !== pB) return pA - pB;
-        return new Date(a.created_at) - new Date(b.created_at);
-      });
-
-      setCalls(allActive);
-      setResolved(resolvedRes.data || []);
-    } catch (err) { console.warn('Floor calls fetch error:', err); }
-    finally { setLoading(false); }
-  }, []);
-
-  // Commander Data Bus - both BroadcastChannel (instant) + Supabase Realtime (cross-device)
-  useCommanderSync(venueId, fetchCalls, { entities: ['floor_calls', 'tables'] });
-
-  // Polling + clock
+  // Auth guard
   useEffect(() => {
-    const _c = new AbortController(); fetchCalls(_c.signal);
-    const poll = setInterval(() => fetchCalls(_c.signal), 30000); // fallback - real-time sync handles instant updates
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
-  }, [fetchCalls]);
-
-  // Sound alert when new pending calls arrive
-  useEffect(() => {
-    const pendingCount = calls.filter(c => c.status === 'pending').length;
-    if (pendingCount > prevPendingRef.current && soundOn) {
-      playAlert();
-      busEmit.screenShake('medium');
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return;
     }
-    prevPendingRef.current = pendingCount;
-  }, [calls, soundOn]);
+    try {
+      const parsed = JSON.parse(stored);
+      if (!parsed || !parsed.venue_id) {
+        router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+        return;
+      }
+      setStaff(parsed);
+      setVenueId(parsed.venue_id);
+    } catch {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+    }
+  }, [router]);
 
-  const playAlert = () => {
+  /* ─── Sound Alert ──────────────────────────────────────────── */
+
+  const playAlert = useCallback((isUrgent = false) => {
     try {
       if (!audioRef.current) {
         audioRef.current = new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAAD+/wIA+/8EAPz/AwD+/wEA//8BAAAA//8AAAEA//8BAAAA/v8CAAEA/v8DAAEA/f8EAAIA/P8GAAQA+v8IAAgA9/8MAA4A8/8SABgA7f8bACMA5f8nADEA2v81AEEA0P9GAE8Axf9eAGMAuf92AHsAr/+SAJEAo/+sAKoAmf/EAMMAlP/dAN0AkP/2APYA');
       }
       audioRef.current.currentTime = 0;
       audioRef.current.play().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-      if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate(isUrgent ? [250, 100, 250, 100, 250] : [200, 100, 200]);
+      }
     } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-  };
+  }, []);
+
+  /* ─── API Fetch ────────────────────────────────────────────── */
+
+  const fetchCalls = useCallback(async (signal) => {
+    if (!venueId) return;
+    const sigOpt = signal instanceof AbortSignal ? { signal } : {};
+    try {
+      const [activeResp, resolvedResp, tablesResp] = await Promise.all([
+        commanderFetch(`/api/commander/floor-calls?status=pending,acknowledged,en_route&venue_id=${venueId}`, sigOpt),
+        commanderFetch(`/api/commander/floor-calls?status=resolved,cancelled&venue_id=${venueId}&limit=50`, sigOpt),
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, sigOpt),
+      ]);
+
+      const [activeJson, resolvedJson, tablesJson] = await Promise.all([
+        readJson(activeResp),
+        readJson(resolvedResp),
+        readJson(tablesResp),
+      ]);
+
+      if (apiFailed(activeResp, activeJson)) {
+        setLoadError(apiError(activeResp, activeJson, 'Floor Calls'));
+        setCalls([]);
+      } else {
+        setLoadError(null);
+        const rawActive = asArray(activeJson?.data);
+        const sorted = [...rawActive].sort((a, b) => {
+          const pA = PRIORITY_ORDER[a?.priority] ?? 2;
+          const pB = PRIORITY_ORDER[b?.priority] ?? 2;
+          if (pA !== pB) return pA - pB;
+          return new Date(a?.created_at || 0).getTime() - new Date(b?.created_at || 0).getTime();
+        });
+        setCalls(sorted);
+      }
+
+      if (!apiFailed(resolvedResp, resolvedJson)) {
+        setResolved(asArray(resolvedJson?.data));
+      }
+
+      if (!apiFailed(tablesResp, tablesJson)) {
+        const tData = apiData(tablesJson);
+        const tList = asArray(tData.tables).length > 0 ? asArray(tData.tables) : asArray(tablesJson?.data);
+        setTables(tList);
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      console.warn('Floor calls fetch error:', err);
+      setLoadError('Could Not Load Floor Calls');
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId]);
+
+  useCommanderSync(venueId, () => fetchCalls(), { entities: ['floor_calls', 'tables'] });
+
+  useEffect(() => {
+    if (!venueId) return;
+    const controller = new AbortController();
+    fetchCalls(controller.signal);
+    const poll = setInterval(() => fetchCalls(controller.signal), 30000);
+    const clock = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [venueId, fetchCalls, setNow]);
+
+  // Sound + visual alert when new pending or urgent calls arrive
+  useEffect(() => {
+    const pendingList = calls.filter(c => c.status === 'pending');
+    const currentIds = new Set(pendingList.map(c => c.id));
+
+    if (hasHydratedRef.current) {
+      const newlyArrived = pendingList.filter(c => !prevPendingIdsRef.current.has(c.id));
+      if (newlyArrived.length > 0) {
+        const urgentNew = newlyArrived.find(c => c.priority === 'urgent');
+        if (soundOn) {
+          playAlert(Boolean(urgentNew));
+          busEmit.screenShake(urgentNew ? 'high' : 'medium');
+        }
+        if (urgentNew) {
+          const rLabel = (REASON_CONFIG[urgentNew.reason] || REASON_CONFIG.other).label;
+          setUrgentFlashBanner(`Urgent Call At Table ${urgentNew.table_number}: ${rLabel}`);
+        }
+      }
+    } else if (!loading) {
+      hasHydratedRef.current = true;
+    }
+
+    prevPendingIdsRef.current = currentIds;
+  }, [calls, soundOn, loading, playAlert]);
+
+  useEffect(() => {
+    if (!urgentFlashBanner) return;
+    const t = setTimeout(() => setUrgentFlashBanner(null), 8000);
+    return () => clearTimeout(t);
+  }, [urgentFlashBanner]);
+
+  /* ─── Actions ──────────────────────────────────────────────── */
 
   const updateCall = async (id, status, resolution) => {
+    if (actionLoadingId) return false;
+    setActionLoadingId(id);
     try {
-      const { token, staffSession } = getAuth();
-      let respondedBy = '';
-      // 2026-08-04 audit fix: responded_by is a uuid column - a display name fails the cast
-      try { const s = JSON.parse(staffSession); respondedBy = s.id || s.user_id || ''; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-
-      // 2026-07-25 audit fix: handler is flat PUT /api/commander/floor-calls with {id, status, ...} in body (no /[id] PATCH route exists)
-      const res = await commanderFetch(`/api/commander/floor-calls`, {
+      const respondedBy = staff?.id || staff?.user_id || '';
+      const res = await commanderFetch('/api/commander/floor-calls', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, status, responded_by: respondedBy, resolution })
+        body: JSON.stringify({ id, status, responded_by: respondedBy, resolution }),
       });
-      if (res.ok) {
-        fetchCalls(); // Changed from fetchData() to fetchCalls() to match existing function name
-        broadcastChange('floor_calls');
-      } else {
-        // 2026-07-25 audit fix: surface non-OK responses instead of failing silently
-        let msg = 'Update Failed';
-        try { const j = await res.json(); msg = j?.error?.message || j?.error || msg; } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-        setToast({ type: 'error', text: `Update Failed (${res.status}): ${msg}` });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        const msg = extractErrorMsg(json, `Update Failed (${res.status})`);
+        setToast({ type: 'error', text: msg });
+        return false;
       }
+      await fetchCalls();
+      broadcastChange('floor_calls');
+      const labels = {
+        acknowledged: 'Call Claimed',
+        en_route: 'Marked En Route',
+        pending: 'Call Released To Queue',
+        resolved: 'Call Resolved',
+        cancelled: 'Call Cancelled',
+      };
+      setToast({ type: 'success', text: labels[status] || 'Call Updated' });
       if (status === 'resolved') busEmit.celebration('confetti');
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
+      return true;
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+      return false;
+    } finally {
+      setActionLoadingId(null);
+    }
   };
 
   const createCall = async () => {
-    if (!newTable) return;
+    if (!newTable || submitting) return;
+    const parsedTable = parseInt(newTable, 10);
+    if (!Number.isFinite(parsedTable) || parsedTable <= 0) {
+      setToast({ type: 'error', text: 'Please Enter A Valid Table Number' });
+      return;
+    }
     setSubmitting(true);
     try {
-      const { token, staffSession, venueId: vid } = getAuth();
       const res = await commanderFetch('/api/commander/floor-calls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          venue_id: vid,
-          table_number: parseInt(newTable),
+          venue_id: venueId,
+          table_number: parsedTable,
           reason: newReason,
           priority: newPriority,
-          description: newDesc,
-          called_by: 'staff'
-        })
+          description: newDesc.trim(),
+          called_by: staff?.display_name || staff?.name || 'Staff',
+        }),
       });
-      if (res.ok) {
-        setShowNewCall(false);
-        setNewTable(''); setNewReason('dispute'); setNewPriority('normal'); setNewDesc('');
-        fetchCalls();
-        broadcastChange('floor_calls');
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        const msg = extractErrorMsg(json, `Failed To Create Floor Call (${res.status})`);
+        setToast({ type: 'error', text: msg });
+        return;
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setSubmitting(false); }
+      setShowNewCall(false);
+      setNewTable('');
+      setNewReason('dispute');
+      setNewPriority('normal');
+      setNewDesc('');
+      await fetchCalls();
+      broadcastChange('floor_calls');
+      setToast({
+        type: 'success',
+        text: json?.duplicate ? 'Floor Call Already Active For This Table' : `Floor Call Created For Table ${parsedTable}`,
+      });
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleResolve = async () => {
-    if (!resolveModal) return;
+    if (!resolveModal || submitting) return;
     setSubmitting(true);
-    await updateCall(resolveModal.id, 'resolved', resolveNote || 'Resolved');
-    setResolveModal(null);
-    setResolveNote('');
+    const ok = await updateCall(resolveModal.id, 'resolved', resolveNote.trim() || 'Resolved');
     setSubmitting(false);
+    if (ok) {
+      setResolveModal(null);
+      setResolveNote('');
+    }
   };
 
-  /* ─── Filtered data ────────────────────────────────────────── */
+  const handleCancelCall = (call) => {
+    requestConfirm(
+      `Cancel Floor Call For Table ${call.table_number}?`,
+      () => updateCall(call.id, 'cancelled', 'Cancelled By Floor'),
+      { confirmLabel: 'Cancel Call', cancelLabel: 'Keep Call', variant: 'danger' }
+    );
+  };
+
+  const exportHistoryCsv = () => {
+    if (resolved.length === 0) return;
+    const header = ['Table', 'Reason', 'Priority', 'Status', 'Responder', 'Response Seconds', 'Resolution', 'Created At'];
+    const lines = [
+      header.join(','),
+      ...resolved.map(c => [
+        c.table_number ?? '',
+        (REASON_CONFIG[c.reason] || REASON_CONFIG.other).label,
+        c.priority || 'normal',
+        c.status || 'resolved',
+        getResponderDisplay(c) || 'Unassigned',
+        responseSeconds(c),
+        `"${String(c.resolution || '').replace(/"/g, '""')}"`,
+        c.created_at || '',
+      ].join(',')),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `floor-calls-history.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  /* ─── Derived Data ─────────────────────────────────────────── */
 
   const filtered = calls.filter(c => {
     if (reasonFilter !== 'all' && c.reason !== reasonFilter) return false;
@@ -266,128 +435,249 @@ export default function FloorCalls() {
 
   const pendingCount = calls.filter(c => c.status === 'pending').length;
   const urgentCount = calls.filter(c => c.priority === 'urgent' && c.status === 'pending').length;
-
-  // Stats for history
   const avgResponse = resolved.length > 0
     ? Math.round(resolved.reduce((s, c) => s + responseSeconds(c), 0) / resolved.length)
     : 0;
+
+  const sortedTables = [...tables]
+    .filter(t => t && t.table_number != null)
+    .sort((a, b) => Number(a.table_number) - Number(b.table_number));
+  const activeTables = sortedTables.filter(t =>
+    t.status === 'in_use' || (Array.isArray(t.commander_games) && t.commander_games.some(g => g && g.status !== 'closed'))
+  );
+  const pickerTables = activeTables.length > 0 ? activeTables : sortedTables;
+
+  if (!staff) {
+    return (
+      <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <Loader2 size={32} color="#86DAFF" style={{ animation: 'spin 1s linear infinite' }} />
+      </div>
+    );
+  }
 
   /* ─── Render ───────────────────────────────────────────────── */
 
   return (
     <CommanderLayout title={`Floor Calls${pendingCount > 0 ? ` (${pendingCount})` : ''}`} backHref="/commander/dashboard?card=floor">
       <SEOHead title="Commander - Floor Calls" description="Club Commander Floor Call Management." noindex={true} />
-      <div style={{ minHeight: '100vh', background: '#0D0E10', color: '#F2F7FF', fontFamily: 'Inter, sans-serif' }}>
+      <div style={{ minHeight: '100vh', background: '#040D18', color: '#F2F7FF', fontFamily: 'Inter, sans-serif' }}>
 
-        {/* ── Header ───────────────────────────────── */}
-        <div data-page-bar="" style={{ background: '#040D18', borderBottom: '1px solid #2A2B2D', padding: '6px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        {/* ── Header Bar ───────────────────────────────── */}
+        <div data-page-bar="" style={{ background: '#040D18', borderBottom: '1px solid #2A4560', padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div role="status">
             <h1 className="sr-only">Floor Calls</h1>
             <p style={{ fontSize: 13, fontWeight: 700, color: '#BDD0E2', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#BDD0E2'} aria-hidden="true" />
+              <Bell size={18} color={pendingCount > 0 ? '#EF4444' : '#86DAFF'} aria-hidden="true" />
               {pendingCount > 0 ? (
-                <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 8px', minWidth: 22, textAlign: 'center' }}>{pendingCount} Pending</span>
+                <span style={{ fontSize: 13, fontWeight: 700, background: '#EF4444', color: '#fff', borderRadius: 12, padding: '2px 10px', minWidth: 22, textAlign: 'center' }}>
+                  {pendingCount} Pending
+                </span>
               ) : 'No Pending Calls'}
             </p>
             {urgentCount > 0 && (
-              <p style={{ fontSize: 12, color: '#EF4444', fontWeight: 600, margin: '2px 0 0', animation: 'pulse-text 1.5s ease-in-out infinite' }}>
-                {urgentCount} URGENT {urgentCount === 1 ? 'Call' : 'Calls'} Waiting
+              <p style={{ fontSize: 12, color: '#EF4444', fontWeight: 700, margin: '3px 0 0', animation: 'pulse-text 1.5s ease-in-out infinite' }}>
+                {urgentCount} Urgent {urgentCount === 1 ? 'Call' : 'Calls'} Waiting
               </p>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <button onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
-              {soundOn ? <Volume2 size={16} color="#31A24C" /> : <VolumeX size={16} color="#6B7280" />}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={() => setShowNewCall(true)}
+              style={{
+                height: 44, padding: '0 14px', borderRadius: 10,
+                background: '#0C55C0', color: '#fff', border: '1px solid #1981EC',
+                fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                display: 'flex', alignItems: 'center', gap: 6,
+              }}
+            >
+              <Plus size={16} /> New Call
             </button>
-            <button onClick={fetchCalls} style={iconBtnStyle} aria-label="Refresh">
-              <RefreshCw size={16} color="#BDD0E2" />
+            <button type="button" onClick={() => setSoundOn(!soundOn)} style={iconBtnStyle} title={soundOn ? 'Mute Alerts' : 'Unmute Alerts'} aria-label={soundOn ? 'Mute Alerts' : 'Unmute Alerts'}>
+              {soundOn ? <Volume2 size={18} color="#31A24C" /> : <VolumeX size={18} color="#9FB3C8" />}
+            </button>
+            <button type="button" onClick={() => fetchCalls()} style={iconBtnStyle} aria-label="Refresh">
+              <RefreshCw size={18} color="#BDD0E2" />
             </button>
             <PageHelp
               title="Floor Calls"
-              summary="Requests From Tables For A Floor Person: Rulings, Seat Changes, Chips And Service. New Calls Arrive Live With A Sound Alert You Can Mute. Acknowledge A Call When You Go, Then Resolve It. History Keeps Every Resolved Call."
+              summary="Requests From Tables For A Floor Person: Rulings, Seat Changes, Chips And Service. New Calls Arrive Live With A Sound Alert You Can Mute. Claim A Call When You Go, Then Resolve It. History Keeps Every Resolved Call."
             />
           </div>
         </div>
 
-        {/* ── Tabs ─────────────────────────────────── */}
-        <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A2B2D' }}>
+        {/* ── Live Urgent Flash Alert Banner ──────────── */}
+        {urgentFlashBanner && (
+          <div role="alert" style={{
+            background: 'rgba(239,68,68,0.18)', borderBottom: '1px solid rgba(239,68,68,0.5)',
+            padding: '10px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: '#F2F7FF' }}>
+              <AlertTriangle size={16} color="#EF4444" />
+              <span>{urgentFlashBanner}</span>
+            </div>
+            <button type="button" onClick={() => setUrgentFlashBanner(null)} aria-label="Dismiss Alert" style={{ background: 'none', border: 'none', color: '#F2F7FF', cursor: 'pointer', padding: 4 }}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {/* ── Tabs ─────────────────────────────────────── */}
+        <div style={{ display: 'flex', background: '#040D18', borderBottom: '1px solid #2A4560' }}>
           {[
             { key: 'active', label: `Live Queue (${calls.length})`, color: '#EF4444' },
             { key: 'history', label: `History (${resolved.length})`, color: '#31A24C' },
           ].map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
+            <button
+              type="button"
+              key={t.key}
+              onClick={() => setTab(t.key)}
               style={{
-                flex: 1, padding: '12px 0', fontSize: 13, fontWeight: 600, textAlign: 'center',
+                flex: 1, padding: '12px 0', fontSize: 13, fontWeight: 700, textAlign: 'center',
                 background: 'transparent', border: 'none', cursor: 'pointer',
-                color: tab === t.key ? t.color : '#6B7280',
+                color: tab === t.key ? t.color : '#9FB3C8',
                 borderBottom: tab === t.key ? `2px solid ${t.color}` : '2px solid transparent',
-                marginBottom: -1 }}>{t.label}</button>
+                marginBottom: -1,
+              }}
+            >
+              {t.label}
+            </button>
           ))}
         </div>
 
-        {/* ── Filters (active tab only) ─────────────── */}
+        {/* ── Filters (active tab only) ────────────────── */}
         {tab === 'active' && (
-          <div style={{ padding: '10px 16px 6px', display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
-            {[
-              { key: 'all', label: 'All' },
-              ...Object.entries(REASON_CONFIG || {}).map(([k, v]) => ({ key: k, label: v.label }))
-            ].map(f => (
-              <button key={f.key} onClick={() => setReasonFilter(f.key)}
-                style={{
-                  padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                  background: reasonFilter === f.key ? '#1981EC' : '#0A1829',
-                  color: reasonFilter === f.key ? '#fff' : '#BDD0E2',
-                  border: `1px solid ${reasonFilter === f.key ? '#1981EC' : '#2A4560'}`,
-                  cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}>{f.label}</button>
-            ))}
+          <div style={{ padding: '10px 16px 6px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Priority filter pills */}
+            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
+              {[
+                { key: 'all', label: 'All Priorities', color: '#1981EC' },
+                { key: 'urgent', label: 'Urgent', color: '#EF4444' },
+                { key: 'high', label: 'High', color: '#22D3EE' },
+                { key: 'normal', label: 'Normal', color: '#1981EC' },
+                { key: 'low', label: 'Low', color: '#9FB3C8' },
+              ].map(p => (
+                <button
+                  type="button"
+                  key={p.key}
+                  onClick={() => setPriorityFilter(p.key)}
+                  style={{
+                    padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 700,
+                    background: priorityFilter === p.key ? p.color : '#0A1829',
+                    color: priorityFilter === p.key ? (p.key === 'high' ? '#040D18' : '#fff') : '#BDD0E2',
+                    border: `1px solid ${priorityFilter === p.key ? p.color : '#2A4560'}`,
+                    cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+                  }}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Category filter pills */}
+            <div style={{ display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap' }}>
+              {[
+                { key: 'all', label: 'All Reasons' },
+                ...Object.entries(REASON_CONFIG).map(([k, v]) => ({ key: k, label: v.label })),
+              ].map(f => (
+                <button
+                  type="button"
+                  key={f.key}
+                  onClick={() => setReasonFilter(f.key)}
+                  style={{
+                    padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                    background: reasonFilter === f.key ? '#0C55C0' : '#0A1829',
+                    color: reasonFilter === f.key ? '#fff' : '#BDD0E2',
+                    border: `1px solid ${reasonFilter === f.key ? '#1981EC' : '#2A4560'}`,
+                    cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
+                  }}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
-        {/* ── Content ───────────────────────────────── */}
+        {/* ── Content ──────────────────────────────────── */}
         {loading ? (
           <div style={{ padding: '80px 0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Loader2 size={32} color="#1981EC" style={{ animation: 'spin 1s linear infinite' }} />
           </div>
+        ) : loadError ? (
+          <div style={{ padding: '16px' }}>
+            <LoadError message={loadError} onRetry={() => fetchCalls()} />
+          </div>
         ) : (
-          <div style={{ padding: '8px 16px 100px' }}>
+          <div style={{ padding: '10px 16px 100px' }}>
 
             {/* ━━━ ACTIVE TAB ━━━ */}
             {tab === 'active' && (
               filtered.length === 0 ? (
                 <div style={{ padding: '60px 0', textAlign: 'center' }}>
-                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(49,162,76,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
+                  <div style={{ width: 64, height: 64, borderRadius: 32, background: 'rgba(49,162,76,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 16px' }}>
                     <Check size={28} color="#31A24C" />
                   </div>
                   <p style={{ fontSize: 18, fontWeight: 700, color: '#fff', margin: '0 0 4px' }}>All Clear</p>
-                  <p style={{ fontSize: 13, color: '#6B7280', margin: 0 }}>No Pending Floor Calls</p>
+                  <p style={{ fontSize: 13, color: '#9FB3C8', margin: 0 }}>No Active Floor Calls</p>
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {filtered.map(call => {
                     const pCfg = PRIORITY_CONFIG[call.priority] || PRIORITY_CONFIG.normal;
                     const sCfg = STATUS_CONFIG[call.status] || STATUS_CONFIG.pending;
                     const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
                     const StatusIcon = sCfg.icon;
                     const ReasonIcon = rCfg.icon;
-                    const isUrgent = call.priority === 'urgent' && call.status === 'pending';
+                    const waitSec = elapsedSeconds(call.created_at, now);
+                    const isSlaCrit = waitSec >= SLA_CRIT_SEC;
+                    const isSlaWarn = !isSlaCrit && waitSec >= SLA_WARN_SEC;
+                    const isUrgent = (call.priority === 'urgent' && call.status === 'pending') || isSlaCrit;
+                    const isBusy = actionLoadingId === call.id;
+                    const responderName = getResponderDisplay(call);
 
                     return (
-                      <div key={call.id} style={{
-                        background: '#1A1B1D', borderRadius: 14, overflow: 'hidden',
-                        border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.5)' : '#2A2B2D'}`,
-                        animation: isUrgent ? 'urgent-pulse 2s ease-in-out infinite' : 'none' }}>
+                      <div
+                        key={call.id}
+                        style={{
+                          background: '#0A1829', borderRadius: 14, overflow: 'hidden',
+                          border: `1px solid ${isUrgent ? 'rgba(239,68,68,0.65)' : isSlaWarn ? 'rgba(34,211,238,0.5)' : '#2A4560'}`,
+                          animation: isUrgent ? 'urgent-pulse 2s ease-in-out infinite' : 'none',
+                        }}
+                      >
                         {/* Card body */}
                         <div style={{ padding: '14px 16px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 18, fontWeight: 800, color: '#fff' }}>Table {call.table_number}</span>
                               <span style={{
                                 fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
-                                background: pCfg.bg, color: pCfg.color, border: `1px solid ${pCfg.border}` }}>{pCfg.label}</span>
+                                background: pCfg.bg, color: pCfg.color, border: `1px solid ${pCfg.border}`,
+                              }}>
+                                {pCfg.label}
+                              </span>
+                              {isSlaCrit && (
+                                <span style={{
+                                  fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                                  background: 'rgba(239,68,68,0.2)', color: '#EF4444', border: '1px solid rgba(239,68,68,0.5)',
+                                }}>
+                                  SLA Over 5m
+                                </span>
+                              )}
+                              {isSlaWarn && (
+                                <span style={{
+                                  fontSize: 12, fontWeight: 700, padding: '3px 8px', borderRadius: 6,
+                                  background: 'rgba(34,211,238,0.16)', color: '#22D3EE', border: '1px solid rgba(34,211,238,0.45)',
+                                }}>
+                                  SLA Over 3m
+                                </span>
+                              )}
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                              <Clock size={12} color="#6B7280" />
-                              <span style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600 }}>{timeAgo(call.created_at)}</span>
+                              <Clock size={13} color={isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#9FB3C8'} />
+                              <span style={{ fontSize: 13, color: isSlaCrit ? '#EF4444' : isSlaWarn ? '#22D3EE' : '#BDD0E2', fontWeight: 700 }}>
+                                {formatElapsed(call.created_at, now)}
+                              </span>
                             </div>
                           </div>
 
@@ -395,10 +685,11 @@ export default function FloorCalls() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
                             <div style={{
                               width: 28, height: 28, borderRadius: 8,
-                              background: `${rCfg.color}15`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              background: `${rCfg.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
                               <ReasonIcon size={14} color={rCfg.color} />
                             </div>
-                            <span style={{ fontSize: 14, fontWeight: 600, color: '#F2F7FF', textTransform: 'capitalize' }}>
+                            <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>
                               {rCfg.label}
                             </span>
                           </div>
@@ -406,52 +697,128 @@ export default function FloorCalls() {
                             <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 6px', lineHeight: 1.4 }}>{call.description}</p>
                           )}
 
-                          {/* Status + caller */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                          {/* Status + caller + claimed responder */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                              <StatusIcon size={12} color={sCfg.color} />
-                              <span style={{ fontSize: 12, color: sCfg.color, fontWeight: 600 }}>{sCfg.label}</span>
+                              <StatusIcon size={13} color={sCfg.color} />
+                              <span style={{ fontSize: 12, color: sCfg.color, fontWeight: 700 }}>{sCfg.label}</span>
                             </div>
                             {call.called_by && (
-                              <span style={{ fontSize: 12, color: '#6B7280' }}>By {call.called_by}</span>
+                              <span style={{ fontSize: 12, color: '#9FB3C8' }}>By {call.called_by}</span>
                             )}
-                            {call.responded_by && (
-                              <span style={{ fontSize: 12, color: '#1981EC' }}>→ {call.responded_by}</span>
+                            {responderName && (
+                              <span style={{ fontSize: 12, color: '#86DAFF', fontWeight: 600 }}>
+                                Claimed By {responderName}{call.responded_at ? ` (${formatElapsed(call.responded_at, now)})` : ''}
+                              </span>
                             )}
                           </div>
                         </div>
 
                         {/* Action buttons */}
-                        <div style={{ display: 'flex', borderTop: '1px solid #2A2B2D' }}>
+                        <div style={{ display: 'flex', borderTop: '1px solid #2A4560', flexWrap: 'wrap' }}>
                           {call.status === 'pending' && (
                             <>
-                              <button onClick={() => updateCall(call.id, 'acknowledged')}
-                                style={{ ...actionBtnStyle, color: '#22D3EE', borderRight: '1px solid #2A2B2D' }}>
-                                <Check size={14} /> Acknowledge
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => updateCall(call.id, 'acknowledged')}
+                                style={{ ...actionBtnStyle, color: '#22D3EE', borderRight: '1px solid #2A4560' }}
+                              >
+                                {isBusy ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={14} />}
+                                Claim
                               </button>
-                              <button onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#1981EC' }}>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => updateCall(call.id, 'en_route')}
+                                style={{ ...actionBtnStyle, color: '#86DAFF', borderRight: '1px solid #2A4560' }}
+                              >
                                 <ArrowRight size={14} /> On My Way
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
+                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                              >
+                                <CheckCircle2 size={14} /> Resolve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleCancelCall(call)}
+                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
+                                aria-label="Cancel Call"
+                              >
+                                <X size={14} /> Cancel
                               </button>
                             </>
                           )}
                           {call.status === 'acknowledged' && (
                             <>
-                              <button onClick={() => updateCall(call.id, 'en_route')}
-                                style={{ ...actionBtnStyle, color: '#1981EC', borderRight: '1px solid #2A2B2D' }}>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => updateCall(call.id, 'en_route')}
+                                style={{ ...actionBtnStyle, color: '#86DAFF', borderRight: '1px solid #2A4560' }}
+                              >
                                 <ArrowRight size={14} /> On My Way
                               </button>
-                              <button onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                                style={{ ...actionBtnStyle, color: '#31A24C' }}>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => updateCall(call.id, 'pending')}
+                                style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
+                              >
+                                <Undo2 size={14} /> Release
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
+                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                              >
                                 <CheckCircle2 size={14} /> Resolve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleCancelCall(call)}
+                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
+                                aria-label="Cancel Call"
+                              >
+                                <X size={14} />
                               </button>
                             </>
                           )}
                           {call.status === 'en_route' && (
-                            <button onClick={() => { setResolveModal(call); setResolveNote(''); }}
-                              style={{ ...actionBtnStyle, color: '#31A24C' }}>
-                              <CheckCircle2 size={14} /> Mark Resolved
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => updateCall(call.id, 'pending')}
+                                style={{ ...actionBtnStyle, color: '#BDD0E2', borderRight: '1px solid #2A4560' }}
+                              >
+                                <Undo2 size={14} /> Release
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => { setResolveModal(call); setResolveNote(''); }}
+                                style={{ ...actionBtnStyle, color: '#31A24C', borderRight: '1px solid #2A4560' }}
+                              >
+                                <CheckCircle2 size={14} /> Mark Resolved
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleCancelCall(call)}
+                                style={{ ...actionBtnStyle, color: '#9FB3C8', flex: '0 0 auto', padding: '12px 14px' }}
+                                aria-label="Cancel Call"
+                              >
+                                <X size={14} />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -464,48 +831,72 @@ export default function FloorCalls() {
             {/* ━━━ HISTORY TAB ━━━ */}
             {tab === 'history' && (
               <>
-                {/* Stats bar */}
                 {resolved.length > 0 && (
-                  <div style={{ display: 'flex', gap: 12, marginBottom: 12, overflowX: 'auto' }}>
-                    <StatCard label="Total Resolved" value={resolved.length} color="#31A24C" />
-                    <StatCard label="Avg Response" value={formatDuration(avgResponse)} color="#1981EC" />
+                  <div style={{ display: 'flex', gap: 12, marginBottom: 12, overflowX: 'auto', alignItems: 'center' }}>
+                    <StatCard label="Total Closed" value={resolved.length} color="#31A24C" />
+                    <StatCard label="Avg Response" value={formatDuration(avgResponse)} color="#86DAFF" />
+                    <button
+                      type="button"
+                      onClick={exportHistoryCsv}
+                      style={{
+                        marginLeft: 'auto', height: 44, padding: '0 14px', borderRadius: 10,
+                        background: '#0A1829', border: '1px solid #2A4560', color: '#BDD0E2',
+                        fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0,
+                      }}
+                    >
+                      <Download size={15} /> Export CSV
+                    </button>
                   </div>
                 )}
 
                 {resolved.length === 0 ? (
-                  <p style={{ padding: '40px 0', textAlign: 'center', color: '#6B7280', fontSize: 14 }}>No Resolved Calls Today</p>
+                  <p style={{ padding: '40px 0', textAlign: 'center', color: '#9FB3C8', fontSize: 14 }}>No Resolved Calls Today</p>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {resolved.map(call => {
                       const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
                       const ReasonIcon = rCfg.icon;
+                      const isCancelled = call.status === 'cancelled';
+                      const responderName = getResponderDisplay(call);
                       return (
-                        <div key={call.id} style={{
-                          display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px',
-                          background: '#1A1B1D', border: '1px solid #2A2B2D', borderRadius: 12, opacity: 0.85 }}>
+                        <div
+                          key={call.id}
+                          style={{
+                            display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px',
+                            background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12, opacity: 0.92,
+                          }}
+                        >
                           <div style={{
-                            width: 32, height: 32, borderRadius: 8,
-                            background: 'rgba(49,162,76,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            flexShrink: 0 }}>
-                            <CheckCircle2 size={16} color="#31A24C" />
+                            width: 34, height: 34, borderRadius: 8,
+                            background: isCancelled ? 'rgba(159,179,200,0.12)' : 'rgba(49,162,76,0.12)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                          }}>
+                            {isCancelled ? <X size={16} color="#9FB3C8" /> : <CheckCircle2 size={16} color="#31A24C" />}
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF' }}>Table {call.table_number}</span>
-                              <ReasonIcon size={12} color={rCfg.color} />
-                              <span style={{ fontSize: 12, color: rCfg.color }}>{rCfg.label}</span>
+                              <ReasonIcon size={13} color={rCfg.color} />
+                              <span style={{ fontSize: 12, color: rCfg.color, fontWeight: 600 }}>{rCfg.label}</span>
+                              {responderName && (
+                                <span style={{ fontSize: 12, color: '#86DAFF' }}>· {responderName}</span>
+                              )}
                             </div>
                             {call.resolution && (
-                              <p style={{ fontSize: 13, color: '#6B7280', margin: '2px 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{call.resolution}</p>
+                              <p style={{ fontSize: 13, color: '#9FB3C8', margin: '2px 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {call.resolution}
+                              </p>
                             )}
                           </div>
                           <div style={{ textAlign: 'right', flexShrink: 0 }}>
                             {responseSeconds(call) > 0 && (
-                              <span style={{ fontSize: 12, fontWeight: 600, color: '#1981EC', display: 'flex', alignItems: 'center', gap: 3 }}>
-                                <Timer size={10} /> {formatDuration(responseSeconds(call))}
+                              <span style={{ fontSize: 12, fontWeight: 700, color: '#86DAFF', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                                <Timer size={12} /> {formatDuration(responseSeconds(call))}
                               </span>
                             )}
-                            <span style={{ fontSize: 12, color: '#6B7280' }}>{timeAgo(call.responded_at || call.created_at)}</span>
+                            <span style={{ fontSize: 12, color: '#9FB3C8' }}>
+                              {formatElapsed(call.responded_at || call.created_at, now)}
+                            </span>
                           </div>
                         </div>
                       );
@@ -517,45 +908,91 @@ export default function FloorCalls() {
           </div>
         )}
 
-        {/* ── FAB: New Call ────────────────────────── */}
+        {/* ── FAB: New Call ────────────────────────────── */}
         {tab === 'active' && (
-          <button onClick={() => setShowNewCall(true)}
+          <button
+            type="button"
+            onClick={() => setShowNewCall(true)}
+            aria-label="New Floor Call"
             style={{
               position: 'fixed', bottom: 24, right: 20, width: 56, height: 56, borderRadius: 28,
               background: 'linear-gradient(135deg, #1981EC, #0A4AA8)', color: '#fff',
-              border: 'none', cursor: 'pointer', boxShadow: '0 4px 20px rgba(25, 129, 236,0.4)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30 }}>
+              border: 'none', cursor: 'pointer', boxShadow: '0 4px 20px rgba(25,129,236,0.4)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 30,
+            }}
+          >
             <Plus size={24} />
           </button>
         )}
 
-        {/* ── New Call Modal ──────────────────────── */}
+        {/* ── New Call Modal ───────────────────────────── */}
         {showNewCall && (
           <div style={overlayStyle} onClick={() => setShowNewCall(false)}>
-            <div style={modalStyle} onClick={e => e.stopPropagation()}>
+            <div style={modalStyle} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
                 <h3 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: 0 }}>New Floor Call</h3>
-                <button onClick={() => setShowNewCall(false)} style={iconBtnStyle}><X size={18} color="#BDD0E2" /></button>
+                <button type="button" onClick={() => setShowNewCall(false)} style={iconBtnStyle} aria-label="Close">
+                  <X size={18} color="#BDD0E2" />
+                </button>
               </div>
 
-              {/* Table number */}
+              {/* Active Table Picker Grid */}
+              {pickerTables.length > 0 && (
+                <div style={{ marginBottom: 12 }}>
+                  <label style={labelStyle}>Tap Active Table</label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6, maxHeight: 140, overflowY: 'auto' }}>
+                    {pickerTables.map(t => {
+                      const selected = String(newTable) === String(t.table_number);
+                      return (
+                        <button
+                          type="button"
+                          key={t.id || t.table_number}
+                          onClick={() => setNewTable(String(t.table_number))}
+                          style={{
+                            padding: '10px 6px', borderRadius: 10, fontSize: 13, fontWeight: 700,
+                            background: selected ? '#0C55C0' : '#040D18',
+                            color: selected ? '#fff' : '#BDD0E2',
+                            border: `1px solid ${selected ? '#1981EC' : '#2A4560'}`,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          T{t.table_number}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Manual Table Number Fallback */}
               <label style={labelStyle}>Table Number</label>
-              <input type="number" value={newTable} onChange={e => setNewTable(e.target.value)}
-                placeholder="E.g. 5" style={inputStyle} autoFocus />
+              <input
+                type="number"
+                min="1"
+                value={newTable}
+                onChange={e => setNewTable(e.target.value)}
+                placeholder="Enter Table Number"
+                style={inputStyle}
+              />
 
               {/* Reason */}
               <label style={{ ...labelStyle, marginTop: 14 }}>Reason</label>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 8 }}>
-                {Object.entries(REASON_CONFIG || {}).map(([key, cfg]) => {
+                {Object.entries(REASON_CONFIG).map(([key, cfg]) => {
                   const Icon = cfg.icon;
                   return (
-                    <button key={key} onClick={() => setNewReason(key)}
+                    <button
+                      type="button"
+                      key={key}
+                      onClick={() => setNewReason(key)}
                       style={{
                         padding: '10px 6px', borderRadius: 10, fontSize: 12, fontWeight: 600,
-                        background: newReason === key ? `${cfg.color}20` : '#0A1829',
-                        color: newReason === key ? cfg.color : '#9FB3C8',
-                        border: `1px solid ${newReason === key ? `${cfg.color}50` : '#2A4560'}`,
-                        cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+                        background: newReason === key ? `${cfg.color}22` : '#040D18',
+                        color: newReason === key ? cfg.color : '#BDD0E2',
+                        border: `1px solid ${newReason === key ? cfg.color : '#2A4560'}`,
+                        cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                      }}
+                    >
                       <Icon size={16} />
                       {cfg.label}
                     </button>
@@ -566,31 +1003,47 @@ export default function FloorCalls() {
               {/* Priority */}
               <label style={{ ...labelStyle, marginTop: 8 }}>Priority</label>
               <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                {Object.entries(PRIORITY_CONFIG || {}).map(([key, cfg]) => (
-                  <button key={key} onClick={() => setNewPriority(key)}
+                {Object.entries(PRIORITY_CONFIG).map(([key, cfg]) => (
+                  <button
+                    type="button"
+                    key={key}
+                    onClick={() => setNewPriority(key)}
                     style={{
-                      flex: 1, padding: '8px 0', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                      background: newPriority === key ? cfg.bg : '#0A1829',
-                      color: newPriority === key ? cfg.color : '#6B7280',
+                      flex: 1, padding: '10px 0', borderRadius: 8, fontSize: 12, fontWeight: 700,
+                      background: newPriority === key ? cfg.bg : '#040D18',
+                      color: newPriority === key ? cfg.color : '#9FB3C8',
                       border: `1px solid ${newPriority === key ? cfg.border : '#2A4560'}`,
-                      cursor: 'pointer' }}>{cfg.label}</button>
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cfg.label}
+                  </button>
                 ))}
               </div>
 
               {/* Description */}
               <label style={{ ...labelStyle, marginTop: 8 }}>Notes (Optional)</label>
-              <textarea value={newDesc} onChange={e => setNewDesc(e.target.value)}
-                placeholder="Additional Details..." rows={2}
-                style={{ ...inputStyle, resize: 'none', fontFamily: 'Inter, sans-serif' }} />
+              <textarea
+                value={newDesc}
+                onChange={e => setNewDesc(e.target.value)}
+                placeholder="Additional Details..."
+                rows={2}
+                style={{ ...inputStyle, resize: 'none', fontFamily: 'Inter, sans-serif' }}
+              />
 
               {/* Submit */}
-              <button onClick={createCall} disabled={!newTable || submitting}
+              <button
+                type="button"
+                onClick={createCall}
+                disabled={!newTable || submitting}
                 style={{
                   width: '100%', padding: '14px 0', borderRadius: 12, fontSize: 15, fontWeight: 700,
-                  background: newTable ? 'linear-gradient(135deg, #1981EC, #0A4AA8)' : '#2A4560',
-                  color: newTable ? '#fff' : '#6B7280',
-                  border: 'none', cursor: newTable ? 'pointer' : 'default', marginTop: 14,
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  background: newTable && !submitting ? 'linear-gradient(135deg, #1981EC, #0A4AA8)' : '#2A4560',
+                  color: newTable && !submitting ? '#fff' : '#9FB3C8',
+                  border: 'none', cursor: newTable && !submitting ? 'pointer' : 'default', marginTop: 14,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                }}
+              >
                 {submitting ? <Loader2 size={18} style={{ animation: 'spin 1s linear infinite' }} /> : <Bell size={18} />}
                 {submitting ? 'Creating...' : 'Create Floor Call'}
               </button>
@@ -598,38 +1051,58 @@ export default function FloorCalls() {
           </div>
         )}
 
-        {/* ── Resolve Modal ──────────────────────── */}
+        {/* ── Resolve Modal ────────────────────────────── */}
         {resolveModal && (
           <div style={overlayStyle} onClick={() => setResolveModal(null)}>
-            <div style={modalStyle} onClick={e => e.stopPropagation()}>
+            <div style={modalStyle} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
               <h3 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: '0 0 4px' }}>Resolve Call</h3>
               <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 16px' }}>
                 Table {resolveModal.table_number}, {(REASON_CONFIG[resolveModal.reason] || REASON_CONFIG.other).label}
               </p>
 
               <label style={labelStyle}>Resolution Notes</label>
-              <textarea value={resolveNote} onChange={e => setResolveNote(e.target.value)}
-                placeholder="How Was It Resolved?" rows={3} autoFocus
-                style={{ ...inputStyle, resize: 'none', fontFamily: 'Inter, sans-serif' }} />
+              <textarea
+                value={resolveNote}
+                onChange={e => setResolveNote(e.target.value)}
+                placeholder="How Was It Resolved?"
+                rows={3}
+                autoFocus
+                style={{ ...inputStyle, resize: 'none', fontFamily: 'Inter, sans-serif' }}
+              />
 
-              {/* Quick resolution buttons */}
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0 16px' }}>
-                {['Ruling Made', 'Chips Delivered', 'Player Warned', 'Issue Resolved', 'Dealer Relieved'].map(q => (
-                  <button key={q} onClick={() => setResolveNote(q)}
+                {['Ruling Made', 'Chips Delivered', 'Player Warned', 'Issue Resolved', 'Dealer Relieved', 'Seat Changed'].map(q => (
+                  <button
+                    type="button"
+                    key={q}
+                    onClick={() => setResolveNote(q)}
                     style={{
-                      padding: '6px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
-                      background: resolveNote === q ? '#31A24C' : '#0A1829',
+                      padding: '8px 12px', borderRadius: 20, fontSize: 12, fontWeight: 600,
+                      background: resolveNote === q ? '#31A24C' : '#040D18',
                       color: resolveNote === q ? '#fff' : '#BDD0E2',
                       border: `1px solid ${resolveNote === q ? '#31A24C' : '#2A4560'}`,
-                      cursor: 'pointer' }}>{q}</button>
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {q}
+                  </button>
                 ))}
               </div>
 
               <div style={{ display: 'flex', gap: 10 }}>
-                <button onClick={() => setResolveModal(null)}
-                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#0A1829', color: '#BDD0E2', fontSize: 14, fontWeight: 600, border: '1px solid #2A4560', cursor: 'pointer' }}>Cancel</button>
-                <button onClick={handleResolve} disabled={submitting}
-                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#31A24C', color: '#fff', fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => setResolveModal(null)}
+                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#040D18', color: '#BDD0E2', fontSize: 14, fontWeight: 600, border: '1px solid #2A4560', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResolve}
+                  disabled={submitting}
+                  style={{ flex: 1, padding: '12px 0', borderRadius: 10, background: '#31A24C', color: '#fff', fontSize: 14, fontWeight: 700, border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                >
                   {submitting ? <Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={16} />}
                   Resolve
                 </button>
@@ -639,15 +1112,17 @@ export default function FloorCalls() {
         )}
       </div>
 
+      <ConfirmDialog />
+
       <InlineStyle css={`
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         @keyframes urgent-pulse {
-          0%, 100% { border-color: rgba(239,68,68,0.5); box-shadow: 0 0 0 0 rgba(239,68,68,0); }
-          50% { border-color: rgba(239,68,68,0.8); box-shadow: 0 0 20px 0 rgba(239,68,68,0.15); }
+          0%, 100% { border-color: rgba(239,68,68,0.55); box-shadow: 0 0 0 0 rgba(239,68,68,0); }
+          50% { border-color: rgba(239,68,68,0.9); box-shadow: 0 0 20px 0 rgba(239,68,68,0.18); }
         }
         @keyframes pulse-text { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
       `} />
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
@@ -657,14 +1132,20 @@ export default function FloorCalls() {
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
           display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
           maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            <X size={16} />
+          </button>
         </div>
       )}
     </CommanderLayout>
@@ -676,10 +1157,11 @@ export default function FloorCalls() {
 function StatCard({ label, value, color }) {
   return (
     <div style={{
-      background: '#1A1B1D', border: '1px solid #2A2B2D', borderRadius: 12,
-      padding: '10px 16px', minWidth: 120, flexShrink: 0 }}>
+      background: '#0A1829', border: '1px solid #2A4560', borderRadius: 12,
+      padding: '10px 16px', minWidth: 120, flexShrink: 0,
+    }}>
       <div style={{ fontSize: 20, fontWeight: 800, color }}>{value}</div>
-      <div style={{ fontSize: 12, color: '#6B7280', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
+      <div style={{ fontSize: 12, color: '#9FB3C8', fontWeight: 600, textTransform: 'uppercase', marginTop: 2 }}>{label}</div>
     </div>
   );
 }
@@ -687,31 +1169,37 @@ function StatCard({ label, value, color }) {
 /* ─── Shared styles ──────────────────────────────────────────── */
 
 const iconBtnStyle = {
-  width: 36, height: 36, borderRadius: 10,
+  width: 44, height: 44, borderRadius: 10,
   background: '#0A1829', border: '1px solid #2A4560',
   display: 'flex', alignItems: 'center', justifyContent: 'center',
-  cursor: 'pointer', flexShrink: 0 };
+  cursor: 'pointer', flexShrink: 0,
+};
 
 const actionBtnStyle = {
-  flex: 1, padding: '12px 0', fontSize: 12, fontWeight: 600,
+  flex: 1, minHeight: 44, padding: '12px 8px', fontSize: 13, fontWeight: 600,
   background: 'transparent', border: 'none', cursor: 'pointer',
-  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 };
+  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+};
 
 const overlayStyle = {
   position: 'fixed', inset: 0, zIndex: 50,
-  background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(4px)',
-  display: 'flex', alignItems: 'flex-end', justifyContent: 'center' };
+  background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)',
+  display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
+};
 
 const modalStyle = {
-  background: '#1A1B1D', borderRadius: '20px 20px 0 0',
-  width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto',
-  padding: '20px 20px 28px', border: '1px solid #2A2B2D' };
+  background: '#0A1829', borderRadius: '20px 20px 0 0',
+  width: '100%', maxWidth: 500, maxHeight: '90vh', overflowY: 'auto',
+  padding: '20px 20px 28px', border: '1px solid #2A4560',
+};
 
 const labelStyle = {
-  display: 'block', fontSize: 12, fontWeight: 600, color: '#9FB3C8',
-  textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 };
+  display: 'block', fontSize: 12, fontWeight: 700, color: '#9FB3C8',
+  textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6,
+};
 
 const inputStyle = {
   width: '100%', padding: '12px 14px', borderRadius: 10, fontSize: 14,
-  background: '#0A1829', color: '#F2F7FF', border: '1px solid #2A4560',
-  outline: 'none', boxSizing: 'border-box' };
+  background: '#040D18', color: '#F2F7FF', border: '1px solid #2A4560',
+  outline: 'none', boxSizing: 'border-box',
+};

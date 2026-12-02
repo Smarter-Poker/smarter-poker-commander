@@ -1,9 +1,8 @@
 /**
  * Commander Must-Move API - POST/DELETE /api/commander/games/:id/must-move
- * Link or unlink must-move game relationships
- * POST: Set this game as a must-move that feeds into a main game
- * DELETE: Remove the must-move link
- * Reference: Phase 2 - Must-Move Games
+ * Link or unlink must-move game relationships with strict venue scoping
+ * POST: Set this game as a must-move that feeds into a parent/main game
+ * DELETE: Remove the must-move link cleanly (re-stitching any downstream children)
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { verifyStaffSession } from '../../../../src/lib/commander/auth';
@@ -12,17 +11,29 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function normalizeStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+function isWrongVenue(staff, recordVenueId) {
+  if (!staff || staff.venue_id === undefined || staff.venue_id === null) return true;
+  if (recordVenueId === undefined || recordVenueId === null) return true;
+  return String(staff.venue_id) !== String(recordVenueId);
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -50,13 +61,17 @@ export default async function handler(req, res) {
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
-    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({
+        success: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
+      });
+    }
   }
 }
 
 async function handlePost(req, res, gameId) {
   try {
-    // Verify staff authentication
     const authResult = await verifyStaffSession(req);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -65,16 +80,24 @@ async function handlePost(req, res, gameId) {
       });
     }
 
-    const { parent_game_id } = req.body;
+    const staff = authResult.staff;
+    const { parent_game_id } = req.body || {};
 
     if (!parent_game_id) {
       return res.status(400).json({
         success: false,
-        error: { code: 'VALIDATION_ERROR', message: 'parent_game_id (main game) is required' }
+        error: { code: 'VALIDATION_ERROR', message: 'Parent Game ID Is Required' }
       });
     }
 
-    // Verify this game exists and is active
+    if (String(gameId) === String(parent_game_id)) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'CIRCULAR_CHAIN', message: 'A Game Cannot Feed Into Itself' }
+      });
+    }
+
+    // Verify feeder game exists and belongs to staff venue
     const { data: mustMoveGame, error: mmError } = await getSupabase()
       .from('commander_games')
       .select('id, venue_id, game_type, stakes, status, is_must_move, parent_game_id')
@@ -88,6 +111,14 @@ async function handlePost(req, res, gameId) {
       });
     }
 
+    // P0-28: Fail-closed venue ownership check
+    if (isWrongVenue(staff, mustMoveGame.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
     if (!['waiting', 'running'].includes(mustMoveGame.status)) {
       return res.status(400).json({
         success: false,
@@ -95,17 +126,17 @@ async function handlePost(req, res, gameId) {
       });
     }
 
-    if (mustMoveGame.is_must_move && mustMoveGame.parent_game_id) {
+    if (mustMoveGame.is_must_move && String(mustMoveGame.parent_game_id) === String(parent_game_id)) {
       return res.status(400).json({
         success: false,
-        error: { code: 'ALREADY_LINKED', message: 'This Game Is Already A Must-Move Game' }
+        error: { code: 'ALREADY_LINKED', message: 'This Game Is Already Linked To That Table' }
       });
     }
 
-    // Verify parent game exists, is compatible, and active
+    // Verify parent game exists, is compatible, and belongs to same venue
     const { data: mainGame, error: mainError } = await getSupabase()
       .from('commander_games')
-      .select('id, venue_id, game_type, stakes, status, is_must_move')
+      .select('id, venue_id, game_type, stakes, status, is_must_move, parent_game_id')
       .eq('id', parent_game_id)
       .maybeSingle();
 
@@ -116,15 +147,17 @@ async function handlePost(req, res, gameId) {
       });
     }
 
-    // Validate compatibility
-    if (mainGame.venue_id !== mustMoveGame.venue_id) {
-      return res.status(400).json({
+    if (String(mainGame.venue_id) !== String(mustMoveGame.venue_id)) {
+      return res.status(403).json({
         success: false,
         error: { code: 'INCOMPATIBLE', message: 'Games Must Be At The Same Venue' }
       });
     }
 
-    if (mainGame.game_type !== mustMoveGame.game_type || mainGame.stakes !== mustMoveGame.stakes) {
+    // Normalized type + stakes comparison (fixes "$1/$3" vs "1/3")
+    const sameType = String(mainGame.game_type || '').toLowerCase() === String(mustMoveGame.game_type || '').toLowerCase();
+    const sameStakes = normalizeStakes(mainGame.stakes) === normalizeStakes(mustMoveGame.stakes);
+    if (!sameType || !sameStakes) {
       return res.status(400).json({
         success: false,
         error: { code: 'INCOMPATIBLE', message: 'Games Must Have Same Type And Stakes' }
@@ -138,21 +171,19 @@ async function handlePost(req, res, gameId) {
       });
     }
 
-    // Allow chaining: a must-move game CAN be used as a parent (e.g., T7 → T4 → T1).
-    // But prevent circular chains (e.g., A → B → A).
+    // Cycle check for multi-hop chains (e.g., T7 -> T4 -> T1)
     if (mainGame.is_must_move && mainGame.parent_game_id) {
-      // Walk the chain to detect a cycle
-      const visited = new Set([gameId, parent_game_id]);
+      const visited = new Set([String(gameId), String(parent_game_id)]);
       let currentId = mainGame.parent_game_id;
       let depth = 0;
       while (currentId && depth < 20) {
-        if (visited.has(currentId)) {
+        if (visited.has(String(currentId))) {
           return res.status(400).json({
             success: false,
             error: { code: 'CIRCULAR_CHAIN', message: 'This Would Create A Circular Must-Move Chain' }
           });
         }
-        visited.add(currentId);
+        visited.add(String(currentId));
         const { data: nextGame } = await getSupabase()
           .from('commander_games')
           .select('parent_game_id')
@@ -163,7 +194,7 @@ async function handlePost(req, res, gameId) {
       }
     }
 
-    // Set this game as a must-move linked to the parent
+    // Link feeder -> parent
     const { data: updated, error: updateError } = await getSupabase()
       .from('commander_games')
       .update({
@@ -200,7 +231,6 @@ async function handlePost(req, res, gameId) {
 
 async function handleDelete(req, res, gameId) {
   try {
-    // Verify staff authentication
     const authResult = await verifyStaffSession(req);
     if (authResult.error) {
       return res.status(authResult.error.status).json({
@@ -209,10 +239,12 @@ async function handleDelete(req, res, gameId) {
       });
     }
 
-    // Verify game exists
+    const staff = authResult.staff;
+
+    // Verify game exists and fetch venue_id for ownership verification
     const { data: game, error: fetchError } = await getSupabase()
       .from('commander_games')
-      .select('id, is_must_move, parent_game_id')
+      .select('id, venue_id, is_must_move, parent_game_id')
       .eq('id', gameId)
       .maybeSingle();
 
@@ -223,7 +255,15 @@ async function handleDelete(req, res, gameId) {
       });
     }
 
-    if (!game.is_must_move || !game.parent_game_id) {
+    // P0-28: Fail-closed venue ownership check
+    if (isWrongVenue(staff, game.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
+      });
+    }
+
+    if (!game.is_must_move && !game.parent_game_id) {
       return res.status(400).json({
         success: false,
         error: { code: 'NOT_LINKED', message: 'Game Is Not A Must-Move Game' }
@@ -249,6 +289,27 @@ async function handleDelete(req, res, gameId) {
       });
     }
 
+    // Re-stitch any downstream child games that pointed to this unlinked table
+    try {
+      const { data: children } = await getSupabase()
+        .from('commander_games')
+        .select('id')
+        .eq('venue_id', game.venue_id)
+        .eq('parent_game_id', gameId)
+        .in('status', ['waiting', 'running']);
+
+      if (children && children.length > 0) {
+        const nextParent = game.parent_game_id || null;
+        await getSupabase()
+          .from('commander_games')
+          .update({
+            is_must_move: !!nextParent,
+            parent_game_id: nextParent
+          })
+          .in('id', children.map(c => c.id));
+      }
+    } catch { /* child re-stitch non-blocking */ }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -257,7 +318,7 @@ async function handleDelete(req, res, gameId) {
       }
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Must-move DELETE error:', error);
     return res.status(500).json({
       success: false,

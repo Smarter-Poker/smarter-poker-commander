@@ -1,120 +1,346 @@
 /**
- * Open Cash Game
+ * Open Cash Game - Table Captain 1:1+ Workflow
  * /commander/open-game
- * 
- * Quick flow for floor manager to open a new cash game:
- * 1. Select game type + stakes
- * 2. Pick table number
- * 3. Auto-pull from waitlist or manually seat players
- * 4. Table goes live
+ *
+ * 1. Select Game Type + Stakes from live /api/commander/game-types catalog with live Interest List / Waitlist counts
+ * 2. Pick Available Cash Table (tournament tables excluded, Back navigation supported)
+ * 3. Confirm, optional Must-Move Auto-Link when opening 2nd+ table of same game,
+ *    and One-Tap "Open Game & Call Top Players" workflow.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-import { Check, ChevronRight, Loader2, Play, AlertTriangle } from 'lucide-react';
+import SEOHead from '../../src/components/seo/SEOHead';
+import {
+  Check, ChevronRight, ChevronLeft, Loader2, Play, AlertTriangle,
+  Users, Link2, PhoneCall, CheckSquare, Square, RefreshCw, X,
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../src/components/commander/shared/PageBar';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
-const GAME_TYPES = [
-  { type: 'NLH', name: "No Limit Hold'em", color: '#1981EC' },
-  { type: 'PLO', name: 'Pot Limit Omaha', color: '#31A24C' },
-  { type: 'Mixed', name: 'Mixed Game', color: '#22D3EE' },
-  { type: 'Omaha', name: 'Omaha Hi-Lo', color: '#EF4444' },
-  { type: 'Stud', name: '7-Card Stud', color: '#5AA9FF' }
+const FALLBACK_GAME_TYPES = [
+  { type: 'NLH', name: "No Limit Hold'em", color: '#1981EC', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
+  { type: 'PLO', name: 'Pot Limit Omaha', color: '#31A24C', stakesList: ['$1/$2', '$2/$5', '$5/$10', '$5/$25'] },
+  { type: 'PLO8', name: 'Omaha Hi-Lo', color: '#EF4444', stakesList: ['$2/$4', '$4/$8', '$5/$10'] },
+  { type: 'PLO5', name: '5-Card PLO', color: '#5AA9FF', stakesList: ['$1/$2', '$2/$5', '$5/$10'] },
+  { type: 'LHE', name: "Limit Hold'em", color: '#38BDF8', stakesList: ['$3/$6', '$4/$8', '$8/$16', '$20/$40'] },
+  { type: 'MIXED', name: 'Mixed Game', color: '#22D3EE', stakesList: ['$2/$4', '$4/$8', '$10/$20'] },
+  { type: 'STUD', name: '7-Card Stud', color: '#86DAFF', stakesList: ['$1/$3', '$2/$4', '$3/$6'] },
 ];
 
-const COMMON_STAKES = {
-  NLH: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'],
-  PLO: ['$1/$2', '$2/$5', '$5/$10', '$5/$25'],
-  Mixed: ['$2/$4', '$4/$8', '$10/$20'],
-  Omaha: ['$2/$4', '$4/$8', '$5/$10'],
-  Stud: ['$1/$3', '$2/$4', '$3/$6']
-};
+const OPEN_GAME_STEPS = [
+  { title: 'Pick Game & Stakes', body: 'Choose From Your Room Catalog Or Tap A Live Interest List With Players Waiting.' },
+  { title: 'Choose Available Table', body: 'Select Any Open Non-Tournament Table To Launch The New Game.' },
+  { title: 'Must-Move & Call Players', body: 'Optionally Link As Must-Move To An Existing Main Table And Text Top Waiting Players In One Tap.' },
+];
+
+function normalizeCode(v) {
+  return String(v || '').trim().toUpperCase();
+}
+
+function normalizeStakesKey(v) {
+  return String(v || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+function extractError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error === 'object' && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  return fallback;
+}
 
 export default function OpenGame() {
-
   useEffect(() => { busEmit.sessionStart('commander-open-game'); }, []);
   const router = useRouter();
 
-  const [step, setStep] = useState(1); // 1: game, 2: table, 3: confirm
-  const [selectedGame, setSelectedGame] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const [step, setStep] = useState(1); // 1: game+stakes, 2: table, 3: confirm+call
+  const [catalog, setCatalog] = useState([]);
+  const [allTables, setAllTables] = useState([]);
+  const [activeGames, setActiveGames] = useState([]);
+  const [allWaitlist, setAllWaitlist] = useState([]);
+
+  const [selectedGame, setSelectedGame] = useState(null); // { type, name, color, min_buyin, max_buyin, max_players }
   const [selectedStakes, setSelectedStakes] = useState(null);
   const [customStakes, setCustomStakes] = useState('');
-  const [tables, setTables] = useState([]);
   const [selectedTable, setSelectedTable] = useState(null);
-  const [waitlistPlayers, setWaitlistPlayers] = useState([]);
-  const [opening, setOpening] = useState(false);
-  const [loading, setLoading] = useState(false);
 
-  // ── Toast notification state ──
+  // Must-Move Auto-Link state
+  const [linkMustMove, setLinkMustMove] = useState(false);
+  const [parentGameId, setParentGameId] = useState('');
+
+  // Step 3 Waitlist selection state
+  const [selectedWaitlistIds, setSelectedWaitlistIds] = useState([]);
+  const [showAnyStakes, setShowAnyStakes] = useState(false);
+
+  const [opening, setOpening] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // fetchTables declared first - must precede useEffect/useCommanderSync that reference it
-  const fetchTables = useCallback(async () => {
-    setLoading(true);
+  // Auth guard on mount
+  useEffect(() => {
+    const stored = getStaffSession();
+    if (!stored) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return;
+    }
+    const vid = getVenueId();
+    if (!vid) {
+      router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      return;
+    }
+    setVenueId(vid);
+  }, [router]);
+
+  const fetchRoomState = useCallback(async (signal) => {
+    if (!venueId) return;
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
     try {
-const venueId = getVenueId();
-const json = await commanderFetchJSON(`/api/commander/tables?venue_id=${venueId}`, {});
-      if (json.success) {
-        const tablesArr = Array.isArray(json.data) ? json.data
-          : Array.isArray(json.data?.tables) ? apiData(json).tables : [];
-        setTables(tablesArr.filter(t => t.status === 'available' || !t.status));
-      }
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, []);
+      const [catRes, tabRes, wlRes, gamesRes] = await Promise.all([
+        commanderFetch('/api/commander/game-types', fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, fetchOpts).catch(() => null),
+        commanderFetch(`/api/commander/games/venue/${venueId}`, fetchOpts).catch(() => null),
+      ]);
 
-  // Fetch available tables when on step 2
-  useEffect(() => {
-    if (step !== 2) return;
-    fetchTables();
-  }, [step, fetchTables]);
-
-  // Commander Data Bus - both BroadcastChannel (instant) + Supabase Realtime (cross-device)
-  useCommanderSync(getVenueId(), fetchTables, { entities: ['games', 'tables'] });
-
-  // Fetch waitlist for this game type
-  useEffect(() => {
-    if (step !== 3 || !selectedGame) return;
-    const controller = new AbortController();
-    const fetchWaitlist = async () => {
-      try {
-const venueId = getVenueId();
-const json = await commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, { signal: controller.signal });
-        if (json.success) {
-          const matching = (json.data || []).filter(w =>
-            w.status === 'waiting' &&
-            (w.game_type || '').toLowerCase().includes(selectedGame.type.toLowerCase())
-          );
-          setWaitlistPlayers(matching.slice(0, 10));
+      if (catRes && catRes.ok) {
+        const catJson = await catRes.json().catch(() => ({}));
+        if (catJson.success) {
+          setCatalog(asArray(catJson.data).map(gt => ({
+            ...gt,
+            color: normalizeSdColor(gt.color, '#1981EC'),
+          })));
         }
-      } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
-    setLoading(false);
-    };
-    fetchWaitlist();
+      }
+
+      if (tabRes && tabRes.ok) {
+        const tabJson = await tabRes.json().catch(() => ({}));
+        if (tabJson.success) {
+          const payload = apiData(tabJson);
+          const list = Array.isArray(tabJson.data) ? tabJson.data : asArray(payload.tables);
+          setAllTables(list);
+        }
+      }
+
+      if (wlRes && wlRes.ok) {
+        const wlJson = await wlRes.json().catch(() => ({}));
+        if (wlJson.success) {
+          const payload = apiData(wlJson);
+          const list = Array.isArray(wlJson.data) ? wlJson.data : asArray(payload.entries || payload.waitlist);
+          setAllWaitlist(list.filter(w => w && w.status === 'waiting'));
+        }
+      }
+
+      if (gamesRes && gamesRes.ok) {
+        const gJson = await gamesRes.json().catch(() => ({}));
+        if (gJson.success) {
+          const payload = apiData(gJson);
+          const list = Array.isArray(gJson.data) ? gJson.data : asArray(payload.games);
+          setActiveGames(list.filter(g => g && ['waiting', 'running', 'active'].includes(g.status)));
+        }
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn(err);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchRoomState(controller.signal);
     return () => controller.abort();
-  }, [step, selectedGame]);
+  }, [fetchRoomState]);
 
-  const stakes = selectedStakes || customStakes;
+  useCommanderSync(venueId, () => fetchRoomState(), { entities: ['games', 'tables', 'waitlist'] });
 
-  const openTable = async () => {
+  // Group configured / fallback game types with live waitlist counts
+  const waitlistCountByKey = useMemo(() => {
+    const map = {};
+    for (const w of allWaitlist) {
+      const key = `${normalizeCode(w.game_type)}|${normalizeStakesKey(w.stakes)}`;
+      map[key] = (map[key] || 0) + 1;
+    }
+    return map;
+  }, [allWaitlist]);
+
+  const waitlistCountByCode = useMemo(() => {
+    const map = {};
+    for (const w of allWaitlist) {
+      const code = normalizeCode(w.game_type);
+      map[code] = (map[code] || 0) + 1;
+    }
+    return map;
+  }, [allWaitlist]);
+
+  // Interest list quick picks: distinct (game_type, stakes) from active waitlist
+  const interestLists = useMemo(() => {
+    const groups = new Map();
+    for (const w of allWaitlist) {
+      const code = normalizeCode(w.game_type);
+      const rawStakes = String(w.stakes || '').trim();
+      if (!code || !rawStakes) continue;
+      const key = `${code}|${normalizeStakesKey(rawStakes)}`;
+      if (!groups.has(key)) {
+        const catMatch = catalog.find(
+          c => normalizeCode(c.short_code) === code && normalizeStakesKey(c.stakes) === normalizeStakesKey(rawStakes)
+        );
+        const fbMatch = FALLBACK_GAME_TYPES.find(f => f.type === code);
+        groups.set(key, {
+          key,
+          type: code,
+          name: catMatch?.name || fbMatch?.name || code,
+          stakes: catMatch?.stakes || rawStakes,
+          color: normalizeSdColor(catMatch?.color || fbMatch?.color, '#1981EC'),
+          min_buyin: catMatch?.min_buyin || null,
+          max_buyin: catMatch?.max_buyin || null,
+          max_players: catMatch?.max_players || 9,
+          count: 0,
+        });
+      }
+      groups.get(key).count += 1;
+    }
+    return Array.from(groups.values()).sort((a, b) => b.count - a.count);
+  }, [allWaitlist, catalog]);
+
+  // Build grouped game cards from live catalog (or fallback)
+  const gameGroups = useMemo(() => {
+    if (catalog.length > 0) {
+      const byCode = new Map();
+      for (const gt of catalog) {
+        const code = normalizeCode(gt.short_code || gt.name);
+        if (!byCode.has(code)) {
+          byCode.set(code, {
+            type: code,
+            name: gt.name || code,
+            color: normalizeSdColor(gt.color, '#1981EC'),
+            entries: [],
+            stakesList: [],
+          });
+        }
+        const grp = byCode.get(code);
+        grp.entries.push(gt);
+        if (gt.stakes && !grp.stakesList.includes(gt.stakes)) {
+          grp.stakesList.push(gt.stakes);
+        }
+      }
+      return Array.from(byCode.values());
+    }
+    return FALLBACK_GAME_TYPES.map(g => ({ ...g, entries: [] }));
+  }, [catalog]);
+
+  const stakes = (selectedStakes || customStakes || '').trim();
+
+  // Available non-tournament tables, sorted without mutating state
+  const availableTables = useMemo(() => {
+    return [...allTables]
+      .filter(t =>
+        (t.status === 'available' || !t.status) &&
+        t.mode !== 'tournament' &&
+        t.table_purpose !== 'tournament' &&
+        !t.tournament_id
+      )
+      .sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0));
+  }, [allTables]);
+
+  // Existing running/waiting games of the same type + stakes (for Must-Move Auto-Link)
+  const matchingActiveGames = useMemo(() => {
+    if (!selectedGame || !stakes) return [];
+    const targetCode = normalizeCode(selectedGame.type);
+    const targetStakes = normalizeStakesKey(stakes);
+    return activeGames.filter(g =>
+      normalizeCode(g.game_type) === targetCode &&
+      normalizeStakesKey(g.stakes) === targetStakes
+    ).map(g => {
+      const tbl = allTables.find(t => t.id === g.table_id);
+      return {
+        ...g,
+        table_number: tbl?.table_number || g.table_number || '?',
+      };
+    });
+  }, [activeGames, allTables, selectedGame, stakes]);
+
+  // Default Must-Move parent when entering Step 3 with an existing running table
+  useEffect(() => {
+    if (step !== 3) return;
+    if (matchingActiveGames.length > 0) {
+      const mainGame = matchingActiveGames.find(g => !g.is_must_move) || matchingActiveGames[0];
+      setParentGameId(mainGame.id);
+      setLinkMustMove(true);
+    } else {
+      setParentGameId('');
+      setLinkMustMove(false);
+    }
+  }, [step, matchingActiveGames]);
+
+  // Matching waitlist players for Step 3 (normalized game_type + stakes)
+  const matchingWaitlist = useMemo(() => {
+    if (!selectedGame) return [];
+    const targetCode = normalizeCode(selectedGame.type);
+    const targetStakes = normalizeStakesKey(stakes);
+    return allWaitlist.filter(w => {
+      if (normalizeCode(w.game_type) !== targetCode) return false;
+      if (!showAnyStakes && targetStakes) {
+        return normalizeStakesKey(w.stakes) === targetStakes;
+      }
+      return true;
+    });
+  }, [allWaitlist, selectedGame, stakes, showAnyStakes]);
+
+  // Auto-select top N players when entering Step 3
+  useEffect(() => {
+    if (step !== 3) return;
+    const cap = selectedTable?.max_seats || selectedTable?.seats || selectedGame?.max_players || 9;
+    setSelectedWaitlistIds(matchingWaitlist.slice(0, cap).map(p => p.id).filter(Boolean));
+  }, [step, matchingWaitlist, selectedTable, selectedGame]);
+
+  const toggleWaitlistPlayer = (id) => {
+    setSelectedWaitlistIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const quickPickInterestList = (item) => {
+    setSelectedGame({
+      type: item.type,
+      name: item.name,
+      color: item.color,
+      min_buyin: item.min_buyin,
+      max_buyin: item.max_buyin,
+      max_players: item.max_players,
+      stakesList: [item.stakes],
+    });
+    setSelectedStakes(item.stakes);
+    setCustomStakes('');
+    setStep(2);
+  };
+
+  const openTable = async ({ callSelectedPlayers = false } = {}) => {
+    if (!selectedGame || !stakes || !selectedTable || !venueId) return;
     setOpening(true);
     try {
-const venueId = getVenueId();
-const headers = { 'Content-Type': 'application/json' };
-      const gameTypeLower = selectedGame.type.toLowerCase();
+      const headers = { 'Content-Type': 'application/json' };
+      const gameTypeLower = String(selectedGame.type).trim().toLowerCase();
+      const matchedCatalogEntry = catalog.find(
+        c => normalizeCode(c.short_code) === normalizeCode(selectedGame.type) &&
+          normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes)
+      );
+      const maxPlayers = selectedTable.max_seats || selectedTable.seats || matchedCatalogEntry?.max_players || 9;
 
-      // 1. Create the game record in commander_games
+      // 1. Create the game record FIRST — abort immediately on error so table is NEVER orphaned in_use!
       const gameRes = await commanderFetch('/api/commander/games', {
         method: 'POST',
         headers,
@@ -122,139 +348,302 @@ const headers = { 'Content-Type': 'application/json' };
           venue_id: venueId,
           table_id: selectedTable.id,
           game_type: gameTypeLower,
-          stakes: stakes,
-          max_players: selectedTable.max_seats || selectedTable.seats || 9
-        })
+          stakes,
+          min_buyin: matchedCatalogEntry?.min_buyin || selectedGame.min_buyin || null,
+          max_buyin: matchedCatalogEntry?.max_buyin || selectedGame.max_buyin || null,
+          max_players: maxPlayers,
+          is_must_move: Boolean(linkMustMove && parentGameId),
+          parent_game_id: linkMustMove && parentGameId ? parentGameId : null,
+        }),
       });
-      // 2026-08-04 audit fix: do not abort the flow when game creation fails -
-      // the block below already handles gameJson.success === false by falling
-      // back to updating the table only.
       const gameJson = await gameRes.json().catch(() => ({ success: false }));
-      if (!gameJson.success) {
-        console.warn('Failed to create game:', gameJson.error);
-        // Fallback: still update table even if game creation fails
+
+      if (!gameRes.ok || !gameJson.success) {
+        setToast({
+          type: 'error',
+          text: extractError(gameJson, `Failed To Create Game (${gameRes.status})`),
+        });
+        return;
       }
 
-      // 2. Update table status to active
-      const res = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
+      // 2. Ensure table metadata (mode: 'cash', table_purpose: 'cash_game') is synced
+      const patchRes = await commanderFetch(`/api/commander/tables/${selectedTable.id}`, {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
           status: 'in_use',
+          mode: 'cash',
+          table_purpose: 'cash_game',
           game_type: gameTypeLower,
-          stakes: stakes
-        })
+          stakes,
+        }),
       });
-
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (json.success || gameJson.success) {
-        // Broadcast to all other tabs so they update instantly
-        broadcastChange('games');
-        broadcastChange('tables');
-        const tNum = selectedTable.table_number || selectedTable.number;
-        // Navigate to dealer view for this table
-        router.push(`/commander/dealer/${tNum}`);
+      if (!patchRes.ok) {
+        const patchJson = await patchRes.json().catch(() => ({}));
+        console.warn('Table metadata sync warning:', extractError(patchJson, `Status ${patchRes.status}`));
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setOpening(false); }
+
+      // 3. Optional one-tap Call Top Players from Interest List / Waitlist
+      let calledCount = 0;
+      if (callSelectedPlayers && selectedWaitlistIds.length > 0) {
+        const callResults = await Promise.all(
+          selectedWaitlistIds.map(wlId =>
+            commanderFetch(`/api/commander/waitlist/${wlId}/call`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                table_number: selectedTable.table_number || selectedTable.number,
+              }),
+            })
+              .then(r => r.ok)
+              .catch(() => false)
+          )
+        );
+        calledCount = callResults.filter(Boolean).length;
+        broadcastChange('waitlist');
+      }
+
+      broadcastChange('games');
+      broadcastChange('tables');
+
+      if (calledCount > 0) {
+        setToast({ type: 'success', text: `Table Opened And ${calledCount} Player${calledCount !== 1 ? 's' : ''} Called` });
+      }
+
+      const tNum = selectedTable.table_number || selectedTable.number;
+      router.push(`/commander/dealer/${tNum}`);
+    } catch (err) {
+      console.warn(err);
+      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setOpening(false);
+    }
   };
 
   return (
     <CommanderLayout title="Open Cash Game" backHref="/commander/dashboard?card=floor">
+      <SEOHead
+        title="Commander - Open Cash Game"
+        description="Open A New Cash Game From Your Venue Catalog And Call Waiting Players."
+        noindex={true}
+      />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <PageBar
+          title="Open Cash Game"
+          summary="Launch A New Cash Table From Your Venue Game Catalog, Link As Must-Move When Opening A Second Table, And Call Top Interest-List Players In One Tap."
+          steps={OPEN_GAME_STEPS}
+          status={`Step ${step} Of 3`}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => fetchRoomState()}
+            className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]"
+            aria-label="Refresh Room Data"
+          >
+            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+          </button>
+        </PageBar>
 
-        {/* Progress bar */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-3 flex items-center gap-3">
-          <div className="flex-1">
-            <p className="text-xs text-[#BDD0E2]">Step {step} Of 3</p>
+        {/* Step Indicator + Back Navigation */}
+        <div className="bg-[#0A1829] border-b border-[#445E77]/60 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {step > 1 && (
+              <button
+                type="button"
+                onClick={() => setStep(s => Math.max(1, s - 1))}
+                className="px-3 py-1.5 min-h-[36px] rounded-lg bg-[#132A42] text-[#86DAFF] text-xs font-semibold flex items-center gap-1 hover:bg-[#1B3753]"
+              >
+                <ChevronLeft className="w-4 h-4" /> Back
+              </button>
+            )}
+            <span className="text-xs text-[#BDD0E2] font-medium">
+              Step {step} Of 3: {step === 1 ? 'Game & Stakes' : step === 2 ? 'Select Table' : 'Confirm & Call Players'}
+            </span>
           </div>
           <div className="flex gap-1.5">
             {[1, 2, 3].map(s => (
-              <div key={s} className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#0C55C0]' : 'bg-[#132A42]'}`} />
+              <div
+                key={s}
+                className={`w-2.5 h-2.5 rounded-full ${s <= step ? 'bg-[#1981EC]' : 'bg-[#132A42]'}`}
+              />
             ))}
           </div>
         </div>
 
-        <div className="p-4 space-y-4 max-w-lg mx-auto">
-
+        <div className="p-4 space-y-5 max-w-2xl mx-auto">
           {/* STEP 1: Select Game + Stakes */}
           {step === 1 && (
             <>
-              <h2 className="text-xl font-bold text-white">Select Game Type</h2>
-              <div className="space-y-2">
-                {GAME_TYPES.map(game => (
-                  <button key={game.type}
-                    onClick={() => { setSelectedGame(game); setSelectedStakes(null); }}
-                    className={`w-full px-4 py-4 rounded-xl text-left flex items-center gap-3 border-2 ${selectedGame?.type === game.type
-                      ? `border-[${game.color}] bg-[${game.color}]/10`
-                      : 'border-[#445E77] bg-[#0A1829]'
-                      }`}
-                    style={selectedGame?.type === game.type ? { borderColor: game.color, backgroundColor: `${game.color}10` } : {}}>
-                    <div className="w-3 h-3 rounded-full" style={{ backgroundColor: game.color }} />
-                    <div>
-                      <p className="text-base font-semibold text-white">{game.name}</p>
-                      <p className="text-xs text-[#BDD0E2]">{game.type}</p>
+              {/* Live Interest Lists Quick-Pick Strip */}
+              {interestLists.length > 0 && (
+                <div className="bg-[#0A1829] border border-[#31A24C]/40 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Users className="w-4 h-4 text-[#31A24C]" />
+                      <h2 className="text-sm font-bold text-white">Live Interest Lists & Waitlists</h2>
                     </div>
-                  </button>
-                ))}
-              </div>
-
-              {selectedGame && (
-                <>
-                  <h2 className="text-xl font-bold text-white mt-6">Select Stakes</h2>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(COMMON_STAKES[selectedGame.type] || []).map(s => (
-                      <button key={s} onClick={() => { setSelectedStakes(s); setCustomStakes(''); }}
-                        className={`py-3 rounded-xl text-sm font-semibold ${selectedStakes === s ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
-                          }`}>{s}</button>
+                    <span className="text-xs text-[#31A24C] font-semibold">Tap To Open</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {interestLists.map(item => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => quickPickInterestList(item)}
+                        className="px-3.5 py-2.5 rounded-xl bg-[#132A42] border border-[#31A24C]/40 hover:border-[#31A24C] text-left flex items-center gap-2.5 transition-colors"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: item.color }} />
+                        <span className="text-sm font-bold text-white">{item.type} {item.stakes}</span>
+                        <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#31A24C]/20 text-[#31A24C]">
+                          {item.count} Waiting
+                        </span>
+                      </button>
                     ))}
                   </div>
-                  <input type="text" value={customStakes}
-                    onChange={e => { setCustomStakes(e.target.value); setSelectedStakes(null); }}
-                    placeholder="Custom Stakes (E.g. $5/$10/$25)"
-                    className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]" />
-                </>
+                </div>
               )}
 
-              {selectedGame && stakes && (
-                <button onClick={() => setStep(2)}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
-                  Next <ChevronRight className="w-5 h-5" />
-                </button>
-              )}
-            </>
-          )}
-
-          {/* STEP 2: Select Table */}
-          {step === 2 && (
-            <>
-              <h2 className="text-xl font-bold text-white">
-                Select Table For {selectedGame?.name} {stakes}
-              </h2>
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-bold text-white">Select Game Type</h2>
+                {catalog.length > 0 && (
+                  <span className="text-xs text-[#86DAFF] font-medium">From Room Catalog</span>
+                )}
+              </div>
 
               {loading ? (
                 <div className="py-10 flex justify-center">
                   <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
                 </div>
-              ) : tables.length === 0 ? (
-                <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-4 text-center">
-                  <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
-                  <p className="text-[#22D3EE] font-medium">No Available Tables</p>
-                  <p className="text-sm text-[#BDD0E2] mt-1">All Tables Are Currently In Use Or Need To Be Added In Tables & Floor.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {gameGroups.map(game => {
+                    const isSelected = selectedGame?.type === game.type;
+                    const waitingTotal = waitlistCountByCode[game.type] || 0;
+                    return (
+                      <button
+                        key={game.type}
+                        type="button"
+                        onClick={() => { setSelectedGame(game); setSelectedStakes(null); }}
+                        className="w-full px-4 py-3.5 rounded-xl text-left flex items-center justify-between gap-3 border-2 transition-colors bg-[#0A1829]"
+                        style={isSelected
+                          ? { borderColor: game.color, backgroundColor: `${game.color}18` }
+                          : { borderColor: '#445E77' }}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: game.color }} />
+                          <div className="min-w-0">
+                            <p className="text-base font-semibold text-white truncate">{game.name}</p>
+                            <p className="text-xs text-[#BDD0E2]">{game.type}</p>
+                          </div>
+                        </div>
+                        {waitingTotal > 0 && (
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30 flex-shrink-0">
+                            {waitingTotal} Waiting
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedGame && (
+                <div className="space-y-3 pt-2">
+                  <h2 className="text-lg font-bold text-white">Select Stakes</h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(selectedGame.stakesList || []).map(s => {
+                      const count = waitlistCountByKey[`${selectedGame.type}|${normalizeStakesKey(s)}`] || 0;
+                      const picked = selectedStakes === s;
+                      return (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => { setSelectedStakes(s); setCustomStakes(''); }}
+                          className={`py-3 px-3 rounded-xl text-sm font-semibold border transition-colors flex flex-col items-center gap-0.5 ${
+                            picked
+                              ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                              : 'bg-[#132A42] border-[#445E77] text-[#F2F7FF] hover:border-[#86DAFF]'
+                          }`}
+                        >
+                          <span>{s}</span>
+                          {count > 0 && (
+                            <span className={`text-xs ${picked ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>
+                              {count} Waiting
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    value={customStakes}
+                    onChange={e => { setCustomStakes(e.target.value); setSelectedStakes(null); }}
+                    placeholder="Custom Stakes (E.g. $5/$10/$25)"
+                    className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-[#F2F7FF] placeholder-[#93A9C0] focus:outline-none focus:border-[#1981EC]"
+                  />
+                </div>
+              )}
+
+              {selectedGame && stakes && (
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="w-full py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
+                >
+                  Choose Table <ChevronRight className="w-5 h-5" />
+                </button>
+              )}
+            </>
+          )}
+
+          {/* STEP 2: Select Available Cash Table */}
+          {step === 2 && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold text-white">
+                  Select Table For {selectedGame?.name} {stakes}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="text-xs font-semibold text-[#86DAFF]"
+                >
+                  Change Game
+                </button>
+              </div>
+
+              {availableTables.length === 0 ? (
+                <div className="bg-[#22D3EE]/10 border border-[#22D3EE]/30 rounded-xl p-5 text-center space-y-2">
+                  <AlertTriangle className="w-8 h-8 text-[#22D3EE] mx-auto" />
+                  <p className="text-[#22D3EE] font-semibold">No Available Cash Tables</p>
+                  <p className="text-xs text-[#BDD0E2]">
+                    All Non-Tournament Tables Are Currently In Use. Close Or Add A Table First.
+                  </p>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {tables.sort((a, b) => (a.table_number || a.number || 0) - (b.table_number || b.number || 0)).map(t => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {availableTables.map(t => {
                     const tNum = t.table_number || t.number;
                     const isSelected = selectedTable?.id === t.id;
                     return (
-                      <button key={t.id || tNum} onClick={() => setSelectedTable(t)}
-                        className={`w-full px-4 py-4 rounded-xl text-left flex items-center justify-between border-2 ${isSelected ? 'border-[#1981EC] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#0A1829]'
-                          }`}>
+                      <button
+                        key={t.id || tNum}
+                        type="button"
+                        onClick={() => setSelectedTable(t)}
+                        className={`w-full px-4 py-4 rounded-xl text-left flex items-center justify-between border-2 transition-colors ${
+                          isSelected
+                            ? 'border-[#1981EC] bg-[#0C55C0]/15'
+                            : 'border-[#445E77] bg-[#0A1829] hover:border-[#86DAFF]'
+                        }`}
+                      >
                         <div>
                           <p className="text-lg font-bold text-white">Table {tNum}</p>
-                          <p className="text-xs text-[#BDD0E2]">{t.max_seats || t.seats || 9} Seats</p>
+                          <p className="text-xs text-[#BDD0E2]">
+                            {t.table_name && t.table_name !== `Table ${tNum}` ? `${t.table_name} · ` : ''}
+                            {t.max_seats || t.seats || 9} Seats
+                          </p>
                         </div>
                         {isSelected && <Check className="w-6 h-6 text-[#86DAFF]" />}
                       </button>
@@ -263,84 +652,231 @@ const headers = { 'Content-Type': 'application/json' };
                 </div>
               )}
 
-              {selectedTable && (
-                <button onClick={() => setStep(3)}
-                  className="w-full py-4 rounded-xl bg-[#0C55C0] text-white text-lg font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8]">
-                  Next <ChevronRight className="w-5 h-5" />
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="px-5 py-4 min-h-[52px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold flex items-center gap-1.5"
+                >
+                  <ChevronLeft className="w-5 h-5" /> Back
                 </button>
-              )}
+                <button
+                  type="button"
+                  disabled={!selectedTable}
+                  onClick={() => setStep(3)}
+                  className="flex-1 py-4 min-h-[52px] rounded-xl bg-[#0C55C0] text-white text-base font-semibold flex items-center justify-center gap-2 active:bg-[#0A4AA8] disabled:opacity-40"
+                >
+                  Review & Confirm <ChevronRight className="w-5 h-5" />
+                </button>
+              </div>
             </>
           )}
 
-          {/* STEP 3: Confirm + Open */}
+          {/* STEP 3: Confirm + Must-Move Auto-Link + Call Top Players */}
           {step === 3 && (
             <>
-              <h2 className="text-xl font-bold text-white">Confirm & Open</h2>
+              <h2 className="text-lg font-bold text-white">Confirm & Open Table</h2>
 
-              {/* Summary card */}
+              {/* Summary Card */}
               <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Game</span>
-                  <span className="text-base font-bold text-white">{selectedGame?.name}</span>
+                  <span className="text-base font-bold text-white">{selectedGame?.name} ({selectedGame?.type})</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Stakes</span>
-                  <span className="text-base font-bold text-white">{stakes}</span>
+                  <span className="text-base font-bold text-[#31A24C]">{stakes}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-sm text-[#BDD0E2]">Table</span>
                   <span className="text-base font-bold text-white">Table {selectedTable?.table_number || selectedTable?.number}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-sm text-[#BDD0E2]">Seats</span>
+                  <span className="text-sm text-[#BDD0E2]">Max Seats</span>
                   <span className="text-base font-bold text-white">{selectedTable?.max_seats || selectedTable?.seats || 9}</span>
                 </div>
               </div>
 
-              {/* Waitlist players */}
-              {waitlistPlayers.length > 0 && (
-                <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-4">
-                  <p className="text-sm font-semibold text-[#31A24C] mb-2">
-                    {waitlistPlayers.length} Players Waiting For {selectedGame?.type}
-                  </p>
-                  <div className="space-y-1">
-                    {waitlistPlayers.map((p, i) => (
-                      <div key={p.id || i} className="flex items-center gap-2 text-sm">
-                        <span className="text-white/40 w-5">{i + 1}.</span>
-                        <span className="text-white">{p.player_name || p.name || 'Player'}</span>
+              {/* Must-Move Auto-Link Toggle when opening 2nd+ table of same game */}
+              {matchingActiveGames.length > 0 && (
+                <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <Link2 className="w-5 h-5 text-[#22D3EE] flex-shrink-0" />
+                      <div>
+                        <p className="text-sm font-bold text-white">Must-Move Auto-Link</p>
+                        <p className="text-xs text-[#BDD0E2]">
+                          {matchingActiveGames.length} Active {selectedGame?.type} {stakes} Table{matchingActiveGames.length !== 1 ? 's' : ''} Already Running
+                        </p>
                       </div>
-                    ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLinkMustMove(v => !v)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                        linkMustMove
+                          ? 'bg-[#22D3EE]/20 border-[#22D3EE] text-[#22D3EE]'
+                          : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                      }`}
+                    >
+                      {linkMustMove ? 'Linked' : 'Off'}
+                    </button>
                   </div>
+
+                  {linkMustMove && (
+                    <div>
+                      <label className="text-xs text-[#BDD0E2] block mb-1">Feed Main Table</label>
+                      <select
+                        value={parentGameId}
+                        onChange={e => setParentGameId(e.target.value)}
+                        className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white"
+                      >
+                        {matchingActiveGames.map(g => (
+                          <option key={g.id} value={g.id}>
+                            Table {g.table_number} ({g.current_players || 0}/{g.max_players || 9} Players)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <button onClick={openTable} disabled={opening}
-                className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold flex items-center justify-center gap-3 active:bg-[#28883F] disabled:opacity-50">
-                {opening ? <Loader2 className="w-6 h-6 animate-spin" /> : <Play className="w-6 h-6" />}
-                Open Table
-              </button>
+              {/* Waitlist / Interest List Players with One-Tap Call Selection */}
+              <div className="bg-[#0A1829] border border-[#31A24C]/40 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-[#31A24C]">
+                      {matchingWaitlist.length} Player{matchingWaitlist.length !== 1 ? 's' : ''} Waiting For {selectedGame?.type} {showAnyStakes ? '(All Stakes)' : stakes}
+                    </p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Selected Players Will Be Texted / Called Immediately When Table Opens
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAnyStakes(v => !v)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#86DAFF]"
+                    >
+                      {showAnyStakes ? 'Exact Stakes Only' : 'Show All Stakes'}
+                    </button>
+                    {matchingWaitlist.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const cap = selectedTable?.max_seats || selectedTable?.seats || 9;
+                          setSelectedWaitlistIds(prev =>
+                            prev.length > 0 ? [] : matchingWaitlist.slice(0, cap).map(p => p.id).filter(Boolean)
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-xs font-semibold text-[#BDD0E2]"
+                      >
+                        {selectedWaitlistIds.length > 0 ? 'Clear' : 'Select Top'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {matchingWaitlist.length === 0 ? (
+                  <p className="text-xs text-[#93A9C0]">No Players Currently Waiting For This Exact Game And Stakes.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
+                    {matchingWaitlist.slice(0, 15).map((p, i) => {
+                      const checked = selectedWaitlistIds.includes(p.id);
+                      return (
+                        <button
+                          key={p.id || i}
+                          type="button"
+                          onClick={() => p.id && toggleWaitlistPlayer(p.id)}
+                          className={`w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition-colors ${
+                            checked
+                              ? 'bg-[#31A24C]/15 border-[#31A24C]/50'
+                              : 'bg-[#132A42]/40 border-[#445E77]/40'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {checked
+                              ? <CheckSquare className="w-4 h-4 text-[#31A24C] flex-shrink-0" />
+                              : <Square className="w-4 h-4 text-[#93A9C0] flex-shrink-0" />}
+                            <span className="text-xs text-[#93A9C0] w-5">{i + 1}.</span>
+                            <span className="text-sm font-medium text-white truncate">
+                              {p.player_name || p.name || 'Player'}
+                            </span>
+                          </div>
+                          <span className="text-xs text-[#BDD0E2] flex-shrink-0">{p.stakes || stakes}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="space-y-2.5 pt-1">
+                {selectedWaitlistIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openTable({ callSelectedPlayers: true })}
+                    disabled={opening}
+                    className="w-full py-4 min-h-[56px] rounded-2xl bg-[#31A24C] text-white text-lg font-bold flex items-center justify-center gap-2.5 active:bg-[#28883F] disabled:opacity-50"
+                  >
+                    {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <PhoneCall className="w-5 h-5" />}
+                    Open Game & Call Top {selectedWaitlistIds.length} Player{selectedWaitlistIds.length !== 1 ? 's' : ''}
+                  </button>
+                )}
+
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    disabled={opening}
+                    className="px-5 py-4 min-h-[52px] rounded-xl bg-[#132A42] text-[#F2F7FF] font-semibold flex items-center gap-1.5"
+                  >
+                    <ChevronLeft className="w-5 h-5" /> Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openTable({ callSelectedPlayers: false })}
+                    disabled={opening}
+                    className={`flex-1 py-4 min-h-[52px] rounded-xl text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50 ${
+                      selectedWaitlistIds.length > 0
+                        ? 'bg-[#0C55C0] active:bg-[#0A4AA8]'
+                        : 'bg-[#31A24C] active:bg-[#28883F]'
+                    }`}
+                  >
+                    {opening ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
+                    {selectedWaitlistIds.length > 0 ? 'Open Table Only' : 'Open Table'}
+                  </button>
+                </div>
+              </div>
             </>
           )}
         </div>
       </div>
-    
-      {/* TOAST */}
+
+      {/* Fixed Toast */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
-          <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+        <div
+          role="status"
+          className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl flex items-center gap-2.5 max-w-sm border ${
+            toast.type === 'success'
+              ? 'bg-[#0A1829] border-[#31A24C] text-[#31A24C]'
+              : 'bg-[#0A1829] border-[#EF4444] text-[#EF4444]'
+          }`}
+        >
+          {toast.type === 'success'
+            ? <Check className="w-4 h-4 flex-shrink-0" />
+            : <AlertTriangle className="w-4 h-4 flex-shrink-0" />}
+          <span className="text-xs font-semibold text-[#F2F7FF] flex-1">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            className="p-1 rounded hover:bg-[#132A42] text-[#BDD0E2]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </CommanderLayout>

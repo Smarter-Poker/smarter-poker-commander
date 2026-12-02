@@ -27,6 +27,7 @@ function getSupabase() {
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
           if (!applyRateLimit(req, res, LIMITS.write)) return;
       }
@@ -39,13 +40,17 @@ export default async function handler(req, res) {
       const _auth = await guardWriteStaff(req, res);
       if (!_auth) return;
 
-      const { venue_id, count, max_seats = 9 } = req.body;
+      const { venue_id, count, max_seats = 9 } = req.body || {};
 
       if (!venue_id) {
-          return res.status(400).json({ success: false, error: 'venue_id is required' });
+          return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+      }
+      if (_auth && _auth !== true && _auth.venue_id !== undefined && _auth.venue_id !== null
+          && String(_auth.venue_id) !== String(venue_id)) {
+          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
       }
       if (!count || count < 1 || count > 200) {
-          return res.status(400).json({ success: false, error: 'count must be between 1 and 200' });
+          return res.status(400).json({ success: false, error: 'Count Must Be Between 1 And 200' });
       }
 
       try {

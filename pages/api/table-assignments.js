@@ -1,52 +1,56 @@
 /**
  * Table Assignment API
  * GET  /api/commander/table-assignments - List all tables with current assignments
- * PUT  /api/commander/table-assignments - Assign a table to a mode (inactive/cash/tournament)
+ * PUT  /api/commander/table-assignments - Assign one or multiple tables to a mode (inactive/cash/tournament)
  * POST /api/commander/table-assignments - Close a table (end all sessions, set inactive)
  *
- * Auth: guardManager - uses x-staff-session header for Commander staff PIN sessions.
+ * Auth: guardManager - uses x-staff-session header for Commander staff PIN & owner sessions.
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardManager } from '../../src/lib/commander/auth';
+import { LIVE_SEAT_STATUSES } from '../../src/lib/commander/tournamentSeating';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function normalizeStakesKey(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+function normalizeGameKey(gameType) {
+  return String(gameType || '').trim().toLowerCase().replace(/\s+/g, '_');
 }
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
     const _g = await guardManager(req, res); if (!_g) return;
 
     try {
-      // 2026-08-20 audit fix: the venue used to be re-read from the RAW
-      // x-staff-session header. guardManager above already verified and
-      // resolved the session, so take the venue from its result and never
-      // parse the client-supplied header again.
       let venueId = _g.venue_id;
 
-      // Fallback: Bearer token
-      if (!venueId) {
+      // Optional fallback: Bearer token only when verified session has no venue_id
+      if (!venueId && req.headers.authorization) {
         try {
-          const authHeader = req.headers.authorization;
-          if (authHeader) {
-            const token = authHeader.replace('Bearer ', '');
+          const token = String(req.headers.authorization).replace(/^Bearer\s+/i, '').trim();
+          if (token) {
             const { data: authData } = await getSupabase().auth.getUser(token);
             const user = authData?.user;
             if (user) {
-              // MULTI-CLUB FIX: limit(1) — unscoped maybeSingle errors for
-              // users with staff rows at 2+ venues
               const { data: staff } = await getSupabase()
                 .from('commander_staff')
                 .select('venue_id')
@@ -62,7 +66,6 @@ export default async function handler(req, res) {
 
       if (!venueId) return res.status(403).json({ success: false, error: 'Could Not Determine Venue' });
 
-      // Staff identity comes from the verified session, not the raw header.
       const staffUserId = _g.user_id || _g.linked_user_id || _g.id || null;
 
       if (req.method === 'GET') return handleGet(req, res, venueId);
@@ -73,9 +76,8 @@ export default async function handler(req, res) {
       console.warn('Table assignment error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
@@ -83,74 +85,63 @@ export default async function handler(req, res) {
 
 // GET: List all tables with their current assignments + active game info
 async function handleGet(req, res, venueId) {
-  // Get all tables for this venue
   const { data: tables, error } = await getSupabase()
     .from('commander_tables')
     .select('*')
     .eq('venue_id', venueId)
     .order('table_number')
-        .limit(100)
+    .limit(200);
 
   if (error) return res.status(500).json({ success: false, error: 'Failed To Fetch Tables' });
 
-  // Get active games at this venue (to determine which tables are running cash games)
   const { data: games } = await getSupabase()
     .from('commander_games')
     .select('id, table_id, game_type, stakes, current_players, max_players, status, started_at')
     .eq('venue_id', venueId)
-    .in('status', ['waiting', 'running', 'active'])
+    .in('status', ['waiting', 'running', 'active']);
 
-  // Get active tournaments at this venue
   const { data: tournaments } = await getSupabase()
     .from('commander_tournaments')
     .select('id, name, status, game_type, buyin_amount, max_entries')
     .eq('venue_id', venueId)
-    // 2026-08-20: 'registering' is not a value the status CHECK allows (the
-    // real value is 'registration'), so a tournament that had opened
-    // registration never appeared in the table-assignments dropdown and could
-    // not be given tables. 'registering'/'late_registration' kept as harmless
-    // legacy aliases.
     .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'hand_for_hand', 'late_registration'])
     .order('created_at', { ascending: false });
 
-  // Get session counts per table (fallback player count)
+  // Raise session cap to 5000 so large rooms never undercount seated players
   const { data: sessions } = await getSupabase()
     .from('commander_table_sessions')
     .select('table_number')
     .eq('venue_id', venueId)
     .eq('status', 'active')
-        .limit(100);
+    .limit(5000);
 
   const sessionCounts = {};
   (sessions || []).forEach(s => {
     sessionCounts[s.table_number] = (sessionCounts[s.table_number] || 0) + 1;
   });
 
-  // Map games to tables by table_id
   const gamesByTableId = {};
   (games || []).forEach(g => {
     if (!gamesByTableId[g.table_id]) gamesByTableId[g.table_id] = [];
     gamesByTableId[g.table_id].push(g);
   });
 
-  // Enrich tables with mode, game info, and player counts
   const enriched = (tables || []).map(t => {
     const activeGames = gamesByTableId[t.id] || [];
     const activeGame = activeGames.find(g => ['running', 'active', 'waiting'].includes(g.status));
 
-    // Use persisted mode as primary source of truth, fall back to derivation
     let mode = t.mode || 'inactive';
     let gameType = t.game_type || null;
     let stakes = t.stakes || null;
     let activePlayers = sessionCounts[t.table_number] || 0;
-    let currentGameId = null;
+    let currentGameId = t.current_game_id || null;
     let tournamentId = t.tournament_id || null;
 
     if (activeGame) {
-      if (mode === 'inactive') mode = 'cash'; // auto-upgrade if game exists
+      if (mode === 'inactive') mode = 'cash';
       gameType = activeGame.game_type || gameType;
       stakes = activeGame.stakes || stakes;
-      activePlayers = activeGame.current_players || activePlayers;
+      activePlayers = Math.max(activeGame.current_players || 0, activePlayers);
       currentGameId = activeGame.id;
     }
 
@@ -158,11 +149,12 @@ async function handleGet(req, res, venueId) {
       mode = 'tournament';
     }
 
+    const maxSeats = t.max_seats || 9;
     return {
       id: t.id,
       table_number: t.table_number,
       table_name: t.table_name || `Table ${t.table_number}`,
-      max_seats: t.max_seats || 9,
+      max_seats: maxSeats,
       status: t.status || 'available',
       mode,
       game_type: gameType,
@@ -170,7 +162,7 @@ async function handleGet(req, res, venueId) {
       tournament_id: tournamentId,
       current_game_id: currentGameId,
       active_players: activePlayers,
-      open_seats: (t.max_seats || 9) - activePlayers,
+      open_seats: Math.max(0, maxSeats - activePlayers),
       is_active: t.is_active !== false,
       label: t.label || null,
     };
@@ -180,141 +172,268 @@ async function handleGet(req, res, venueId) {
     success: true,
     data: {
       tables: enriched,
-      tournaments: tournaments || []
-    }
+      tournaments: tournaments || [],
+    },
   });
 }
 
-// PUT: Assign a table to a mode
-async function handlePut(req, res, venueId, staffUserId) {
-  const { table_id, mode, game_type, stakes, tournament_id } = req.body;
-
-  if (!table_id || !mode) {
-    return res.status(400).json({ success: false, error: 'table_id and mode required' });
-  }
-  if (!['inactive', 'cash', 'tournament'].includes(mode)) {
-    return res.status(400).json({ success: false, error: 'mode must be inactive, cash, or tournament' });
-  }
-  if (mode === 'cash' && game_type && !stakes) {
-    // stakes is optional - only validate if game_type is provided
-  }
-
-  // Verify table belongs to venue
+async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId, venueId }) {
   const { data: table } = await getSupabase()
     .from('commander_tables')
     .select('*')
-    .eq('id', table_id)
+    .eq('id', tableId)
     .eq('venue_id', venueId)
     .maybeSingle();
 
-  if (!table) return res.status(404).json({ success: false, error: 'Table Not Found' });
+  if (!table) {
+    return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Table Not Found' } } };
+  }
 
-  // 2026-08-20: refuse to reassign a table out from under live tournament
-  // players. Switching a tournament table to cash/inactive nulls tournament_id
-  // while commander_tournament_entries still point at that table number, so the
-  // players vanish from the floor map, the TD console and auto-break while
-  // still sitting at the table. The new tournament tables endpoint already
-  // guards this; this is the legacy path that did not.
+  // Refuse to reassign a table out from under live tournament players
   const leavingTournament = table.tournament_id &&
-    (mode !== 'tournament' || String(tournament_id || '') !== String(table.tournament_id));
+    (mode !== 'tournament' || String(tournamentId || '') !== String(table.tournament_id));
+
   if (leavingTournament) {
     const { data: seatedPlayers, error: seatedErr } = await getSupabase()
       .from('commander_tournament_entries')
       .select('player_name, seat_number')
       .eq('tournament_id', table.tournament_id)
       .eq('table_number', table.table_number)
-      // SEAT OCCUPANCY: this guard exists to stop a table being taken out
-      // from under people who are sitting at it. 'bagged' excluded on purpose
-      // - they hold no chair, and bag-and-tag deliberately frees these tables
-      // for the room overnight.
-      .in('status', ['seated', 'active'])
+      .in('status', LIVE_SEAT_STATUSES)
       .limit(20);
 
     if (seatedErr) {
       console.error('[table-assignments] seated-player check failed', {
-        table_id, code: seatedErr.code, message: seatedErr.message
+        table_id: tableId, code: seatedErr.code, message: seatedErr.message,
       });
-      return res.status(500).json({
-        success: false,
-        error: { code: 'DB_ERROR', message: 'Could Not Verify Whether Players Are Seated At This Table' }
-      });
-    }
-    if (seatedPlayers && seatedPlayers.length > 0) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          code: 'TABLE_OCCUPIED',
-          message: `Table ${table.table_number} Still Has ${seatedPlayers.length} Tournament Player(s). Break This Table From The Tournament Director Console First.`
+      return {
+        status: 500,
+        body: {
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Could Not Verify Whether Players Are Seated At This Table' },
         },
-        data: { players: seatedPlayers.map(p => ({ player_name: p.player_name, seat_number: p.seat_number })) }
-      });
+      };
+    }
+
+    if (seatedPlayers && seatedPlayers.length > 0) {
+      return {
+        status: 409,
+        body: {
+          success: false,
+          error: {
+            code: 'TABLE_OCCUPIED',
+            message: `Table ${table.table_number} Still Has ${seatedPlayers.length} Tournament Player(s). Break This Table From The Tournament Director Console First.`,
+          },
+          data: {
+            table_id: table.id,
+            table_number: table.table_number,
+            tournament_id: table.tournament_id,
+            players: seatedPlayers.map(p => ({ player_name: p.player_name, seat_number: p.seat_number })),
+          },
+        },
+      };
     }
   }
 
-  // Build update - persist BOTH mode and table_purpose as source of truth
-  // mode values: 'cash', 'tournament', 'inactive'
-  // table_purpose values: 'cash_game', 'tournament', null
   const tablePurpose = mode === 'cash' ? 'cash_game' : mode === 'tournament' ? 'tournament' : null;
+  const normalizedGame = mode === 'cash' ? normalizeGameKey(gameType) : null;
+  const trimmedStakes = mode === 'cash' ? String(stakes || '').trim() : null;
+
   const updates = {
     mode,
     table_purpose: tablePurpose,
-    game_type: mode === 'cash' ? game_type : null,
-    stakes: mode === 'cash' ? stakes : null,
-    tournament_id: mode === 'tournament' ? tournament_id : null,
-    status: mode === 'inactive' ? 'available' : 'in_use'
+    game_type: normalizedGame,
+    stakes: trimmedStakes,
+    tournament_id: mode === 'tournament' ? (tournamentId || null) : null,
+    status: mode === 'inactive' ? 'available' : 'in_use',
+    current_game_id: null,
   };
 
-  // If assigning to cash, also create a commander_games entry
   if (mode === 'cash') {
-    // Close any existing games on this table first
-    await getSupabase()
+    // Check for an already-active game on this table so we never wipe a running matching game
+    const { data: existingGames } = await getSupabase()
       .from('commander_games')
-      .update({ status: 'closed', closed_at: new Date().toISOString() })
-      .eq('table_id', table_id)
+      .select('id, game_type, stakes, status')
+      .eq('table_id', tableId)
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'running', 'active']);
 
-    // Create new game
-    await getSupabase().from('commander_games').insert({
-      venue_id: venueId,
-      table_id: table_id,
-      game_type: game_type ? String(game_type).toLowerCase() : game_type, // 2026-07-25 audit fix: commander_games.game_type is stored lowercase
-      stakes: stakes,
-      max_players: table.max_seats || 9,
-      status: 'waiting',
-      started_at: new Date().toISOString()
-    });
-  }
+    const matchingGame = (existingGames || []).find(g =>
+      normalizeGameKey(g.game_type) === normalizedGame &&
+      normalizeStakesKey(g.stakes) === normalizeStakesKey(trimmedStakes)
+    );
 
-  // If setting to inactive, close any active games
-  if (mode === 'inactive') {
+    if (matchingGame) {
+      // Preserve the running game without closing or recreating it
+      updates.current_game_id = matchingGame.id;
+    } else {
+      // Close any existing games of a different game/stakes on this table first
+      if ((existingGames || []).length > 0) {
+        await getSupabase()
+          .from('commander_games')
+          .update({ status: 'closed', closed_at: new Date().toISOString() })
+          .eq('table_id', tableId)
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'running', 'active']);
+      }
+
+      // Create new game and verify insert succeeded BEFORE mutating commander_tables
+      const { data: newGame, error: gameInsertErr } = await getSupabase()
+        .from('commander_games')
+        .insert({
+          venue_id: venueId,
+          table_id: tableId,
+          game_type: normalizedGame,
+          stakes: trimmedStakes,
+          max_players: table.max_seats || 9,
+          status: 'waiting',
+          current_players: 0,
+          started_at: new Date().toISOString(),
+        })
+        .select()
+        .maybeSingle();
+
+      if (gameInsertErr || !newGame) {
+        console.warn('[table-assignments] commander_games insert error:', gameInsertErr);
+        return {
+          status: 500,
+          body: {
+            success: false,
+            error: { code: 'DATABASE_ERROR', message: 'Failed To Create Cash Game For Table' },
+          },
+        };
+      }
+
+      // Initialize empty seats for the new game
+      const maxSeats = table.max_seats || 9;
+      const emptySeats = [];
+      for (let i = 1; i <= maxSeats; i++) {
+        emptySeats.push({ game_id: newGame.id, seat_number: i, status: 'empty' });
+      }
+      await getSupabase().from('commander_seats').insert(emptySeats);
+
+      updates.current_game_id = newGame.id;
+    }
+  } else {
+    // Switching to inactive or tournament: close any active cash games & clear current_game_id
     await getSupabase()
       .from('commander_games')
       .update({ status: 'closed', closed_at: new Date().toISOString() })
-      .eq('table_id', table_id)
+      .eq('table_id', tableId)
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'running', 'active']);
+    updates.current_game_id = null;
   }
 
   const { data: updated, error } = await getSupabase()
     .from('commander_tables')
     .update(updates)
-    .eq('id', table_id)
+    .eq('id', tableId)
+    .eq('venue_id', venueId)
     .select()
     .maybeSingle();
 
   if (error) {
     console.warn('Assignment update error:', error);
-    return res.status(500).json({ success: false, error: 'Failed To Update Table Assignment' });
+    return {
+      status: 500,
+      body: { success: false, error: { code: 'DATABASE_ERROR', message: 'Failed To Update Table Assignment' } },
+    };
   }
 
-  return res.status(200).json({ success: true, data: updated });
+  return { status: 200, body: { success: true, data: updated } };
+}
+
+// PUT: Assign one table (table_id) or multiple tables (table_ids) to a mode
+async function handlePut(req, res, venueId) {
+  const { table_id, table_ids, mode, game_type, stakes, tournament_id } = req.body || {};
+
+  const isBulk = Array.isArray(table_ids) && table_ids.length > 0;
+  if ((!table_id && !isBulk) || !mode) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Table ID And Mode Are Required' },
+    });
+  }
+  if (!['inactive', 'cash', 'tournament'].includes(mode)) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Mode Must Be Inactive, Cash, Or Tournament' },
+    });
+  }
+  if (mode === 'cash') {
+    const cleanType = String(game_type || '').trim();
+    const cleanStakes = String(stakes || '').trim();
+    if (!cleanType || !cleanStakes) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: 'Game Type And Stakes Are Required For Cash Mode',
+        },
+      });
+    }
+  }
+
+  if (isBulk) {
+    const updated = [];
+    const conflicts = [];
+    for (const tid of table_ids) {
+      const result = await assignSingleTable({
+        tableId: tid,
+        mode,
+        gameType: game_type,
+        stakes,
+        tournamentId: tournament_id,
+        venueId,
+      });
+      if (result.status === 200 && result.body.success) {
+        updated.push(result.body.data);
+      } else {
+        conflicts.push({
+          table_id: tid,
+          status: result.status,
+          error: result.body.error,
+          data: result.body.data || null,
+        });
+      }
+    }
+
+    if (updated.length === 0 && conflicts.length > 0) {
+      const first = conflicts[0];
+      return res.status(first.status || 409).json({
+        success: false,
+        error: first.error || { code: 'BULK_ASSIGN_FAILED', message: 'No Tables Could Be Assigned' },
+        data: { updated, conflicts },
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: { updated, conflicts },
+    });
+  }
+
+  const single = await assignSingleTable({
+    tableId: table_id,
+    mode,
+    gameType: game_type,
+    stakes,
+    tournamentId: tournament_id,
+    venueId,
+  });
+  return res.status(single.status).json(single.body);
 }
 
 // POST: Close a table (end sessions, set inactive)
-async function handleClose(req, res, venueId, staffUserId) {
-  const { table_id } = req.body;
-  if (!table_id) return res.status(400).json({ success: false, error: 'table_id required' });
+async function handleClose(req, res, venueId) {
+  const { table_id } = req.body || {};
+  if (!table_id) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'VALIDATION_ERROR', message: 'Table ID Required' },
+    });
+  }
 
   const { data: table } = await getSupabase()
     .from('commander_tables')
@@ -323,31 +442,29 @@ async function handleClose(req, res, venueId, staffUserId) {
     .eq('venue_id', venueId)
     .maybeSingle();
 
-  if (!table) return res.status(404).json({ success: false, error: 'Table Not Found' });
+  if (!table) {
+    return res.status(404).json({
+      success: false,
+      error: { code: 'NOT_FOUND', message: 'Table Not Found' },
+    });
+  }
 
-  // 2026-08-20: same guard as the reassignment path. Closing a tournament
-  // table nulls tournament_id and deletes its seat rows while live
-  // commander_tournament_entries still reference that table number, orphaning
-  // the players. Breaking the table from the TD console is the correct route
-  // because it MOVES the players first and prints their seat change cards.
   if (table.tournament_id) {
     const { data: seatedPlayers, error: seatedErr } = await getSupabase()
       .from('commander_tournament_entries')
       .select('player_name, seat_number')
       .eq('tournament_id', table.tournament_id)
       .eq('table_number', table.table_number)
-      // SEAT OCCUPANCY, same rule as the assignment guard above: only a
-      // player physically at this table blocks the close.
-      .in('status', ['seated', 'active'])
+      .in('status', LIVE_SEAT_STATUSES)
       .limit(20);
 
     if (seatedErr) {
       console.error('[table-assignments] close seated-player check failed', {
-        table_id, code: seatedErr.code, message: seatedErr.message
+        table_id, code: seatedErr.code, message: seatedErr.message,
       });
       return res.status(500).json({
         success: false,
-        error: { code: 'DB_ERROR', message: 'Could Not Verify Whether Players Are Seated At This Table' }
+        error: { code: 'DB_ERROR', message: 'Could Not Verify Whether Players Are Seated At This Table' },
       });
     }
     if (seatedPlayers && seatedPlayers.length > 0) {
@@ -355,14 +472,18 @@ async function handleClose(req, res, venueId, staffUserId) {
         success: false,
         error: {
           code: 'TABLE_OCCUPIED',
-          message: `Table ${table.table_number} Still Has ${seatedPlayers.length} Tournament Player(s). Break This Table From The Tournament Director Console So Their Seat Change Cards Print.`
+          message: `Table ${table.table_number} Still Has ${seatedPlayers.length} Tournament Player(s). Break This Table From The Tournament Director Console So Their Seat Change Cards Print.`,
         },
-        data: { players: seatedPlayers.map(p => ({ player_name: p.player_name, seat_number: p.seat_number })) }
+        data: {
+          table_id: table.id,
+          table_number: table.table_number,
+          tournament_id: table.tournament_id,
+          players: seatedPlayers.map(p => ({ player_name: p.player_name, seat_number: p.seat_number })),
+        },
       });
     }
   }
 
-  // Close all active games on this table
   await getSupabase()
     .from('commander_games')
     .update({ status: 'closed', closed_at: new Date().toISOString() })
@@ -370,7 +491,6 @@ async function handleClose(req, res, venueId, staffUserId) {
     .eq('venue_id', venueId)
     .in('status', ['waiting', 'running', 'active']);
 
-  // End all active sessions at this table
   await getSupabase()
     .from('commander_table_sessions')
     .update({ status: 'ended', ended_at: new Date().toISOString() })
@@ -378,15 +498,13 @@ async function handleClose(req, res, venueId, staffUserId) {
     .eq('table_number', table.table_number)
     .eq('status', 'active');
 
-  // Clear seats
   await getSupabase()
     .from('commander_table_seats')
     .delete()
     .eq('venue_id', venueId)
     .eq('table_number', table.table_number);
 
-  // Set table to inactive - sync BOTH mode and table_purpose
-  const { data: updated } = await getSupabase()
+  const { data: updated, error: updateErr } = await getSupabase()
     .from('commander_tables')
     .update({
       mode: 'inactive',
@@ -398,8 +516,16 @@ async function handleClose(req, res, venueId, staffUserId) {
       current_game_id: null,
     })
     .eq('id', table_id)
+    .eq('venue_id', venueId)
     .select()
     .maybeSingle();
+
+  if (updateErr) {
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DATABASE_ERROR', message: 'Failed To Close Table' },
+    });
+  }
 
   return res.status(200).json({ success: true, data: updated });
 }
