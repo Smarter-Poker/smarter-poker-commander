@@ -1,34 +1,73 @@
 /**
- * Cashier - Texas Club Style
+ * Cashier Cage & Reconciliation - Table Captain 1:1+
  * /commander/cashier
- * Simple operations with inline action modals:
- * 1. Scan Player Card (QR code)
- * 2. Add Time (adds minutes directly to player's time balance)
- * 3. Update Membership (changes tier + expiry on player)
- * 4. Tournament Registration (backup for long cage lines)
- * 5. Cash Game Buy-In Receipt
- * Collapsible transaction log at bottom
+ *
+ * Operations:
+ * - Scan / Search Player Card (QR wedge + camera) with persistent Selected Player strip
+ * - Live Daily Cage Drawer Reconciliation summary bar (lazy-loaded)
+ * - Cash Game Buy-In, Cash-Out, Table Chip Fill, Table Chip Credit
+ * - Add Time (with rate-unavailable guard & fresh balance read)
+ * - Update Membership (with pricing-unavailable guard)
+ * - Tournament Registration shortcut
+ * - Type-aware 80mm Thermal Receipt preview & print
+ * - Print New Member Card (strictly encodes qr_code || member_number, never UUID)
+ * - Atomic PIN-gated Void / Refund via ConfirmDialog
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { busEmit } from '../../src/engine/EventBus';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
+import {
+  QrCode, CreditCard, Loader2, Search, CheckCircle2, AlertTriangle, ChevronDown,
+  Receipt, Lock, Delete, DollarSign, Banknote, Users, Printer, Clock, Crown,
+  Trophy, ListOrdered, RefreshCw, ArrowUpRight, ArrowDownLeft, Layers, History, X,
+} from 'lucide-react';
+import { busEmit } from '../../src/engine/EventBus';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { QrCode, CreditCard, Loader2, Search, CheckCircle2, AlertTriangle, ChevronDown, Receipt, Lock, Delete, DollarSign, Banknote, Users, Printer, Clock, Crown, Trophy, ListOrdered } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
+import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useDebounce from '../../src/hooks/useDebounce';
-import { getStaffData } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
-import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
-import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
+import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
+import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
+import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../src/lib/commander/paymentMethods';
+import {
+  extractErrorMessage,
+  resolveTxType,
+  getTxDisplayMeta,
+  formatCurrency,
+  printThermalReceipt,
+} from '../../src/components/commander/cashier/cashierUtils';
+
+// Heavy P1 modals & reconciliation bar lazy-loaded to keep /commander/cashier well under 203.7 kB
+const CageReconciliationBar = dynamic(
+  () => import('../../src/components/commander/cashier/CageReconciliationBar'),
+  { ssr: false }
+);
+const CageOperationModal = dynamic(
+  () => import('../../src/components/commander/cashier/CageOperationModal'),
+  { ssr: false }
+);
+const ThermalReceiptModal = dynamic(
+  () => import('../../src/components/commander/cashier/ThermalReceiptModal'),
+  { ssr: false }
+);
+const PrintMemberCardModal = dynamic(
+  () => import('../../src/components/commander/cashier/PrintMemberCardModal'),
+  { ssr: false }
+);
+const PlayerHistoryModal = dynamic(
+  () => import('../../src/components/commander/cashier/PlayerHistoryModal'),
+  { ssr: false }
+);
 
 const QUICK_AMOUNTS = [50, 100, 200, 300, 500, 1000];
-// Fallback time options - overridden by owner settings from Time Billing page
-const DEFAULT_TIME_OPTIONS = [
+const DEFAULT_TIME_DURATIONS = [
   { label: '1 Hour', minutes: 60 },
   { label: '2 Hours', minutes: 120 },
   { label: '3 Hours', minutes: 180 },
@@ -36,7 +75,6 @@ const DEFAULT_TIME_OPTIONS = [
   { label: '5 Hr Pack', minutes: 300 },
   { label: '20 Hr Pack', minutes: 1200 },
 ];
-// Fallback tiers - overridden by owner settings from membership-plans
 const DEFAULT_MEMBERSHIP_TIERS = [
   { tier: 'daily', label: 'Daily', color: '#22D3EE', duration: 1 },
   { tier: 'weekly', label: 'Weekly', color: '#31A24C', duration: 7 },
@@ -47,18 +85,21 @@ const DEFAULT_MEMBERSHIP_TIERS = [
 export default function Cashier() {
   const router = useRouter();
   const venueTimeZone = useVenueTimeZone();
-
-  // ── EventBus: Commander session telemetry ──
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-cashier'); }, []);
+
   const [transactions, setTransactions] = useState([]);
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [businessDate, setBusinessDate] = useState('');
   const [message, setMessage] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [showLog, setShowLog] = useState(false);
-  const [successOverlay, setSuccessOverlay] = useState(null); // { title, amount, detail, balance }
+  const [successOverlay, setSuccessOverlay] = useState(null);
   const [showRecentTime, setShowRecentTime] = useState(false);
   const [showRecentMembership, setShowRecentMembership] = useState(false);
 
@@ -66,8 +107,9 @@ export default function Cashier() {
   const [scanning, setScanning] = useState(false);
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const successTimerRef = useRef(null);
 
-  // Scanned player
+  // Selected player (persistent strip)
   const [selectedPlayer, setSelectedPlayer] = useState(null);
 
   // Player Search
@@ -75,21 +117,20 @@ export default function Cashier() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchLoadedOnce, setSearchLoadedOnce] = useState(false);
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
-  const pendingModalRef = useRef(null); // Track which modal to return to after player search
+  const pendingModalRef = useRef(null);
 
   // Modals
   const [showBuyIn, setShowBuyIn] = useState(false);
+  const [cageOpMode, setCageOpMode] = useState(null); // 'cash_out' | 'chip_fill' | 'table_credit' | null
   const [showAddTime, setShowAddTime] = useState(false);
   const [showMembership, setShowMembership] = useState(false);
   const [showPlayerHistory, setShowPlayerHistory] = useState(false);
   const [showPrintCard, setShowPrintCard] = useState(false);
+  const [printCardInitialPlayer, setPrintCardInitialPlayer] = useState(null);
+  const [receiptPreviewTx, setReceiptPreviewTx] = useState(null);
   const [playerHistory, setPlayerHistory] = useState([]);
-  const [printCardSearchQuery, setPrintCardSearchQuery] = useState('');
-  const [printCardSearchResults, setPrintCardSearchResults] = useState([]);
-  const [printCardSearchLoading, setPrintCardSearchLoading] = useState(false);
-  const [printCardSelectedPlayer, setPrintCardSelectedPlayer] = useState(null);
-  const debouncedPrintCardSearchQuery = useDebounce(printCardSearchQuery, 300);
   const [playerHistoryLoading, setPlayerHistoryLoading] = useState(false);
 
   // Buy-In form
@@ -98,24 +139,19 @@ export default function Cashier() {
 
   // Add Time form
   const [selectedTime, setSelectedTime] = useState(null);
-
   const [timePayMethod, setTimePayMethod] = useState('cash');
-  const [recentTimeTransactions, setRecentTimeTransactions] = useState([]);
 
   // Membership form
   const [selectedTier, setSelectedTier] = useState(null);
   const [memberPayMethod, setMemberPayMethod] = useState('cash');
-  const [recentMemberTransactions, setRecentMemberTransactions] = useState([]);
 
-  // Dynamic pricing from Time Billing settings
-  const [timeBillingRate, setTimeBillingRate] = useState(0); // $/hour
-  const [bulkTimePackages, setBulkTimePackages] = useState([]); // [{name, hours, price}]
-  const [membershipPlans, setMembershipPlans] = useState([]); // from membership-plans API
-  // FIX A: when the membership-plans fetch fails (e.g. floor-role terminal whose
-  // GET is rejected), do NOT fall back to $0/"Free" tiers - that would let staff
-  // sell memberships at $0. Instead we flag pricing as unavailable and block the
-  // membership sell until pricing loads / a manager signs in.
-  const [pricingUnavailable, setPricingUnavailable] = useState(false);
+  // Dynamic pricing from Time Billing settings & Membership Plans
+  const [timeBillingRate, setTimeBillingRate] = useState(0);
+  const [bulkTimePackages, setBulkTimePackages] = useState([]);
+  const [membershipPlans, setMembershipPlans] = useState([]);
+  const [timePricingUnavailable, setTimePricingUnavailable] = useState(false);
+  const [membershipPricingUnavailable, setMembershipPricingUnavailable] = useState(false);
+  const [pricingLoading, setPricingLoading] = useState(false);
 
   // PIN verification
   const [pinStep, setPinStep] = useState(false);
@@ -124,172 +160,274 @@ export default function Cashier() {
   const [pinVerifying, setPinVerifying] = useState(false);
   const [verifiedStaff, setVerifiedStaff] = useState(null);
   const [pinCacheExpiry, setPinCacheExpiry] = useState(0);
-  const [pendingAction, setPendingAction] = useState(null); // 'buyin' | 'addtime' | 'membership'
+  const [pendingAction, setPendingAction] = useState(null);
 
-  const isPinCached = () => verifiedStaff && Date.now() < pinCacheExpiry;
+  const isPinCached = () => Boolean(verifiedStaff && Date.now() < pinCacheExpiry);
   const lockPin = () => { setVerifiedStaff(null); setPinCacheExpiry(0); };
 
+  // Auth & venue bootstrap (C-P0-6: never spin forever when unauthenticated)
   useEffect(() => {
     try {
+      const session = getStaffSession();
       const s = getStaffData();
-      if (s.venue_id) setVenueId(s.venue_id);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-  }, []);
+      if (s?.venue_id) {
+        setVenueId(s.venue_id);
+      } else if (!session) {
+        setLoading(false);
+        router.replace('/commander/login?redirect=/commander/cashier');
+      } else {
+        setLoading(false);
+        setLoadError('Venue Session Missing, Please Sign In Again');
+      }
+    } catch (e) {
+      console.warn('[Cashier] Auth read error:', e?.message || e);
+      setLoading(false);
+      router.replace('/commander/login?redirect=/commander/cashier');
+    }
+  }, [router]);
+
+  // Escape key closes open modals cleanly
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (pinStep) { setPinStep(false); return; }
+      if (receiptPreviewTx) { setReceiptPreviewTx(null); return; }
+      if (showPrintCard) { setShowPrintCard(false); return; }
+      if (showPlayerHistory) { setShowPlayerHistory(false); return; }
+      if (showPlayerSearch) { setShowPlayerSearch(false); return; }
+      if (cageOpMode) { setCageOpMode(null); return; }
+      if (showBuyIn) { setShowBuyIn(false); return; }
+      if (showAddTime) { setShowAddTime(false); return; }
+      if (showMembership) { setShowMembership(false); return; }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pinStep, receiptPreviewTx, showPrintCard, showPlayerHistory, showPlayerSearch, cageOpMode, showBuyIn, showAddTime, showMembership]);
 
   const fetchData = useCallback(async () => {
-
     if (!venueId) return;
-    setLoading(true);
+    setRefreshing(true);
     try {
-const headers = { };
-
-      // The drawer's day is the venue's business day (UTC is tomorrow from 6 PM Central).
       const today = businessDateKey(new Date(), venueTimeZone || browserTimeZone());
-      const txRes = await commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${today}&limit=50`, { headers });
-      if (!txRes.ok) throw new Error(`Transactions Fetch Failed (${txRes.status})`);
-      const txJson = await txRes.json();
-      setTransactions(txJson.data || []);
+      setBusinessDate(today);
+      const txRes = await commanderFetch(
+        `/api/commander/cashier?venue_id=${venueId}&date=${today}&limit=200`,
+        {}
+      );
+      const txJson = await readJson(txRes);
+      if (apiFailed(txRes, txJson)) {
+        setLoadError(apiError(txRes, txJson, 'Cashier'));
+        return;
+      }
 
-      // ═══ CRITICAL: Refresh selectedPlayer with fresh member data ═══
-      // When other pages (comps, member detail) modify member data and
-      // fire broadcastChange('members'), this cashier tab needs to update
-      // its selectedPlayer state with the latest values from the server
+      setLoadError(null);
+      setTransactions(asArray(txJson?.data));
+      setSummary(asObject(txJson?.summary));
+
+      // Refresh selectedPlayer with latest server balances
       setSelectedPlayer(prev => {
         if (!prev?.id || String(prev.id).startsWith('wl-')) return prev;
-        // Fire async refresh for the selected player
-        commanderFetch(`/api/commander/members/${prev.id}`, {}).then(r => r.json()).then(json => {
-          if (json.success && json.data?.member) {
-            const m = apiData(json).member;
-            setSelectedPlayer(p => p?.id === m.id ? {
-              ...p,
-              time_balance_minutes: m.time_balance_minutes || 0,
-              comp_balance: m.comp_balance || 0,
-              comp_lifetime_earned: m.comp_lifetime_earned || 0,
-              membership_tier: m.membership_tier,
-              membership_status: m.membership_status,
-              membership_expires: m.membership_expires } : p);
-          }
-        }).catch(e => { console.warn('[App] Handled promise rejection:', e?.message || e); });
+        commanderFetch(`/api/commander/members/${prev.id}?venue_id=${venueId}`, {})
+          .then(readJson)
+          .then(json => {
+            if (json?.success) {
+              const payload = apiData(json);
+              const m = payload.member || payload;
+              if (m?.id) {
+                setSelectedPlayer(p => p?.id === m.id ? {
+                  ...p,
+                  qr_code: m.qr_code || p.qr_code || null,
+                  member_number: m.member_number || p.member_number || null,
+                  time_balance_minutes: m.time_balance_minutes || 0,
+                  comp_balance: m.comp_balance || 0,
+                  comp_lifetime_earned: m.comp_lifetime_earned || 0,
+                  membership_tier: m.membership_tier,
+                  membership_status: m.membership_status,
+                  membership_expires: m.membership_expires,
+                } : p);
+              }
+            }
+          })
+          .catch(() => { /* ignore background refresh failure */ });
         return prev;
       });
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
+    } catch (err) {
+      console.warn('[Cashier] Fetch error:', err);
+      setLoadError('Could Not Load Cashier Transactions');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, [venueId, venueTimeZone]);
 
+  // Independent pricing loader with retry (C-P0-4: never silently default time rate to $0 / Free)
+  const loadPricing = useCallback(async () => {
+    if (!venueId) return;
+    setPricingLoading(true);
+    try {
+      const [settingsOutcome, plansOutcome] = await Promise.allSettled([
+        commanderFetch('/api/commander/settings', {}),
+        commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`, {}),
+      ]);
+
+      // 1. Time billing settings
+      if (settingsOutcome.status === 'fulfilled') {
+        const sRes = settingsOutcome.value;
+        const sJson = await readJson(sRes);
+        if (!apiFailed(sRes, sJson)) {
+          const sData = apiData(sJson);
+          const rate = Number(sData.time_billing_rate) || 0;
+          const pkgs = asArray(sData.bulk_time_packages).filter(p => (Number(p?.hours) || 0) > 0 && (Number(p?.price) || 0) > 0);
+          setTimeBillingRate(rate);
+          setBulkTimePackages(pkgs);
+          setTimePricingUnavailable(rate <= 0 && pkgs.length === 0);
+        } else {
+          setTimeBillingRate(0);
+          setBulkTimePackages([]);
+          setTimePricingUnavailable(true);
+        }
+      } else {
+        setTimeBillingRate(0);
+        setBulkTimePackages([]);
+        setTimePricingUnavailable(true);
+      }
+
+      // 2. Membership plans
+      if (plansOutcome.status === 'fulfilled') {
+        const pRes = plansOutcome.value;
+        const pJson = await readJson(pRes);
+        if (!apiFailed(pRes, pJson)) {
+          const pData = apiData(pJson);
+          const plans = asArray(pData.plans).filter(p => p.is_active !== false);
+          setMembershipPlans(plans);
+          setMembershipPricingUnavailable(plans.length === 0);
+        } else {
+          setMembershipPricingUnavailable(true);
+        }
+      } else {
+        setMembershipPricingUnavailable(true);
+      }
+    } finally {
+      setPricingLoading(false);
+    }
+  }, [venueId]);
+
   useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { loadPricing(); }, [loadPricing]);
 
-  // Commander Data Bus - sync cashier transactions + members across tabs
-  useCommanderSync(venueId, fetchData, { entities: ['members', 'tables', 'games'] });
+  // Commander Data Bus - C-P0-8: wrapped callback + includes 'settings' for live price sync
+  useCommanderSync(
+    venueId,
+    () => {
+      fetchData();
+      loadPricing();
+    },
+    { entities: ['members', 'tables', 'games', 'settings'] }
+  );
 
-  // ═══ URL PARAM HANDLER - auto-open modal from members page shortcuts ═══
-  // Supports: ?action=addtime&member=NAME&member_id=UUID
-  //           ?action=membership&member=NAME&member_id=UUID
+  // URL param handler (?action=addtime|membership|cashout&member=...&member_id=UUID)
   useEffect(() => {
     if (!router.isReady || !venueId) return;
     const { action, member, member_id } = router.query;
     if (!action || !member_id) return;
 
-    const loadAndOpen = async () => {
-      const controller = new AbortController();
-      const { signal } = controller;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       try {
-const headers = { };
-        const json = await commanderFetchJSON(`/api/commander/members/${member_id}?venue_id=${venueId}`, { headers });
-        if (json.success && (json.data?.member || json.data)) {
-          const m = json.data?.member || json.data;
-          const name = member || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-          setSelectedPlayer({
-            id: m.id,
-            player_name: name,
-            user_id: m.user_id || m.id,
-            membership_tier: m.membership_tier,
-            membership_status: m.membership_status,
-            membership_expires: m.membership_expires,
-            time_balance_minutes: m.time_balance_minutes || 0,
-            comp_balance: m.comp_balance || 0,
-            comp_lifetime_earned: m.comp_lifetime_earned || 0,
-            member_number: m.member_number,
-            phone: m.phone });
-          if (action === 'addtime') {
-            setShowAddTime(true);
-          } else if (action === 'membership') {
-            setSelectedTier(m.membership_tier || null);
-            setShowMembership(true);
+        const res = await commanderFetch(
+          `/api/commander/members/${encodeURIComponent(member_id)}?venue_id=${venueId}`,
+          {}
+        );
+        const json = await readJson(res);
+        if (!cancelled && !apiFailed(res, json)) {
+          const payload = apiData(json);
+          const m = payload.member || payload;
+          if (m?.id) {
+            const name = member || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+            setSelectedPlayer({
+              id: m.id,
+              player_name: name,
+              user_id: m.user_id || m.id,
+              qr_code: m.qr_code || null,
+              membership_tier: m.membership_tier,
+              membership_status: m.membership_status,
+              membership_expires: m.membership_expires,
+              time_balance_minutes: m.time_balance_minutes || 0,
+              comp_balance: m.comp_balance || 0,
+              comp_lifetime_earned: m.comp_lifetime_earned || 0,
+              member_number: m.member_number,
+              phone: m.phone,
+            });
+            if (action === 'addtime') {
+              setShowAddTime(true);
+            } else if (action === 'membership') {
+              setSelectedTier(m.membership_tier || null);
+              setShowMembership(true);
+            } else if (action === 'cashout') {
+              setCageOpMode('cash_out');
+            }
           }
         }
-      } catch (err) { console.warn('Auto-load member error:', err); }
-      // Clear URL params after handling so refresh doesn't re-trigger
-      router.replace('/commander/cashier', undefined, { shallow: true });
-    };
+      } catch (err) {
+        console.warn('[Cashier] Auto-load member error:', err);
+      }
+      if (!cancelled) {
+        router.replace('/commander/cashier', undefined, { shallow: true });
+      }
+    }, 250);
 
-    // Small delay to let pricing data load first
-    setTimeout(loadAndOpen, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [router.isReady, venueId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fetch owner-configured pricing from Time Billing settings + membership plans
-  useEffect(() => {
-    if (!venueId) return;
-    const loadPricing = async () => {
-      const controller = new AbortController();
-      const { signal } = controller;
-      try {
-const headers = { };
-
-        // Time billing settings
-        const settingsRes = await commanderFetch('/api/commander/settings', { headers });
-        if (!settingsRes.ok) throw new Error(`Settings Fetch Failed (${settingsRes.status})`);
-        const settingsJson = await settingsRes.json();
-        if (settingsJson.success && settingsJson.data) {
-          setTimeBillingRate(apiData(settingsJson).time_billing_rate || 0);
-          setBulkTimePackages(asArray(apiData(settingsJson).bulk_time_packages));
-        }
-
-        // Membership plans - FIX A: track load failure so we never sell at $0
-        const plansRes = await commanderFetch(`/api/commander/membership-plans?venue_id=${venueId}`, { headers });
-        if (!plansRes.ok) { setPricingUnavailable(true); throw new Error(`Plans Fetch Failed (${plansRes.status})`); }
-        const plansJson = await plansRes.json();
-        if (plansJson.success && plansJson.data?.plans) {
-          setMembershipPlans(apiData(plansJson).plans.filter(p => p.is_active !== false));
-          setPricingUnavailable(false);
-        } else {
-          setPricingUnavailable(true);
-        }
-      } catch (err) { console.warn('Pricing load error:', err); setPricingUnavailable(true); }
-    };
-    loadPricing();
-  }, [venueId]);
-
-  // Build dynamic time options from owner settings
+  // Build dynamic time options — NEVER emit $0 / Free packages when rate is unavailable (C-P0-4)
   const TIME_OPTIONS = (() => {
+    if (timePricingUnavailable) return [];
     const hourlyOpt = timeBillingRate > 0
-      ? [{ label: '1 Hour', minutes: 60, price: Math.round(timeBillingRate) }]
+      ? [{ label: '1 Hour', minutes: 60, price: Math.round(timeBillingRate * 100) / 100 }]
       : [];
     if (bulkTimePackages.length > 0) {
       const pkgOpts = bulkTimePackages.map(pkg => ({
         label: pkg.name || `${pkg.hours} Hr Pack`,
-        minutes: (pkg.hours || 0) * 60,
-        price: pkg.price || 0 }));
+        minutes: Math.round((Number(pkg.hours) || 0) * 60),
+        price: Number(pkg.price) || 0,
+      }));
       return [...hourlyOpt, ...pkgOpts];
     }
-    return hourlyOpt.length > 0
-      ? [...hourlyOpt, ...DEFAULT_TIME_OPTIONS.slice(1).map(opt => ({
-        ...opt, price: Math.round(timeBillingRate * (opt.minutes / 60)) }))]
-      : DEFAULT_TIME_OPTIONS.map(opt => ({ ...opt, price: 0 }));
+    if (timeBillingRate > 0) {
+      return [
+        ...hourlyOpt,
+        ...DEFAULT_TIME_DURATIONS.slice(1).map(opt => ({
+          ...opt,
+          price: Math.round(timeBillingRate * (opt.minutes / 60) * 100) / 100,
+        })),
+      ];
+    }
+    return [];
   })();
 
-  // Build dynamic membership tiers from owner settings
+  // Build dynamic membership tiers without mutating React state (C-P0-8)
   const MEMBERSHIP_TIERS = membershipPlans.length > 0
-    ? membershipPlans.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).map(plan => {
-      const priceField = plan.tier === 'daily' ? 'price_daily' : plan.tier === 'weekly' ? 'price_weekly' : plan.tier === 'monthly' ? 'price_monthly' : 'price_yearly';
-      const durationMap = { daily: 1, weekly: 7, monthly: 30, yearly: 365 };
-      return {
-        tier: plan.tier,
-        label: plan.name || plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1),
-        color: normalizeSdColor(plan.color, '#1981EC'),
-        duration: durationMap[plan.tier] || 30,
-        price: plan[priceField] || 0,
-        planId: plan.id };
-    })
+    ? [...membershipPlans]
+        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+        .map(plan => {
+          const priceField =
+            plan.tier === 'daily' ? 'price_daily'
+              : plan.tier === 'weekly' ? 'price_weekly'
+                : plan.tier === 'monthly' ? 'price_monthly'
+                  : 'price_yearly';
+          const durationMap = { daily: 1, weekly: 7, monthly: 30, yearly: 365 };
+          return {
+            tier: plan.tier,
+            label: plan.name || (plan.tier ? plan.tier.charAt(0).toUpperCase() + plan.tier.slice(1) : 'Plan'),
+            color: normalizeSdColor(plan.color, '#1981EC'),
+            duration: durationMap[plan.tier] || 30,
+            price: Number(plan[priceField]) || 0,
+            planId: plan.id,
+          };
+        })
     : DEFAULT_MEMBERSHIP_TIERS.map(t => ({ ...t, price: 0 }));
 
   // QR Scanner
@@ -297,7 +435,7 @@ const headers = { };
     setScanning(true);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
       });
       streamRef.current = stream;
       if (videoRef.current) {
@@ -314,7 +452,7 @@ const headers = { };
               handleScanResult(barcodes[0].rawValue);
               return;
             }
-          } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+          } catch { /* keep scanning */ }
           if (streamRef.current) requestAnimationFrame(scanLoop);
         };
         setTimeout(scanLoop, 500);
@@ -339,29 +477,29 @@ const headers = { };
     const code = (qrData || '').trim();
     if (!code) return;
     try {
-      // FIX B: printed club cards encode a qr_code/UUID payload that the free-text
-      // ?search= lookup cannot match. Try the dedicated scan endpoint first (matches
-      // on qr_code), then fall back to the legacy text search only if it finds nothing.
       const scanRes = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ qr_code: code, venue_id: venueId })
+        body: JSON.stringify({ qr_code: code, venue_id: venueId }),
       });
       if (scanRes.ok) {
-        const scanJson = await scanRes.json();
-        if (scanJson.success && scanJson.data?.member) {
-          selectMember(apiData(scanJson).member);
+        const scanJson = await readJson(scanRes);
+        const scannedMember = apiData(scanJson).member;
+        if (scanJson?.success && scannedMember) {
+          selectMember(scannedMember);
           return;
         }
       }
-      // Fallback: legacy name/phone/number search
-      const res = await commanderFetch(`/api/commander/members?search=${encodeURIComponent(code)}&venue_id=${venueId}`, { headers: {} });
+      const res = await commanderFetch(
+        `/api/commander/members?search=${encodeURIComponent(code)}&venue_id=${venueId}`,
+        {}
+      );
       if (!res.ok) throw new Error(`Search Failed (${res.status})`);
-      const json = await res.json();
-      const members = json.data?.members || json.data || [];
-      if (json.success && members.length > 0) {
-        const member = members[0];
-        selectMember(member);
+      const json = await readJson(res);
+      const dataObj = apiData(json);
+      const members = Array.isArray(json?.data) ? json.data : asArray(dataObj.members);
+      if (json?.success && members.length > 0) {
+        selectMember(members[0]);
       } else {
         setMessage({ type: 'error', text: 'Player Not Found, Try Manual Search' });
         setShowPlayerSearch(true);
@@ -374,11 +512,12 @@ const headers = { };
   // Select a member from search results or scan
   const selectMember = (member) => {
     const name = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim();
-    setMessage({ type: 'success', text: `Found: ${name}` });
+    setMessage({ type: 'success', text: `Selected: ${name}` });
     setSelectedPlayer({
       id: member.id,
       player_name: name,
       user_id: member.user_id || member.id,
+      qr_code: member.qr_code || null,
       membership_tier: member.membership_tier,
       membership_status: member.membership_status,
       membership_expires: member.membership_expires,
@@ -386,28 +525,37 @@ const headers = { };
       comp_balance: member.comp_balance || 0,
       comp_lifetime_earned: member.comp_lifetime_earned || 0,
       member_number: member.member_number,
-      phone: member.phone });
+      phone: member.phone,
+    });
     setShowPlayerSearch(false);
     setSearchQuery('');
     setSearchResults([]);
 
-    // Re-open the modal that initiated the search
-    if (pendingModalRef.current === 'buyin') { setShowBuyIn(true); }
-    else if (pendingModalRef.current === 'addtime') { setShowAddTime(true); }
-    else if (pendingModalRef.current === 'membership') { setSelectedTier(member.membership_tier || null); setShowMembership(true); }
+    if (pendingModalRef.current === 'buyin') setShowBuyIn(true);
+    else if (pendingModalRef.current === 'cash_out') setCageOpMode('cash_out');
+    else if (pendingModalRef.current === 'addtime') setShowAddTime(true);
+    else if (pendingModalRef.current === 'membership') {
+      setSelectedTier(member.membership_tier || null);
+      setShowMembership(true);
+    }
     pendingModalRef.current = null;
   };
 
-  // Manual player search - supports empty query (returns staff + recent members)
+  // Manual player search
   const executeSearch = useCallback(async (query) => {
+    if (!venueId) return;
     setSearchLoading(true);
     try {
-const headers = { };
       const params = query ? `q=${encodeURIComponent(query)}&` : '';
-      const json = await commanderFetchJSON(`/api/commander/members/search?${params}venue_id=${venueId}&limit=15`, { headers });
-      setSearchResults(json.data || []);
-    } catch { setSearchResults([]); }
-    finally { setSearchLoading(false); }
+      const res = await commanderFetch(`/api/commander/members/search?${params}venue_id=${venueId}&limit=15`, {});
+      const json = await readJson(res);
+      setSearchResults(asArray(json?.data));
+    } catch {
+      setSearchResults([]);
+    } finally {
+      setSearchLoading(false);
+      setSearchLoadedOnce(true);
+    }
   }, [venueId]);
 
   useEffect(() => {
@@ -416,34 +564,7 @@ const headers = { };
     }
   }, [debouncedSearchQuery, showPlayerSearch, venueId, executeSearch]);
 
-  const searchPlayers = (query) => {
-    setSearchQuery(query);
-  };
-
-  // Auto-load staff + recent members when search modal opens
-  useEffect(() => {
-    if (showPlayerSearch && venueId && searchResults.length === 0 && !searchQuery) {
-      executeSearch('');
-    }
-  }, [showPlayerSearch, venueId, searchResults.length, searchQuery, executeSearch]);
-
-  // Print Card player search - wired to the debounced query (was previously dead)
-  useEffect(() => {
-    if (!showPrintCard || !venueId) return;
-    if (debouncedPrintCardSearchQuery.trim().length < 2) { setPrintCardSearchResults([]); return; }
-    let cancelled = false;
-    (async () => {
-      setPrintCardSearchLoading(true);
-      try {
-        const json = await commanderFetchJSON(`/api/commander/members/search?q=${encodeURIComponent(debouncedPrintCardSearchQuery.trim())}&venue_id=${venueId}&limit=15`, {});
-        if (!cancelled) setPrintCardSearchResults(json.data || []);
-      } catch { if (!cancelled) setPrintCardSearchResults([]); }
-      finally { if (!cancelled) setPrintCardSearchLoading(false); }
-    })();
-    return () => { cancelled = true; };
-  }, [debouncedPrintCardSearchQuery, showPrintCard, venueId]);
-
-  // === PIN Logic ===
+  // === PIN Logic (C-P0-7: parse server 429/error message BEFORE throwing) ===
   const requestPinFor = async (action) => {
     if (isPinCached()) {
       await executeAction(action, verifiedStaff);
@@ -456,6 +577,7 @@ const headers = { };
   };
 
   const handlePinDigit = (d) => {
+    if (pinVerifying || pinDigits.length >= 4) return;
     const next = pinDigits + d;
     setPinDigits(next);
     setPinError('');
@@ -468,22 +590,27 @@ const headers = { };
     try {
       const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' || '' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: digits })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, pin_code: digits }),
       });
-      if (!pinRes.ok) throw new Error('Request Failed');
-      const pinJson = await pinRes.json();
-      if (!pinJson.success || !pinJson.data?.valid) {
-        setPinError(pinJson.error?.message || 'Invalid PIN');
+      const pinJson = await readJson(pinRes);
+      const pinData = apiData(pinJson);
+      if (!pinRes.ok || !pinJson?.success || !pinData.valid) {
+        const errMsg = extractErrorMessage(
+          pinJson,
+          pinRes.status === 429 ? 'Too Many Attempts, Try Again Later' : 'Invalid PIN'
+        );
+        setPinError(errMsg);
         setPinDigits('');
         setPinVerifying(false);
         return;
       }
-      const staff = apiData(pinJson).staff;
+
+      const staff = pinData.staff;
       setVerifiedStaff(staff);
       setPinCacheExpiry(Date.now() + 5 * 60 * 1000);
       setPinStep(false);
-      // Execute action - catch errors here so user always sees feedback
+
       try {
         await executeAction(pendingAction, staff);
       } catch (actionErr) {
@@ -493,12 +620,7 @@ const headers = { };
       setPendingAction(null);
     } catch (err) {
       console.warn('PIN verification error:', err);
-      // If PIN keypad is still showing, show error there; otherwise show via message
-      if (pinStep) {
-        setPinError('Network Error, Check Connection');
-      } else {
-        setMessage({ type: 'error', text: 'Network Error, Check Connection' });
-      }
+      setPinError('Network Error, Check Connection');
       setPinDigits('');
     }
     setPinVerifying(false);
@@ -509,57 +631,126 @@ const headers = { };
     if (action === 'buyin') await doBuyIn(staff);
     else if (action === 'addtime') await doAddTime(staff);
     else if (action === 'membership') await doUpdateMembership(staff);
-    else if (action?.type === 'void') await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff);
+    else if (action?.type === 'cage_op') await doCageOperation(action.payload, staff);
+    else if (action?.type === 'void') {
+      await executeVoid(action.txId, action.voidType, action.details, action.actionLabel, staff);
+    }
   };
 
-  // Buy-In Receipt
+  // Buy-In Receipt (C-P0-2: safe error extraction & readJson)
   const doBuyIn = async (staff) => {
-    if (actionLoading) return; // Double-click protection
-    if (!buyInAmount || parseFloat(buyInAmount) <= 0) {
+    if (actionLoading) return;
+    const amt = parseFloat(buyInAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
       setMessage({ type: 'error', text: 'Enter A Valid Amount' });
       return;
     }
     setActionLoading(true);
     try {
-const res = await commanderFetch('/api/commander/cashier', {
+      const playerName = selectedPlayer?.player_name || 'Walk-Up';
+      const res = await commanderFetch('/api/commander/cashier', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          player_name: selectedPlayer?.player_name || 'Walk-Up',
+          player_name: playerName,
           type: 'buy_in',
-          amount: parseFloat(buyInAmount),
+          amount: amt,
           payment_method: payMethod,
-          pin_verified_by: staff?.id || null
-        })
+          pin_verified_by: staff?.id || null,
+        }),
       });
-      if (res.ok) {
-        const json = await res.json(); // Parse JSON only if response is OK
-        if (json.success) {
-          setMessage({ type: 'success', text: `Buy-In Receipt, $${parseFloat(buyInAmount).toLocaleString()}, ${selectedPlayer?.player_name || 'Walk-Up'}` });
-          setShowBuyIn(false);
-          printReceipt({
-            player_name: selectedPlayer?.player_name || 'Walk-Up',
-            amount: parseFloat(buyInAmount),
-            payment_method: payMethod,
-            created_at: new Date().toISOString(),
-            staff_name: staff?.display_name || 'Staff'
-          });
-          playSuccessSound();
-          busEmit.celebration('confetti');
-          showSuccessPopup({ title: 'Buy-In Recorded', amount: `$${parseFloat(buyInAmount).toLocaleString()}`, detail: selectedPlayer?.player_name || 'Walk-Up' });
-          setBuyInAmount(''); // Reset for next transaction
-          fetchData();
-          broadcastChange('members');
-        } else {
-          setMessage({ type: 'error', text: json.error || 'Transaction Failed' });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const saved = apiData(json);
+        setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });
+        setShowBuyIn(false);
+        const printed = printThermalReceipt({
+          id: saved.id || null,
+          type: 'buy_in',
+          player_name: playerName,
+          amount: amt,
+          payment_method: payMethod,
+          created_at: saved.created_at || new Date().toISOString(),
+          staff_name: staff?.display_name || 'Staff',
+        });
+        if (!printed) {
+          setMessage({ type: 'warning', text: 'Buy-In Recorded, Pop-Up Blocked For Receipt Print' });
         }
+        playSuccessSound();
+        busEmit.celebration('confetti');
+        showSuccessPopup({ title: 'Buy-In Recorded', amount: formatCurrency(amt), detail: playerName });
+        setBuyInAmount('');
+        fetchData();
+        broadcastChange('members');
       } else {
-        const json = await res.json(); // Attempt to parse error message from response body
-        setMessage({ type: 'error', text: json.error || 'Transaction Failed' });
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Transaction Failed') });
       }
-    } catch (err) { console.warn('Buy-in error:', err); setMessage({ type: 'error', text: 'Buy-In Failed, Please Try Again' }); }
-    finally { setActionLoading(false); }
+    } catch (err) {
+      console.warn('Buy-in error:', err);
+      setMessage({ type: 'error', text: 'Buy-In Failed, Please Try Again' });
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Cash-Out, Table Chip Fill, Table Credit (P1 Cage Operations)
+  const doCageOperation = async (payload, staff) => {
+    if (actionLoading) return;
+    const amt = parseFloat(payload?.amount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setMessage({ type: 'error', text: 'Enter A Valid Amount' });
+      return;
+    }
+    setActionLoading(true);
+    try {
+      const res = await commanderFetch('/api/commander/cashier', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          player_name: payload.player_name,
+          table_number: payload.table_number || null,
+          type: payload.type,
+          amount: amt,
+          payment_method: payload.payment_method || 'cash',
+          notes: payload.notes || null,
+          pin_verified_by: staff?.id || null,
+        }),
+      });
+      const json = await readJson(res);
+      if (res.ok && json?.success) {
+        const saved = apiData(json);
+        const meta = getTxDisplayMeta({ type: payload.type });
+        setMessage({ type: 'success', text: `${meta.label} Recorded, ${formatCurrency(amt)}, ${payload.player_name}` });
+        setCageOpMode(null);
+        const printed = printThermalReceipt({
+          id: saved.id || null,
+          type: payload.type,
+          player_name: payload.player_name,
+          table_number: payload.table_number || null,
+          amount: amt,
+          payment_method: payload.payment_method || 'cash',
+          notes: saved.notes || payload.notes || null,
+          created_at: saved.created_at || new Date().toISOString(),
+          staff_name: staff?.display_name || 'Staff',
+        });
+        if (!printed) {
+          setMessage({ type: 'warning', text: `${meta.label} Recorded, Pop-Up Blocked For Receipt Print` });
+        }
+        playSuccessSound();
+        showSuccessPopup({ title: `${meta.label} Recorded`, amount: formatCurrency(amt), detail: payload.player_name });
+        fetchData();
+        broadcastChange('members');
+      } else {
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Cage Operation Failed') });
+      }
+    } catch (err) {
+      console.warn('Cage operation error:', err);
+      setMessage({ type: 'error', text: 'Cage Operation Failed, Please Try Again' });
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   // Calculate time price
@@ -571,144 +762,235 @@ const res = await commanderFetch('/api/commander/cashier', {
     return 0;
   };
 
-  // Add Time to Player
+  // Add Time to Player (C-P0-3 fresh read & non-duplicate partial failure; C-P0-4 rate guard)
   const doAddTime = async (staff) => {
-    if (actionLoading) return; // Double-click protection
+    if (actionLoading) return;
+    if (timePricingUnavailable) {
+      setMessage({ type: 'error', text: 'Time Rate Unavailable, Retry Pricing Or Configure Time Billing' });
+      return;
+    }
     const mins = selectedTime || 0;
-    if (mins <= 0) { setMessage({ type: 'error', text: 'Select A Time Amount' }); return; }
+    if (mins <= 0) { setMessage({ type: 'error', text: 'Select A Time Package' }); return; }
     if (!selectedPlayer?.id) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
-    if (String(selectedPlayer.id).startsWith('wl-')) { setMessage({ type: 'error', text: 'This Player Is On The Waitlist Only, Register Them As A Member First' }); return; }
+    if (String(selectedPlayer.id).startsWith('wl-')) {
+      setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
+      return;
+    }
     const price = getTimePrice();
+    if (price <= 0) {
+      setMessage({ type: 'error', text: 'Time Package Price Unavailable, Refresh Pricing First' });
+      return;
+    }
     const timeOpt = TIME_OPTIONS.find(o => o.minutes === mins);
-    const timeLabel2 = timeOpt?.label || `${mins} min`;
+    const timeLabelPkg = timeOpt?.label || `${mins} Min`;
+
     setActionLoading(true);
     try {
-const headers = { 'Content-Type': 'application/json' };
-      const newBalance = (selectedPlayer.time_balance_minutes || 0) + mins;
+      const headers = { 'Content-Type': 'application/json' };
+
+      // Fetch authoritative current balance first to avoid racing concurrent dealer deductions
+      let currentBalance = selectedPlayer.time_balance_minutes || 0;
+      const freshRes = await commanderFetch(
+        `/api/commander/members/${encodeURIComponent(selectedPlayer.id)}?venue_id=${venueId}`,
+        {}
+      );
+      if (freshRes.ok) {
+        const freshJson = await readJson(freshRes);
+        if (freshJson?.success) {
+          const freshMember = apiData(freshJson).member || apiData(freshJson);
+          if (typeof freshMember?.time_balance_minutes === 'number') {
+            currentBalance = freshMember.time_balance_minutes;
+          }
+        }
+      }
+      const newBalance = currentBalance + mins;
 
       // 1. Update member time balance
-      const res = await commanderFetch(`/api/commander/members/${selectedPlayer.id}`, {
-        method: 'PUT', headers, body: JSON.stringify({ time_balance_minutes: newBalance })
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedPlayer.id)}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ time_balance_minutes: newBalance }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success) { setMessage({ type: 'error', text: json.error || 'Failed To Add Time' }); setActionLoading(false); return; }
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Failed To Add Time') });
+        return;
+      }
 
-      // 2. Record transaction (type: time_purchase, NOT buy_in)
-      const txRes = await commanderFetch('/api/commander/cashier', {
-        method: 'POST', headers,
-        body: JSON.stringify({
-          venue_id: venueId,
-          player_name: selectedPlayer.player_name,
-          type: 'time_purchase',
-          amount: price,
-          payment_method: timePayMethod,
-          notes: `Time Purchase: ${mins} minutes (${timeLabel2})`,
-          pin_verified_by: staff?.id || null
-        })
-      });
-      if (!txRes.ok) throw new Error('Request Failed');
-      const txJson = await txRes.json();
-      if (!txJson.success) console.warn('Time transaction record failed:', txJson.error);
+      // 2. Record transaction (NEVER throw generic retry error if step 1 succeeded — prevents double-grant!)
+      let txLogged = false;
+      let txId = null;
+      try {
+        const txRes = await commanderFetch('/api/commander/cashier', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            venue_id: venueId,
+            player_name: selectedPlayer.player_name,
+            type: 'time_purchase',
+            amount: price,
+            payment_method: timePayMethod,
+            notes: `Time Purchase: ${mins} minutes (${timeLabelPkg})`,
+            pin_verified_by: staff?.id || null,
+          }),
+        });
+        const txJson = await readJson(txRes);
+        if (txRes.ok && txJson?.success) {
+          txLogged = true;
+          txId = apiData(txJson).id || null;
+        }
+      } catch (txErr) {
+        console.warn('Time transaction log error:', txErr);
+      }
 
       const hours = Math.floor(mins / 60);
-      if (res.ok) {
-        const remainMins = mins % 60;
-        const timeLabel = hours > 0 ? `${hours}h ${remainMins > 0 ? remainMins + 'm' : ''}` : `${mins}m`;
-        setMessage({ type: txJson.success ? 'success' : 'warning', text: `Added ${timeLabel}, $${price}, ${selectedPlayer.player_name}${!txJson.success ? ' (Receipt Not Saved)' : ''}` });
-        setSelectedPlayer(prev => ({ ...prev, time_balance_minutes: newBalance }));
-        setShowAddTime(false);
-        playSuccessSound();
-        busEmit.celebration('confetti');
-        const newHrs = Math.floor(newBalance / 60); const newRm = newBalance % 60;
-        showSuccessPopup({ title: 'Time Added', amount: `$${price}`, detail: `${timeLabel} → ${selectedPlayer.player_name}`, balance: `New Balance: ${newHrs}h ${newRm > 0 ? newRm + 'm' : ''}` });
-        fetchData();
-        broadcastChange('members');
+      const remainMins = mins % 60;
+      const timeLabel = hours > 0 ? `${hours}h ${remainMins > 0 ? `${remainMins}m` : ''}`.trim() : `${mins}m`;
+      setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBalance } : prev);
+      setShowAddTime(false);
+      playSuccessSound();
+      busEmit.celebration('confetti');
+      const newHrs = Math.floor(newBalance / 60);
+      const newRm = newBalance % 60;
+      showSuccessPopup({
+        title: 'Time Added',
+        amount: formatCurrency(price),
+        detail: `${timeLabel} - ${selectedPlayer.player_name}`,
+        balance: `New Balance: ${newHrs}h ${newRm > 0 ? `${newRm}m` : ''}`.trim(),
+      });
+      setMessage({
+        type: txLogged ? 'success' : 'warning',
+        text: txLogged
+          ? `Added ${timeLabel}, ${formatCurrency(price)}, ${selectedPlayer.player_name}`
+          : `Time Added To Balance, Cashier Receipt Failed To Log — Check Log Before Retrying`,
+      });
+      fetchData();
+      broadcastChange('members');
 
-        // 3. Auto-print receipt
-        printTimeReceipt({
-          player_name: selectedPlayer.player_name,
-          minutes: mins,
-          timeLabel,
-          amount: price,
-          payment_method: timePayMethod,
-          new_balance_minutes: newBalance,
-          staff_name: staff?.display_name || 'Staff',
-          transaction_id: txJson?.data?.id || null });
-      } else {
-        setMessage({ type: 'error', text: 'Failed To Update Time Balance' });
-      }
-    } catch (err) { console.warn('Add time error:', err); setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' }); }
-    finally { setActionLoading(false); }
+      printThermalReceipt({
+        id: txId,
+        type: 'time_purchase',
+        player_name: selectedPlayer.player_name,
+        timeLabel,
+        new_balance_minutes: newBalance,
+        amount: price,
+        payment_method: timePayMethod,
+        staff_name: staff?.display_name || 'Staff',
+        created_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn('Add time error:', err);
+      setMessage({ type: 'error', text: 'Add Time Failed, Please Try Again' });
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  // Update Membership
+  // Update Membership (C-P0-2 & C-P0-3)
   const doUpdateMembership = async (staff) => {
-    if (actionLoading) return; // Double-click protection
-    // FIX A: refuse to sell membership when pricing failed to load - otherwise the
-    // $0 fallback tiers would let a membership be sold for free.
-    if (pricingUnavailable) { setMessage({ type: 'error', text: 'Pricing Unavailable, Manager Sign-In Required' }); return; }
+    if (actionLoading) return;
+    if (membershipPricingUnavailable) {
+      setMessage({ type: 'error', text: 'Pricing Unavailable, Manager Sign-In Required' });
+      return;
+    }
     if (!selectedTier) { setMessage({ type: 'error', text: 'Select A Membership Tier' }); return; }
     if (!selectedPlayer?.id) { setMessage({ type: 'error', text: 'Select A Player First' }); return; }
-    if (String(selectedPlayer.id).startsWith('wl-')) { setMessage({ type: 'error', text: 'This Player Is On The Waitlist Only, Register Them As A Member First' }); return; }
+    if (String(selectedPlayer.id).startsWith('wl-')) {
+      setMessage({ type: 'error', text: 'Waitlist Player Only, Register Them As A Member First' });
+      return;
+    }
     const tierInfo = MEMBERSHIP_TIERS.find(t => t.tier === selectedTier);
     const price = tierInfo?.price || 0;
+
     setActionLoading(true);
     try {
-const headers = { 'Content-Type': 'application/json' };
+      const headers = { 'Content-Type': 'application/json' };
       const expires = new Date();
       expires.setDate(expires.getDate() + (tierInfo?.duration || 1));
 
       // 1. Update member tier
-      const res = await commanderFetch(`/api/commander/members/${selectedPlayer.id}`, {
-        method: 'PUT', headers,
-        body: JSON.stringify({ membership_tier: selectedTier, membership_status: 'active', membership_expires: expires.toISOString() })
-      });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success) { setMessage({ type: 'error', text: json.error || 'Failed To Update Membership' }); setActionLoading(false); return; }
-
-      // 2. Record transaction (type: membership, NOT buy_in)
-      const txRes = await commanderFetch('/api/commander/cashier', {
-        method: 'POST', headers,
+      const res = await commanderFetch(`/api/commander/members/${encodeURIComponent(selectedPlayer.id)}`, {
+        method: 'PUT',
+        headers,
         body: JSON.stringify({
-          venue_id: venueId,
-          player_name: selectedPlayer.player_name,
-          type: 'membership',
-          amount: price,
-          payment_method: memberPayMethod,
-          notes: `Membership: ${tierInfo?.label} (Expires ${expires.toLocaleDateString()})`,
-          pin_verified_by: staff?.id || null
-        })
+          membership_tier: selectedTier,
+          membership_status: 'active',
+          membership_expires: expires.toISOString(),
+        }),
       });
-      if (!txRes.ok) throw new Error('Request Failed');
-      const txJson = await txRes.json();
-      if (!txJson.success) console.warn('Membership transaction record failed:', txJson.error);
-
-      if (res.ok) {
-        setMessage({ type: txJson.success ? 'success' : 'warning', text: `${tierInfo?.label} Membership, $${price}, ${selectedPlayer.player_name}${!txJson.success ? ' (Receipt Not Saved)' : ''}` });
-        setSelectedPlayer(prev => ({ ...prev, membership_tier: selectedTier, membership_status: 'active', membership_expires: expires.toISOString() }));
-        setShowMembership(false);
-        playSuccessSound();
-        busEmit.celebration('confetti');
-        showSuccessPopup({ title: 'Membership Updated', amount: `$${price}`, detail: `${tierInfo?.label} Membership → ${selectedPlayer.player_name}`, balance: `Expires: ${expires.toLocaleDateString()}` });
-        fetchData();
-        broadcastChange('members');
-
-        // 3. Auto-print receipt
-        printMembershipReceipt({
-          player_name: selectedPlayer.player_name,
-          tier: tierInfo?.label,
-          amount: price,
-          payment_method: memberPayMethod,
-          expires: expires.toLocaleDateString(),
-          staff_name: staff?.display_name || 'Staff',
-          transaction_id: txJson?.data?.id || null });
-      } else {
-        setMessage({ type: 'error', text: 'Failed To Update Membership' });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setMessage({ type: 'error', text: extractErrorMessage(json, 'Failed To Update Membership') });
+        return;
       }
-    } catch (err) { console.warn('Membership update error:', err); setMessage({ type: 'error', text: 'Membership Update Failed, Please Try Again' }); }
-    finally { setActionLoading(false); }
+
+      // 2. Record transaction without prompting double-submit if member update already succeeded
+      let txLogged = false;
+      let txId = null;
+      try {
+        const txRes = await commanderFetch('/api/commander/cashier', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            venue_id: venueId,
+            player_name: selectedPlayer.player_name,
+            type: 'membership',
+            amount: price,
+            payment_method: memberPayMethod,
+            notes: `Membership: ${tierInfo?.label} (Expires ${expires.toLocaleDateString()})`,
+            pin_verified_by: staff?.id || null,
+          }),
+        });
+        const txJson = await readJson(txRes);
+        if (txRes.ok && txJson?.success) {
+          txLogged = true;
+          txId = apiData(txJson).id || null;
+        }
+      } catch (txErr) {
+        console.warn('Membership transaction log error:', txErr);
+      }
+
+      setSelectedPlayer(prev => prev ? {
+        ...prev,
+        membership_tier: selectedTier,
+        membership_status: 'active',
+        membership_expires: expires.toISOString(),
+      } : prev);
+      setShowMembership(false);
+      playSuccessSound();
+      busEmit.celebration('confetti');
+      showSuccessPopup({
+        title: 'Membership Updated',
+        amount: formatCurrency(price),
+        detail: `${tierInfo?.label || selectedTier} Membership - ${selectedPlayer.player_name}`,
+        balance: `Expires: ${expires.toLocaleDateString()}`,
+      });
+      setMessage({
+        type: txLogged ? 'success' : 'warning',
+        text: txLogged
+          ? `${tierInfo?.label || selectedTier} Membership, ${formatCurrency(price)}, ${selectedPlayer.player_name}`
+          : `Membership Updated, Cashier Receipt Failed To Log — Check Log Before Retrying`,
+      });
+      fetchData();
+      broadcastChange('members');
+
+      printThermalReceipt({
+        id: txId,
+        type: 'membership',
+        player_name: selectedPlayer.player_name,
+        tier: tierInfo?.label || selectedTier,
+        expires: expires.toLocaleDateString(),
+        amount: price,
+        payment_method: memberPayMethod,
+        staff_name: staff?.display_name || 'Staff',
+        created_at: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn('Membership update error:', err);
+      setMessage({ type: 'error', text: 'Membership Update Failed, Please Try Again' });
+    } finally {
+      setActionLoading(false);
+    }
   };
 
   // Void or Refund a transaction
@@ -718,7 +1000,6 @@ const headers = { 'Content-Type': 'application/json' };
     const isVoid = minutesAgo <= 15;
     const actionLabel = isVoid ? 'Void' : 'Refund';
 
-    // Require PIN for all voids/refunds
     if (!isPinCached()) {
       setPendingAction({ type: 'void', txId, voidType: type, details, actionLabel });
       setPinStep(true);
@@ -729,17 +1010,45 @@ const headers = { 'Content-Type': 'application/json' };
     await executeVoid(txId, type, details, actionLabel, verifiedStaff);
   };
 
+  // C-P0-3 FIX: PATCH original transaction FIRST and verify success BEFORE inserting void audit row!
   const executeVoid = async (txId, type, details, actionLabel, staff) => {
-    if (actionLoading) return; // Double-click protection
-    if (!confirm(`${actionLabel} This ${type} Transaction For $${details.amount}?`)) return;
+    if (actionLoading) return;
+    const confirmed = await requestConfirm({
+      title: `${actionLabel} Transaction`,
+      message: `${actionLabel} This Transaction For ${formatCurrency(details.amount || 0)}?`,
+      confirmLabel: `Confirm ${actionLabel}`,
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
     setActionLoading(true);
     try {
-const headers = { 'Content-Type': 'application/json' };
-      const voidAmount = details.amount || 0;
+      const headers = { 'Content-Type': 'application/json' };
+      const voidAmount = parseFloat(details.amount) || 0;
 
-      // 1. ALWAYS record the void/refund transaction (even for $0 - creates audit trail)
+      // 1. Mark the ORIGINAL transaction as voided FIRST (atomic double-void guard on server)
+      const patchRes = await commanderFetch('/api/commander/cashier', {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          transaction_id: txId,
+          void_reason: `${actionLabel} By ${staff?.display_name || 'Staff'} - ${type}`,
+        }),
+      });
+      const patchJson = await readJson(patchRes);
+      if (!patchRes.ok || !patchJson?.success) {
+        setMessage({
+          type: 'error',
+          text: extractErrorMessage(patchJson, 'Transaction Already Voided, Cannot Void Again'),
+        });
+        fetchData();
+        return;
+      }
+
+      // 2. ONLY AFTER PATCH succeeded: write the void audit record
       const voidRes = await commanderFetch('/api/commander/cashier', {
-        method: 'POST', headers,
+        method: 'POST',
+        headers,
         body: JSON.stringify({
           venue_id: venueId,
           player_name: details.player_name || 'Unknown',
@@ -747,129 +1056,137 @@ const headers = { 'Content-Type': 'application/json' };
           amount: voidAmount,
           payment_method: details.payment_method || 'cash',
           notes: `${actionLabel.toUpperCase()} - TX #${txId}: ${details.notes || type} [By ${staff?.display_name || 'Staff'}]`,
-          pin_verified_by: staff?.id || null
-        })
+          pin_verified_by: staff?.id || null,
+        }),
       });
-      if (!voidRes.ok) throw new Error('Request Failed');
-      const voidJson = await voidRes.json();
-      if (!voidJson.success) console.warn('Void transaction record failed:', voidJson.error);
-
-      // 2. Mark the ORIGINAL transaction as voided (audit trail)
-      const patchRes = await commanderFetch('/api/commander/cashier', {
-        method: 'PATCH', headers,
-        body: JSON.stringify({
-          transaction_id: txId,
-          voided_by: staff?.id || null,
-          void_reason: `${actionLabel} By ${staff?.display_name || 'Staff'} - ${type}`
-        })
-      });
-      const patchJson = await patchRes.json().catch(() => ({}));
-      if (!patchRes.ok && patchJson.error !== 'Transaction Already Voided') throw new Error('Request Failed');
-      if (!patchJson.success) {
-        // Handle already-voided gracefully
-        if (patchJson.error === 'Transaction Already Voided') {
-          setMessage({ type: 'error', text: 'Transaction Already Voided, Cannot Void Again' });
-          setActionLoading(false);
-          fetchData();
-          return;
-        }
+      const voidJson = await readJson(voidRes);
+      if (!voidRes.ok || !voidJson?.success) {
+        console.warn('Void audit record warning:', extractErrorMessage(voidJson, 'Audit Entry Warning'));
       }
 
-      // 3. Resolve the member to update - use selectedPlayer if name matches, otherwise lookup by name
+      // 3. Revert member time or membership balance if applicable
       let memberId = null;
       let memberBalance = null;
       if (selectedPlayer?.id && selectedPlayer.player_name === details.player_name) {
         memberId = selectedPlayer.id;
         memberBalance = selectedPlayer.time_balance_minutes || 0;
-      } else if (details.player_name && details.player_name !== 'Unknown') {
-        // Lookup member by name for balance correction
+      } else if (details.player_name && details.player_name !== 'Unknown' && (type === 'time' || type === 'membership')) {
         try {
-          const searchRes = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(details.player_name)}&venue_id=${venueId}&limit=1`, { headers });
-          if (!searchRes.ok) throw new Error(`Request Failed (${searchRes.status})`);
-          const searchJson = await searchRes.json();
-          const match = (searchJson.data || []).find(m => {
-            const mName = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-            return mName.toLowerCase() === details.player_name.toLowerCase();
-          });
-          if (match) {
-            memberId = match.id;
-            memberBalance = match.time_balance_minutes || 0;
+          const searchRes = await commanderFetch(
+            `/api/commander/members/search?q=${encodeURIComponent(details.player_name)}&venue_id=${venueId}&limit=5`,
+            {}
+          );
+          if (searchRes.ok) {
+            const searchJson = await readJson(searchRes);
+            const match = asArray(searchJson?.data).find(m => {
+              const mName = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
+              return mName.toLowerCase() === details.player_name.toLowerCase();
+            });
+            if (match) {
+              memberId = match.id;
+              memberBalance = match.time_balance_minutes || 0;
+            }
           }
-        } catch { /* search failed - still record the void but can't update balance */ }
+        } catch { /* balance revert optional if search fails */ }
       }
 
       if (type === 'time' && memberId && details.minutes) {
         const newBal = Math.max(0, (memberBalance || 0) - details.minutes);
-        const tRes = await commanderFetch(`/api/commander/members/${memberId}`, {
-          method: 'PUT', headers,
-          body: JSON.stringify({ time_balance_minutes: newBal })
+        const tRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ time_balance_minutes: newBal }),
         });
         if (tRes.ok && selectedPlayer?.id === memberId) {
-          setSelectedPlayer(prev => ({ ...prev, time_balance_minutes: newBal }));
+          setSelectedPlayer(prev => prev ? { ...prev, time_balance_minutes: newBal } : prev);
         }
       }
 
-      // 5. If membership void, revert membership to none
       if (type === 'membership' && memberId) {
-        const mRes = await commanderFetch(`/api/commander/members/${memberId}`, {
-          method: 'PUT', headers,
-          body: JSON.stringify({ membership_tier: null, membership_status: 'expired', membership_expires: new Date().toISOString() })
+        const mRes = await commanderFetch(`/api/commander/members/${encodeURIComponent(memberId)}`, {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            membership_tier: null,
+            membership_status: 'expired',
+            membership_expires: new Date().toISOString(),
+          }),
         });
         if (mRes.ok && selectedPlayer?.id === memberId) {
-          setSelectedPlayer(prev => ({ ...prev, membership_tier: null, membership_status: 'expired', membership_expires: null }));
+          setSelectedPlayer(prev => prev ? {
+            ...prev,
+            membership_tier: null,
+            membership_status: 'expired',
+            membership_expires: null,
+          } : prev);
         }
       }
 
-      if (patchRes.ok) {
-        setMessage({ type: 'success', text: `${actionLabel} Processed, $${details.amount}` });
-        playSuccessSound();
-        showSuccessPopup({ title: `${actionLabel} Processed`, amount: `$${details.amount}`, detail: details.player_name || 'Unknown' });
-        fetchData();
-        broadcastChange('members');
-      } else {
-        setMessage({ type: 'error', text: `${actionLabel} Failed, Server Error` });
-      }
-    } catch (err) { console.warn('Void error:', err); setMessage({ type: 'error', text: `${actionLabel} Failed, Please Try Again` }); }
-    finally { setActionLoading(false); }
+      setMessage({ type: 'success', text: `${actionLabel} Processed, ${formatCurrency(voidAmount)}` });
+      playSuccessSound();
+      showSuccessPopup({
+        title: `${actionLabel} Processed`,
+        amount: formatCurrency(voidAmount),
+        detail: details.player_name || 'Unknown',
+      });
+      fetchData();
+      broadcastChange('members');
+    } catch (err) {
+      console.warn('Void error:', err);
+      setMessage({ type: 'error', text: `${actionLabel} Failed, Please Try Again` });
+    } finally {
+      setActionLoading(false);
+    }
   };
 
-  // Ka-ching cash register sound - loud and unmistakable
+  // Cash register sound (closes AudioContext cleanly)
   const playSuccessSound = () => {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      // Tone 1: bright ascending chime
-      const o1 = ctx.createOscillator(); const g1 = ctx.createGain();
-      o1.type = 'triangle'; o1.connect(g1); g1.connect(ctx.destination);
+      const o1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      o1.type = 'triangle';
+      o1.connect(g1);
+      g1.connect(ctx.destination);
       o1.frequency.setValueAtTime(1200, ctx.currentTime);
       o1.frequency.setValueAtTime(1600, ctx.currentTime + 0.08);
       g1.gain.setValueAtTime(0.6, ctx.currentTime);
       g1.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.15);
-      o1.start(ctx.currentTime); o1.stop(ctx.currentTime + 0.15);
-      // Tone 2: confirmation bell
-      const o2 = ctx.createOscillator(); const g2 = ctx.createGain();
-      o2.type = 'sine'; o2.connect(g2); g2.connect(ctx.destination);
+      o1.start(ctx.currentTime);
+      o1.stop(ctx.currentTime + 0.15);
+
+      const o2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      o2.type = 'sine';
+      o2.connect(g2);
+      g2.connect(ctx.destination);
       o2.frequency.setValueAtTime(1800, ctx.currentTime + 0.12);
       g2.gain.setValueAtTime(0.5, ctx.currentTime + 0.12);
       g2.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
-      o2.start(ctx.currentTime + 0.12); o2.stop(ctx.currentTime + 0.5);
-      // Tone 3: resonant finish
-      const o3 = ctx.createOscillator(); const g3 = ctx.createGain();
-      o3.type = 'sine'; o3.connect(g3); g3.connect(ctx.destination);
+      o2.start(ctx.currentTime + 0.12);
+      o2.stop(ctx.currentTime + 0.5);
+
+      const o3 = ctx.createOscillator();
+      const g3 = ctx.createGain();
+      o3.type = 'sine';
+      o3.connect(g3);
+      g3.connect(ctx.destination);
       o3.frequency.setValueAtTime(2400, ctx.currentTime + 0.25);
       g3.gain.setValueAtTime(0.4, ctx.currentTime + 0.25);
       g3.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.7);
-      o3.start(ctx.currentTime + 0.25); o3.stop(ctx.currentTime + 0.7);
-      // Close AudioContext after sounds finish to prevent memory leak
-      setTimeout(() => { try { ctx.close(); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); } }, 1000);
-    } catch { /* audio not available */ }
+      o3.start(ctx.currentTime + 0.25);
+      o3.stop(ctx.currentTime + 0.7);
+
+      setTimeout(() => { try { ctx.close(); } catch { /* ignore */ } }, 1000);
+    } catch { /* audio unavailable */ }
   };
 
-  // Show full-screen success overlay
   const showSuccessPopup = ({ title, amount, detail, balance }) => {
     setSuccessOverlay({ title, amount, detail, balance });
-    setTimeout(() => {
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
+    successTimerRef.current = setTimeout(() => {
       setSuccessOverlay(null);
-    }, 3500);
+    }, 3200);
   };
 
   // Load player transaction history
@@ -878,143 +1195,89 @@ const headers = { 'Content-Type': 'application/json' };
     setPlayerHistoryLoading(true);
     setShowPlayerHistory(true);
     try {
-const headers = { };
-      // Use server-side player_name filter for efficiency
-      const res = await commanderFetch(`/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(selectedPlayer.player_name)}&limit=100`, { headers });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      setPlayerHistory(json.data || []);
-    } catch { setPlayerHistory([]); }
-    finally { setPlayerHistoryLoading(false); }
+      const res = await commanderFetch(
+        `/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(selectedPlayer.player_name)}&limit=100`,
+        {}
+      );
+      const json = await readJson(res);
+      setPlayerHistory(res.ok && json?.success ? asArray(json?.data) : []);
+    } catch {
+      setPlayerHistory([]);
+    } finally {
+      setPlayerHistoryLoading(false);
+    }
   };
 
   useEffect(() => {
-    if (message) { const t = setTimeout(() => setMessage(null), 5000); return () => clearTimeout(t); }
+    if (!message) return;
+    const t = setTimeout(() => setMessage(null), 5000);
+    return () => clearTimeout(t);
   }, [message]);
 
-  useEffect(() => () => { if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop()); }, []);
+  useEffect(() => () => {
+    if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
+    if (successTimerRef.current) clearTimeout(successTimerRef.current);
+  }, []);
 
-  const printReceipt = (tx) => {
-    const printWindow = window.open('', '_blank', 'width=400,height=600');
-    if (!printWindow) return;
-    const html = `<!DOCTYPE html><html><head><title>Receipt</title>
-<style>
-  @page { margin: 0; size: 80mm auto; }
-  body { font-family: 'Courier New', monospace; margin: 0; padding: 0; }
-  .receipt { width: 72mm; padding: 4mm; margin: 0 auto; }
-  .center { text-align: center; }
-  .bold { font-weight: bold; }
-  .big { font-size: 24px; }
-  .med { font-size: 14px; }
-  .sm { font-size: 11px; }
-  .divider { border-top: 1px dashed #000; margin: 3mm 0; }
-  .row { display: flex; justify-content: space-between; }
-</style></head><body>
-<div class="receipt">
-  <div class="center bold med">SMARTER.POKER</div>
-  <div class="center sm">Cash Game Buy-In Receipt</div>
-  <div class="divider"></div>
-  <div class="center bold med">BUY-IN</div>
-  <div class="divider"></div>
-  <div class="row sm"><span>Player:</span><span class="bold">${tx.player_name}</span></div>
-  ${tx.staff_name ? `<div class="row sm"><span>Processed By:</span><span class="bold">${tx.staff_name}</span></div>` : ''}
-  <div class="divider"></div>
-  <div class="center bold big">$${parseFloat(tx.amount).toLocaleString()}</div>
-  <div class="center sm">${(tx.payment_method || 'Cash').toUpperCase()}</div>
-  <div class="divider"></div>
-  <div class="sm center" style="opacity:0.6">${new Date(tx.created_at || Date.now()).toLocaleString()}</div>
-  <div class="sm center" style="opacity:0.4;margin-top:1mm">Smarter.Poker</div>
-</div></body></html>`;
-    printWindow.document.write(html);
-    printWindow.document.close();
-    setTimeout(() => { printWindow.print(); printWindow.close(); }, 500);
-  };
-
-  // Print Time Purchase Receipt
-  const printTimeReceipt = (tx) => {
-    const w = window.open('', '_blank', 'width=400,height=600');
-    if (!w) return;
-    const balH = Math.floor((tx.new_balance_minutes || 0) / 60);
-    const balM = (tx.new_balance_minutes || 0) % 60;
-    w.document.write(`<!DOCTYPE html><html><head><title>Time Receipt</title>
-<style>@page{margin:0;size:80mm auto}body{font-family:'Courier New',monospace;margin:0;padding:0}.r{width:72mm;padding:4mm;margin:0 auto}.c{text-align:center}.b{font-weight:bold}.big{font-size:24px}.med{font-size:14px}.sm{font-size:11px}.d{border-top:1px dashed #000;margin:3mm 0}.row{display:flex;justify-content:space-between}</style></head><body>
-<div class="r">
-  <div class="c b med">SMARTER.POKER</div>
-  <div class="c sm">Time Purchase Receipt</div>
-  <div class="d"></div>
-  <div class="c b med">TIME ADDED</div>
-  <div class="d"></div>
-  <div class="row sm"><span>Player:</span><span class="b">${tx.player_name}</span></div>
-  <div class="row sm"><span>Time Added:</span><span class="b">${tx.timeLabel}</span></div>
-  <div class="row sm"><span>New Balance:</span><span class="b">${balH}h ${balM}m</span></div>
-  ${tx.staff_name ? `<div class="row sm"><span>Processed By:</span><span class="b">${tx.staff_name}</span></div>` : ''}
-  <div class="d"></div>
-  <div class="c b big">$${tx.amount.toLocaleString()}</div>
-  <div class="c sm">${(tx.payment_method || 'Cash').toUpperCase()}</div>
-  <div class="d"></div>
-  <div class="sm c" style="opacity:0.6">${new Date().toLocaleString()}</div>
-  <div class="sm c" style="opacity:0.4;margin-top:1mm">Smarter.Poker</div>
-</div></body></html>`);
-    w.document.close();
-    setTimeout(() => { w.print(); w.close(); }, 500);
-  };
-
-  // Print Membership Receipt
-  const printMembershipReceipt = (tx) => {
-    const w = window.open('', '_blank', 'width=400,height=600');
-    if (!w) return;
-    w.document.write(`<!DOCTYPE html><html><head><title>Membership Receipt</title>
-<style>@page{margin:0;size:80mm auto}body{font-family:'Courier New',monospace;margin:0;padding:0}.r{width:72mm;padding:4mm;margin:0 auto}.c{text-align:center}.b{font-weight:bold}.big{font-size:24px}.med{font-size:14px}.sm{font-size:11px}.d{border-top:1px dashed #000;margin:3mm 0}.row{display:flex;justify-content:space-between}</style></head><body>
-<div class="r">
-  <div class="c b med">SMARTER.POKER</div>
-  <div class="c sm">Membership Receipt</div>
-  <div class="d"></div>
-  <div class="c b med">MEMBERSHIP</div>
-  <div class="d"></div>
-  <div class="row sm"><span>Player:</span><span class="b">${tx.player_name}</span></div>
-  <div class="row sm"><span>Tier:</span><span class="b">${tx.tier}</span></div>
-  <div class="row sm"><span>Expires:</span><span class="b">${tx.expires}</span></div>
-  ${tx.staff_name ? `<div class="row sm"><span>Processed By:</span><span class="b">${tx.staff_name}</span></div>` : ''}
-  <div class="d"></div>
-  <div class="c b big">$${tx.amount.toLocaleString()}</div>
-  <div class="c sm">${(tx.payment_method || 'Cash').toUpperCase()}</div>
-  <div class="d"></div>
-  <div class="sm c" style="opacity:0.6">${new Date().toLocaleString()}</div>
-  <div class="sm c" style="opacity:0.4;margin-top:1mm">Smarter.Poker</div>
-</div></body></html>`);
-    w.document.close();
-    setTimeout(() => { w.print(); w.close(); }, 500);
+  const openPrintCardFor = (playerObj = null) => {
+    setPrintCardInitialPlayer(playerObj);
+    setShowPrintCard(true);
   };
 
   // PIN Keypad Component
   const PinKeypad = () => (
     <div className="fixed inset-0 bg-black/70 z-[60] flex items-center justify-center" onClick={() => setPinStep(false)}>
-      <div className="bg-[#0A1829] w-full max-w-xs rounded-2xl p-5" onClick={e => e.stopPropagation()}>
+      <div className="bg-[#0A1829] border border-[#445E77] w-full max-w-xs rounded-2xl p-5" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 justify-center mb-3">
-          <Lock className="w-4 h-4 text-[#22D3EE]" />
-          <span className="text-sm font-bold text-white">Enter Employee PIN</span>
+          <Lock className="w-4 h-4 text-[#22D3EE]" aria-hidden="true" />
+          <span className="text-sm font-bold text-[#F2F7FF]">Enter Employee PIN</span>
         </div>
         <div className="flex justify-center gap-3 mb-3">
           {[0, 1, 2, 3].map(i => (
-            <div key={i} className={`w-4 h-4 rounded-full border-2 ${i < pinDigits.length ? 'bg-[#0C55C0] border-[#1981EC]' : 'border-[#5A7590]'}`} />
+            <div
+              key={i}
+              className={`w-4 h-4 rounded-full border-2 ${i < pinDigits.length ? 'bg-[#0C55C0] border-[#1981EC]' : 'border-[#5A7590]'}`}
+            />
           ))}
         </div>
         {pinError && <p className="text-xs text-[#EF4444] text-center mb-2">{pinError}</p>}
         {pinVerifying ? (
-          <div className="flex justify-center py-4"><Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex justify-center py-4">
+            <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin" aria-hidden="true" />
+          </div>
         ) : (
           <div className="grid grid-cols-3 gap-2">
             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map(d => (
-              <button key={d} onClick={() => handlePinDigit(String(d))}
-                className="py-3 rounded-xl bg-[#132A42] text-white text-lg font-bold active:bg-[#1B3753]">{d}</button>
+              <button
+                key={d}
+                type="button"
+                onClick={() => handlePinDigit(String(d))}
+                className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+              >
+                {d}
+              </button>
             ))}
-            <button onClick={() => setPinStep(false)}
-              className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold">Cancel</button>
-            <button onClick={() => handlePinDigit('0')}
-              className="py-3 rounded-xl bg-[#132A42] text-white text-lg font-bold active:bg-[#1B3753]">0</button>
-            <button onClick={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
-              className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]">
-              <Delete className="w-5 h-5" />
+            <button
+              type="button"
+              onClick={() => setPinStep(false)}
+              className="py-3 rounded-xl bg-[#EF4444]/10 text-[#EF4444] text-xs font-bold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePinDigit('0')}
+              className="py-3 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-bold active:bg-[#1B3753]"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              aria-label="Delete Digit"
+              onClick={() => { setPinDigits(pinDigits.slice(0, -1)); setPinError(''); }}
+              className="py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] flex items-center justify-center active:bg-[#1B3753]"
+            >
+              <Delete className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -1028,42 +1291,78 @@ const headers = { };
       {isPinCached() && (
         <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
-            <span className="text-xs text-[#31A24C] font-medium">Verified As {verifiedStaff?.display_name}</span>
+            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
+            <span className="text-xs text-[#31A24C] font-medium">
+              Verified As {verifiedStaff?.display_name || 'Staff'}
+            </span>
           </div>
-          <button onClick={lockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
-            <Lock className="w-3 h-3" /> Lock
+          <button type="button" onClick={lockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
+            <Lock className="w-3 h-3" aria-hidden="true" /> Lock
           </button>
         </div>
       )}
-      <button onClick={() => requestPinFor(action)} disabled={actionLoading || disabled}
+      <button
+        type="button"
+        onClick={() => requestPinFor(action)}
+        disabled={actionLoading || disabled}
         className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
-        style={{ backgroundColor: color }}>
-        {actionLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : (
-          !isPinCached() && <Lock className="w-4 h-4 mr-1" />
+        style={{ backgroundColor: color }}
+      >
+        {actionLoading ? (
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+        ) : (
+          !isPinCached() && <Lock className="w-4 h-4 mr-1" aria-hidden="true" />
         )}
         {label}
       </button>
     </>
   );
 
+  // Compute selected player membership status badge
+  const selectedMembershipInfo = (() => {
+    if (!selectedPlayer) return null;
+    const tier = selectedPlayer.membership_tier
+      ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1)
+      : 'None';
+    const expDate = selectedPlayer.membership_expires ? new Date(selectedPlayer.membership_expires) : null;
+    const isExpired = selectedPlayer.membership_status === 'expired' || (expDate && expDate.getTime() < Date.now());
+    const isSuspended = selectedPlayer.membership_status === 'suspended' || selectedPlayer.membership_status === 'banned';
+    return { tier, expDate, isExpired, isSuspended };
+  })();
+
+  const toastClasses =
+    message?.type === 'success'
+      ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/30'
+      : message?.type === 'warning'
+        ? 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/30'
+        : 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/30';
+
+  const recentTimeTxs = transactions.filter(
+    tx => (resolveTxType(tx) === 'time_purchase' || (tx.notes || '').includes('Time Purchase')) && !tx.voided_at && resolveTxType(tx) !== 'void'
+  );
+  const recentMembershipTxs = transactions.filter(
+    tx => (resolveTxType(tx) === 'membership' || (tx.notes || '').includes('Membership')) && !tx.voided_at && resolveTxType(tx) !== 'void'
+  );
+
   return (
     <CommanderLayout title="Cashier" backHref="/commander/dashboard">
       <SEOHead title="Commander - Cashier" description="Club Commander Poker Room Management Tool." noindex={true} />
-      <div className="min-h-screen bg-black text-[#F2F7FF] font-['Inter']">
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
 
-        {/* === SUCCESS OVERLAY - fullscreen popup === */}
+        {/* === SUCCESS OVERLAY === */}
         {successOverlay && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90" style={{ animation: 'fadeIn 0.2s ease-out' }}>
             <div className="bg-[#0A1829] rounded-2xl px-10 py-8 text-center border border-[#445E77] shadow-2xl" style={{ animation: 'scaleIn 0.3s ease-out', minWidth: '320px' }}>
-              <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5" style={{ animation: 'pulse 1s ease-in-out infinite' }}>
-                <CheckCircle2 className="w-14 h-14 text-[#31A24C]" />
+              <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5">
+                <CheckCircle2 className="w-14 h-14 text-[#31A24C]" aria-hidden="true" />
               </div>
-              <h2 className="text-2xl font-bold text-white mb-2">{successOverlay.title}</h2>
+              <h2 className="text-2xl font-bold text-[#F2F7FF] mb-2">{successOverlay.title}</h2>
               <p className="text-4xl font-black text-[#31A24C] mb-3">{successOverlay.amount}</p>
               <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
               {successOverlay.balance && (
-                <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">{successOverlay.balance}</p>
+                <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
+                  {successOverlay.balance}
+                </p>
               )}
             </div>
           </div>
@@ -1073,50 +1372,179 @@ const headers = { };
           @keyframes scaleIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
         `} />
 
-        {/* Message Toast */}
+        {/* Message Toast (C-P0-2: guaranteed string) */}
         {message && (
-          <div className={`mx-4 mt-3 px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium ${message.type === 'success' ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#EF4444]/15 text-[#EF4444]'}`}>
-            {message.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
-            {message.text}
+          <div className={`mx-4 mt-3 px-4 py-3 rounded-xl flex items-center gap-2 text-sm font-medium ${toastClasses}`} role="status">
+            {message.type === 'success'
+              ? <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              : <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            <span>{typeof message.text === 'string' ? message.text : 'An Error Occurred'}</span>
           </div>
         )}
 
-        {/* Player info is shown inside each modal - no top-of-page banner */}
-
         {loading ? (
-          <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" aria-hidden="true" />
+          </div>
+        ) : loadError ? (
+          <LoadError message={loadError} onRetry={fetchData} />
         ) : (
           <div className="px-2 py-2">
 
-            {/* Camera view - shown above panel when scanning */}
+            {/* === LIVE DAILY CAGE DRAWER RECONCILIATION BAR (Lazy-Loaded) === */}
+            <CageReconciliationBar
+              transactions={transactions}
+              summary={summary}
+              venueId={venueId}
+              businessDate={businessDate}
+              onRefresh={fetchData}
+              refreshing={refreshing}
+              onNavigateCloseDay={() => router.push('/commander/close-day')}
+            />
+
+            {/* === PERSISTENT SELECTED PLAYER STRIP === */}
+            <section
+              className="mx-2 mb-2 bg-[#0A1829] border border-[#445E77] rounded-xl px-3 py-2.5"
+              aria-label="Selected Player Status"
+            >
+              {selectedPlayer ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-full bg-[#0C55C0]/25 border border-[#1981EC]/40 flex items-center justify-center shrink-0">
+                      <span className="text-sm font-bold text-[#86DAFF]">
+                        {(selectedPlayer.player_name?.[0] || '?').toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-bold text-[#F2F7FF] truncate">{selectedPlayer.player_name}</p>
+                        {selectedPlayer.member_number && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF]">
+                            #{selectedPlayer.member_number}
+                          </span>
+                        )}
+                        {selectedMembershipInfo && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded uppercase ${
+                              selectedMembershipInfo.isSuspended || selectedMembershipInfo.isExpired
+                                ? 'bg-[#EF4444]/15 text-[#EF4444]'
+                                : 'bg-[#31A24C]/15 text-[#31A24C]'
+                            }`}
+                          >
+                            {selectedMembershipInfo.isSuspended
+                              ? 'Restricted'
+                              : selectedMembershipInfo.isExpired
+                                ? `${selectedMembershipInfo.tier} Expired`
+                                : selectedMembershipInfo.tier}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#BDD0E2] mt-0.5">
+                        <span>
+                          Time: <strong className="text-[#22D3EE]">
+                            {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
+                          </strong>
+                        </span>
+                        <span>
+                          Comps: <strong className="text-[#31A24C]">
+                            {formatCurrency(selectedPlayer.comp_balance || 0)}
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={loadPlayerHistory}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1 active:bg-[#1B3753]"
+                    >
+                      <History className="w-3.5 h-3.5" aria-hidden="true" /> History
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openPrintCardFor(selectedPlayer)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#22D3EE] flex items-center gap-1 active:bg-[#1B3753]"
+                    >
+                      <Printer className="w-3.5 h-3.5" aria-hidden="true" /> Print Card
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPlayerSearch(true)}
+                      className="px-2.5 py-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] active:bg-[#1B3753]"
+                    >
+                      Switch
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPlayer(null)}
+                      aria-label="Clear Selected Player"
+                      className="p-1.5 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] active:bg-[#1B3753]"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs text-[#BDD0E2]">
+                    <Users className="w-4 h-4 text-[#7F97B0]" aria-hidden="true" />
+                    <span>No Player Selected — Walk-Up Mode Active</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPlayerSearch(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-bold flex items-center gap-1.5 active:opacity-80"
+                  >
+                    <QrCode className="w-3.5 h-3.5" aria-hidden="true" /> Scan Or Find Player
+                  </button>
+                </div>
+              )}
+            </section>
+
+            {/* Camera view when scanning */}
             {scanning && (
               <div className="mx-2 mb-2 rounded-2xl overflow-hidden border-2 border-[#445E77] bg-black relative">
                 <video ref={videoRef} className="w-full aspect-[4/3] object-cover" playsInline muted />
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="w-48 h-48 border-2 border-white/30 rounded-2xl" />
                 </div>
-                <button onClick={stopScan}
-                  className="absolute top-3 right-3 bg-[#EF4444] text-white px-4 py-2 rounded-xl text-sm font-bold z-10">
+                <button
+                  type="button"
+                  onClick={stopScan}
+                  className="absolute top-3 right-3 bg-[#EF4444] text-white px-4 py-2 rounded-xl text-sm font-bold z-10"
+                >
                   Stop Scanning
                 </button>
               </div>
             )}
 
-            {/* ═══ PLAYER SEARCH / SCAN MODAL ═══ */}
+            {/* === PLAYER SEARCH / SCAN MODAL === */}
             {showPlayerSearch && (
-              <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }}>
+              <div
+                className="fixed inset-0 bg-black/90 z-50 flex flex-col"
+                onClick={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }}
+              >
                 <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
                   <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-bold text-white">Find Player</h3>
-                    <button onClick={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+                    <h3 className="text-lg font-bold text-[#F2F7FF]">Find Player</h3>
+                    <button
+                      type="button"
+                      aria-label="Close Find Player"
+                      onClick={() => { setShowPlayerSearch(false); setSearchQuery(''); setSearchResults([]); }}
+                      className="text-[#BDD0E2] text-2xl leading-none"
+                    >
+                      &times;
+                    </button>
                   </div>
 
-                  {/* Scan Button */}
                   <button
+                    type="button"
                     onClick={() => { setShowPlayerSearch(false); startScan(); }}
                     className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 mb-4"
                   >
-                    <QrCode className="w-5 h-5" /> Scan Player Card (QR Code)
+                    <QrCode className="w-5 h-5" aria-hidden="true" /> Scan Player Card (QR Code)
                   </button>
 
                   <div className="flex items-center gap-3 mb-4">
@@ -1125,40 +1553,58 @@ const headers = { };
                     <div className="flex-1 h-px bg-[#132A42]" />
                   </div>
 
-                  {/* Search Input */}
+                  {/* Search Input with USB QR Wedge Support */}
                   <div className="relative mb-3">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
                     <input
                       type="text"
                       value={searchQuery}
-                      onChange={e => searchPlayers(e.target.value)}
-                      placeholder="Search By Name Or Phone..."
+                      onChange={e => setSearchQuery(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && searchQuery.trim().toUpperCase().startsWith('CMD-')) {
+                          e.preventDefault();
+                          handleScanResult(searchQuery.trim());
+                        }
+                      }}
+                      placeholder="Search By Name, Phone, Or Scan QR..."
+                      aria-label="Search By Name Or Phone"
                       autoFocus
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-white text-base font-medium outline-none focus:border-[#1981EC] placeholder:text-[#666]"
+                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-base font-medium outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
                     />
-                    {searchLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />}
+                    {searchLoading && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" aria-hidden="true" />
+                    )}
                   </div>
 
-                  {/* Search Results */}
                   {searchResults.length > 0 && (
                     <div className="space-y-2">
                       {searchResults.map(m => {
                         const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
                         return (
-                          <button key={m.id} onClick={() => selectMember(m)}
-                            className="w-full bg-[#132A42]/50 border border-[#5A7590] rounded-xl p-3 flex items-center gap-3 text-left active:bg-[#1B3753]">
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => selectMember(m)}
+                            className="w-full bg-[#132A42]/50 border border-[#5A7590] rounded-xl p-3 flex items-center gap-3 text-left active:bg-[#1B3753]"
+                          >
                             <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${m._is_staff ? 'bg-[#22D3EE]/20' : 'bg-[#0C55C0]/20'}`}>
-                              <span className={`text-sm font-bold ${m._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>{(name[0] || '?').toUpperCase()}</span>
+                              <span className={`text-sm font-bold ${m._is_staff ? 'text-[#22D3EE]' : 'text-[#86DAFF]'}`}>
+                                {(name[0] || '?').toUpperCase()}
+                              </span>
                             </div>
                             <div className="flex-1 min-w-0">
-                              <p className="text-sm font-bold text-white truncate">{name || 'Unknown'}</p>
+                              <p className="text-sm font-bold text-[#F2F7FF] truncate">{name || 'Unknown'}</p>
                               <p className="text-[10px] text-[#BDD0E2]">
-                                {m._is_staff && <span className="text-[#22D3EE] font-semibold">{(m._staff_role || 'staff').toUpperCase()} • </span>}
+                                {m._is_staff && (
+                                  <span className="text-[#22D3EE] font-semibold">
+                                    {(m._staff_role || 'Staff').toUpperCase()} •{' '}
+                                  </span>
+                                )}
                                 {m.phone || 'No Phone'}
                                 {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
                               </p>
                             </div>
-                            <ChevronDown className="w-4 h-4 text-[#BDD0E2] -rotate-90 shrink-0" />
+                            <ChevronDown className="w-4 h-4 text-[#BDD0E2] -rotate-90 shrink-0" aria-hidden="true" />
                           </button>
                         );
                       })}
@@ -1171,32 +1617,71 @@ const headers = { };
                     </div>
                   )}
 
-                  {searchResults.length === 0 && !searchQuery && !searchLoading && (
+                  {searchResults.length === 0 && !searchQuery && !searchLoading && searchLoadedOnce && (
                     <div className="text-center py-6">
-                      <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto mb-2" />
-                      <p className="text-sm text-[#BDD0E2]">Loading...</p>
+                      <p className="text-sm text-[#BDD0E2]">No Recent Members Found</p>
+                    </div>
+                  )}
+
+                  {searchResults.length === 0 && !searchQuery && (searchLoading || !searchLoadedOnce) && (
+                    <div className="text-center py-6">
+                      <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin mx-auto mb-2" aria-hidden="true" />
+                      <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
                     </div>
                   )}
                 </div>
               </div>
             )}
 
-            {/* ═══ CASHIER ACTIONS (#SMARTERDESIGN, Dan 2026-11-27) ═══
-                These were six invisible hotspots over one painted metal panel
-                image (cashier-panel.jpg): the bulky console frame Dan rejected
-                ("NO DO NOT USE THOSE BULKY FRAMES, THATS THE OLD STYLE"), with
-                text nobody could select, zoom or translate. Same six actions,
-                same handlers, now real buttons on one steel-rimmed surface. */}
+            {/* === CASHIER ACTIONS (#SMARTERDESIGN) === */}
             <section className="sd-panel cmd-cashier-actions" aria-label="Cashier Actions">
               {[
-                { label: scanning ? 'Stop Scanning' : 'Scan Player Card', Icon: QrCode, onClick: () => { if (scanning) { stopScan(); } else { setShowPlayerSearch(true); } } },
-                { label: "Add Time To Player's Balance", Icon: Clock, onClick: () => { setSelectedTime(null); setShowAddTime(true); } },
-                { label: 'Update Membership', Icon: Crown, onClick: () => { setSelectedTier(selectedPlayer?.membership_tier || null); setShowMembership(true); } },
-                // 2026-08-20: /commander/tournament-registration was retired; the
-                // cashier picks the event on the Tournament Director list.
-                { label: 'Tournament Registration', Icon: Trophy, onClick: () => router.push('/commander/tournament-controls') },
-                { label: 'Cash Game Buy-In Receipt', Icon: Receipt, onClick: () => { setBuyInAmount(''); setPayMethod('cash'); setShowBuyIn(true); } },
-                { label: showLog ? 'Hide Transaction Log' : 'Transaction Log', Icon: ListOrdered, onClick: () => setShowLog(!showLog), pressed: showLog },
+                {
+                  label: scanning ? 'Stop Scanning' : 'Scan Player Card',
+                  Icon: QrCode,
+                  onClick: () => { if (scanning) stopScan(); else setShowPlayerSearch(true); },
+                },
+                {
+                  label: 'Cash Game Buy-In Receipt',
+                  Icon: Receipt,
+                  onClick: () => { setBuyInAmount(''); setPayMethod('cash'); setShowBuyIn(true); },
+                },
+                {
+                  label: 'Cash-Out Chips',
+                  Icon: ArrowUpRight,
+                  onClick: () => setCageOpMode('cash_out'),
+                },
+                {
+                  label: 'Table Chip Fill',
+                  Icon: Layers,
+                  onClick: () => setCageOpMode('chip_fill'),
+                },
+                {
+                  label: 'Table Chip Credit',
+                  Icon: ArrowDownLeft,
+                  onClick: () => setCageOpMode('table_credit'),
+                },
+                {
+                  label: "Add Time To Player's Balance",
+                  Icon: Clock,
+                  onClick: () => { setSelectedTime(null); setShowAddTime(true); },
+                },
+                {
+                  label: 'Update Membership',
+                  Icon: Crown,
+                  onClick: () => { setSelectedTier(selectedPlayer?.membership_tier || null); setShowMembership(true); },
+                },
+                {
+                  label: 'Tournament Registration',
+                  Icon: Trophy,
+                  onClick: () => router.push('/commander/tournament-controls'),
+                },
+                {
+                  label: showLog ? 'Hide Transaction Log' : 'Transaction Log',
+                  Icon: ListOrdered,
+                  onClick: () => setShowLog(!showLog),
+                  pressed: showLog,
+                },
               ].map(({ label, Icon, onClick, pressed }) => (
                 <button
                   key={label}
@@ -1211,58 +1696,95 @@ const headers = { };
               ))}
             </section>
 
-            {/* Transaction Log - rendered below metal panel */}
+            {/* === TRANSACTION LOG === */}
             {showLog && (
               <div className="mx-2 mt-2">
                 {transactions.length > 0 && (
                   <div className="flex items-center justify-between mb-2">
-                    <p className="text-xs text-[#BDD0E2] font-semibold">{transactions.length} Transactions Today</p>
-                    <button onClick={() => {
-                      if (transactions.length > 0) printReceipt(transactions[0]);
-                    }} className="text-[10px] text-[#86DAFF] font-semibold px-2 py-1 rounded-lg bg-[#0C55C0]/15 flex items-center gap-1">
-                      <Receipt className="w-3 h-3" /> Print Last
+                    <p className="text-xs text-[#BDD0E2] font-semibold">
+                      {transactions.length} Transactions Today
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => { if (transactions.length > 0) setReceiptPreviewTx(transactions[0]); }}
+                      className="text-[10px] text-[#86DAFF] font-semibold px-2.5 py-1 rounded-lg bg-[#0C55C0]/15 flex items-center gap-1"
+                    >
+                      <Receipt className="w-3 h-3" aria-hidden="true" /> Preview Last Receipt
                     </button>
                   </div>
                 )}
+
                 {transactions.length > 0 ? (
-                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden max-h-72 overflow-y-auto divide-y divide-[#445E77]">
-                    {transactions.slice(0, 50).map(tx => {
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden max-h-80 overflow-y-auto divide-y divide-[#445E77]">
+                    {transactions.slice(0, 100).map(tx => {
+                      const txType = resolveTxType(tx);
+                      const meta = getTxDisplayMeta(tx);
                       const txTime = new Date(tx.created_at);
                       const minsAgo = (Date.now() - txTime.getTime()) / 60000;
                       const isVoidable = minsAgo <= 15;
-                      const isVoidTx = !!tx.voided_at || tx.type === 'void' || (tx.notes || '').includes('VOID') || (tx.notes || '').includes('REFUND');
+                      const isVoidTx = !!tx.voided_at || txType === 'void' || (tx.notes || '').includes('VOID') || (tx.notes || '').includes('REFUND');
+                      const isOutflow = isVoidTx || txType === 'cash_out' || txType === 'chip_fill';
+
+                      const amountColor = isVoidTx || txType === 'cash_out'
+                        ? 'text-[#EF4444]'
+                        : txType === 'chip_fill' || txType === 'time_purchase'
+                          ? 'text-[#22D3EE]'
+                          : 'text-[#31A24C]';
+
                       return (
-                        <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <div className={`w-7 h-7 rounded-full flex items-center justify-center ${isVoidTx ? 'bg-[#EF4444]/15' : 'bg-[#31A24C]/15'}`}>
-                              <DollarSign className={`w-3.5 h-3.5 ${isVoidTx ? 'text-[#EF4444]' : 'text-[#31A24C]'}`} />
+                        <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isVoidTx || txType === 'cash_out' ? 'bg-[#EF4444]/15' : 'bg-[#31A24C]/15'}`}>
+                              <DollarSign className={`w-3.5 h-3.5 ${amountColor}`} aria-hidden="true" />
                             </div>
-                            <div>
-                              <p className="text-xs font-medium text-white">{tx.player_name}</p>
-                              <p className="text-[10px] text-[#BDD0E2]">
-                                {tx.notes || 'Buy-In'} • {tx.payment_method || 'Cash'} • {txTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-medium text-[#F2F7FF] truncate">{tx.player_name}</p>
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF] shrink-0">
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[#BDD0E2] truncate">
+                                {tx.notes || meta.label} • {cashTxPaymentMethodLabel(tx.payment_method || 'cash')} • {txTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                               </p>
                             </div>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <span className={`text-sm font-bold ${isVoidTx ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
-                              {isVoidTx ? '-' : ''}${parseFloat(tx.amount).toLocaleString()}
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className={`text-sm font-bold ${amountColor}`}>
+                              {isOutflow ? '-' : ''}{formatCurrency(parseFloat(tx.amount) || 0)}
                             </span>
-                            <button onClick={() => printReceipt(tx)} className="w-7 h-7 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
-                              <Receipt className="w-3.5 h-3.5 text-[#BDD0E2]" />
+                            <button
+                              type="button"
+                              aria-label="Preview Thermal Receipt"
+                              onClick={() => setReceiptPreviewTx(tx)}
+                              className="w-7 h-7 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
+                            >
+                              <Receipt className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
                             </button>
                             {!isVoidTx && (
-                              <button onClick={() => {
-                                const txType = tx.type === 'time_purchase' ? 'time' : tx.type === 'membership' ? 'membership' : 'buyin';
-                                // Reliably extract minutes from structured notes: "Time Purchase: 300 minutes (5 Hr Pack)"
-                                const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
-                                const mins = minsMatch ? parseInt(minsMatch[1]) : 0;
-                                voidTransaction(tx.id, txType, {
-                                  player_name: tx.player_name, amount: parseFloat(tx.amount), payment_method: tx.payment_method,
-                                  notes: tx.notes, minutes: mins, created_at: tx.created_at
-                                });
-                              }}
-                                className={`px-1.5 py-1 rounded-lg text-[9px] font-bold ${isVoidable ? 'bg-[#F02849]/15 text-[#F02849]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'}`}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const voidKind =
+                                    txType === 'time_purchase' ? 'time'
+                                      : txType === 'membership' ? 'membership'
+                                        : txType;
+                                  const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
+                                  const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+                                  voidTransaction(tx.id, voidKind, {
+                                    player_name: tx.player_name,
+                                    amount: parseFloat(tx.amount) || 0,
+                                    payment_method: tx.payment_method,
+                                    notes: tx.notes,
+                                    minutes: mins,
+                                    created_at: tx.created_at,
+                                  });
+                                }}
+                                className={`px-1.5 py-1 rounded-lg text-[9px] font-bold ${
+                                  isVoidable ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                                }`}
+                              >
                                 {isVoidable ? 'VOID' : 'REFUND'}
                               </button>
                             )}
@@ -1286,509 +1808,470 @@ const headers = { };
           <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowBuyIn(false)}>
             <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-white">Cash Game Buy-In</h3>
-                <button onClick={() => setShowBuyIn(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+                <h3 className="text-lg font-bold text-[#F2F7FF]">Cash Game Buy-In</h3>
+                <button type="button" aria-label="Close Buy-In Modal" onClick={() => setShowBuyIn(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
               </div>
               <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#BDD0E2]" />
-                <span className="text-sm text-white font-medium">{selectedPlayer?.player_name || 'Walk-Up Player'}</span>
-                {!selectedPlayer && (
-                  <button onClick={() => { setShowBuyIn(false); pendingModalRef.current = 'buyin'; setShowPlayerSearch(true); }}
-                    className="text-xs text-[#86DAFF] ml-auto font-semibold">Find Player</button>
-                )}
+                <Users className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+                <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer?.player_name || 'Walk-Up Player'}</span>
+                <button
+                  type="button"
+                  onClick={() => { setShowBuyIn(false); pendingModalRef.current = 'buyin'; setShowPlayerSearch(true); }}
+                  className="text-xs text-[#86DAFF] ml-auto font-semibold"
+                >
+                  {selectedPlayer ? 'Change Player' : 'Find Player'}
+                </button>
               </div>
               <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Amount</p>
               <div className="grid grid-cols-3 gap-2 mb-4">
                 {QUICK_AMOUNTS.map(qa => (
-                  <button key={qa} onClick={() => setBuyInAmount(String(qa))}
-                    className={`py-3 rounded-xl text-sm font-bold ${buyInAmount === String(qa) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}>${qa}</button>
+                  <button
+                    key={qa}
+                    type="button"
+                    onClick={() => setBuyInAmount(String(qa))}
+                    className={`py-3 rounded-xl text-sm font-bold ${buyInAmount === String(qa) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
+                  >
+                    ${qa}
+                  </button>
                 ))}
               </div>
               <div className="relative mb-4">
-                <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
-                <input type="number" value={buyInAmount} onChange={e => setBuyInAmount(e.target.value)} placeholder="Custom Amount"
-                  className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-white text-lg font-bold outline-none focus:border-[#1981EC]" />
+                <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" aria-hidden="true" />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={buyInAmount}
+                  onChange={e => setBuyInAmount(e.target.value)}
+                  placeholder="Custom Amount"
+                  aria-label="Custom Amount"
+                  className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-[#F2F7FF] text-lg font-bold outline-none focus:border-[#1981EC] placeholder:text-[#7F97B0]"
+                />
               </div>
               <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-              <div className="flex gap-2 mb-4">
-                <button onClick={() => setPayMethod('cash')}
-                  className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${payMethod === 'cash' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                  <Banknote className="w-4 h-4" /> Cash
-                </button>
-                <button onClick={() => setPayMethod('card')}
-                  className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${payMethod === 'card' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                  <CreditCard className="w-4 h-4" /> Card
-                </button>
+              <div className="grid grid-cols-4 gap-1.5 mb-4">
+                {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setPayMethod(opt.value)}
+                    className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
+                      payMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                    }`}
+                  >
+                    {opt.value === 'cash' && <Banknote className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {opt.value === 'card' && <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />}
+                    {opt.label}
+                  </button>
+                ))}
               </div>
-              <PinSubmitButton action="buyin" label={`Print Buy-In Receipt${buyInAmount ? ` - $${parseFloat(buyInAmount).toLocaleString()}` : ''}`} disabled={!buyInAmount} />
+              <PinSubmitButton
+                action="buyin"
+                label={`Print Buy-In Receipt${buyInAmount && parseFloat(buyInAmount) > 0 ? ` - ${formatCurrency(parseFloat(buyInAmount))}` : ''}`}
+                disabled={!buyInAmount || parseFloat(buyInAmount) <= 0}
+              />
             </div>
           </div>
-        )
-        }
+        )}
 
-        {/* === ADD TIME MODAL === */}
-        {
-          showAddTime && (
-            <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowAddTime(false)}>
-              <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-lg font-bold text-white">Add Time</h3>
-                  <button onClick={() => setShowAddTime(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
-                </div>
-                {selectedPlayer ? (
-                  <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Users className="w-4 h-4 text-[#86DAFF]" />
-                      <span className="text-sm text-white font-medium">{selectedPlayer.player_name}</span>
-                    </div>
-                    <span className="text-xs text-[#86DAFF] font-medium">
-                      Balance: {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
-                    </span>
-                  </div>
-                ) : (
-                  <div className="mb-4">
-                    <p className="text-xs text-[#EF4444] font-semibold mb-2">Select A Player First</p>
-                    <button onClick={() => { setShowAddTime(false); pendingModalRef.current = 'addtime'; setShowPlayerSearch(true); }}
-                      className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2">
-                      <Search className="w-4 h-4" /> Scan Or Search For Player
-                    </button>
-                  </div>
-                )}
-                <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Time Package</p>
-                <div className="grid grid-cols-2 gap-2 mb-4">
-                  {TIME_OPTIONS.map(opt => (
-                    <button key={opt.minutes} onClick={() => { setSelectedTime(opt.minutes); }}
-                      className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.minutes ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}>
-                      <span className="text-sm font-bold block">{opt.label}</span>
-                      <span className={`text-xs font-semibold ${selectedTime === opt.minutes ? 'text-white/80' : 'text-[#31A24C]'}`}>
-                        {opt.price > 0 ? `$${opt.price}` : 'Free'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+        {/* === CASH-OUT / CHIP FILL / TABLE CREDIT MODAL (Lazy-Loaded) === */}
+        {cageOpMode && (
+          <CageOperationModal
+            mode={cageOpMode}
+            venueId={venueId}
+            selectedPlayer={selectedPlayer}
+            onFindPlayer={() => {
+              pendingModalRef.current = cageOpMode;
+              setCageOpMode(null);
+              setShowPlayerSearch(true);
+            }}
+            onClose={() => setCageOpMode(null)}
+            onSubmit={payload => requestPinFor({ type: 'cage_op', payload })}
+            actionLoading={actionLoading}
+            isPinCached={isPinCached()}
+            verifiedStaff={verifiedStaff}
+            onLockPin={lockPin}
+          />
+        )}
 
-                {/* Total Due */}
-                {selectedTime && (
-                  <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 mb-4 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-[#86DAFF]">Total Due</span>
-                    <span className="text-2xl font-black text-white">${getTimePrice()}</span>
-                  </div>
-                )}
-
-                {/* Payment Method */}
-                <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-                <div className="flex gap-2 mb-4">
-                  <button onClick={() => setTimePayMethod('cash')}
-                    className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${timePayMethod === 'cash' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                    <Banknote className="w-4 h-4" /> Cash
-                  </button>
-                  <button onClick={() => setTimePayMethod('card')}
-                    className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${timePayMethod === 'card' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                    <CreditCard className="w-4 h-4" /> Card
-                  </button>
-                </div>
-
-                <PinSubmitButton action="addtime" color="#1981EC"
-                  label={`Collect $${getTimePrice()} - ${selectedTime ? TIME_OPTIONS.find(o => o.minutes === selectedTime)?.label : 'Time'}`}
-                  disabled={!selectedTime || !selectedPlayer?.id} />
-                {(!selectedPlayer?.id || !selectedTime) && (
-                  <p className="text-xs text-center text-[#BDD0E2] mt-2">
-                    {!selectedPlayer?.id ? '↑ Select A Player Above To Continue' : '↑ Choose A Time Package Above'}
-                  </p>
-                )}
-
-                {/* Recent Time Transactions - Collapsed */}
-                {transactions.filter(tx => (tx.type === 'time_purchase' || tx.notes?.includes('Time Purchase')) && !tx.voided_at && tx.type !== 'void').length > 0 && (
-                  <div className="mt-4">
-                    <button onClick={() => setShowRecentTime(!showRecentTime)}
-                      className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider">
-                      <span>Recent Time Sales (Void If Mistake)</span>
-                      <ChevronDown className={`w-4 h-4 transition-transform ${showRecentTime ? 'rotate-180' : ''}`} />
-                    </button>
-                    {showRecentTime && (
-                      <div className="space-y-1 mt-2">
-                        {transactions.filter(tx => (tx.type === 'time_purchase' || tx.notes?.includes('Time Purchase')) && !tx.voided_at && tx.type !== 'void').slice(0, 5).map(tx => {
-                          const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
-                          const mins = minsMatch ? parseInt(minsMatch[1]) : 0;
-                          return (
-                            <div key={tx.id} className="bg-[#040D18] rounded-lg p-2.5 flex items-center justify-between">
-                              <div>
-                                <p className="text-xs font-semibold text-white">{tx.player_name}</p>
-                                <p className="text-[10px] text-[#BDD0E2]">{tx.notes} • ${parseFloat(tx.amount)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
-                              </div>
-                              <button onClick={() => voidTransaction(tx.id, 'time', { player_name: tx.player_name, amount: parseFloat(tx.amount), payment_method: tx.payment_method, notes: tx.notes, minutes: mins, created_at: tx.created_at })}
-                                className="px-2 py-1 rounded-lg bg-[#F02849]/15 text-[#F02849] text-[10px] font-bold">
-                                VOID
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
+        {/* === ADD TIME MODAL (C-P0-4: Rate-Unavailable Guard + Retry) === */}
+        {showAddTime && (
+          <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowAddTime(false)}>
+            <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-lg font-bold text-[#F2F7FF]">Add Time</h3>
+                <button type="button" aria-label="Close Add Time Modal" onClick={() => setShowAddTime(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
               </div>
-            </div>
-          )
-        }
-
-        {/* === UPDATE MEMBERSHIP MODAL === */}
-        {
-          showMembership && (
-            <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowMembership(false)}>
-              <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#445E77]">
-                  <h3 className="text-lg font-bold text-white">Update Membership</h3>
-                  <button onClick={() => setShowMembership(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+              {selectedPlayer ? (
+                <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+                    <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer.player_name}</span>
+                  </div>
+                  <span className="text-xs text-[#86DAFF] font-medium">
+                    Balance: {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
+                  </span>
                 </div>
-                {selectedPlayer ? (
-                  <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Users className="w-4 h-4 text-[#BDD0E2]" />
-                      <span className="text-sm text-white font-medium">{selectedPlayer.player_name}</span>
-                      {/* FIX C: entry point for the (previously unreachable) Transaction History modal */}
-                      <button onClick={loadPlayerHistory} className="text-xs text-[#86DAFF] font-semibold underline">History</button>
-                    </div>
-                    <span className="text-xs text-[#BDD0E2]">
-                      Current: {selectedPlayer.membership_tier ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1) : 'None'}
-                    </span>
+              ) : (
+                <div className="mb-4">
+                  <p className="text-xs text-[#EF4444] font-semibold mb-2">Select A Player First</p>
+                  <button
+                    type="button"
+                    onClick={() => { setShowAddTime(false); pendingModalRef.current = 'addtime'; setShowPlayerSearch(true); }}
+                    className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+                  >
+                    <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
+                  </button>
+                </div>
+              )}
+
+              {timePricingUnavailable ? (
+                <div className="mb-4 p-4 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35">
+                  <div className="flex items-center gap-2 mb-2">
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+                    <span className="text-sm text-[#EF4444] font-bold">Time Rate Unavailable</span>
                   </div>
-                ) : (
-                  <div className="mb-4">
-                    <p className="text-xs text-[#86DAFF] font-semibold mb-2">Select A Player First:</p>
-                    <button onClick={() => { setShowMembership(false); pendingModalRef.current = 'membership'; setShowPlayerSearch(true); }}
-                      className="w-full bg-[#0C55C0]/15 border border-[#1981EC]/30 text-[#86DAFF] py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2">
-                      <Search className="w-4 h-4" /> Scan Or Search For Player
-                    </button>
-                  </div>
-                )}
-                <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Membership Tier</p>
-                <div className="space-y-2 mb-4">
-                  {MEMBERSHIP_TIERS.map(t => {
-                    const expires = new Date();
-                    expires.setDate(expires.getDate() + t.duration);
-                    return (
-                      <button key={t.tier} onClick={() => setSelectedTier(t.tier)}
-                        className={`w-full rounded-xl p-3 flex items-center gap-3 text-left border-2 ${selectedTier === t.tier ? 'border-[#1981EC] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#132A42]/30'
-                          }`}>
-                        <div className="w-3 h-3 rounded-full" style={{ backgroundColor: t.color }} />
-                        <div className="flex-1">
-                          <div className="flex items-center justify-between">
-                            <p className="text-sm font-bold text-white">{t.label}</p>
-                            <span className={`text-sm font-bold ${selectedTier === t.tier ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>{t.price > 0 ? `$${t.price}` : 'Free'}</span>
-                          </div>
-                          <p className="text-[10px] text-[#BDD0E2]">Expires {expires.toLocaleDateString()}</p>
-                        </div>
-                        {selectedTier === t.tier && <CheckCircle2 className="w-5 h-5 text-[#86DAFF]" />}
+                  <p className="text-xs text-[#BDD0E2] mb-3">
+                    Unable To Load Hourly Time Rate Or Packages. Time Sales Are Blocked To Prevent Free Grants.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={loadPricing}
+                    disabled={pricingLoading}
+                    className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    Retry Pricing
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Time Package</p>
+                  <div className="grid grid-cols-2 gap-2 mb-4">
+                    {TIME_OPTIONS.map(opt => (
+                      <button
+                        key={opt.minutes}
+                        type="button"
+                        onClick={() => setSelectedTime(opt.minutes)}
+                        className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.minutes ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
+                      >
+                        <span className="text-sm font-bold block">{opt.label}</span>
+                        <span className={`text-xs font-semibold ${selectedTime === opt.minutes ? 'text-white/80' : 'text-[#31A24C]'}`}>
+                          {formatCurrency(opt.price)}
+                        </span>
                       </button>
-                    );
-                  })}
-                </div>
-
-                {/* Total Due */}
-                {selectedTier && (() => {
-                  const tierInfo = MEMBERSHIP_TIERS.find(t => t.tier === selectedTier);
-                  return tierInfo?.price > 0 ? (
-                    <div className="rounded-xl p-4 mb-4 flex items-center justify-between bg-[#0C55C0]/10 border border-[#1981EC]/30">
-                      <span className="text-sm font-semibold text-[#86DAFF]">Total Due</span>
-                      <span className="text-2xl font-black text-[#86DAFF]">${tierInfo.price}</span>
-                    </div>
-                  ) : null;
-                })()}
-
-                {/* Payment Method */}
-                <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
-                <div className="flex gap-2 mb-4">
-                  <button onClick={() => setMemberPayMethod('cash')}
-                    className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${memberPayMethod === 'cash' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                    <Banknote className="w-4 h-4" /> Cash
-                  </button>
-                  <button onClick={() => setMemberPayMethod('card')}
-                    className={`flex-1 py-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${memberPayMethod === 'card' ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'}`}>
-                    <CreditCard className="w-4 h-4" /> Card
-                  </button>
-                </div>
-
-                {pricingUnavailable && (
-                  <div className="mb-3 px-4 py-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
-                    <span className="text-xs text-[#EF4444] font-semibold">Pricing Unavailable, Manager Sign-In Required</span>
+                    ))}
                   </div>
-                )}
-                <PinSubmitButton action="membership" color="#1981EC"
-                  label={pricingUnavailable ? 'Pricing Unavailable' : `Collect $${selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.price || 0 : 0} - ${selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.label : '...'}`}
-                  disabled={pricingUnavailable || !selectedTier || !selectedPlayer?.id} />
+                </>
+              )}
 
-                {/* Recent Membership Transactions - Collapsed */}
-                {transactions.filter(tx => (tx.type === 'membership' || tx.notes?.includes('Membership')) && !tx.voided_at && tx.type !== 'void').length > 0 && (
-                  <div className="mt-4">
-                    <button onClick={() => setShowRecentMembership(!showRecentMembership)}
-                      className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider">
-                      <span>Recent Membership Sales (Void If Mistake)</span>
-                      <ChevronDown className={`w-4 h-4 transition-transform ${showRecentMembership ? 'rotate-180' : ''}`} />
-                    </button>
-                    {showRecentMembership && (
-                      <div className="space-y-1 mt-2">
-                        {transactions.filter(tx => (tx.type === 'membership' || tx.notes?.includes('Membership')) && !tx.voided_at && tx.type !== 'void').slice(0, 5).map(tx => (
-                          <div key={tx.id} className="bg-[#0A1829] rounded-lg p-2.5 flex items-center justify-between">
+              {selectedTime && !timePricingUnavailable && (
+                <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 mb-4 flex items-center justify-between">
+                  <span className="text-sm font-semibold text-[#86DAFF]">Total Due</span>
+                  <span className="text-2xl font-black text-[#F2F7FF]">{formatCurrency(getTimePrice())}</span>
+                </div>
+              )}
+
+              <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
+              <div className="grid grid-cols-4 gap-1.5 mb-4">
+                {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setTimePayMethod(opt.value)}
+                    className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
+                      timePayMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <PinSubmitButton
+                action="addtime"
+                color="#1981EC"
+                label={
+                  timePricingUnavailable
+                    ? 'Time Rate Unavailable'
+                    : `Collect ${formatCurrency(getTimePrice())} - ${selectedTime ? TIME_OPTIONS.find(o => o.minutes === selectedTime)?.label : 'Time'}`
+                }
+                disabled={timePricingUnavailable || !selectedTime || !selectedPlayer?.id || getTimePrice() <= 0}
+              />
+
+              {(!selectedPlayer?.id || !selectedTime) && !timePricingUnavailable && (
+                <p className="text-xs text-center text-[#BDD0E2] mt-2">
+                  {!selectedPlayer?.id ? 'Select A Player Above To Continue' : 'Choose A Time Package Above'}
+                </p>
+              )}
+
+              {recentTimeTxs.length > 0 && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecentTime(!showRecentTime)}
+                    className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider"
+                  >
+                    <span>Recent Time Sales (Void If Mistake)</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${showRecentTime ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  {showRecentTime && (
+                    <div className="space-y-1 mt-2">
+                      {recentTimeTxs.slice(0, 5).map(tx => {
+                        const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
+                        const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+                        return (
+                          <div key={tx.id} className="bg-[#040D18] rounded-lg p-2.5 flex items-center justify-between">
                             <div>
-                              <p className="text-xs font-semibold text-white">{tx.player_name}</p>
-                              <p className="text-[10px] text-[#BDD0E2]">{tx.notes} • ${parseFloat(tx.amount)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+                              <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
+                              <p className="text-[10px] text-[#BDD0E2]">
+                                {tx.notes} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </p>
                             </div>
-                            <button onClick={() => voidTransaction(tx.id, 'membership', { player_name: tx.player_name, amount: parseFloat(tx.amount), payment_method: tx.payment_method, notes: tx.notes, created_at: tx.created_at })}
-                              className="px-2 py-1 rounded-lg bg-[#F02849]/15 text-[#F02849] text-[10px] font-bold">
+                            <button
+                              type="button"
+                              onClick={() => voidTransaction(tx.id, 'time', {
+                                player_name: tx.player_name,
+                                amount: parseFloat(tx.amount) || 0,
+                                payment_method: tx.payment_method,
+                                notes: tx.notes,
+                                minutes: mins,
+                                created_at: tx.created_at,
+                              })}
+                              className="px-2 py-1 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-[10px] font-bold"
+                            >
                               VOID
                             </button>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* ═══ PRINT NEW CARD ─ Bottom of Update Membership ═══ */}
-                <div className="mt-6 pt-4 border-t border-[#445E77]">
-                  <button
-                    onClick={() => {
-                      setPrintCardSearchQuery('');
-                      setPrintCardSearchResults([]);
-                      setPrintCardSelectedPlayer(null);
-                      setShowMembership(false);
-                      setShowPrintCard(true);
-                    }}
-                    type="button"
-                    className="sd-button cmd-print-card"
-                  >
-                    <Printer size={20} aria-hidden="true" /> Print New Card
-                  </button>
-                </div>
-              </div>
-            </div>
-          )
-        }
-
-        {/* === PLAYER TRANSACTION HISTORY MODAL === */}
-        {showPlayerHistory && (
-          <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowPlayerHistory(false)}>
-            <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-white">Transaction History</h3>
-                <button onClick={() => setShowPlayerHistory(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
-              </div>
-              <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#86DAFF]" />
-                <span className="text-sm text-white font-medium">{selectedPlayer?.player_name}</span>
-              </div>
-              {playerHistoryLoading ? (
-                <div className="flex items-center justify-center py-10"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" /></div>
-              ) : playerHistory.length > 0 ? (
-                <>
-                  <div className="grid grid-cols-2 gap-2 mb-4">
-                    <div className="bg-[#31A24C]/10 border border-[#31A24C]/20 rounded-lg px-3 py-2 text-center">
-                      <p className="text-[10px] text-[#31A24C] font-semibold uppercase">Total Spent</p>
-                      <p className="text-lg font-black text-[#31A24C]">
-                        ${playerHistory.filter(tx => !tx.voided_at && tx.type !== 'void').reduce((s, tx) => s + parseFloat(tx.amount), 0).toLocaleString()}
-                      </p>
+                        );
+                      })}
                     </div>
-                    <div className="bg-[#0C55C0]/10 border border-[#1981EC]/20 rounded-lg px-3 py-2 text-center">
-                      <p className="text-[10px] text-[#86DAFF] font-semibold uppercase">Transactions</p>
-                      <p className="text-lg font-black text-[#86DAFF]">{playerHistory.length}</p>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    {playerHistory.map(tx => {
-                      const isVoidTx = !!tx.voided_at || tx.type === 'void';
-                      return (
-                        <div key={tx.id} className="bg-[#040D18] rounded-lg p-3 flex items-center justify-between">
-                          <div>
-                            <p className="text-xs font-semibold text-white">{tx.notes || 'Buy-In'}</p>
-                            <p className="text-[10px] text-[#BDD0E2]">
-                              {tx.payment_method || 'Cash'} • {new Date(tx.created_at).toLocaleDateString()} {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </p>
-                          </div>
-                          <span className={`text-sm font-bold ${isVoidTx ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
-                            {isVoidTx ? '-' : ''}${parseFloat(tx.amount).toLocaleString()}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              ) : (
-                <div className="bg-[#040D18] rounded-xl p-8 text-center">
-                  <p className="text-sm text-[#BDD0E2]">No Transactions Found</p>
+                  )}
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* ═══ PRINT NEW CARD BUTTON ═══ */}
+        {/* === UPDATE MEMBERSHIP MODAL === */}
+        {showMembership && (
+          <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowMembership(false)}>
+            <div className="bg-[#040D18] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#445E77]">
+                <h3 className="text-lg font-bold text-[#F2F7FF]">Update Membership</h3>
+                <button type="button" aria-label="Close Membership Modal" onClick={() => setShowMembership(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+              </div>
+              {selectedPlayer ? (
+                <div className="bg-[#132A42]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#BDD0E2]" aria-hidden="true" />
+                    <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer.player_name}</span>
+                    <button type="button" onClick={loadPlayerHistory} className="text-xs text-[#86DAFF] font-semibold underline">
+                      History
+                    </button>
+                  </div>
+                  <span className="text-xs text-[#BDD0E2]">
+                    Current: {selectedPlayer.membership_tier ? selectedPlayer.membership_tier.charAt(0).toUpperCase() + selectedPlayer.membership_tier.slice(1) : 'None'}
+                  </span>
+                </div>
+              ) : (
+                <div className="mb-4">
+                  <p className="text-xs text-[#86DAFF] font-semibold mb-2">Select A Player First</p>
+                  <button
+                    type="button"
+                    onClick={() => { setShowMembership(false); pendingModalRef.current = 'membership'; setShowPlayerSearch(true); }}
+                    className="w-full bg-[#0C55C0]/15 border border-[#1981EC]/30 text-[#86DAFF] py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+                  >
+                    <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
+                  </button>
+                </div>
+              )}
+
+              <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Membership Tier</p>
+              <div className="space-y-2 mb-4">
+                {MEMBERSHIP_TIERS.map(t => {
+                  const expires = new Date();
+                  expires.setDate(expires.getDate() + t.duration);
+                  return (
+                    <button
+                      key={t.tier}
+                      type="button"
+                      onClick={() => setSelectedTier(t.tier)}
+                      className={`w-full rounded-xl p-3 flex items-center gap-3 text-left border-2 ${
+                        selectedTier === t.tier ? 'border-[#1981EC] bg-[#0C55C0]/10' : 'border-[#445E77] bg-[#132A42]/30'
+                      }`}
+                    >
+                      <div className="w-3 h-3 rounded-full" style={{ backgroundColor: t.color }} />
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-bold text-[#F2F7FF]">{t.label}</p>
+                          <span className={`text-sm font-bold ${selectedTier === t.tier ? 'text-[#86DAFF]' : 'text-[#BDD0E2]'}`}>
+                            {membershipPricingUnavailable ? 'Unavailable' : (t.price > 0 ? formatCurrency(t.price) : 'Free')}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-[#BDD0E2]">Expires {expires.toLocaleDateString()}</p>
+                      </div>
+                      {selectedTier === t.tier && <CheckCircle2 className="w-5 h-5 text-[#86DAFF]" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedTier && !membershipPricingUnavailable && (() => {
+                const tierInfo = MEMBERSHIP_TIERS.find(t => t.tier === selectedTier);
+                return tierInfo?.price > 0 ? (
+                  <div className="rounded-xl p-4 mb-4 flex items-center justify-between bg-[#0C55C0]/10 border border-[#1981EC]/30">
+                    <span className="text-sm font-semibold text-[#86DAFF]">Total Due</span>
+                    <span className="text-2xl font-black text-[#86DAFF]">{formatCurrency(tierInfo.price)}</span>
+                  </div>
+                ) : null;
+              })()}
+
+              <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
+              <div className="grid grid-cols-4 gap-1.5 mb-4">
+                {CASH_TX_PAYMENT_METHOD_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setMemberPayMethod(opt.value)}
+                    className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
+                      memberPayMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {membershipPricingUnavailable && (
+                <div className="mb-3 px-4 py-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/30 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+                    <span className="text-xs text-[#EF4444] font-semibold">Pricing Unavailable, Manager Sign-In Required</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={loadPricing}
+                    disabled={pricingLoading}
+                    className="px-2.5 py-1 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              <PinSubmitButton
+                action="membership"
+                color="#1981EC"
+                label={
+                  membershipPricingUnavailable
+                    ? 'Pricing Unavailable'
+                    : `Collect ${formatCurrency(selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.price || 0 : 0)} - ${selectedTier ? MEMBERSHIP_TIERS.find(t => t.tier === selectedTier)?.label : '...'}`
+                }
+                disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id}
+              />
+
+              {recentMembershipTxs.length > 0 && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowRecentMembership(!showRecentMembership)}
+                    className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider"
+                  >
+                    <span>Recent Membership Sales (Void If Mistake)</span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${showRecentMembership ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                  {showRecentMembership && (
+                    <div className="space-y-1 mt-2">
+                      {recentMembershipTxs.slice(0, 5).map(tx => (
+                        <div key={tx.id} className="bg-[#0A1829] rounded-lg p-2.5 flex items-center justify-between">
+                          <div>
+                            <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
+                            <p className="text-[10px] text-[#BDD0E2]">
+                              {tx.notes} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => voidTransaction(tx.id, 'membership', {
+                              player_name: tx.player_name,
+                              amount: parseFloat(tx.amount) || 0,
+                              payment_method: tx.payment_method,
+                              notes: tx.notes,
+                              created_at: tx.created_at,
+                            })}
+                            className="px-2 py-1 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-[10px] font-bold"
+                          >
+                            VOID
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-6 pt-4 border-t border-[#445E77]">
+                <button
+                  onClick={() => {
+                    setShowMembership(false);
+                    openPrintCardFor(selectedPlayer);
+                  }}
+                  type="button"
+                  className="sd-button cmd-print-card"
+                >
+                  <Printer size={20} aria-hidden="true" /> Print New Card
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* === PLAYER TRANSACTION HISTORY MODAL (Lazy-Loaded) === */}
+        {showPlayerHistory && (
+          <PlayerHistoryModal
+            player={selectedPlayer}
+            transactions={playerHistory}
+            loading={playerHistoryLoading}
+            onClose={() => setShowPlayerHistory(false)}
+            onPreviewReceipt={tx => setReceiptPreviewTx(tx)}
+          />
+        )}
+
+        {/* === THERMAL RECEIPT PREVIEW MODAL (Lazy-Loaded) === */}
+        {receiptPreviewTx && (
+          <ThermalReceiptModal
+            transaction={receiptPreviewTx}
+            onClose={() => setReceiptPreviewTx(null)}
+            onPrintBlocked={() => setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' })}
+          />
+        )}
+
+        {/* === PRINT NEW CARD BUTTON === */}
         <div className="cmd-print-card-row">
           <button
             type="button"
             className="sd-button cmd-print-card"
-            onClick={() => {
-              setPrintCardSearchQuery('');
-              setPrintCardSearchResults([]);
-              setPrintCardSelectedPlayer(null);
-              setShowPrintCard(true);
-            }}
+            onClick={() => openPrintCardFor(selectedPlayer)}
           >
             <Printer size={20} aria-hidden="true" /> Print New Card
           </button>
         </div>
 
-        {/* ═══ PRINT CARD MODAL ═══ */}
+        {/* === PRINT CARD MODAL (Lazy-Loaded, C-P0-1 Fixed) === */}
         {showPrintCard && (
-          <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={() => setShowPrintCard(false)}>
-            <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Printer className="w-5 h-5 text-[#00d4ff]" /> Print New Card
-                </h3>
-                <button onClick={() => setShowPrintCard(false)} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
-              </div>
-
-              {!printCardSelectedPlayer ? (
-                <>
-                  <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Search For Player</p>
-                  <div className="relative mb-3">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-[#BDD0E2]" />
-                    <input
-                      type="text"
-                      value={printCardSearchQuery}
-                      onChange={e => {
-                        setPrintCardSearchQuery(e.target.value);
-                      }}
-                      placeholder="Search By Name Or Phone..."
-                      autoFocus
-                      className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl pl-10 pr-4 py-3 text-white text-base font-medium outline-none focus:border-[#1981EC] placeholder:text-[#666]"
-                    />
-                    {printCardSearchLoading && <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />}
-                  </div>
-
-                  {printCardSearchResults.length > 0 && (
-                    <div className="space-y-2">
-                      {printCardSearchResults.map(m => {
-                        const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-                        return (
-                          <button key={m.id} onClick={() => setPrintCardSelectedPlayer(m)}
-                            className="w-full bg-[#132A42]/50 border border-[#5A7590] rounded-xl p-3 flex items-center gap-3 text-left active:bg-[#1B3753]">
-                            <div className="w-10 h-10 rounded-full bg-[#0C55C0]/20 flex items-center justify-center shrink-0">
-                              <span className="text-sm font-bold text-[#86DAFF]">{(name[0] || '?').toUpperCase()}</span>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-bold text-white truncate">{name || 'Unknown'}</p>
-                              <p className="text-[10px] text-[#BDD0E2]">
-                                {m.phone || 'No Phone'}
-                                {m.membership_tier && ` • ${m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1)} Member`}
-                              </p>
-                            </div>
-                            <Printer className="w-4 h-4 text-[#00d4ff] shrink-0" />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {printCardSearchQuery.length >= 2 && printCardSearchResults.length === 0 && !printCardSearchLoading && (
-                    <div className="text-center py-6">
-                      <p className="text-sm text-[#BDD0E2]">No Players Found For &quot;{printCardSearchQuery}&quot;</p>
-                    </div>
-                  )}
-
-                  {printCardSearchQuery.length < 2 && (
-                    <div className="text-center py-6">
-                      <Printer className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" />
-                      <p className="text-sm text-[#BDD0E2]">Type A Name Or Phone Number To Find Player</p>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  {/* Selected player card preview */}
-                  <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 mb-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-full bg-[#0C55C0]/20 flex items-center justify-center">
-                          <Users className="w-6 h-6 text-[#86DAFF]" />
-                        </div>
-                        <div>
-                          <p className="text-base font-bold text-white">
-                            {printCardSelectedPlayer.name || `${printCardSelectedPlayer.first_name || ''} ${printCardSelectedPlayer.last_name || ''}`.trim()}
-                          </p>
-                          <p className="text-xs text-[#BDD0E2]">
-                            {printCardSelectedPlayer.phone || 'No Phone'}
-                            {printCardSelectedPlayer.membership_tier && ` • ${printCardSelectedPlayer.membership_tier.charAt(0).toUpperCase() + printCardSelectedPlayer.membership_tier.slice(1)}`}
-                          </p>
-                        </div>
-                      </div>
-                      <button onClick={() => setPrintCardSelectedPlayer(null)}
-                        className="text-xs text-[#BDD0E2] px-2 py-1 rounded-lg active:bg-[#132A42]">Change</button>
-                    </div>
-                    {printCardSelectedPlayer.member_number && (
-                      <p className="text-xs text-[#BDD0E2]">Member #: <span className="text-white font-medium">{printCardSelectedPlayer.member_number}</span></p>
-                    )}
-                  </div>
-
-                  <button
-                    onClick={() => {
-                      const m = printCardSelectedPlayer;
-                      const name = m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim();
-                      const memberId = m.member_number || m.id;
-                      const tier = m.membership_tier ? m.membership_tier.charAt(0).toUpperCase() + m.membership_tier.slice(1) : 'Standard';
-                      const qrData = encodeURIComponent(m.id);
-
-                      const w = window.open('', '_blank', 'width=500,height=400');
-                      if (!w) { setMessage({ type: 'error', text: 'Pop-Up Blocked, Allow Pop-Ups To Print' }); return; }
-                      w.document.write(`<!DOCTYPE html><html><head><title>Member Card</title>
-<style>
-  @page { margin: 0; size: 86mm 54mm; }
-  body { margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; }
-  .card { width: 86mm; height: 54mm; background: linear-gradient(135deg, #0a0e27, #1a1a3e, #0d1b2a); color: white; position: relative; overflow: hidden; box-sizing: border-box; padding: 4mm; display: flex; flex-direction: column; justify-content: space-between; }
-  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00d4ff, transparent); }
-  .card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00d4ff, transparent); }
-  .logo { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #00d4ff; }
-  .name { font-size: 16px; font-weight: 700; margin: 2mm 0 1mm; }
-  .tier { font-size: 10px; font-weight: 600; color: #aaa; text-transform: uppercase; letter-spacing: 0.15em; }
-  .id { font-size: 9px; color: #666; margin-top: 1mm; }
-  .qr { position: absolute; right: 4mm; top: 50%; transform: translateY(-50%); }
-  .qr img { width: 22mm; height: 22mm; border-radius: 2px; background: white; padding: 1mm; }
-</style></head><body>
-<div class="card">
-  <div class="logo">SMARTER.POKER</div>
-  <div>
-    <div class="name">${name}</div>
-    <div class="tier">${tier} Member</div>
-    <div class="id">ID: ${memberId}</div>
-  </div>
-  <div class="qr"><img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${qrData}" alt="QR" /></div>
-</div>
-</body></html>`);
-                      w.document.close();
-                      setTimeout(() => { w.print(); }, 1000);
-                    }}
-                    className="w-full py-4 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80"
-                    style={{ background: 'linear-gradient(135deg, #0f3460 0%, #1981EC 100%)' }}
-                  >
-                    <Printer className="w-5 h-5" /> Print Member Card
-                  </button>
-
-                  <button onClick={() => setPrintCardSelectedPlayer(null)}
-                    className="w-full mt-2 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
-                    Search Another Player
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+          <PrintMemberCardModal
+            venueId={venueId}
+            initialPlayer={printCardInitialPlayer}
+            onClose={() => setShowPrintCard(false)}
+            onNotify={setMessage}
+          />
         )}
 
         {/* PIN Keypad Overlay */}
         {pinStep && <PinKeypad />}
-      <ConfirmDialog />
-      </div >
-    </CommanderLayout >
+        <ConfirmDialog />
+      </div>
+    </CommanderLayout>
   );
 }

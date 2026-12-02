@@ -1,0 +1,190 @@
+/**
+ * Type-Aware Thermal Receipt Preview & Print Modal (80mm)
+ * Lazy-loaded via next/dynamic on /commander/cashier.
+ * Fetches authoritative receipt details from GET /api/commander/cashier/receipt
+ * when a persisted transaction ID is present, falling back cleanly to local tx data.
+ */
+import { useState, useEffect } from 'react';
+import { Printer, Receipt, Loader2 } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, readJson } from '../../../lib/commander/apiShape';
+import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import {
+  getTxDisplayMeta,
+  resolveTxType,
+  formatCurrency,
+  printThermalReceipt,
+} from './cashierUtils';
+
+export default function ThermalReceiptModal({ transaction, onClose, onPrintBlocked }) {
+  const [serverReceipt, setServerReceipt] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!transaction?.id) {
+      setServerReceipt(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await commanderFetch(
+          `/api/commander/cashier/receipt?transaction_id=${encodeURIComponent(transaction.id)}`,
+          {}
+        );
+        if (!res.ok) return;
+        const json = await readJson(res);
+        if (!cancelled && json?.success) {
+          const payload = apiData(json);
+          if (payload.transaction) {
+            setServerReceipt({
+              ...transaction,
+              ...payload.transaction,
+              venue_name: payload.venue_name || transaction.venue_name,
+              created_at: payload.transaction.timestamp || transaction.created_at,
+            });
+          }
+        }
+      } catch { /* fall back to local transaction data */ }
+      finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [transaction]);
+
+  if (!transaction) return null;
+
+  const merged = serverReceipt || transaction;
+  const type = resolveTxType(merged);
+  const meta = getTxDisplayMeta(merged);
+  const venueName = merged.venue_name || 'SMARTER.POKER';
+  const amount = parseFloat(merged.amount) || 0;
+  const paymentLabel = cashTxPaymentMethodLabel(merged.payment_method || 'cash');
+  const timestamp = new Date(merged.created_at || merged.timestamp || Date.now()).toLocaleString();
+  const receiptRef = merged.id ? String(merged.id).slice(0, 8).toUpperCase() : null;
+
+  const handlePrint = () => {
+    const ok = printThermalReceipt(merged, { venueName });
+    if (!ok && onPrintBlocked) {
+      onPrintBlocked();
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div
+        className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-sm overflow-hidden"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Receipt className="w-4 h-4 text-[#00D4FF]" aria-hidden="true" />
+            <h3 className="text-base font-bold text-[#F2F7FF]">Thermal Receipt Preview</h3>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close Receipt Preview" className="text-[#BDD0E2] text-2xl leading-none">
+            &times;
+          </button>
+        </div>
+
+        {/* 80mm Paper Preview */}
+        <div className="p-4">
+          {loading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin" aria-hidden="true" />
+            </div>
+          ) : (
+            <div className="bg-[#F2F7FF] text-[#040D18] rounded-xl p-4 font-mono text-xs shadow-inner">
+              <div className="text-center font-bold text-sm">{venueName}</div>
+              <div className="text-center text-[11px] opacity-80">{meta.title}</div>
+              <div className="border-t border-dashed border-[#040D18]/40 my-2.5" />
+              <div className="text-center font-bold text-sm tracking-wider">{meta.heading}</div>
+              <div className="border-t border-dashed border-[#040D18]/40 my-2.5" />
+
+              <div className="space-y-1">
+                <div className="flex justify-between gap-2">
+                  <span>{type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner:' : 'Player:'}</span>
+                  <span className="font-bold text-right">{merged.player_name || 'Walk-Up'}</span>
+                </div>
+                {merged.table_number && (
+                  <div className="flex justify-between gap-2">
+                    <span>Table:</span>
+                    <span className="font-bold">Table #{merged.table_number}</span>
+                  </div>
+                )}
+                {merged.seat_number && (
+                  <div className="flex justify-between gap-2">
+                    <span>Seat:</span>
+                    <span className="font-bold">Seat {merged.seat_number}</span>
+                  </div>
+                )}
+                {merged.timeLabel && (
+                  <div className="flex justify-between gap-2">
+                    <span>Time Added:</span>
+                    <span className="font-bold">{merged.timeLabel}</span>
+                  </div>
+                )}
+                {merged.tier && (
+                  <div className="flex justify-between gap-2">
+                    <span>Tier:</span>
+                    <span className="font-bold">{merged.tier}</span>
+                  </div>
+                )}
+                {merged.notes && (
+                  <div className="flex justify-between gap-2">
+                    <span>Notes:</span>
+                    <span className="font-bold text-right break-words max-w-[65%]">{merged.notes}</span>
+                  </div>
+                )}
+                {merged.staff_name && (
+                  <div className="flex justify-between gap-2">
+                    <span>Processed By:</span>
+                    <span className="font-bold">{merged.staff_name}</span>
+                  </div>
+                )}
+                {receiptRef && (
+                  <div className="flex justify-between gap-2">
+                    <span>Receipt #:</span>
+                    <span className="font-bold">{receiptRef}</span>
+                  </div>
+                )}
+                {merged.voided_at && (
+                  <div className="flex justify-between gap-2 text-[#EF4444]">
+                    <span>Void Reason:</span>
+                    <span className="font-bold text-right">{merged.void_reason || 'Voided By Staff'}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-dashed border-[#040D18]/40 my-2.5" />
+              <div className="text-center font-black text-2xl">{formatCurrency(amount)}</div>
+              <div className="text-center text-[11px] uppercase mt-0.5">{paymentLabel}</div>
+              <div className="border-t border-dashed border-[#040D18]/40 my-2.5" />
+              <div className="text-center text-[10px] opacity-70">{timestamp}</div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="mt-4 flex gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-80"
+            >
+              <Printer className="w-4 h-4" aria-hidden="true" /> Print Receipt
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-semibold active:bg-[#1B3753]"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

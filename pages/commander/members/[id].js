@@ -1,149 +1,533 @@
 /**
  * Member Profile
  * /commander/members/[id]
- * 
- * Detailed staff view of a single member:
- * - Personal info & membership status
- * - Time balance & comp balance
- * - Visit history & play stats
- * - Session history
- * - Staff notes
- * - Quick actions (add time, award comp, suspend)
+ *
+ * Detailed staff 360-degree view of a single member:
+ * - Personal info, avatar, membership status, Ban / Responsible Gaming exclusion badge
+ * - Time balance, comp balance, total visits
+ * - PIN-protected Add Time, Ban / Suspend / Reinstate selector, Editable Staff Notes
+ * - Print Member Card modal (safe pop-up check & HTML escaping)
+ * - Tabs: Overview, Sessions (member_id filtered), Transactions (Cashier), Comps, Tournaments, Notes
+ * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check } from 'lucide-react';
+import {
+  Clock, DollarSign, Users, Calendar, Loader2, Plus, Ban, Check,
+  ShieldAlert, Printer, Lock, AlertTriangle, Save, X, ArrowLeft,
+  CreditCard, Award, FileText,
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import LoadError from '../../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/lib/commander/apiShape';
+
+const MemberCard = dynamic(() => import('../../../src/components/commander/members/MemberCard'), { ssr: false });
+
+const TIER_COLORS = {
+  daily: '#3B82F6',
+  weekly: '#22D3EE',
+  monthly: '#10B981',
+  yearly: '#5AA9FF',
+  vip: '#86DAFF',
+  standard: '#BDD0E2',
+};
+
+const TIER_LABELS = {
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+  vip: 'VIP',
+  standard: 'Standard',
+};
+
+const STATUS_COLORS = {
+  active: '#31A24C',
+  suspended: '#22D3EE',
+  expired: '#9FB3C8',
+  banned: '#EF4444',
+};
+
+const STATUS_LABELS = {
+  active: 'Active',
+  suspended: 'Suspended',
+  expired: 'Expired',
+  banned: 'Banned',
+};
+
+const TX_TYPE_LABELS = {
+  buy_in: 'Buy-In',
+  cash_out: 'Cash-Out',
+  add_on: 'Add-On',
+  time_purchase: 'Time Purchase',
+  membership: 'Membership',
+  void: 'Void',
+  chip_fill: 'Chip Fill',
+  table_credit: 'Table Credit',
+};
+
+const TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'sessions', label: 'Sessions' },
+  { id: 'transactions', label: 'Transactions' },
+  { id: 'comps', label: 'Comps' },
+  { id: 'tournaments', label: 'Tournaments' },
+  { id: 'notes', label: 'Notes' },
+];
+
+function extractErrText(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function escapeHtml(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatStatus(val) {
+  if (!val) return 'Unknown';
+  const k = String(val).toLowerCase();
+  return STATUS_LABELS[k] || k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatTier(val) {
+  if (!val) return 'Standard';
+  const k = String(val).toLowerCase();
+  return TIER_LABELS[k] || k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 export default function MemberProfile() {
-
   useEffect(() => { busEmit.sessionStart('commander-members-id'); }, []);
   const router = useRouter();
   const { id } = router.query;
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+
+  // Auth / Venue
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
+  const [authReady, setAuthReady] = useState(false);
+
+  // Member & related data
   const [member, setMember] = useState(null);
   const [sessions, setSessions] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [compHistory, setCompHistory] = useState([]);
+  const [tournamentResults, setTournamentResults] = useState([]);
+  const [tournamentSummary, setTournamentSummary] = useState(null);
+  const [rgStatus, setRgStatus] = useState(null);
+  const [rgError, setRgError] = useState(false);
+
+  // UI state
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [tab, setTab] = useState('overview');
   const [addTimeAmount, setAddTimeAmount] = useState('');
   const [showAddTime, setShowAddTime] = useState(false);
-  const [tournamentResults, setTournamentResults] = useState([]);
-  const [tournamentSummary, setTournamentSummary] = useState(null);
+  const [showCardModal, setShowCardModal] = useState(false);
+  const [notesDraft, setNotesDraft] = useState('');
+  const [savingNotes, setSavingNotes] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState(false);
 
-  // ── Toast notification state ──
+  // PIN modal state
+  const [pinModal, setPinModal] = useState(null); // { title, subtitle, action }
+  const [pinValue, setPinValue] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinLoading, setPinLoading] = useState(false);
+  const pinInputRef = useRef(null);
+
+  // Toast
   const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Auth guard
   useEffect(() => {
-    const _c = new AbortController();
+    const toLogin = () => {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
+    };
+    const stored = getStaffSession();
+    if (!stored) { toLogin(); return; }
+    try {
+      const sd = JSON.parse(stored);
+      if (!sd?.venue_id) { toLogin(); return; }
+      setVenueId(sd.venue_id);
+      setVenueName(sd.venue_name || '');
+      setAuthReady(true);
+    } catch {
+      toLogin();
+    }
+  }, [router]);
 
-  if (!router.isReady) return; // an effect may only return a cleanup function
-
-    if (!id) return;
-    fetchMember();
-    return () => _c.abort();
-  }, [id]);
-
-  // Commander Data Bus config will be below fetchMember
-
-  const fetchMember = async (signal) => {
+  const fetchMember = useCallback(async (signal) => {
+    if (!id || !venueId) return;
+    const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
     setLoading(true);
+    setLoadError(null);
     try {
-const venueId = getVenueId();
-const headers = { };
-      const [memberRes, sessionsRes, tournamentsRes] = await Promise.all([
-        commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ data: null })),
-        commanderFetch(`/api/commander/time-billing/sessions?member_id=${id}&venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/tournaments/player-results?member_id=${id}&venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({ data: [] }))
+      const [memberRes, sessionsRes, tournamentsRes, compsRes] = await Promise.all([
+        commanderFetch(`/api/commander/members/${id}?venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/time-billing/sessions?venue_id=${venueId}&member_id=${id}`, fetchOpts),
+        commanderFetch(`/api/commander/tournaments/player-results?member_id=${id}&venue_id=${venueId}`, fetchOpts),
+        commanderFetch(`/api/commander/comps/balances?venue_id=${venueId}&history=true&member_id=${id}`, fetchOpts),
       ]);
-      // API returns { success, data: { member } } - unwrap the member row itself.
-      // Previously the whole data wrapper was stored, so every field read
-      // (first_name, time_balance_minutes, ...) was undefined and Add Time
-      // overwrote the real balance with just the added minutes.
-      if (memberRes.data || memberRes.success) setMember(memberRes.data?.member || memberRes.data || null);
-      const sessionsArr = Array.isArray(sessionsRes.data) ? sessionsRes.data : [];
+
+      const [memberJson, sessionsJson, tournamentsJson, compsJson] = await Promise.all([
+        readJson(memberRes),
+        readJson(sessionsRes),
+        readJson(tournamentsRes),
+        readJson(compsRes),
+      ]);
+
+      if (memberRes.status === 404) {
+        setMember(null);
+        setLoading(false);
+        return;
+      }
+
+      if (apiFailed(memberRes, memberJson)) {
+        setLoadError(apiError(memberRes, memberJson, 'Member Profile'));
+        setLoading(false);
+        return;
+      }
+
+      const loadedMember = apiData(memberJson).member || null;
+      setMember(loadedMember);
+      setNotesDraft(loadedMember?.notes || '');
+
+      // Sessions
+      const sPayload = sessionsJson?.data;
+      const sessionsArr = Array.isArray(sPayload)
+        ? sPayload
+        : asArray(apiData(sessionsJson).sessions);
       setSessions(sessionsArr);
-      // player-results now returns { results, summary }. Older deployments
-      // returned a bare array, so both shapes are accepted.
-      const tData = tournamentsRes.data;
-      const tournamentsArr = Array.isArray(tData) ? tData
-        : (Array.isArray(tData?.results) ? tData.results : []);
+
+      // Tournaments
+      const tPayload = tournamentsJson?.data;
+      const tournamentsArr = Array.isArray(tPayload)
+        ? tPayload
+        : asArray(apiData(tournamentsJson).results);
       setTournamentResults(tournamentsArr);
-      setTournamentSummary(Array.isArray(tData) ? null : (tData?.summary || null));
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  };
+      setTournamentSummary(Array.isArray(tPayload) ? null : (apiData(tournamentsJson).summary || null));
 
-  // Commander Data Bus - sync member across tabs
-  useCommanderSync(getVenueId(), fetchMember, { entities: ['members'] });
+      // Comps history (filtered to this member in case endpoint returns venue-wide log)
+      const compTxs = asArray(apiData(compsJson).transactions)
+        .filter((tx) => !tx.member_id || String(tx.member_id) === String(id));
+      setCompHistory(compTxs);
 
-  const addTime = async () => {
-    const minutes = parseInt(addTimeAmount);
-    if (!minutes || minutes <= 0) return;
-    try {
-const res = await commanderFetch(`/api/commander/members/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          time_balance_minutes: (member.time_balance_minutes || 0) + minutes
-        })
-      });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          setShowAddTime(false);
-          setAddTimeAmount('');
-          fetchMember();
-          broadcastChange('members');
+      // Parallel secondary loads: Cashier transactions & Responsible Gaming exclusion check
+      if (loadedMember) {
+        const fullName = `${loadedMember.first_name || ''} ${loadedMember.last_name || ''}`.trim();
+        const rgPlayerId = loadedMember.user_id || loadedMember.id;
+
+        const [cashierRes, rgRes] = await Promise.all([
+          fullName
+            ? commanderFetch(`/api/commander/cashier?venue_id=${venueId}&player_name=${encodeURIComponent(fullName)}&limit=100`, fetchOpts)
+            : Promise.resolve(null),
+          rgPlayerId
+            ? commanderFetch(`/api/commander/responsible-gaming/check/${encodeURIComponent(rgPlayerId)}?venue_id=${venueId}`, fetchOpts)
+            : Promise.resolve(null),
+        ]);
+
+        if (cashierRes) {
+          const cashierJson = await readJson(cashierRes);
+          if (cashierRes.ok && cashierJson?.success) {
+            const cList = Array.isArray(cashierJson.data)
+              ? cashierJson.data
+              : asArray(apiData(cashierJson).transactions);
+            setTransactions(cList);
+          }
+        }
+
+        if (rgRes) {
+          const rgJson = await readJson(rgRes);
+          if (rgRes.ok && rgJson?.success) {
+            setRgStatus(apiData(rgJson));
+            setRgError(false);
+          } else {
+            setRgStatus(null);
+            setRgError(true);
+          }
         }
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-  setLoading(false);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[MemberProfile] fetch error:', err);
+        setLoadError('Could Not Load Member Profile');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [id, venueId]);
+
+  useEffect(() => {
+    if (!router.isReady || !authReady || !id || !venueId) return;
+    const _c = new AbortController();
+    fetchMember(_c.signal);
+    return () => _c.abort();
+  }, [router.isReady, authReady, id, venueId, fetchMember]);
+
+  useCommanderSync(venueId, () => fetchMember(), { entities: ['members'] });
+
+  // Open Staff PIN modal for protected mutations
+  const openPinPrompt = (title, subtitle, action) => {
+    setPinValue('');
+    setPinError('');
+    setPinModal({ title, subtitle, action });
+    setTimeout(() => pinInputRef.current?.focus(), 80);
   };
 
-  const toggleStatus = async (newStatus) => {
+  const handlePinConfirm = async () => {
+    if (!pinModal || pinLoading || submittingAction) return;
+    if (!pinValue || pinValue.length < 4) {
+      setPinError('Enter A Valid Staff PIN');
+      return;
+    }
+
+    setPinLoading(true);
+    setPinError('');
     try {
-const res = await commanderFetch(`/api/commander/members/${id}`, {
-        method: 'PUT',
+      const pinRes = await commanderFetch('/api/commander/staff/verify-pin', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ membership_status: newStatus })
+        body: JSON.stringify({ venue_id: venueId, pin_code: pinValue }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success) {
-          fetchMember();
+      const pinJson = await readJson(pinRes);
+      if (!pinRes.ok || !pinJson?.success || !apiData(pinJson).valid) {
+        setPinError(extractErrText(pinJson, 'Invalid Staff PIN'));
+        return;
+      }
+
+      const verifiedStaff = apiData(pinJson).staff || {};
+      const allowedRoles = ['floor', 'manager', 'dualrate', 'owner', 'cashier'];
+      if (verifiedStaff.role && !allowedRoles.includes(verifiedStaff.role)) {
+        setPinError('Insufficient Role Permissions');
+        return;
+      }
+
+      setSubmittingAction(true);
+      await pinModal.action(verifiedStaff);
+      setPinModal(null);
+      setPinValue('');
+    } catch (err) {
+      setPinError(err?.message || 'Verification Failed. Try Again.');
+    } finally {
+      setPinLoading(false);
+      setSubmittingAction(false);
+    }
+  };
+
+  // PIN-protected Add Time (atomic delta)
+  const requestAddTime = () => {
+    const minutes = parseInt(addTimeAmount, 10);
+    if (!minutes || minutes <= 0) {
+      setToast({ type: 'error', text: 'Enter A Valid Number Of Minutes' });
+      return;
+    }
+    openPinPrompt(
+      'Verify Staff PIN',
+      `Confirm Adding ${minutes} Minutes To Member Time Balance`,
+      async (verifiedStaff) => {
+        const res = await commanderFetch(`/api/commander/members/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            time_balance_delta: minutes,
+            last_edited_by: verifiedStaff.display_name || 'Staff',
+            last_edited_by_staff_id: verifiedStaff.id || null,
+            last_edited_at: new Date().toISOString(),
+          }),
+        });
+        const json = await readJson(res);
+        if (!res.ok || !json?.success) {
+          throw new Error(extractErrText(json, 'Failed To Add Time'));
+        }
+        setShowAddTime(false);
+        setAddTimeAmount('');
+        setToast({ type: 'success', text: `Added ${minutes} Minutes` });
+        await fetchMember();
+        broadcastChange('members');
+      }
+    );
+  };
+
+  // Confirm + PIN-protected status transition (Active / Suspended / Banned)
+  const requestStatusChange = (newStatus) => {
+    if (!member || member.membership_status === newStatus) return;
+    const label = formatStatus(newStatus);
+    const memberName = `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'This Member';
+    const variant = newStatus === 'banned' ? 'danger' : newStatus === 'suspended' ? 'warning' : 'info';
+
+    requestConfirm(
+      `Change ${memberName} Status To ${label}?`,
+      () => {
+        openPinPrompt(
+          'Staff PIN Required',
+          `Confirm Setting Status To ${label}`,
+          async (verifiedStaff) => {
+            const res = await commanderFetch(`/api/commander/members/${id}`, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                membership_status: newStatus,
+                last_edited_by: verifiedStaff.display_name || 'Staff',
+                last_edited_by_staff_id: verifiedStaff.id || null,
+                last_edited_at: new Date().toISOString(),
+              }),
+            });
+            const json = await readJson(res);
+            if (!res.ok || !json?.success) {
+              throw new Error(extractErrText(json, 'Failed To Update Status'));
+            }
+            setToast({ type: 'success', text: `Member Status Updated To ${label}` });
+            await fetchMember();
+            broadcastChange('members');
+          }
+        );
+      },
+      { confirmLabel: `Set ${label}`, variant }
+    );
+  };
+
+  // PIN-protected Staff Notes save
+  const requestSaveNotes = () => {
+    openPinPrompt(
+      'Staff PIN Required',
+      'Save Updated Staff Notes To Member Profile',
+      async (verifiedStaff) => {
+        setSavingNotes(true);
+        try {
+          const res = await commanderFetch(`/api/commander/members/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              notes: notesDraft,
+              last_edited_by: verifiedStaff.display_name || 'Staff',
+              last_edited_by_staff_id: verifiedStaff.id || null,
+              last_edited_at: new Date().toISOString(),
+            }),
+          });
+          const json = await readJson(res);
+          if (!res.ok || !json?.success) {
+            throw new Error(extractErrText(json, 'Failed To Save Notes'));
+          }
+          setToast({ type: 'success', text: 'Staff Notes Saved' });
+          await fetchMember();
           broadcastChange('members');
+        } finally {
+          setSavingNotes(false);
         }
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
+    );
+  };
+
+  // Safe card print handler (pop-up check + HTML escaping + real qr_code)
+  const handlePrintCard = () => {
+    if (!member) return;
+    const printWindow = window.open('', '_blank', 'width=420,height=300');
+    if (!printWindow) {
+      setToast({ type: 'error', text: 'Pop-Up Blocked. Allow Pop-Ups To Print Card.' });
+      return;
+    }
+    const qrToken = member.qr_code || member.member_number || member.id;
+    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`;
+    const safeName = escapeHtml(`${member.first_name || ''} ${member.last_name || ''}`.trim());
+    const safeNumber = escapeHtml(member.member_number || '');
+    const safeTier = escapeHtml(formatTier(member.membership_tier).toUpperCase());
+    const safeVenue = escapeHtml(venueName || 'Club Commander');
+    const safeSince = member.created_at
+      ? escapeHtml(new Date(member.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }))
+      : '--';
+
+    printWindow.document.write(`<!DOCTYPE html>
+<html>
+  <head>
+    <title>Member Card - ${safeName}</title>
+    <style>
+      @page { size: 3.375in 2.125in; margin: 0; }
+      body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .card { width: 3.375in; height: 2.125in; background: #0A1829; color: #F2F7FF; padding: 0.15in; box-sizing: border-box; display: flex; flex-direction: column; justify-content: space-between; border: 1px solid #445E77; }
+      .header { display: flex; justify-content: space-between; align-items: flex-start; }
+      .venue { font-size: 9pt; font-weight: 700; color: #86DAFF; }
+      .tier { font-size: 6pt; text-transform: uppercase; letter-spacing: 1px; padding: 2px 6px; border: 1px solid #86DAFF; border-radius: 3px; color: #86DAFF; }
+      .body { display: flex; align-items: center; gap: 0.12in; }
+      .qr { width: 0.85in; height: 0.85in; background: #fff; padding: 3px; border-radius: 4px; }
+      .qr img { width: 100%; height: 100%; }
+      .name { font-size: 11pt; font-weight: 700; line-height: 1.2; }
+      .member-number { font-size: 8pt; color: #86DAFF; font-family: monospace; margin-top: 3px; }
+      .footer { display: flex; justify-content: space-between; font-size: 6pt; color: #BDD0E2; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="header">
+        <div class="venue">${safeVenue}</div>
+        <div class="tier">${safeTier}</div>
+      </div>
+      <div class="body">
+        <div class="qr"><img src="${qrUrl}" alt="QR Code" /></div>
+        <div>
+          <div class="name">${safeName}</div>
+          <div class="member-number">${safeNumber}</div>
+        </div>
+      </div>
+      <div class="footer">
+        <span>Member Since ${safeSince}</span>
+        <span>CLUB COMMANDER</span>
+      </div>
+    </div>
+  </body>
+</html>`);
+    printWindow.document.close();
+    setTimeout(() => {
+      printWindow.print();
+      printWindow.close();
+    }, 400);
   };
 
   const m = member;
-  const tierColors = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#5AA9FF', vip: '#EF4444' };
-  const statusColors = { active: '#31A24C', suspended: '#22D3EE', expired: '#BDD0E2', banned: '#EF4444' };
-  const tierColor = m ? (tierColors[m.membership_tier] || '#BDD0E2') : '#BDD0E2';
-  const statusColor = m ? (statusColors[m.membership_status] || '#BDD0E2') : '#BDD0E2';
-
+  const memberName = m ? `${m.first_name || ''} ${m.last_name || ''}`.trim() : '';
+  const tierColor = m ? (TIER_COLORS[m.membership_tier] || '#BDD0E2') : '#BDD0E2';
+  const statusColor = m ? (STATUS_COLORS[m.membership_status] || '#BDD0E2') : '#BDD0E2';
   const timeHours = m ? Math.floor((m.time_balance_minutes || 0) / 60) : 0;
   const timeMin = m ? (m.time_balance_minutes || 0) % 60 : 0;
+  const qrToken = m ? (m.qr_code || m.member_number || m.id) : '';
+  const qrCodeUrl = qrToken
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrToken)}&bgcolor=ffffff&color=000000`
+    : '';
+
+  const isBanned = m?.membership_status === 'banned';
+  const isSuspended = m?.membership_status === 'suspended';
+  const isExcluded = Boolean(rgStatus?.is_excluded);
+  const isLimitReached = Boolean(rgStatus?.limit_reached);
+  const exclusionExpiry = rgStatus?.exclusion?.expires_at
+    ? new Date(rgStatus.exclusion.expires_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    : 'Permanent';
 
   return (
-    <CommanderLayout title={m ? `${m.first_name} ${m.last_name}` : 'Member'} backHref="/commander/dashboard?card=waitlist">
+    <CommanderLayout title={memberName || 'Member'} backHref="/commander/members">
       <>
         <SEOHead
-          title="Commander - Details"
+          title="Commander - Member Profile"
           description="Club Commander Poker Room Management Tool."
           noindex={true}
         />
@@ -152,259 +536,625 @@ const res = await commanderFetch(`/api/commander/members/${id}`, {
           <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
             <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
           </div>
-        ) : !member ? (
-          <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18', color: '#fff' }}>
-            Member Not Found
+        ) : loadError ? (
+          <div className="min-h-screen bg-[#040D18] p-4">
+            <LoadError message={loadError} onRetry={() => fetchMember()}>
+              <button
+                type="button"
+                onClick={() => router.push('/commander/members')}
+                className="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium"
+              >
+                <ArrowLeft className="w-4 h-4" /> Back To Members
+              </button>
+            </LoadError>
+          </div>
+        ) : !m ? (
+          <div className="min-h-screen bg-[#040D18] flex flex-col items-center justify-center p-6 text-center">
+            <Users className="w-12 h-12 text-[#7F97B0] mb-3" />
+            <h2 className="text-xl font-bold text-[#F2F7FF] mb-2">Member Not Found</h2>
+            <p className="text-sm text-[#BDD0E2] mb-5">This Member Record Could Not Be Located At Your Venue.</p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => router.push('/commander/members')}
+                className="px-5 py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-semibold"
+              >
+                Back To Members
+              </button>
+              <button
+                type="button"
+                onClick={() => fetchMember()}
+                className="px-5 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-semibold"
+              >
+                Try Again
+              </button>
+            </div>
           </div>
         ) : (
-          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-
-            {/* Header */}
+          <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] pb-12">
+            {/* Header Bar */}
             <PageBar
-              title={`${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member'}
-              summary="This Member's Profile: Membership Tier And Status, Contact Details, Hours Played, Comp And Points Balances, And Recent Visits."
+              title={memberName || 'Member'}
+              summary="Complete 360-Degree Member Profile: Membership Tier, Status, Responsible Gaming Checks, Time And Comp Balances, Session History, Cashier Transactions, Tournament Results, And Editable Staff Notes."
               className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+              innerClassName="max-w-4xl mx-auto"
             >
-                <p className="text-sm font-semibold text-white" aria-hidden="true">{m.first_name} {m.last_name}</p>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold px-2 py-0.5 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
-                    {(m.membership_tier || 'standard').toUpperCase()}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${tierColor}20`, color: tierColor }}>
+                  {formatTier(m.membership_tier)}
+                </span>
+                <span className="text-xs font-bold px-2.5 py-1 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
+                  {formatStatus(m.membership_status)}
+                </span>
+                {isExcluded && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#EF4444]/20 text-[#EF4444]">
+                    <ShieldAlert className="w-3.5 h-3.5" /> Self-Excluded
                   </span>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded" style={{ backgroundColor: `${statusColor}20`, color: statusColor }}>
-                    {m.membership_status || 'active'}
+                )}
+                {isBanned && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded bg-[#EF4444]/20 text-[#EF4444]">
+                    <Ban className="w-3.5 h-3.5" /> Banned
                   </span>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCardModal(true)}
+                  className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-xs font-semibold transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Member Card
+                </button>
+              </div>
             </PageBar>
 
-            {/* Member card */}
-            <div className="p-4">
-              <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-2xl p-5">
-                <div className="flex items-start gap-4">
-                  <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center flex-shrink-0">
-                    <Users className="w-8 h-8 text-[#86DAFF]" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-xs text-[#BDD0E2]">Member #{m.member_number}</p>
-                    {m.phone && <p className="text-sm text-white mt-1">{m.phone}</p>}
-                    {m.email && <p className="text-sm text-[#BDD0E2]">{m.email}</p>}
-                    {m.date_of_birth && <p className="text-xs text-[#BDD0E2] mt-1">DOB: {new Date(m.date_of_birth).toLocaleDateString()}</p>}
-                  </div>
-                </div>
-
-                {/* Balances */}
-                <div className="grid grid-cols-3 gap-3 mt-5">
-                  <div className="bg-black/20 rounded-xl p-3 text-center">
-                    <Clock className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
-                    <p className="text-lg font-bold text-white">{timeHours}h {timeMin}m</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Time Balance</p>
-                  </div>
-                  <div className="bg-black/20 rounded-xl p-3 text-center">
-                    <DollarSign className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
-                    <p className="text-lg font-bold text-white">${(m.comp_balance || 0).toFixed(2)}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Comp Balance</p>
-                  </div>
-                  <div className="bg-black/20 rounded-xl p-3 text-center">
-                    <Calendar className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
-                    <p className="text-lg font-bold text-white">{m.total_visits || 0}</p>
-                    <p className="text-[10px] text-[#BDD0E2]">Total Visits</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Actions */}
-            <div className="px-4 flex gap-2">
-              <button onClick={() => setShowAddTime(!showAddTime)}
-                className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]">
-                <Plus className="w-4 h-4" /> Add Time
-              </button>
-              <button onClick={() => router.push(`/commander/comps?member=${id}`)}
-                className="flex-1 py-3 rounded-xl bg-[#31A24C] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#28883F]">
-                <DollarSign className="w-4 h-4" /> Award Comp
-              </button>
-              {m.membership_status === 'active' ? (
-                <button onClick={() => toggleStatus('suspended')}
-                  className="py-3 px-4 rounded-xl bg-[#132A42] text-[#22D3EE] text-sm font-semibold active:bg-[#1B3753]">
-                  <Ban className="w-4 h-4" />
-                </button>
-              ) : (
-                <button onClick={() => toggleStatus('active')}
-                  className="py-3 px-4 rounded-xl bg-[#132A42] text-[#31A24C] text-sm font-semibold active:bg-[#1B3753]">
-                  <Check className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            {/* Add time panel */}
-            {showAddTime && (
-              <div className="px-4 mt-3">
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-                  <p className="text-sm font-semibold text-white mb-2">Add Time (Minutes)</p>
-                  <div className="grid grid-cols-4 gap-2 mb-3">
-                    {[30, 60, 120, 180].map(mins => (
-                      <button key={mins} onClick={() => setAddTimeAmount(String(mins))}
-                        className={`py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'
-                          }`}>{mins >= 60 ? `${mins / 60}h` : `${mins}m`}</button>
-                    ))}
-                  </div>
-                  <div className="flex gap-2">
-                    <input type="number" value={addTimeAmount} onChange={e => setAddTimeAmount(e.target.value)}
-                      placeholder="Custom Minutes"
-                      className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]" />
-                    <button onClick={addTime} className="px-4 py-2 bg-[#0C55C0] rounded-lg text-white text-sm font-semibold">Add</button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Tabs */}
-            <div className="mt-4 border-b border-[#445E77] flex px-4">
-              {['overview', 'sessions', 'tournaments', 'notes'].map(t => (
-                <button key={t} onClick={() => setTab(t)}
-                  className={`px-4 py-3 text-sm font-medium capitalize border-b-2 -mb-px ${tab === t ? 'text-[#86DAFF] border-[#1981EC]' : 'text-[#BDD0E2] border-transparent'
-                    }`}>{t}</button>
-              ))}
-            </div>
-
-            <div className="p-4">
-              {/* Overview */}
-              {tab === 'overview' && (
-                <div className="space-y-2">
-                  <InfoRow label="Member Since" value={m.created_at ? new Date(m.created_at).toLocaleDateString() : 'N/A'} />
-                  <InfoRow label="Last Visit" value={m.last_visit ? new Date(m.last_visit).toLocaleDateString() : 'Never'} />
-                  <InfoRow label="Total Hours" value={`${(m.total_hours_played || 0).toFixed(1)}h`} />
-                  <InfoRow label="ID Type" value={(m.id_type || 'N/A').replace('_', ' ')} />
-                  {m.id_state && <InfoRow label="ID State" value={m.id_state} />}
-                  {m.id_expiry && <InfoRow label="ID Expiry" value={new Date(m.id_expiry).toLocaleDateString()} />}
-                  {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
-                </div>
-              )}
-
-              {/* Sessions */}
-              {tab === 'sessions' && (
-                <div className="space-y-2">
-                  {sessions.length === 0 ? (
-                    <p className="py-6 text-center text-[#BDD0E2]">No Session History</p>
-                  ) : (
-                    sessions.slice(0, 20).map((s, i) => (
-                      <div key={s.id || i} className="flex items-center justify-between px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg">
-                        <div>
-                          <p className="text-sm text-white">Table {s.table_number}, Seat {s.seat_number}</p>
-                          <p className="text-[10px] text-[#BDD0E2]">
-                            {s.started_at ? new Date(s.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+            <div className="max-w-4xl mx-auto">
+              {/* Compliance / Ban / Exclusion Banner */}
+              {(isBanned || isSuspended || isExcluded || isLimitReached || rgError) && (
+                <div className="px-4 pt-4 space-y-2">
+                  {(isBanned || isExcluded) && (
+                    <div className="bg-[#EF4444]/15 border border-[#EF4444]/50 rounded-xl p-3.5 flex items-start gap-3" role="alert">
+                      <ShieldAlert className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-sm font-bold text-[#EF4444]">
+                          {isExcluded ? 'Active Self-Exclusion — Do Not Seat' : 'Member Is Banned — Do Not Seat'}
+                        </p>
+                        {isExcluded && (
+                          <p className="text-xs text-[#F2F7FF] mt-0.5">
+                            Exclusion Expires: {exclusionExpiry}
+                            {rgStatus?.exclusion?.reason ? ` (${rgStatus.exclusion.reason})` : ''}
                           </p>
-                        </div>
-                        <div className="text-right">
-                          <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}`}>
-                            {s.status}
-                          </span>
-                          <p className="text-[10px] text-[#BDD0E2]">{s.time_allocated_minutes || 0}m</p>
-                        </div>
+                        )}
                       </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              {/* Tournament History */}
-              {tab === 'tournaments' && (
-                <div className="space-y-3">
-                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Tournament History</h3>
-
-                  {/* Career summary. Only shown when the API supplied one, so an
-                      older deployment returning a bare array never renders a
-                      row of fabricated zeros. */}
-                  {tournamentSummary && (
-                    <div className="grid grid-cols-3 gap-2">
-                      <StatTile label="Events" value={(tournamentSummary.events_played || 0).toLocaleString()} />
-                      <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#31A24C" />
-                      <StatTile label="ITM Rate" value={`${tournamentSummary.itm_rate || 0}%`} color="#1981EC" />
-                      <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#31A24C" />
-                      <StatTile
-                        label="Net"
-                        value={`${(tournamentSummary.net || 0) < 0 ? '-$' : '$'}${Math.abs(tournamentSummary.net || 0).toLocaleString()}`}
-                        color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#31A24C'}
-                      />
-                      <StatTile
-                        label="Best Finish"
-                        value={tournamentSummary.best_finish ? ordinalPlace(tournamentSummary.best_finish) : '--'}
-                        color="#22D3EE"
-                      />
                     </div>
                   )}
+                  {isSuspended && !isBanned && (
+                    <div className="bg-[#22D3EE]/15 border border-[#22D3EE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
+                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                      <p className="text-xs font-semibold text-[#22D3EE]">Member Account Is Currently Suspended</p>
+                    </div>
+                  )}
+                  {isLimitReached && (
+                    <div className="bg-[#22D3EE]/15 border border-[#22D3EE]/40 rounded-xl p-3 flex items-center gap-2.5" role="alert">
+                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                      <p className="text-xs font-semibold text-[#22D3EE]">
+                        Responsible Gaming Spending Limit Reached ({rgStatus?.limit_type || 'Daily'})
+                      </p>
+                    </div>
+                  )}
+                  {rgError && !isExcluded && (
+                    <div className="bg-[#132A42] border border-[#445E77] rounded-xl p-2.5 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                      <p className="text-xs text-[#BDD0E2]">Responsible Gaming Check Unavailable — Verify Manually Before Seating</p>
+                    </div>
+                  )}
+                </div>
+              )}
 
-                  {tournamentResults.length === 0 ? (
-                    <p className="py-6 text-center text-[#BDD0E2]">No Tournament Results</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {tournamentResults.slice(0, 30).map((t, i) => (
-                        <div key={t.id || i} className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg">
-                          <div className="min-w-0">
-                            <p className="text-sm text-white truncate">{t.tournament_name || t.name || 'Tournament'}</p>
-                            <p className="text-[10px] text-[#BDD0E2]">
-                              {t.date ? new Date(t.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-                              {t.buyin_amount ? `, $${Number(t.buyin_amount).toLocaleString()} Buy-In` : ''}
-                              {t.rebuys > 0 ? `, ${t.rebuys}R` : ''}
-                              {t.addon ? ', Add-On' : ''}
-                            </p>
-                          </div>
-                          <div className="text-right flex-shrink-0">
-                            {t.finish_position ? (
-                              <span className={`text-sm font-bold ${t.finish_position <= 3 ? 'text-[#22D3EE]' : 'text-[#BDD0E2]'}`}>
-                                {ordinalPlace(t.finish_position)}
-                                {t.field_size ? ` Of ${Number(t.field_size).toLocaleString()}` : ''}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[#BDD0E2] capitalize">{t.status || 'Entered'}</span>
-                            )}
-                            {t.payout > 0 && (
-                              <p className="text-xs text-[#31A24C] font-medium">${Number(t.payout).toLocaleString()}</p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                      {tournamentResults.length > 30 && (
-                        <p className="text-[10px] text-[#BDD0E2] text-center pt-1">
-                          Showing The 30 Most Recent Of {tournamentResults.length.toLocaleString()} Entries
+              {/* Member Summary Card */}
+              <div className="p-4">
+                <div className="bg-gradient-to-br from-[#0A1829] to-[#132A42] border border-[#5A7590] rounded-2xl p-5">
+                  <div className="flex items-start gap-4">
+                    <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center flex-shrink-0 overflow-hidden border border-[#445E77]">
+                      {m.photo_url ? (
+                        <img src={m.photo_url} alt={memberName} className="w-16 h-16 rounded-full object-cover" />
+                      ) : (
+                        <Users className="w-8 h-8 text-[#86DAFF]" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h2 className="text-lg font-bold text-[#F2F7FF] truncate">{memberName}</h2>
+                      <p className="text-xs font-mono text-[#86DAFF]">Member #{m.member_number || '--'}</p>
+                      {m.phone && <p className="text-sm text-white mt-1">{m.phone}</p>}
+                      {m.email && <p className="text-sm text-[#BDD0E2] truncate">{m.email}</p>}
+                      {m.date_of_birth && (
+                        <p className="text-xs text-[#BDD0E2] mt-1">
+                          DOB: {new Date(`${m.date_of_birth}T00:00:00`).toLocaleDateString()}
                         </p>
                       )}
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
 
-              {/* Notes */}
-              {tab === 'notes' && (
-                <div>
+                  {/* Balances */}
+                  <div className="grid grid-cols-3 gap-3 mt-5">
+                    <div className="bg-black/20 rounded-xl p-3 text-center">
+                      <Clock className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+                      <p className="text-lg font-bold text-white">{timeHours}h {timeMin}m</p>
+                      <p className="text-[10px] text-[#BDD0E2]">Time Balance</p>
+                    </div>
+                    <div className="bg-black/20 rounded-xl p-3 text-center">
+                      <DollarSign className="w-5 h-5 text-[#31A24C] mx-auto mb-1" />
+                      <p className="text-lg font-bold text-white">${Number(m.comp_balance || 0).toFixed(2)}</p>
+                      <p className="text-[10px] text-[#BDD0E2]">Comp Balance</p>
+                    </div>
+                    <div className="bg-black/20 rounded-xl p-3 text-center">
+                      <Calendar className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+                      <p className="text-lg font-bold text-white">{m.total_visits || 0}</p>
+                      <p className="text-[10px] text-[#BDD0E2]">Total Visits</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="px-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddTime(!showAddTime)}
+                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#0A4AA8]"
+                >
+                  <Plus className="w-4 h-4" /> Add Time
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                  className="flex-1 min-w-[130px] py-3 rounded-xl bg-[#31A24C] text-white text-sm font-semibold flex items-center justify-center gap-1.5 active:bg-[#28883F]"
+                >
+                  <DollarSign className="w-4 h-4" /> Award Comp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                  className="py-3 px-4 rounded-xl bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <CreditCard className="w-4 h-4" /> Cashier
+                </button>
+              </div>
+
+              {/* Status Controls (Ban / Suspend / Reinstate) */}
+              <div className="px-4 mt-2 flex flex-wrap items-center gap-2">
+                <span className="text-xs text-[#9FB3C8] font-medium mr-1">Account Status:</span>
+                {m.membership_status !== 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => requestStatusChange('active')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#31A24C]/20 border border-[#31A24C]/40 text-[#31A24C] text-xs font-semibold hover:bg-[#31A24C]/30"
+                  >
+                    <Check className="w-3.5 h-3.5" /> Reinstate Active
+                  </button>
+                )}
+                {m.membership_status !== 'suspended' && (
+                  <button
+                    type="button"
+                    onClick={() => requestStatusChange('suspended')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-xs font-semibold hover:bg-[#22D3EE]/25"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" /> Suspend
+                  </button>
+                )}
+                {m.membership_status !== 'banned' && (
+                  <button
+                    type="button"
+                    onClick={() => requestStatusChange('banned')}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25"
+                  >
+                    <Ban className="w-3.5 h-3.5" /> Ban Member
+                  </button>
+                )}
+              </div>
+
+              {/* Add Time Panel (PIN-protected) */}
+              {showAddTime && (
+                <div className="px-4 mt-3">
                   <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
-                    <p className="text-sm text-white whitespace-pre-wrap">{m.notes || 'No Notes'}</p>
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-sm font-semibold text-white">Add Time (Minutes)</p>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#86DAFF]">
+                        <Lock className="w-3 h-3" /> Staff PIN Required
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 mb-3">
+                      {[30, 60, 120, 180].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => setAddTimeAmount(String(mins))}
+                          className={`py-2 rounded-lg text-sm font-medium ${addTimeAmount === String(mins) ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF]'}`}
+                        >
+                          {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        min="1"
+                        value={addTimeAmount}
+                        onChange={(e) => setAddTimeAmount(e.target.value)}
+                        placeholder="Custom Minutes"
+                        className="flex-1 px-3 py-2 bg-[#132A42] border border-[#5A7590] rounded-lg text-white text-sm focus:outline-none focus:border-[#1981EC]"
+                      />
+                      <button
+                        type="button"
+                        onClick={requestAddTime}
+                        disabled={submittingAction}
+                        className="px-4 py-2 bg-[#0C55C0] rounded-lg text-white text-sm font-semibold disabled:opacity-50"
+                      >
+                        Add With PIN
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
+
+              {/* Tabs */}
+              <div className="mt-4 border-b border-[#445E77] flex overflow-x-auto px-4">
+                {TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    className={`px-4 py-3 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition-colors ${
+                      tab === t.id ? 'text-[#86DAFF] border-[#1981EC]' : 'text-[#BDD0E2] border-transparent hover:text-[#F2F7FF]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="p-4">
+                {/* Overview */}
+                {tab === 'overview' && (
+                  <div className="space-y-2">
+                    <InfoRow label="Member Since" value={m.created_at ? new Date(m.created_at).toLocaleDateString() : 'N/A'} />
+                    <InfoRow label="Last Visit" value={m.last_visit ? new Date(m.last_visit).toLocaleDateString() : 'Never'} />
+                    <InfoRow label="Total Hours" value={`${Number(m.total_hours_played || 0).toFixed(1)}h`} />
+                    <InfoRow label="ID Type" value={(m.id_type || 'N/A').replace(/_/g, ' ')} />
+                    {m.id_number && <InfoRow label="ID Number" value={m.id_number} />}
+                    {m.id_state && <InfoRow label="ID State" value={m.id_state} />}
+                    {m.id_expiry && <InfoRow label="ID Expiry" value={new Date(`${m.id_expiry}T00:00:00`).toLocaleDateString()} />}
+                    {m.membership_expires && <InfoRow label="Membership Expires" value={new Date(m.membership_expires).toLocaleDateString()} />}
+                    {m.last_edited_by && (
+                      <InfoRow
+                        label="Last Edited By"
+                        value={`${m.last_edited_by}${m.last_edited_at ? ` (${new Date(m.last_edited_at).toLocaleDateString()})` : ''}`}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Sessions (member_id filtered) */}
+                {tab === 'sessions' && (
+                  <div className="space-y-2">
+                    {sessions.length === 0 ? (
+                      <p className="py-6 text-center text-[#BDD0E2]">No Session History</p>
+                    ) : (
+                      sessions.slice(0, 30).map((s, i) => {
+                        const mins = s.duration_minutes ?? s.time_allocated_minutes ?? 0;
+                        return (
+                          <div key={s.id || i} className="flex items-center justify-between px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                            <div>
+                              <p className="text-sm text-white">Table {s.table_number ?? '--'}, Seat {s.seat_number ?? '--'}</p>
+                              <p className="text-[11px] text-[#BDD0E2]">
+                                {s.started_at ? new Date(s.started_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className={`text-xs font-bold ${s.status === 'active' ? 'text-[#31A24C]' : 'text-[#BDD0E2]'}`}>
+                                {formatStatus(s.status)}
+                              </span>
+                              <p className="text-[11px] text-[#BDD0E2]">{mins}m</p>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {/* Cashier Transactions Tab */}
+                {tab === 'transactions' && (
+                  <div className="space-y-2">
+                    {transactions.length === 0 ? (
+                      <p className="py-6 text-center text-[#BDD0E2]">No Cashier Transactions Found</p>
+                    ) : (
+                      transactions.slice(0, 50).map((tx, i) => {
+                        const isVoided = Boolean(tx.voided_at) || tx.type === 'void';
+                        const isCashOut = tx.type === 'cash_out';
+                        return (
+                          <div key={tx.id || i} className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-semibold text-[#F2F7FF]">
+                                  {TX_TYPE_LABELS[tx.type] || formatStatus(tx.type)}
+                                </span>
+                                {tx.payment_method && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#132A42] text-[#BDD0E2]">
+                                    {formatStatus(tx.payment_method)}
+                                  </span>
+                                )}
+                                {isVoided && (
+                                  <span className="text-[10px] px-2 py-0.5 rounded bg-[#EF4444]/20 text-[#EF4444] font-semibold">
+                                    Voided
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-[#BDD0E2] mt-0.5">
+                                {tx.created_at ? new Date(tx.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+                                {tx.notes ? ` — ${tx.notes}` : ''}
+                              </p>
+                            </div>
+                            <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
+                              ${Number(tx.amount || 0).toFixed(2)}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {/* Comps History Tab */}
+                {tab === 'comps' && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Comp History</h3>
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${id}`)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#31A24C] text-white rounded-lg text-xs font-semibold"
+                      >
+                        <Award className="w-3.5 h-3.5" /> Award Or Redeem Comp
+                      </button>
+                    </div>
+                    {compHistory.length === 0 ? (
+                      <p className="py-6 text-center text-[#BDD0E2]">No Comp History</p>
+                    ) : (
+                      compHistory.slice(0, 50).map((entry, i) => {
+                        const amount = Number(entry.amount || 0);
+                        const isNegative = amount < 0 || entry.type === 'redeem' || entry.type === 'void';
+                        return (
+                          <div key={entry.id || i} className="flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-[#F2F7FF]">
+                                {formatStatus(entry.type || 'Award')}
+                                {entry.reason ? ` — ${entry.reason}` : ''}
+                              </p>
+                              <p className="text-[11px] text-[#BDD0E2]">
+                                {entry.created_at ? new Date(entry.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
+                              </p>
+                            </div>
+                            <span className={`text-sm font-bold ${isNegative ? 'text-[#EF4444]' : 'text-[#31A24C]'}`}>
+                              {isNegative ? '-' : '+'}${Math.abs(amount).toFixed(2)}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
+                {/* Tournament History */}
+                {tab === 'tournaments' && (
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Tournament History</h3>
+                    {tournamentSummary && (
+                      <div className="grid grid-cols-3 gap-2">
+                        <StatTile label="Events" value={(tournamentSummary.events_played || 0).toLocaleString()} />
+                        <StatTile label="Cashes" value={(tournamentSummary.cashes || 0).toLocaleString()} color="#31A24C" />
+                        <StatTile label="ITM Rate" value={`${tournamentSummary.itm_rate || 0}%`} color="#1981EC" />
+                        <StatTile label="Winnings" value={`$${(tournamentSummary.total_winnings || 0).toLocaleString()}`} color="#31A24C" />
+                        <StatTile
+                          label="Net"
+                          value={`${(tournamentSummary.net || 0) < 0 ? '-$' : '$'}${Math.abs(tournamentSummary.net || 0).toLocaleString()}`}
+                          color={(tournamentSummary.net || 0) < 0 ? '#EF4444' : '#31A24C'}
+                        />
+                        <StatTile
+                          label="Best Finish"
+                          value={tournamentSummary.best_finish ? ordinalPlace(tournamentSummary.best_finish) : '--'}
+                          color="#22D3EE"
+                        />
+                      </div>
+                    )}
+
+                    {tournamentResults.length === 0 ? (
+                      <p className="py-6 text-center text-[#BDD0E2]">No Tournament Results</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {tournamentResults.slice(0, 30).map((t, i) => (
+                          <div key={t.id || i} className="flex items-center justify-between gap-3 px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg">
+                            <div className="min-w-0">
+                              <p className="text-sm text-white truncate">{t.tournament_name || t.name || 'Tournament'}</p>
+                              <p className="text-[11px] text-[#BDD0E2]">
+                                {t.date ? new Date(t.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''}
+                                {t.buyin_amount ? `, $${Number(t.buyin_amount).toLocaleString()} Buy-In` : ''}
+                                {t.rebuys > 0 ? `, ${t.rebuys}R` : ''}
+                                {t.addon ? ', Add-On' : ''}
+                              </p>
+                            </div>
+                            <div className="text-right flex-shrink-0">
+                              {t.finish_position ? (
+                                <span className={`text-sm font-bold ${t.finish_position <= 3 ? 'text-[#22D3EE]' : 'text-[#BDD0E2]'}`}>
+                                  {ordinalPlace(t.finish_position)}
+                                  {t.field_size ? ` Of ${Number(t.field_size).toLocaleString()}` : ''}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-[#BDD0E2]">{formatStatus(t.status || 'Entered')}</span>
+                              )}
+                              {t.payout > 0 && (
+                                <p className="text-xs text-[#31A24C] font-medium">${Number(t.payout).toLocaleString()}</p>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {tournamentResults.length > 30 && (
+                          <p className="text-[10px] text-[#BDD0E2] text-center pt-1">
+                            Showing The 30 Most Recent Of {tournamentResults.length.toLocaleString()} Entries
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Editable Staff Notes */}
+                {tab === 'notes' && (
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="member-staff-notes" className="text-xs font-bold text-[#9FB3C8] uppercase tracking-wider flex items-center gap-1.5">
+                        <FileText className="w-3.5 h-3.5" /> Staff Notes
+                      </label>
+                      {m.last_edited_by && (
+                        <span className="text-[11px] text-[#9FB3C8]">
+                          Last Edited By {m.last_edited_by}
+                        </span>
+                      )}
+                    </div>
+                    <textarea
+                      id="member-staff-notes"
+                      rows={5}
+                      value={notesDraft}
+                      onChange={(e) => setNotesDraft(e.target.value)}
+                      placeholder="Enter Internal Staff Notes About This Member..."
+                      className="w-full px-3 py-2.5 bg-[#040D18] border border-[#5A7590] rounded-lg text-sm text-[#F2F7FF] focus:outline-none focus:border-[#1981EC] resize-y"
+                    />
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-[#9FB3C8] inline-flex items-center gap-1">
+                        <Lock className="w-3 h-3" /> Saving Requires Staff PIN
+                      </span>
+                      <button
+                        type="button"
+                        onClick={requestSaveNotes}
+                        disabled={savingNotes || notesDraft === (m.notes || '')}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-semibold disabled:opacity-40"
+                      >
+                        {savingNotes ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save Notes
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
+
+        {/* Print Member Card Modal */}
+        {showCardModal && m && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/70" onClick={() => setShowCardModal(false)} />
+            <div className="relative bg-[#0A1829] border border-[#445E77] rounded-2xl p-6 max-w-sm w-full shadow-2xl">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-base font-bold text-[#F2F7FF]">Member Card</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowCardModal(false)}
+                  className="p-1.5 hover:bg-[#132A42] rounded-lg text-[#BDD0E2]"
+                  aria-label="Close Card Preview"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="flex justify-center">
+                <MemberCard
+                  member={m}
+                  venueName={venueName}
+                  qrCodeUrl={qrCodeUrl}
+                  onPrint={handlePrintCard}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Staff PIN Verification Modal */}
+        {pinModal && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/70" onClick={() => !pinLoading && setPinModal(null)} />
+            <div className="relative bg-[#0A1829] rounded-xl w-full max-w-xs p-6 border border-[#445E77] shadow-2xl text-center">
+              <div className="w-12 h-12 bg-[#0C55C0]/20 rounded-full flex items-center justify-center mx-auto mb-3">
+                <Lock className="w-6 h-6 text-[#86DAFF]" />
+              </div>
+              <h3 className="text-base font-bold text-[#F2F7FF] mb-1">{pinModal.title}</h3>
+              <p className="text-xs text-[#9FB3C8] mb-4">{pinModal.subtitle}</p>
+              <input
+                ref={pinInputRef}
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={pinValue}
+                onChange={(e) => { setPinValue(e.target.value.replace(/\D/g, '')); setPinError(''); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') handlePinConfirm(); }}
+                placeholder="Enter PIN"
+                className="w-full px-4 py-3 bg-[#040D18] border-2 border-[#445E77] rounded-xl text-center text-2xl font-mono text-[#F2F7FF] tracking-[0.5em] focus:border-[#1981EC] focus:outline-none mb-3"
+              />
+              {pinError && (
+                <div className="flex items-center justify-center gap-1.5 text-xs text-[#EF4444] mb-3" role="alert">
+                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>{pinError}</span>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPinModal(null)}
+                  disabled={pinLoading}
+                  className="flex-1 py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePinConfirm}
+                  disabled={pinLoading}
+                  className="flex-1 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                >
+                  {pinLoading ? 'Verifying...' : 'Confirm'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <ConfirmDialog />
         <InlineStyle css={`
 `} />
       </>
-    
+
       {/* TOAST */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          animation: 'slideUp 0.3s ease',
-          display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
-        }}>
+        <div
+          role="status"
+          style={{
+            position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
+            padding: '12px 20px', borderRadius: 12,
+            background: toast.type === 'success' ? '#31A24C' : '#EF4444',
+            color: '#fff', fontSize: 13, fontWeight: 600,
+            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+            display: 'flex', alignItems: 'center', gap: 8,
+            maxWidth: 360,
+          }}
+        >
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            style={{
+              background: 'none', border: 'none', color: '#fff',
+              cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            }}
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
     </CommanderLayout>
@@ -436,7 +1186,7 @@ function InfoRow({ label, value }) {
   return (
     <div className="flex items-center justify-between px-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg">
       <span className="text-sm text-[#BDD0E2]">{label}</span>
-      <span className="text-sm font-medium text-white capitalize">{value}</span>
+      <span className="text-sm font-medium text-white">{value}</span>
     </div>
   );
 }

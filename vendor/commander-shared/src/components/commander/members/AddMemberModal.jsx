@@ -15,6 +15,31 @@ import {
 } from 'lucide-react';
 import IdCaptureModal from './IdCaptureModal';
 import { parseAamva, looksLikeAamva, ageOn, isExpired } from '../../../lib/idscan/aamva.mjs';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+
+function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function apiData(json) {
+    return isPlainObject(json) && isPlainObject(json.data) ? json.data : {};
+}
+
+function extractError(json, fallback) {
+    if (!isPlainObject(json)) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (isPlainObject(json.error) && typeof json.error.message === 'string' && json.error.message.trim()) {
+        return json.error.message.trim();
+    }
+    if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
+}
+
+function sanitizeDateField(value) {
+    if (typeof value !== 'string') return null;
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+}
 
 const ID_TYPES = [
     { value: 'drivers_license', label: "Driver's License" },
@@ -39,8 +64,8 @@ const FIELD_DEFAULTS = {
 
 const TIERS = [
     { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#3B82F6' },
-    { value: 'weekly', label: 'Weekly', desc: '7-day membership', color: '#22D3EE' },
-    { value: 'monthly', label: 'Monthly', desc: '30-day membership', color: '#10B981' },
+    { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#22D3EE' },
+    { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#10B981' },
     { value: 'yearly', label: 'Yearly', desc: 'Full Year Membership', color: '#5AA9FF' },
 ];
 
@@ -218,18 +243,17 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         setError('');
 
         try {
-            const res = await fetch('/api/commander/members', {
+            const res = await commanderFetch('/api/commander/members', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     venue_id: venueId,
                     first_name: form.first_name.trim(),
                     last_name: form.last_name.trim(),
-                    date_of_birth: form.date_of_birth || null,
+                    date_of_birth: sanitizeDateField(form.date_of_birth),
                     id_type: form.id_type,
                     id_number: form.id_number.trim() || null,
                     id_state: form.id_state || null,
-                    id_expiry: form.id_expiry || null,
+                    id_expiry: sanitizeDateField(form.id_expiry),
                     email: form.email.trim() || null,
                     phone: form.phone.trim() || null,
                     photo_url: form.photo_url || null,
@@ -243,18 +267,26 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                     notes: form.notes.trim() || null,
                 }),
             });
-            if (!res.ok) throw new Error('Request Failed');
 
-            const data = await res.json();
+            const data = await res.json().catch(() => null);
 
-            if (!res.ok || !data.success) {
-                throw new Error(data.error || 'Failed To Create Member');
+            if (!res.ok || !data?.success) {
+                throw new Error(extractError(data, `Failed To Create Member (${res.status})`));
             }
 
-            onSubmit(data.data.member);
+            if (data.duplicate) {
+                throw new Error(extractError(data, 'Member Already Exists'));
+            }
+
+            const payload = apiData(data);
+            if (!payload.member) {
+                throw new Error('Failed To Create Member');
+            }
+
+            onSubmit?.(payload.member);
             handleClose();
         } catch (err) {
-            setError(err.message);
+            setError(err?.message || 'Failed To Create Member');
         } finally {
             setSubmitting(false);
         }
@@ -360,7 +392,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
                                             onBlur={() => { if (wedgeRef.current) wedgeRef.current.value = ''; }}
                                             className="w-full px-3 py-2.5 bg-[#132A42] border border-[#1981EC] rounded-lg text-[#F2F7FF] text-xs font-mono focus:outline-none resize-none"
                                             placeholder="Waiting For The ID Scanner..."
-                                            aria-label="ID scanner input"
+                                            aria-label="ID Scanner Input"
                                         />
                                         <button onClick={() => { if (wedgeRef.current) wedgeRef.current.value = ''; setWedgeOpen(false); }}
                                             className="text-xs text-[#BDD0E2]">Cancel</button>

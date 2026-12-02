@@ -4,14 +4,54 @@
  * NO EMOJIS (per /no-emoji-commander)
  */
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { X, ScanLine, Camera, AlertCircle, User, Clock, Star, Loader2 } from 'lucide-react';
+import { X, ScanLine, Camera, AlertCircle, CheckCircle2, User, Clock, Star, Loader2 } from 'lucide-react';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
 
-const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
+const TIER_COLORS = {
+    daily: '#3B82F6',
+    weekly: '#22D3EE',
+    monthly: '#10B981',
+    yearly: '#5AA9FF',
+    standard: '#BDD0E2',
+    gold: '#22D3EE',
+    platinum: '#A9BDD1',
+    vip: '#5AA9FF',
+};
 
-export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFound }) {
+function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function apiData(json) {
+    return isPlainObject(json) && isPlainObject(json.data) ? json.data : {};
+}
+
+function extractError(json, fallback) {
+    if (!isPlainObject(json)) return fallback;
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+    if (isPlainObject(json.error) && typeof json.error.message === 'string' && json.error.message.trim()) {
+        return json.error.message.trim();
+    }
+    if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+    return fallback;
+}
+
+export default function ScanMemberModal({
+    isOpen,
+    onClose,
+    venueId,
+    onMemberFound,
+    onCheckIn,
+    onAddToWaitlist,
+    onViewProfile,
+    onOpenCashier,
+    onAddComp,
+}) {
     const [scanning, setScanning] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [actionBusy, setActionBusy] = useState(false);
+    const [actionNotice, setActionNotice] = useState('');
     const [error, setError] = useState('');
     const [member, setMember] = useState(null);
     const [manualCode, setManualCode] = useState('');
@@ -19,24 +59,43 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
     const streamRef = useRef(null);
     const animFrameRef = useRef(null);
 
-    const startScanning = useCallback(async () => {
-        setError(''); setMember(null);
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            });
-            streamRef.current = stream;
-            if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
-            setScanning(true);
-            detectQR();
-        } catch { setError('Camera Access Denied. Use Manual Entry Below.'); }
-    }, []);
-
     const stopScanning = useCallback(() => {
         if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
         if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
         setScanning(false);
     }, []);
+
+    const lookupMember = useCallback(async (qrCode) => {
+        const trimmed = String(qrCode || '').trim();
+        if (!trimmed) {
+            setError('Enter A QR Code');
+            return;
+        }
+        setLoading(true);
+        setError('');
+        setActionNotice('');
+        try {
+            const res = await commanderFetch('/api/commander/members/scan', {
+                method: 'POST',
+                body: JSON.stringify({ qr_code: trimmed, venue_id: venueId }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data?.success) {
+                throw new Error(extractError(data, `Member Lookup Failed (${res.status})`));
+            }
+            const found = apiData(data).member;
+            if (!found) {
+                throw new Error('Member Not Found');
+            }
+            setMember(found);
+            broadcastChange('members');
+            if (onMemberFound) onMemberFound(found);
+        } catch (err) {
+            setError(err?.message || 'Member Not Found');
+        } finally {
+            setLoading(false);
+        }
+    }, [venueId, onMemberFound]);
 
     const detectQR = useCallback(async () => {
         if (!videoRef.current || videoRef.current.readyState !== 4) { animFrameRef.current = requestAnimationFrame(detectQR); return; }
@@ -49,28 +108,102 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
             }
         } catch (e) { console.warn('[App] Handled exception:', e); }
         animFrameRef.current = requestAnimationFrame(detectQR);
-    }, []);
+    }, [stopScanning, lookupMember]);
 
-    const lookupMember = async (qrCode) => {
-        setLoading(true); setError('');
+    const startScanning = useCallback(async () => {
+        setError('');
+        setActionNotice('');
+        setMember(null);
         try {
-            const res = await fetch('/api/commander/members/scan', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ qr_code: qrCode, venue_id: venueId }),
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
             });
-            if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-            const data = await res.json();
-            if (!res.ok || !data.success) throw new Error(data.error || 'Member Not Found');
-            setMember(data.data.member);
-            broadcastChange('members'); // Push check-in event dynamically
-            if (onMemberFound) onMemberFound(data.data.member);
-        } catch (err) { setError(err.message); }
-        finally { setLoading(false); }
-    };
+            streamRef.current = stream;
+            if (videoRef.current) { videoRef.current.srcObject = stream; await videoRef.current.play(); }
+            setScanning(true);
+            detectQR();
+        } catch { setError('Camera Access Denied. Use Manual Entry Below.'); }
+    }, [detectQR]);
 
     useEffect(() => () => stopScanning(), [stopScanning]);
 
-    const handleClose = () => { stopScanning(); setMember(null); setError(''); setManualCode(''); onClose(); };
+    const handleClose = () => {
+        stopScanning();
+        setMember(null);
+        setError('');
+        setActionNotice('');
+        setManualCode('');
+        onClose();
+    };
+
+    const getMemberFullName = (m) => [m?.first_name, m?.last_name].filter(Boolean).join(' ').trim();
+
+    const handleCheckIn = async () => {
+        if (!member || actionBusy) return;
+        setError('');
+        setActionNotice('');
+        if (onCheckIn) {
+            await onCheckIn(member);
+            return;
+        }
+        setActionBusy(true);
+        try {
+            const res = await commanderFetch('/api/commander/members/checkin', {
+                method: 'POST',
+                body: JSON.stringify({ member_id: member.id, venue_id: venueId || member.venue_id }),
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data?.success) {
+                throw new Error(extractError(data, `Check-In Failed (${res.status})`));
+            }
+            setMember(prev => prev ? { ...prev, total_visits: (prev.total_visits || 0) + 1 } : prev);
+            setActionNotice('Member Checked In');
+            broadcastChange('members');
+        } catch (err) {
+            setError(err?.message || 'Check-In Failed');
+        } finally {
+            setActionBusy(false);
+        }
+    };
+
+    const handleAddToWaitlist = () => {
+        if (!member) return;
+        if (onAddToWaitlist) {
+            onAddToWaitlist(member);
+            return;
+        }
+        const name = getMemberFullName(member);
+        if (typeof window !== 'undefined') {
+            window.location.assign(`/commander/waitlist/desk?member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`);
+        }
+        handleClose();
+    };
+
+    const handleViewProfile = () => {
+        if (!member) return;
+        if (onViewProfile) {
+            onViewProfile(member);
+            return;
+        }
+        if (typeof window !== 'undefined') {
+            window.location.assign(`/commander/members/${encodeURIComponent(member.id)}`);
+        }
+        handleClose();
+    };
+
+    const handleOpenCashier = () => {
+        if (!member) return;
+        const handler = onOpenCashier || onAddComp;
+        if (handler) {
+            handler(member);
+            return;
+        }
+        const name = getMemberFullName(member);
+        if (typeof window !== 'undefined') {
+            window.location.assign(`/commander/cashier?action=addtime&member=${encodeURIComponent(name)}&member_id=${encodeURIComponent(member.id)}`);
+        }
+        handleClose();
+    };
 
     if (!isOpen) return null;
 
@@ -85,10 +218,11 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
                         </div>
                         <h2 className="text-lg font-bold text-[#F2F7FF]">Scan Member Card</h2>
                     </div>
-                    <button onClick={handleClose} className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
+                    <button type="button" onClick={handleClose} className="p-2 hover:bg-[#132A42] rounded-lg"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
                 </div>
                 <div className="p-4 space-y-4">
                     {error && <div className="p-3 bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-lg flex items-center gap-2"><AlertCircle className="w-4 h-4 text-[#EF4444] flex-shrink-0" /><p className="text-sm text-[#EF4444]">{error}</p></div>}
+                    {actionNotice && <div className="p-3 bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-lg flex items-center gap-2"><CheckCircle2 className="w-4 h-4 text-[#31A24C] flex-shrink-0" /><p className="text-sm text-[#31A24C]">{actionNotice}</p></div>}
                     {loading && <div className="text-center py-8"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Looking Up Member...</p></div>}
 
                     {member && !loading && (
@@ -101,21 +235,29 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
                                     <h3 className="text-lg font-bold text-[#F2F7FF]">{member.first_name} {member.last_name}</h3>
                                     <div className="flex items-center gap-2">
                                         <span className="text-xs font-mono text-[#86DAFF]">{member.member_number}</span>
-                                        <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[member.membership_tier] }}>{member.membership_tier?.toUpperCase()}</span>
+                                        <span className="text-xs px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: (TIER_COLORS[member.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[member.membership_tier] || '#BDD0E2' }}>{member.membership_tier?.toUpperCase()}</span>
                                     </div>
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-2 text-sm">
                                 <div className="flex items-center gap-1.5 text-[#BDD0E2]"><Clock className="w-3.5 h-3.5" /><span>{member.total_visits || 0} Visits</span></div>
-                                <div className="flex items-center gap-1.5 text-[#BDD0E2]"><Star className="w-3.5 h-3.5" /><span>{member.membership_status}</span></div>
+                                <div className="flex items-center gap-1.5 text-[#BDD0E2] capitalize"><Star className="w-3.5 h-3.5" /><span>{member.membership_status || 'Active'}</span></div>
                             </div>
                             <div className="grid grid-cols-2 gap-2 pt-2">
-                                <button className="py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Seat At Table</button>
-                                <button className="py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium">Tournament Entry</button>
-                                <button className="py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium">Add Time</button>
-                                <button className="py-2.5 bg-[#132A42] text-[#F2F7FF] rounded-lg text-sm font-medium">Update Status</button>
+                                <button type="button" onClick={handleCheckIn} disabled={actionBusy} className="py-2.5 bg-[#0C55C0] hover:bg-[#0A4AA8] disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-colors">
+                                    {actionBusy ? 'Checking In...' : 'Check In'}
+                                </button>
+                                <button type="button" onClick={handleAddToWaitlist} className="py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors">
+                                    Add To Waitlist
+                                </button>
+                                <button type="button" onClick={handleViewProfile} className="py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors">
+                                    View Profile
+                                </button>
+                                <button type="button" onClick={handleOpenCashier} className="py-2.5 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors">
+                                    Open Cashier
+                                </button>
                             </div>
-                            <button onClick={() => { setMember(null); startScanning(); }} className="w-full py-2 text-[#86DAFF] text-sm font-medium">Scan Another Card</button>
+                            <button type="button" onClick={() => { setMember(null); setActionNotice(''); startScanning(); }} className="w-full py-2 text-[#86DAFF] text-sm font-medium">Scan Another Card</button>
                         </div>
                     )}
 
@@ -128,10 +270,10 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
                                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="w-48 h-48 border-2 border-[#1981EC] rounded-xl animate-pulse" /></div>
                                     </div>
                                     <p className="text-center text-sm text-[#BDD0E2]">Hold The Member Card QR Code In View</p>
-                                    <button onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
+                                    <button type="button" onClick={stopScanning} className="w-full py-2.5 bg-[#132A42] text-[#BDD0E2] rounded-lg text-sm font-medium">Stop Camera</button>
                                 </div>
                             ) : (
-                                <button onClick={startScanning} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#1981EC] transition-colors">
+                                <button type="button" onClick={startScanning} className="w-full py-8 border-2 border-dashed border-[#445E77] rounded-xl flex flex-col items-center gap-3 hover:border-[#1981EC] transition-colors">
                                     <Camera className="w-10 h-10 text-[#BDD0E2]" />
                                     <span className="text-sm font-medium text-[#F2F7FF]">Open Camera To Scan</span>
                                     <span className="text-xs text-[#9FB3C8]">Scan A Member QR Code Card</span>
@@ -141,7 +283,7 @@ export default function ScanMemberModal({ isOpen, onClose, venueId, onMemberFoun
                                 <p className="text-xs text-[#BDD0E2] mb-2">Or Enter QR Code Manually:</p>
                                 <div className="flex gap-2">
                                     <input type="text" value={manualCode} onChange={e => setManualCode(e.target.value)} className="flex-1 px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none" placeholder="CMD-1996-abc12345" onKeyDown={e => e.key === 'Enter' && lookupMember(manualCode.trim())} />
-                                    <button onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
+                                    <button type="button" onClick={() => lookupMember(manualCode.trim())} className="px-4 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">Look Up</button>
                                 </div>
                             </div>
                         </>

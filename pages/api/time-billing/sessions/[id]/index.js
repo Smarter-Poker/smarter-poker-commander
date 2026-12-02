@@ -1,0 +1,222 @@
+/**
+ * Single Time Billing Session Actions API
+ * GET   /api/commander/time-billing/sessions/[id] - Fetch single session
+ * PATCH /api/commander/time-billing/sessions/[id] - Pause, Resume, Meal Break, or Add Time
+ */
+import { createClient } from '../../../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const VALID_ACTIONS = ['pause', 'resume', 'meal_break', 'add_time'];
+
+// Auth: STAFF - accepts both PIN terminal sessions and owner JWT sessions
+export default async function handler(req, res) {
+  try {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (!applyRateLimit(req, res, LIMITS.write)) return;
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    const { id } = req.query;
+    if (!id) {
+      return res.status(400).json({ success: false, error: 'Session ID Required' });
+    }
+
+    const { data: session, error: fetchErr } = await getSupabase()
+      .from('commander_table_sessions')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      console.warn('Time session fetch error:', fetchErr);
+      return res.status(500).json({ success: false, error: 'Internal Server Error' });
+    }
+    if (!session) {
+      return res.status(404).json({ success: false, error: 'Session Not Found' });
+    }
+
+    if (staff.venue_id !== undefined && staff.venue_id !== null
+        && String(staff.venue_id) !== String(session.venue_id)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
+
+    if (req.method === 'GET') {
+      return res.status(200).json({ success: true, data: session });
+    }
+
+    if (req.method === 'PATCH') {
+      const { action, minutes, deduct_prepaid } = req.body || {};
+      if (!action || !VALID_ACTIONS.includes(action)) {
+        return res.status(400).json({ success: false, error: 'Valid Session Action Required' });
+      }
+
+      if (!['active', 'paused', 'meal_break'].includes(session.status)) {
+        return res.status(400).json({ success: false, error: 'Session Is Not Active' });
+      }
+
+      const nowIso = new Date().toISOString();
+
+      if (action === 'pause') {
+        if (session.status === 'paused') {
+          return res.status(200).json({ success: true, data: session });
+        }
+        if (session.status === 'meal_break') {
+          return res.status(400).json({ success: false, error: 'Player Is On Meal Break - Resume First' });
+        }
+        const { data: updated, error } = await getSupabase()
+          .from('commander_table_sessions')
+          .update({
+            status: 'paused',
+            paused_at: session.paused_at || nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', id)
+          .eq('venue_id', staff.venue_id)
+          .select()
+          .maybeSingle();
+        if (error) {
+          console.warn('Pause session error:', error);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+        return res.status(200).json({ success: true, data: updated || { ...session, status: 'paused', paused_at: session.paused_at || nowIso } });
+      }
+
+      if (action === 'meal_break') {
+        if (session.status === 'meal_break') {
+          return res.status(200).json({ success: true, data: session });
+        }
+        const { data: updated, error } = await getSupabase()
+          .from('commander_table_sessions')
+          .update({
+            status: 'meal_break',
+            paused_at: session.paused_at || nowIso,
+            updated_at: nowIso,
+          })
+          .eq('id', id)
+          .eq('venue_id', staff.venue_id)
+          .select()
+          .maybeSingle();
+        if (error) {
+          console.warn('Meal break session error:', error);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+        return res.status(200).json({ success: true, data: updated || { ...session, status: 'meal_break', paused_at: session.paused_at || nowIso } });
+      }
+
+      if (action === 'resume') {
+        if (session.status === 'active') {
+          return res.status(200).json({ success: true, data: session });
+        }
+        const pausedSpanMinutes = session.paused_at
+          ? Math.max(0, Math.round((Date.now() - new Date(session.paused_at).getTime()) / 60000))
+          : 0;
+        const newTotalPaused = (session.total_paused_minutes || 0) + pausedSpanMinutes;
+        const { data: updated, error } = await getSupabase()
+          .from('commander_table_sessions')
+          .update({
+            status: 'active',
+            paused_at: null,
+            total_paused_minutes: newTotalPaused,
+            updated_at: nowIso,
+          })
+          .eq('id', id)
+          .eq('venue_id', staff.venue_id)
+          .select()
+          .maybeSingle();
+        if (error) {
+          console.warn('Resume session error:', error);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+        return res.status(200).json({
+          success: true,
+          data: updated || { ...session, status: 'active', paused_at: null, total_paused_minutes: newTotalPaused },
+        });
+      }
+
+      if (action === 'add_time') {
+        const requestedMinutes = parseInt(minutes, 10);
+        if (!Number.isFinite(requestedMinutes) || requestedMinutes <= 0 || requestedMinutes > 1440) {
+          return res.status(400).json({ success: false, error: 'Minutes Must Be Between 1 And 1440' });
+        }
+
+        let deductedPrepaid = false;
+        if (deduct_prepaid && session.member_id) {
+          const { error: deductErr } = await getSupabase().rpc('commander_adjust_member_balances', {
+            p_member_id: session.member_id,
+            p_comp_delta: 0,
+            p_time_delta: -requestedMinutes,
+            p_earned_delta: 0,
+            p_redeemed_delta: 0,
+          });
+          if (deductErr) {
+            if (deductErr.code === 'P0001') {
+              return res.status(400).json({ success: false, error: 'Insufficient Prepaid Time Balance' });
+            }
+            console.warn('Prepaid time deduct error:', deductErr);
+            return res.status(500).json({ success: false, error: 'Internal Server Error' });
+          }
+          deductedPrepaid = true;
+        }
+
+        const { data: newAddedMinutes, error: addErr } = await getSupabase().rpc('commander_adjust_session_added_minutes', {
+          p_session_id: id,
+          p_delta: requestedMinutes,
+        });
+
+        if (addErr) {
+          // Roll back prepaid deduction if session update failed
+          if (deductedPrepaid && session.member_id) {
+            try {
+              await getSupabase().rpc('commander_adjust_member_balances', {
+                p_member_id: session.member_id,
+                p_comp_delta: 0,
+                p_time_delta: requestedMinutes,
+                p_earned_delta: 0,
+                p_redeemed_delta: 0,
+              });
+            } catch (rbErr) {
+              console.warn('Prepaid time rollback error:', rbErr?.message || rbErr);
+            }
+          }
+          console.warn('Add time session error:', addErr);
+          return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        }
+
+        const { data: refreshed } = await getSupabase()
+          .from('commander_table_sessions')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+
+        return res.status(200).json({
+          success: true,
+          data: refreshed || { ...session, time_added_minutes: newAddedMinutes },
+          deducted_prepaid: deductedPrepaid,
+        });
+      }
+    }
+
+    res.setHeader('Allow', ['GET', 'PATCH']);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('[API Error]', err);
+    if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}

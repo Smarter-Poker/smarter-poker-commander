@@ -7,8 +7,18 @@ import React, { useState } from 'react';
 import {
   Download, FileText, FileJson, Table,
   Clock, CheckCircle, XCircle, Loader, RefreshCw,
-  Users, Activity, Trophy, Gift, DollarSign, Shield
+  Users, Activity, Trophy, Gift, DollarSign, Shield, AlertCircle
 } from 'lucide-react';
+
+export const SUPPORTED_EXPORT_TYPES = [
+  'players',
+  'sessions',
+  'tournaments',
+  'analytics',
+  'promotions',
+  'comps',
+  'audit_logs'
+];
 
 const EXPORT_TYPES = [
   { value: 'players', label: 'Player Stats', icon: Users, description: 'Player Statistics And Visit History' },
@@ -33,10 +43,25 @@ const STATUS_CONFIG = {
   expired: { color: '#6B7280', icon: Clock, label: 'Expired' }
 };
 
+function extractExportError(result, fallback = 'Failed To Create Export') {
+  if (!result || typeof result !== 'object') return fallback;
+  if (typeof result.error === 'string' && result.error.trim()) return result.error.trim();
+  if (result.error && typeof result.error === 'object' && typeof result.error.message === 'string' && result.error.message.trim()) {
+    return result.error.message.trim();
+  }
+  if (typeof result.error_message === 'string' && result.error_message.trim()) return result.error_message.trim();
+  if (result.export && typeof result.export === 'object' && typeof result.export.error_message === 'string' && result.export.error_message.trim()) {
+    return result.export.error_message.trim();
+  }
+  if (typeof result.message === 'string' && result.message.trim()) return result.message.trim();
+  return fallback;
+}
+
 function ExportJobCard({ job, onDownload, onRefresh }) {
   const status = STATUS_CONFIG[job.status] || STATUS_CONFIG.pending;
   const StatusIcon = status.icon;
   const TypeIcon = EXPORT_TYPES.find(t => t.value === job.export_type)?.icon || FileText;
+  const exportLabel = String(job.export_type || 'Data').replace(/_/g, ' ');
 
   return (
     <div className="cmd-panel p-4">
@@ -47,10 +72,10 @@ function ExportJobCard({ job, onDownload, onRefresh }) {
           </div>
           <div>
             <div className="font-medium text-white capitalize">
-              {job.export_type.replace(/_/g, ' ')} Export
+              {exportLabel} Export
             </div>
             <div className="text-xs text-[#8FA6BE]">
-              {job.format?.toUpperCase()} - {new Date(job.created_at).toLocaleString()}
+              {(job.format || 'CSV').toUpperCase()} - {job.created_at ? new Date(job.created_at).toLocaleString() : '--'}
             </div>
           </div>
         </div>
@@ -64,8 +89,10 @@ function ExportJobCard({ job, onDownload, onRefresh }) {
           </div>
           {job.status === 'processing' && (
             <button
+              type="button"
               onClick={() => onRefresh?.(job.id)}
               className="p-1 text-[#8FA6BE] hover:text-white"
+              aria-label="Refresh Export Status"
             >
               <RefreshCw size={16} />
             </button>
@@ -97,6 +124,7 @@ function ExportJobCard({ job, onDownload, onRefresh }) {
             )}
           </div>
           <button
+            type="button"
             onClick={() => onDownload?.(job)}
             className="cmd-btn cmd-btn-primary flex items-center gap-1 px-3 py-1.5 text-sm"
           >
@@ -124,9 +152,9 @@ function ExportJobCard({ job, onDownload, onRefresh }) {
 }
 
 function formatFileSize(bytes) {
-  if (!bytes) return '0 B';
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), sizes.length - 1);
   return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${sizes[i]}`;
 }
 
@@ -135,27 +163,66 @@ export default function ExportManager({
   isLoading = false,
   onCreateExport,
   onDownload,
-  onRefresh
+  onRefresh,
+  supportedTypes
 }) {
+  const availableTypes = Array.isArray(supportedTypes) && supportedTypes.length > 0
+    ? EXPORT_TYPES.filter(t => supportedTypes.includes(t.value))
+    : EXPORT_TYPES;
+
+  const defaultType = availableTypes[0]?.value || 'players';
+
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [formData, setFormData] = useState({
-    export_type: 'players',
+    export_type: defaultType,
     format: 'csv',
     date_from: '',
     date_to: ''
   });
   const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
 
   const handleCreate = async () => {
+    setCreateError('');
+    if (formData.date_from && formData.date_to && formData.date_from > formData.date_to) {
+      setCreateError('Start Date Must Be On Or Before End Date');
+      return;
+    }
+
     setIsCreating(true);
     try {
-      await onCreateExport?.(formData);
+      const payload = {
+        export_type: formData.export_type,
+        format: formData.format,
+        date_from: formData.date_from ? formData.date_from.trim() : null,
+        date_to: formData.date_to ? formData.date_to.trim() : null,
+      };
+      const result = await onCreateExport?.(payload);
+      if (result === false) {
+        setCreateError('Failed To Create Export. Please Try Again.');
+        return;
+      }
+      if (result && typeof result === 'object') {
+        if (result.success === false || result.error) {
+          setCreateError(extractExportError(result));
+          return;
+        }
+        const job = result.export || result;
+        if (job?.status === 'failed') {
+          setCreateError(extractExportError(job, 'Export Job Failed'));
+          return;
+        }
+      }
       setShowCreateForm(false);
-      setFormData({ export_type: 'players', format: 'csv', date_from: '', date_to: '' });
+      setFormData({ export_type: defaultType, format: 'csv', date_from: '', date_to: '' });
+    } catch (err) {
+      setCreateError(err?.message || 'Failed To Create Export. Please Try Again.');
     } finally {
       setIsCreating(false);
     }
   };
+
+  const safeExports = Array.isArray(exports) ? exports : [];
 
   return (
     <div className="space-y-6">
@@ -165,7 +232,8 @@ export default function ExportManager({
             this heading is gone; the section heading and its action stay. */}
         <h2 className="text-lg font-semibold text-white">Data Exports</h2>
         <button
-          onClick={() => setShowCreateForm(!showCreateForm)}
+          type="button"
+          onClick={() => { setCreateError(''); setShowCreateForm(!showCreateForm); }}
           className="cmd-btn cmd-btn-primary flex items-center gap-2 px-4 py-2 text-sm"
         >
           <Download size={16} />
@@ -178,17 +246,25 @@ export default function ExportManager({
         <div className="cmd-panel p-4 space-y-4">
           <h3 className="font-medium text-white">Create New Export</h3>
 
+          {createError && (
+            <div className="p-3 rounded-lg bg-[#EF4444]/10 border border-[#EF4444]/30 flex items-center gap-2 text-sm text-[#EF4444]">
+              <AlertCircle size={16} className="flex-shrink-0" />
+              <span>{createError}</span>
+            </div>
+          )}
+
           {/* Export type */}
           <div>
             <label className="block text-sm text-[#9FB3C8] mb-2">Export Type</label>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-              {EXPORT_TYPES.map(type => {
+              {availableTypes.map(type => {
                 const TypeIcon = type.icon;
                 const isSelected = formData.export_type === type.value;
                 return (
                   <button
                     key={type.value}
-                    onClick={() => setFormData({ ...formData, export_type: type.value })}
+                    type="button"
+                    onClick={() => { setCreateError(''); setFormData({ ...formData, export_type: type.value }); }}
                     className={`p-3 rounded-lg border text-left transition-all ${
                       isSelected ? 'ring-2 ring-[#22D3EE] border-[#22D3EE] bg-[#22D3EE]/10' : 'border-[#445E77] bg-[#0D192E]'
                     }`}
@@ -212,6 +288,7 @@ export default function ExportManager({
                 return (
                   <button
                     key={format.value}
+                    type="button"
                     onClick={() => setFormData({ ...formData, format: format.value })}
                     className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-all ${
                       isSelected ? 'ring-2 ring-[#22D3EE] border-[#22D3EE] bg-[#22D3EE]/10' : 'border-[#445E77] bg-[#0D192E]'
@@ -232,7 +309,7 @@ export default function ExportManager({
               <input
                 type="date"
                 value={formData.date_from}
-                onChange={(e) => setFormData({ ...formData, date_from: e.target.value })}
+                onChange={(e) => { setCreateError(''); setFormData({ ...formData, date_from: e.target.value }); }}
                 className="cmd-input w-full px-3 py-2"
               />
             </div>
@@ -241,7 +318,7 @@ export default function ExportManager({
               <input
                 type="date"
                 value={formData.date_to}
-                onChange={(e) => setFormData({ ...formData, date_to: e.target.value })}
+                onChange={(e) => { setCreateError(''); setFormData({ ...formData, date_to: e.target.value }); }}
                 className="cmd-input w-full px-3 py-2"
               />
             </div>
@@ -250,12 +327,14 @@ export default function ExportManager({
           {/* Actions */}
           <div className="flex justify-end gap-2 pt-2">
             <button
-              onClick={() => setShowCreateForm(false)}
+              type="button"
+              onClick={() => { setCreateError(''); setShowCreateForm(false); }}
               className="cmd-btn cmd-btn-secondary px-4 py-2 text-sm"
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleCreate}
               disabled={isCreating}
               className="cmd-btn cmd-btn-primary flex items-center gap-2 px-4 py-2 text-sm disabled:opacity-50"
@@ -282,7 +361,7 @@ export default function ExportManager({
         <div>
           <h4 className="font-medium text-white">Hendon Mob Integration</h4>
           <p className="text-sm text-[#9FB3C8] mt-1">
-            For tournament results, use the dedicated Hendon Mob export format via the API:
+            For Tournament Results, Use The Dedicated Hendon Mob Export Format Via The API:
           </p>
           <code className="block mt-2 p-2 rounded bg-[#0B1426] text-xs text-green-400">
             GET /api/commander/exports/hendon-mob?tournament_id=YOUR_ID
@@ -291,7 +370,7 @@ export default function ExportManager({
       </div>
 
       {/* Export list */}
-      {isLoading && exports.length === 0 ? (
+      {isLoading && safeExports.length === 0 ? (
         <div className="space-y-3">
           {[1, 2, 3].map(i => (
             <div
@@ -300,7 +379,7 @@ export default function ExportManager({
             />
           ))}
         </div>
-      ) : exports.length === 0 ? (
+      ) : safeExports.length === 0 ? (
         <div className="cmd-panel p-8 text-center">
           <Download size={32} className="mx-auto text-[#8FA6BE] mb-2" />
           <p className="text-[#9FB3C8]">No Exports Yet</p>
@@ -308,7 +387,7 @@ export default function ExportManager({
         </div>
       ) : (
         <div className="space-y-3">
-          {exports.map(job => (
+          {safeExports.map(job => (
             <ExportJobCard
               key={job.id}
               job={job}

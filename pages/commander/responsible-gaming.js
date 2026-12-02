@@ -1,96 +1,320 @@
 /**
  * Responsible Gaming Manager
  * /commander/responsible-gaming
- * Staff view: check player exclusion status, view active exclusions, venue compliance
+ * Staff view: fail-closed exclusion & spending limit checks, active venue registry,
+ * manager lift/extend controls, and staff-assisted exclusion & limit enrollment.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
+import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   Shield, Search, Loader2, RefreshCw, AlertTriangle,
-  CheckCircle2, Clock, Ban, UserX, Users
+  CheckCircle2, Clock, Ban, UserX, Users, X, Plus,
+  CalendarClock, Sliders, ExternalLink, RotateCcw, ShieldAlert
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import useDebounce from '../../src/hooks/useDebounce';
-import { getStaffData } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import {
+  apiData, asArray, asNumber, asObject, apiFailed, apiError, readJson
+} from '../../src/lib/commander/apiShape';
+
+const DURATION_PRESETS = [
+  { label: '24 Hours', days: 1 },
+  { label: '7 Days', days: 7 },
+  { label: '30 Days', days: 30 },
+  { label: '90 Days', days: 90 },
+  { label: '1 Year', days: 365 },
+  { label: 'Permanent', days: 0 }
+];
+
+const EXTEND_PRESETS = [
+  { label: '+7 Days', days: 7 },
+  { label: '+30 Days', days: 30 },
+  { label: '+90 Days', days: 90 },
+  { label: '+1 Year', days: 365 },
+  { label: 'Make Permanent', days: 0 }
+];
+
+const EXCLUSION_TYPE_LABELS = {
+  self: 'Self-Exclusion',
+  cooling_off: 'Cooling-Off',
+  venue_ban: 'Venue Ban'
+};
+
+const LIMIT_TYPE_LABELS = {
+  daily: 'Daily Buy-In Limit',
+  weekly: 'Weekly Buy-In Limit',
+  monthly: 'Monthly Buy-In Limit',
+  session: 'Session Buy-In Limit',
+  time: 'Daily Time Limit'
+};
+
+function extractErrorText(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) {
+    return json.error.message.trim();
+  }
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function formatDateLabel(iso) {
+  if (!iso) return 'Permanent';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Unknown Date';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatCountdown(iso, status) {
+  if (status === 'lifted') return 'Lifted';
+  if (status === 'expired') return 'Expired';
+  if (!iso) return 'Permanent';
+  const diffMs = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'Expired';
+  const totalHours = Math.ceil(diffMs / (1000 * 60 * 60));
+  if (totalHours < 24) return `${totalHours}h Remaining`;
+  const days = Math.ceil(totalHours / 24);
+  return `${days}d Remaining`;
+}
 
 export default function ResponsibleGaming() {
   useEffect(() => { busEmit.sessionStart('commander-responsible-gaming'); }, []);
   const router = useRouter();
+
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const [activeTab, setActiveTab] = useState('check');
+
+  // Registry + KPIs
+  const [exclusions, setExclusions] = useState([]);
+  const [summary, setSummary] = useState({
+    total_members: 0,
+    active_exclusions: 0,
+    active_self_exclusions: 0,
+    active_venue_bans: 0,
+    expired_count: 0,
+    lifted_count: 0
+  });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [registryFilter, setRegistryFilter] = useState('active');
+  const [registrySearch, setRegistrySearch] = useState('');
+
+  // Status Check Search
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebounce(searchQuery, 300);
   const [searchResult, setSearchResult] = useState(null);
   const [searching, setSearching] = useState(false);
-  const [members, setMembers] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [venueId, setVenueId] = useState(null);
+
+  // Enroll & Limits Member Picker
+  const [enrollQuery, setEnrollQuery] = useState('');
+  const debouncedEnrollQuery = useDebounce(enrollQuery, 250);
+  const [enrollMatches, setEnrollMatches] = useState([]);
+  const [enrollSearching, setEnrollSearching] = useState(false);
+  const [selectedMember, setSelectedMember] = useState(null);
+
+  // Exclusion Enrollment Form
+  const [exclusionForm, setExclusionForm] = useState({
+    exclusion_type: 'self',
+    scope: 'venue',
+    duration_days: 30,
+    reason: ''
+  });
+  const [submittingExclusion, setSubmittingExclusion] = useState(false);
+
+  // Limits Form
+  const [limitsLoading, setLimitsLoading] = useState(false);
+  const [savingLimits, setSavingLimits] = useState(false);
+  const [limitsForm, setLimitsForm] = useState({
+    daily_limit: '',
+    weekly_limit: '',
+    monthly_limit: '',
+    session_limit: '',
+    loss_limit: '',
+    time_limit_hours: '',
+    enabled: true
+  });
+
+  // Manager Action Modals (Extend / Lift)
+  const [extendTarget, setExtendTarget] = useState(null);
+  const [extendDays, setExtendDays] = useState(30);
+  const [liftTarget, setLiftTarget] = useState(null);
+  const [mutatingId, setMutatingId] = useState(null);
+
+  // Toast
+  const [toast, setToast] = useState(null);
+
+  const isManager = staff && ['owner', 'manager'].includes(String(staff.role || '').toLowerCase());
 
   useEffect(() => {
-    try { const s = getStaffData(); if (s.venue_id) setVenueId(s.venue_id); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-  }, []);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-  // Load members to check exclusion status
-  const fetchMembers = useCallback(async () => {
+  // Auth guard & venue resolution
+  useEffect(() => {
+    const rawSession = getStaffSession();
+    const staffData = getStaffData();
+    if (!rawSession || !staffData?.venue_id) {
+      router.push('/commander/login').catch((e) => console.warn('[RG] Redirect warning:', e?.message || e));
+      return;
+    }
+    setStaff(staffData);
+    setVenueId(staffData.venue_id);
+  }, [router]);
+
+  // Load venue exclusions registry + real KPIs
+  const fetchRegistry = useCallback(async (signal) => {
     if (!venueId) return;
     setLoading(true);
+    setLoadError(null);
     try {
-      const json = await commanderFetchJSON(`/api/commander/members?venue_id=${venueId}&limit=200`);
-      if (json.success) setMembers(json.data?.members || []);
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
+      const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+      const res = await commanderFetch(
+        `/api/commander/responsible-gaming/exclusion?venue_id=${encodeURIComponent(venueId)}&status=all`,
+        fetchOpts
+      );
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setLoadError(apiError(res, json, 'Responsible Gaming Registry'));
+        return;
+      }
+      const data = apiData(json);
+      setExclusions(asArray(data.exclusions));
+      const sum = asObject(data.summary);
+      setSummary({
+        total_members: asNumber(sum.total_members, 0),
+        active_exclusions: asNumber(sum.active_exclusions, 0),
+        active_self_exclusions: asNumber(sum.active_self_exclusions, 0),
+        active_venue_bans: asNumber(sum.active_venue_bans, 0),
+        expired_count: asNumber(sum.expired_count, 0),
+        lifted_count: asNumber(sum.lifted_count, 0)
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setLoadError('Could Not Load Responsible Gaming Registry');
+    } finally {
+      setLoading(false);
+    }
   }, [venueId]);
 
-  useEffect(() => { const _c = new AbortController(); fetchMembers(_c.signal); return () => _c.abort(); }, [fetchMembers]);
+  useEffect(() => {
+    if (!venueId) return;
+    const controller = new AbortController();
+    fetchRegistry(controller.signal);
+    return () => controller.abort();
+  }, [venueId, fetchRegistry]);
 
-  // Commander Data Bus - sync when members or exclusions change
-  useCommanderSync(venueId || '', fetchMembers, { entities: ['members'] });
+  useCommanderSync(venueId || '', () => fetchRegistry(), { entities: ['members'] });
 
-  // Search/check specific player
+  // Fail-closed player status check
+  const checkSinglePlayer = useCallback(async (player) => {
+    const lookupId = player.user_id || player.id;
+    try {
+      const checkRes = await commanderFetch(
+        `/api/commander/responsible-gaming/check/${encodeURIComponent(lookupId)}?venue_id=${encodeURIComponent(venueId)}`
+      );
+      const checkJson = await readJson(checkRes);
+      if (apiFailed(checkRes, checkJson)) {
+        return {
+          ...player,
+          check_failed: true,
+          check_error: extractErrorText(checkJson, 'Verification Service Unavailable'),
+          is_excluded: false,
+          limit_reached: false,
+          can_play: false,
+          checkData: null
+        };
+      }
+      const data = apiData(checkJson);
+      const isExcluded = Boolean(data.is_excluded || data.is_venue_banned);
+      const limitReached = Boolean(data.limit_reached);
+      const canPlay = data.can_play === true && !isExcluded && !limitReached;
+      return {
+        ...player,
+        check_failed: false,
+        check_error: null,
+        is_excluded: isExcluded,
+        is_venue_banned: Boolean(data.is_venue_banned),
+        limit_reached: limitReached,
+        limit_type: data.limit_type || null,
+        can_play: canPlay,
+        exclusion: asObject(data.exclusion),
+        has_exclusion_record: Boolean(data.exclusion),
+        spending: asObject(data.spending),
+        limits: data.limits ? asObject(data.limits) : null,
+        checkData: data
+      };
+    } catch {
+      // RG-P0-2: NEVER fail open on network/API errors!
+      return {
+        ...player,
+        check_failed: true,
+        check_error: 'Network Error During Compliance Verification',
+        is_excluded: false,
+        limit_reached: false,
+        can_play: false,
+        checkData: null
+      };
+    }
+  }, [venueId]);
+
   const executeSearch = useCallback(async (query) => {
-    if (!query.trim()) return;
+    const trimmed = String(query || '').trim();
+    if (!trimmed || !venueId) return;
     setSearching(true);
     setSearchResult(null);
     try {
-      // Search members first
-      const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(query)}&venue_id=${venueId}`);
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      const players = json.data || json.members || [];
-
-      if (players.length === 0) {
-        setSearchResult({ found: false, query: searchQuery });
+      const res = await commanderFetch(
+        `/api/commander/members/search?q=${encodeURIComponent(trimmed)}&venue_id=${encodeURIComponent(venueId)}`
+      );
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setSearchResult({
+          found: false,
+          error: true,
+          errorMessage: extractErrorText(json, 'Member Search Failed'),
+          query: trimmed
+        });
         return;
       }
 
-      // Check exclusion status for each found player
-      const results = [];
-      for (const player of players.slice(0, 5)) {
-        try {
-          const checkRes = await commanderFetch(`/api/commander/responsible-gaming/check/${player.user_id || player.id}?venue_id=${venueId}`);
-          if (!checkRes.ok) throw new Error(`Request Failed (${checkRes.status})`);
-          const checkJson = await checkRes.json();
-          results.push({
-            ...player,
-            exclusion: checkJson.data || checkJson,
-            is_excluded: checkJson.data?.is_excluded || checkJson.is_excluded || false
-          });
-        } catch {
-          setLoading(false);
-          results.push({ ...player, exclusion: null, is_excluded: false });
-        }
+      const dataObj = apiData(json);
+      const players = Array.isArray(json?.data)
+        ? json.data
+        : asArray(dataObj.members).length > 0
+          ? asArray(dataObj.members)
+          : asArray(json?.members);
+
+      if (players.length === 0) {
+        setSearchResult({ found: false, error: false, query: trimmed });
+        return;
       }
-      setSearchResult({ found: true, players: results });
-    } catch (err) {
-      console.warn(err);
-      setSearchResult({ found: false, error: true });
+
+      const checkedPlayers = await Promise.all(
+        players.slice(0, 6).map((player) => checkSinglePlayer(player))
+      );
+      setSearchResult({ found: true, error: false, query: trimmed, players: checkedPlayers });
+    } catch {
+      setSearchResult({
+        found: false,
+        error: true,
+        errorMessage: 'Unable To Reach Compliance Verification Server',
+        query: trimmed
+      });
+    } finally {
+      setSearching(false);
     }
-    finally { setSearching(false); }
-  }, [venueId]); // getToken is defined outside and uses local storage, safe to omit from deps
+  }, [venueId, checkSinglePlayer]);
 
   useEffect(() => {
     if (debouncedSearchQuery && debouncedSearchQuery.trim()) {
@@ -100,133 +324,1093 @@ export default function ResponsibleGaming() {
     }
   }, [debouncedSearchQuery, executeSearch]);
 
-  const handleSearch = () => executeSearch(searchQuery);
+  const retrySingleCheck = async (index) => {
+    if (!searchResult?.players?.[index]) return;
+    const target = searchResult.players[index];
+    const updated = await checkSinglePlayer(target);
+    setSearchResult((prev) => {
+      if (!prev || !Array.isArray(prev.players)) return prev;
+      const next = [...prev.players];
+      next[index] = updated;
+      return { ...prev, players: next };
+    });
+  };
 
-  // Stats
-  const totalMembers = members.length;
-  const excludedMembers = members.filter(m => m.is_excluded || m.self_excluded).length;
+  // Member search for Enroll & Limits tab
+  useEffect(() => {
+    if (!venueId || activeTab !== 'enroll') return;
+    let active = true;
+    const run = async () => {
+      setEnrollSearching(true);
+      try {
+        const q = debouncedEnrollQuery.trim();
+        const url = `/api/commander/members/search?q=${encodeURIComponent(q)}&venue_id=${encodeURIComponent(venueId)}&limit=10`;
+        const res = await commanderFetch(url);
+        const json = await readJson(res);
+        if (!active || apiFailed(res, json)) return;
+        const dataObj = apiData(json);
+        const list = Array.isArray(json?.data)
+          ? json.data
+          : asArray(dataObj.members).length > 0
+            ? asArray(dataObj.members)
+            : asArray(json?.members);
+        setEnrollMatches(list);
+      } catch {
+        if (active) setEnrollMatches([]);
+      } finally {
+        if (active) setEnrollSearching(false);
+      }
+    };
+    run();
+    return () => { active = false; };
+  }, [venueId, activeTab, debouncedEnrollQuery]);
+
+  // Load spending limits when a member is selected for Enroll & Limits
+  const loadMemberLimits = useCallback(async (member) => {
+    if (!member || !venueId) return;
+    setLimitsLoading(true);
+    try {
+      const targetId = member.user_id || member.id;
+      const res = await commanderFetch(
+        `/api/commander/responsible-gaming/limits?player_id=${encodeURIComponent(targetId)}&venue_id=${encodeURIComponent(venueId)}`
+      );
+      const json = await readJson(res);
+      if (!apiFailed(res, json)) {
+        const lim = asObject(apiData(json).limits);
+        setLimitsForm({
+          daily_limit: lim.daily_limit ?? '',
+          weekly_limit: lim.weekly_limit ?? '',
+          monthly_limit: lim.monthly_limit ?? '',
+          session_limit: lim.session_limit ?? '',
+          loss_limit: lim.loss_limit ?? '',
+          time_limit_hours: lim.time_limit_hours ?? '',
+          enabled: lim.enabled !== false
+        });
+      }
+    } catch {
+      // Keep default editable fields
+    } finally {
+      setLimitsLoading(false);
+    }
+  }, [venueId]);
+
+  const selectMemberForEnrollment = (member) => {
+    setSelectedMember(member);
+    setLimitsForm({
+      daily_limit: '',
+      weekly_limit: '',
+      monthly_limit: '',
+      session_limit: '',
+      loss_limit: '',
+      time_limit_hours: '',
+      enabled: true
+    });
+    loadMemberLimits(member);
+  };
+
+  const openEnrollForPlayer = (player) => {
+    selectMemberForEnrollment(player);
+    setActiveTab('enroll');
+  };
+
+  // Submit Staff-Assisted Exclusion
+  const handleEnrollExclusion = async (e) => {
+    e.preventDefault();
+    if (!selectedMember || !venueId) return;
+    setSubmittingExclusion(true);
+    try {
+      const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          staff_assisted: true,
+          venue_id: venueId,
+          member_id: selectedMember.id,
+          player_id: selectedMember.user_id || selectedMember.id,
+          exclusion_type: exclusionForm.exclusion_type,
+          scope: exclusionForm.scope,
+          duration_days: exclusionForm.duration_days,
+          reason: exclusionForm.reason
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Failed To Enroll Exclusion') });
+        return;
+      }
+      setToast({ type: 'success', text: 'Exclusion Recorded Successfully' });
+      setExclusionForm({ exclusion_type: 'self', scope: 'venue', duration_days: 30, reason: '' });
+      fetchRegistry();
+      if (searchQuery.trim()) executeSearch(searchQuery);
+      setActiveTab('registry');
+    } catch {
+      setToast({ type: 'error', text: 'Network Error While Recording Exclusion' });
+    } finally {
+      setSubmittingExclusion(false);
+    }
+  };
+
+  // Submit Staff-Assisted Spending Limits
+  const handleSaveLimits = async (e) => {
+    e.preventDefault();
+    if (!selectedMember || !venueId) return;
+    setSavingLimits(true);
+    try {
+      const res = await commanderFetch('/api/commander/responsible-gaming/limits', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          member_id: selectedMember.id,
+          player_id: selectedMember.user_id || selectedMember.id,
+          daily_limit: limitsForm.daily_limit === '' ? null : Number(limitsForm.daily_limit),
+          weekly_limit: limitsForm.weekly_limit === '' ? null : Number(limitsForm.weekly_limit),
+          monthly_limit: limitsForm.monthly_limit === '' ? null : Number(limitsForm.monthly_limit),
+          session_limit: limitsForm.session_limit === '' ? null : Number(limitsForm.session_limit),
+          loss_limit: limitsForm.loss_limit === '' ? null : Number(limitsForm.loss_limit),
+          time_limit_hours: limitsForm.time_limit_hours === '' ? null : Number(limitsForm.time_limit_hours),
+          enabled: limitsForm.enabled
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Failed To Save Spending Limits') });
+        return;
+      }
+      setToast({ type: 'success', text: 'Spending Limits Updated Successfully' });
+      if (searchQuery.trim()) executeSearch(searchQuery);
+    } catch {
+      setToast({ type: 'error', text: 'Network Error While Saving Limits' });
+    } finally {
+      setSavingLimits(false);
+    }
+  };
+
+  // Manager Lift Exclusion
+  const handleConfirmLift = async () => {
+    if (!liftTarget) return;
+    setMutatingId(liftTarget.id);
+    try {
+      const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          exclusion_id: liftTarget.id,
+          member_id: liftTarget.member_id || null,
+          action: 'lift'
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Could Not Lift Exclusion') });
+        return;
+      }
+      setToast({ type: 'success', text: 'Exclusion Lifted Successfully' });
+      setLiftTarget(null);
+      fetchRegistry();
+      if (searchQuery.trim()) executeSearch(searchQuery);
+    } catch {
+      setToast({ type: 'error', text: 'Network Error While Lifting Exclusion' });
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  // Manager Extend Exclusion
+  const handleConfirmExtend = async () => {
+    if (!extendTarget) return;
+    setMutatingId(extendTarget.id);
+    try {
+      const res = await commanderFetch('/api/commander/responsible-gaming/exclusion', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          exclusion_id: extendTarget.id,
+          action: 'extend',
+          extend_days: extendDays
+        })
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorText(json, 'Could Not Extend Exclusion') });
+        return;
+      }
+      setToast({ type: 'success', text: 'Exclusion Extended Successfully' });
+      setExtendTarget(null);
+      fetchRegistry();
+      if (searchQuery.trim()) executeSearch(searchQuery);
+    } catch {
+      setToast({ type: 'error', text: 'Network Error While Extending Exclusion' });
+    } finally {
+      setMutatingId(null);
+    }
+  };
+
+  const filteredRegistry = useMemo(() => {
+    const q = registrySearch.trim().toLowerCase();
+    return exclusions.filter((item) => {
+      if (registryFilter !== 'all' && item.computed_status !== registryFilter) return false;
+      if (!q) return true;
+      const hay = [
+        item.player_name,
+        item.member_number,
+        item.exclusion_type,
+        item.reason,
+        item.scope
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+  }, [exclusions, registryFilter, registrySearch]);
+
+  const memberDisplayName = (m) => {
+    if (!m) return 'Unknown Player';
+    return m.name || `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Unknown Player';
+  };
 
   return (
     <CommanderLayout title="Responsible Gaming" backHref="/commander/dashboard?card=reports">
-      <>
-        <SEOHead
-          title="Commander - Responsible Gaming"
-          description="Club Commander Poker Room Management Tool."
-          noindex={true}
-        />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-          <PageBar
-            title="Responsible Gaming"
-            summary="Player Protection And Compliance. Check A Player's Exclusion Status Before Seating; Self-Excluded Players Must Not Be Allowed To Play."
-            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+      <SEOHead
+        title="Commander - Responsible Gaming"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <PageBar
+          title="Responsible Gaming"
+          summary="Player Protection And Compliance. Verify Exclusion And Spending Limit Status Before Seating; Self-Excluded Players Must Not Be Allowed To Play."
+          status={loading ? 'Syncing Registry...' : `${summary.active_exclusions} Active Exclusions`}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('enroll')}
+            className="min-h-[44px] px-3.5 rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-semibold inline-flex items-center gap-1.5"
           >
-            <button onClick={fetchMembers} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42]" aria-label="Refresh"><RefreshCw className="w-5 h-5 text-[#BDD0E2]" /></button>
-          </PageBar>
+            <Plus className="w-4 h-4" />
+            Enroll Exclusion Or Limit
+          </button>
+          <button
+            type="button"
+            onClick={() => fetchRegistry()}
+            className="w-11 h-11 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-center active:bg-[#1B3753]"
+            aria-label="Refresh Registry"
+          >
+            <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </PageBar>
 
-          <div className="px-4 py-4 space-y-4">
-            {/* Info banner */}
-            <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-2xl p-4 flex items-start gap-3">
-              <Shield className="w-5 h-5 text-[#86DAFF] mt-0.5 shrink-0" />
-              <div>
-                <p className="text-sm text-white font-medium">Player Safety First</p>
-                <p className="text-xs text-[#BDD0E2] mt-1">Check Player Exclusion Status Before Seating. Self-Excluded Players Must Not Be Allowed To Play. Contact Management For Enforcement Questions.</p>
-              </div>
-            </div>
-
-            {/* Quick Stats */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                <Users className="w-6 h-6 text-[#86DAFF] mx-auto mb-1" />
-                <p className="text-2xl font-bold text-white">{totalMembers}</p>
-                <p className="text-xs text-[#BDD0E2]">Total Members</p>
-              </div>
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
-                <Ban className="w-6 h-6 text-[#EF4444] mx-auto mb-1" />
-                <p className="text-2xl font-bold text-[#EF4444]">{excludedMembers}</p>
-                <p className="text-xs text-[#BDD0E2]">Active Exclusions</p>
-              </div>
-            </div>
-
-            {/* Player Check */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-              <h3 className="text-sm font-bold text-white mb-3">Check Player Status</h3>
-              <div className="flex gap-2">
-                <input type="text" value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && handleSearch()}
-                  className="flex-1 px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm focus:border-[#1981EC] focus:outline-none"
-                  placeholder="Search By Name, Phone, Or Member #" />
-                <button onClick={handleSearch} disabled={searching || !searchQuery.trim()}
-                  className="px-4 py-3 rounded-xl bg-[#0C55C0] text-white font-medium flex items-center gap-1.5 active:bg-[#0A4AA8] disabled:opacity-50">
-                  {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                </button>
+        <div className="max-w-5xl mx-auto px-4 py-4 space-y-4">
+          {loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchRegistry()} />
+          ) : (
+            <>
+              {/* Compliance Banner */}
+              <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-2xl p-4 flex items-start gap-3">
+                <Shield className="w-5 h-5 text-[#86DAFF] mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-sm text-white font-semibold">Fail-Closed Player Safety Enforcement</p>
+                  <p className="text-xs text-[#BDD0E2] mt-1">
+                    Always Verify Player Exclusion And Spending Limits Before Seating. If Verification Fails, Never Seat Until Management Manually Confirms Clearance.
+                  </p>
+                </div>
               </div>
 
-              {/* Search Results */}
-              {searchResult && (
-                <div className="mt-3 space-y-2">
-                  {!searchResult.found ? (
-                    <div className="py-4 text-center text-[#93A9C0] text-sm">No Players Found For &quot;{searchResult.query}&quot;</div>
-                  ) : (
-                    searchResult.players.map((p, i) => (
-                      <div key={i} className={`rounded-xl p-3 flex items-center gap-3 ${p.is_excluded ? 'bg-[#EF4444]/10 border border-[#EF4444]/30' : 'bg-[#31A24C]/10 border border-[#31A24C]/30'
-                        }`}>
-                        <div className={`w-10 h-10 rounded-full flex items-center justify-center ${p.is_excluded ? 'bg-[#EF4444]/20' : 'bg-[#31A24C]/20'
-                          }`}>
-                          {p.is_excluded ? <UserX className="w-5 h-5 text-[#EF4444]" /> : <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />}
-                        </div>
-                        <div className="flex-1">
-                          <p className="text-sm font-semibold text-white">
-                            {p.name || `${p.first_name || ''} ${p.last_name || ''}`.trim() || 'Unknown'}
-                          </p>
-                          {p.is_excluded ? (
-                            <p className="text-xs text-[#EF4444] font-medium">
-                              Excluded, Do Not Seat This Player
-                              {p.exclusion?.expires_at && ` (Until ${new Date(p.exclusion.expires_at).toLocaleDateString()})`}
-                            </p>
-                          ) : (
-                            <p className="text-xs text-[#31A24C]">Clear, OK To Seat</p>
-                          )}
-                        </div>
-                        {p.is_excluded && (
-                          <AlertTriangle className="w-6 h-6 text-[#EF4444] shrink-0" />
+              {/* KPI Summary Strip */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
+                  <Users className="w-5 h-5 text-[#86DAFF] mx-auto mb-1" />
+                  <p className="text-2xl font-bold text-white">
+                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#86DAFF]" /> : summary.total_members}
+                  </p>
+                  <p className="text-xs text-[#BDD0E2]">Total Members</p>
+                </div>
+                <div className="bg-[#0A1829] border border-[#EF4444]/40 rounded-2xl p-4 text-center">
+                  <Ban className="w-5 h-5 text-[#EF4444] mx-auto mb-1" />
+                  <p className="text-2xl font-bold text-[#EF4444]">
+                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#EF4444]" /> : summary.active_exclusions}
+                  </p>
+                  <p className="text-xs text-[#BDD0E2]">Active Exclusions</p>
+                </div>
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
+                  <UserX className="w-5 h-5 text-[#22D3EE] mx-auto mb-1" />
+                  <p className="text-2xl font-bold text-[#22D3EE]">
+                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#22D3EE]" /> : summary.active_venue_bans}
+                  </p>
+                  <p className="text-xs text-[#BDD0E2]">Venue Bans</p>
+                </div>
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 text-center">
+                  <Clock className="w-5 h-5 text-[#9FB3C8] mx-auto mb-1" />
+                  <p className="text-2xl font-bold text-[#F2F7FF]">
+                    {loading ? <Loader2 className="w-5 h-5 animate-spin mx-auto text-[#9FB3C8]" /> : (summary.expired_count + summary.lifted_count)}
+                  </p>
+                  <p className="text-xs text-[#BDD0E2]">Expired Or Lifted</p>
+                </div>
+              </div>
+
+              {/* Navigation Tabs */}
+              <div className="flex flex-wrap gap-2 border-b border-[#445E77]/60 pb-2" role="tablist" aria-label="Responsible Gaming Sections">
+                {[
+                  { id: 'check', label: 'Status Check', icon: Search },
+                  { id: 'registry', label: `Active Registry (${summary.active_exclusions})`, icon: Ban },
+                  { id: 'enroll', label: 'Enroll & Limits', icon: Sliders }
+                ].map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`min-h-[44px] px-4 rounded-xl text-sm font-semibold inline-flex items-center gap-2 transition-colors ${
+                        active
+                          ? 'bg-[#0C55C0] text-white border border-[#1981EC]'
+                          : 'bg-[#0A1829] text-[#BDD0E2] border border-[#445E77] hover:bg-[#132A42]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* TAB 1: PLAYER STATUS CHECK */}
+              {activeTab === 'check' && (
+                <div className="space-y-4">
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                    <h2 className="text-sm font-bold text-white mb-3">Check Player Status</h2>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          onKeyDown={(e) => e.key === 'Enter' && executeSearch(searchQuery)}
+                          className="w-full px-4 py-3 pr-10 bg-[#132A42] border border-[#5A7590] rounded-xl text-white placeholder-[#9FB3C8] text-sm focus:border-[#1981EC] focus:outline-none"
+                          placeholder="Search By Name, Phone, Or Member #"
+                          aria-label="Search Player For Exclusion Check"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => { setSearchQuery(''); setSearchResult(null); }}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#1B3753]"
+                            aria-label="Clear Search"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
                         )}
                       </div>
-                    ))
+                      <button
+                        type="button"
+                        onClick={() => executeSearch(searchQuery)}
+                        disabled={searching || !searchQuery.trim()}
+                        className="min-h-[44px] px-4 py-3 rounded-xl bg-[#0C55C0] text-white font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8] disabled:opacity-50"
+                        aria-label="Run Compliance Check"
+                      >
+                        {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                        <span>Check</span>
+                      </button>
+                    </div>
+
+                    {/* Search Results */}
+                    {searchResult && (
+                      <div className="mt-4 space-y-2.5">
+                        {searchResult.error ? (
+                          <div
+                            role="alert"
+                            className="rounded-xl p-4 bg-[#EF4444]/15 border border-[#EF4444]/50 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-start gap-3">
+                              <ShieldAlert className="w-6 h-6 text-[#EF4444] shrink-0 mt-0.5" />
+                              <div>
+                                <p className="text-sm font-bold text-[#EF4444]">
+                                  Check Failed - Verify Manually Before Seating
+                                </p>
+                                <p className="text-xs text-[#F2F7FF] mt-0.5">
+                                  {searchResult.errorMessage || 'Compliance Lookup Failed'}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => executeSearch(searchResult.query)}
+                              className="min-h-[40px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Retry
+                            </button>
+                          </div>
+                        ) : !searchResult.found ? (
+                          <div className="py-5 text-center text-[#9FB3C8] text-sm">
+                            No Players Found For &quot;{searchResult.query}&quot;
+                          </div>
+                        ) : (
+                          searchResult.players.map((p, i) => {
+                            const isFailed = Boolean(p.check_failed);
+                            const isExcluded = Boolean(p.is_excluded);
+                            const isLimited = !isFailed && !isExcluded && Boolean(p.limit_reached);
+                            const isClear = !isFailed && !isExcluded && !isLimited && Boolean(p.can_play);
+
+                            const cardTone = isFailed || isExcluded
+                              ? 'bg-[#EF4444]/12 border-[#EF4444]/50'
+                              : isLimited
+                                ? 'bg-[#22D3EE]/12 border-[#22D3EE]/50'
+                                : 'bg-[#31A24C]/12 border-[#31A24C]/40';
+
+                            const iconBg = isFailed || isExcluded
+                              ? 'bg-[#EF4444]/20'
+                              : isLimited
+                                ? 'bg-[#22D3EE]/20'
+                                : 'bg-[#31A24C]/20';
+
+                            const expiryIso = p.has_exclusion_record ? p.exclusion?.expires_at : null;
+                            const exTypeLabel = EXCLUSION_TYPE_LABELS[p.exclusion?.exclusion_type] || 'Self-Exclusion';
+                            const limitLabel = LIMIT_TYPE_LABELS[p.limit_type] || 'Spending Limit';
+
+                            return (
+                              <div
+                                key={p.id || i}
+                                className={`rounded-xl p-3.5 border flex flex-col sm:flex-row sm:items-center gap-3 ${cardTone}`}
+                              >
+                                <div className="flex items-start sm:items-center gap-3 flex-1 min-w-0">
+                                  <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${iconBg}`}>
+                                    {isFailed ? (
+                                      <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
+                                    ) : isExcluded ? (
+                                      <UserX className="w-5 h-5 text-[#EF4444]" />
+                                    ) : isLimited ? (
+                                      <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
+                                    ) : (
+                                      <CheckCircle2 className="w-5 h-5 text-[#31A24C]" />
+                                    )}
+                                  </div>
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <p className="text-sm font-bold text-white truncate">
+                                        {memberDisplayName(p)}
+                                      </p>
+                                      {p.member_number && (
+                                        <span className="text-xs px-2 py-0.5 rounded bg-[#132A42] border border-[#445E77] text-[#BDD0E2] font-mono">
+                                          #{p.member_number}
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    {isFailed ? (
+                                      <p className="text-xs text-[#EF4444] font-semibold mt-0.5">
+                                        Check Failed - Verify Manually Before Seating ({p.check_error || 'Unknown Error'})
+                                      </p>
+                                    ) : isExcluded ? (
+                                      <div className="mt-0.5 space-y-0.5">
+                                        <p className="text-xs text-[#EF4444] font-semibold">
+                                          Excluded - Do Not Seat This Player ({exTypeLabel})
+                                        </p>
+                                        <p className="text-xs text-[#F2F7FF]">
+                                          {expiryIso
+                                            ? `Active Until ${formatDateLabel(expiryIso)} (${formatCountdown(expiryIso, 'active')})`
+                                            : 'Permanent Exclusion'}
+                                          {p.exclusion?.scope === 'network' ? ' • Network-Wide' : ' • Venue Scope'}
+                                        </p>
+                                        {p.exclusion?.reason && (
+                                          <p className="text-xs text-[#BDD0E2]">Reason: {p.exclusion.reason}</p>
+                                        )}
+                                      </div>
+                                    ) : isLimited ? (
+                                      <div className="mt-0.5 space-y-0.5">
+                                        <p className="text-xs text-[#22D3EE] font-semibold">
+                                          {limitLabel} Reached - Do Not Seat
+                                        </p>
+                                        <p className="text-xs text-[#BDD0E2]">
+                                          24h Buy-Ins: ${asNumber(p.spending?.daily_total, 0).toLocaleString()}
+                                          {p.limits?.daily_limit ? ` / $${asNumber(p.limits.daily_limit, 0).toLocaleString()} Daily Cap` : ''}
+                                        </p>
+                                      </div>
+                                    ) : isClear ? (
+                                      <p className="text-xs text-[#31A24C] font-medium mt-0.5">
+                                        Clear, OK To Seat
+                                      </p>
+                                    ) : (
+                                      <p className="text-xs text-[#EF4444] font-semibold mt-0.5">
+                                        Status Unverified - Verify Manually Before Seating
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                  {isFailed && (
+                                    <button
+                                      type="button"
+                                      onClick={() => retrySingleCheck(i)}
+                                      className="min-h-[38px] px-3 rounded-lg bg-[#EF4444] text-white text-xs font-semibold inline-flex items-center gap-1"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      Retry
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => openEnrollForPlayer(p)}
+                                    className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold hover:bg-[#1B3753]"
+                                  >
+                                    Manage RG
+                                  </button>
+                                  {p.id && (
+                                    <Link
+                                      href={`/commander/members/${p.id}`}
+                                      className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-xs font-semibold inline-flex items-center gap-1 hover:bg-[#1B3753]"
+                                    >
+                                      Profile
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    </Link>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Staff Guidelines & Resources */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                      <h3 className="text-sm font-bold text-white mb-3">Staff Guidelines</h3>
+                      <div className="space-y-3">
+                        {[
+                          { icon: Search, text: 'Always Check New Players Before Seating', color: '#1981EC' },
+                          { icon: Ban, text: 'Self-Excluded Players Must Be Denied Entry To Gaming Areas', color: '#EF4444' },
+                          { icon: Clock, text: 'Monitor For Signs Of Problem Gambling (Chasing Losses, Extended Sessions)', color: '#22D3EE' },
+                          { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#31A24C' }
+                        ].map((g, i) => (
+                          <div key={i} className="flex items-start gap-3">
+                            <g.icon className="w-4 h-4 mt-0.5 shrink-0" style={{ color: g.color }} />
+                            <p className="text-sm text-[#BDD0E2]">{g.text}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
+                      <h3 className="text-sm font-bold text-white mb-2">Support Resources</h3>
+                      <p className="text-sm text-[#BDD0E2]">
+                        National Problem Gambling Helpline:{' '}
+                        <span className="text-[#86DAFF] font-mono font-bold">1-800-522-4700</span>
+                      </p>
+                      <p className="text-xs text-[#9FB3C8] mt-1">Available 24/7 • Free &amp; Confidential</p>
+                      <p className="text-xs text-[#BDD0E2] mt-3">
+                        Self-Exclusions Enforce A Mandatory 7-Day Cooling-Off Period Before Any Manager Review Or Reinstatement Request.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: ACTIVE VENUE EXCLUSIONS REGISTRY */}
+              {activeTab === 'registry' && (
+                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'active', label: `Active (${summary.active_exclusions})` },
+                        { id: 'expired', label: `Expired (${summary.expired_count})` },
+                        { id: 'lifted', label: `Lifted (${summary.lifted_count})` },
+                        { id: 'all', label: `All (${exclusions.length})` }
+                      ].map((f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setRegistryFilter(f.id)}
+                          className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
+                            registryFilter === f.id
+                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                              : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
+                          }`}
+                        >
+                          {f.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative sm:w-64">
+                      <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={registrySearch}
+                        onChange={(e) => setRegistrySearch(e.target.value)}
+                        placeholder="Filter Registry..."
+                        aria-label="Filter Exclusions Registry"
+                        className="w-full pl-9 pr-8 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                      />
+                      {registrySearch && (
+                        <button
+                          type="button"
+                          onClick={() => setRegistrySearch('')}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-[#BDD0E2]"
+                          aria-label="Clear Registry Filter"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {loading ? (
+                    <div className="py-12 flex items-center justify-center gap-2 text-[#9FB3C8]">
+                      <Loader2 className="w-5 h-5 animate-spin text-[#86DAFF]" />
+                      <span className="text-sm">Loading Exclusions Registry...</span>
+                    </div>
+                  ) : filteredRegistry.length === 0 ? (
+                    <div className="py-12 text-center space-y-2">
+                      <Shield className="w-10 h-10 text-[#445E77] mx-auto" />
+                      <p className="text-sm text-[#BDD0E2] font-medium">No Matching Exclusion Records Found</p>
+                      <p className="text-xs text-[#9FB3C8]">
+                        Use Enroll &amp; Limits To Record A Self-Exclusion, Cooling-Off Period, Or Venue Ban.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {filteredRegistry.map((item) => {
+                        const status = item.computed_status || 'active';
+                        const statusBadge = status === 'active'
+                          ? 'bg-[#EF4444]/20 text-[#EF4444] border-[#EF4444]/40'
+                          : status === 'expired'
+                            ? 'bg-[#132A42] text-[#9FB3C8] border-[#445E77]'
+                            : 'bg-[#31A24C]/20 text-[#31A24C] border-[#31A24C]/40';
+                        const typeLabel = EXCLUSION_TYPE_LABELS[item.exclusion_type] || 'Self-Exclusion';
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="bg-[#0F2236] border border-[#445E77] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-white">{item.player_name}</span>
+                                {item.member_number && (
+                                  <span className="text-xs font-mono px-2 py-0.5 rounded bg-[#132A42] text-[#BDD0E2]">
+                                    #{item.member_number}
+                                  </span>
+                                )}
+                                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${statusBadge}`}>
+                                  {status === 'active' ? 'Active' : status === 'expired' ? 'Expired' : 'Lifted'}
+                                </span>
+                                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-[#0C55C0]/20 text-[#86DAFF] border border-[#1981EC]/40">
+                                  {typeLabel}
+                                </span>
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#BDD0E2] border border-[#445E77]">
+                                  {item.scope === 'network' ? 'Network-Wide' : 'Venue Only'}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#BDD0E2]">
+                                <span>Started: {formatDateLabel(item.created_at)}</span>
+                                <span>Expires: {formatDateLabel(item.expires_at)}</span>
+                                <span className="text-[#86DAFF] font-semibold">
+                                  {formatCountdown(item.expires_at, status)}
+                                </span>
+                              </div>
+                              {item.reason && (
+                                <p className="text-xs text-[#9FB3C8]">Reason: {item.reason}</p>
+                              )}
+                            </div>
+
+                            {status === 'active' && (
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                {isManager ? (
+                                  <>
+                                    {item.source !== 'member_ban' && (
+                                      <button
+                                        type="button"
+                                        disabled={mutatingId === item.id}
+                                        onClick={() => { setExtendTarget(item); setExtendDays(30); }}
+                                        className="min-h-[40px] px-3 rounded-lg bg-[#132A42] border border-[#5A7590] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[#1B3753] disabled:opacity-50"
+                                      >
+                                        <CalendarClock className="w-3.5 h-3.5" />
+                                        Extend
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={mutatingId === item.id}
+                                      onClick={() => setLiftTarget(item)}
+                                      className="min-h-[40px] px-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-semibold hover:bg-[#EF4444]/25 disabled:opacity-50"
+                                    >
+                                      Lift Exclusion
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="text-xs text-[#9FB3C8] italic">Manager Required To Modify</span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               )}
-            </div>
 
-            {/* Guidelines */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-              <h3 className="text-sm font-bold text-white mb-3">Staff Guidelines</h3>
-              <div className="space-y-3">
-                {[
-                  { icon: Search, text: 'Always Check New Players Before Seating', color: '#1981EC' },
-                  { icon: Ban, text: 'Self-Excluded Players Must Be Denied Entry To Gaming Areas', color: '#EF4444' },
-                  { icon: Clock, text: 'Monitor For Signs Of Problem Gambling (Chasing Losses, Extended Sessions)', color: '#22D3EE' },
-                  { icon: Shield, text: 'Offer Responsible Gaming Resources When Asked', color: '#31A24C' },
-                ].map((g, i) => (
-                  <div key={i} className="flex items-start gap-3">
-                    <g.icon className="w-4 h-4 mt-0.5 shrink-0" style={{ color: g.color }} />
-                    <p className="text-sm text-[#BDD0E2]">{g.text}</p>
+              {/* TAB 3: STAFF-ASSISTED EXCLUSION & SPENDING LIMIT ENROLLMENT */}
+              {activeTab === 'enroll' && (
+                <div className="space-y-4">
+                  {/* Step 1: Member Picker */}
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
+                    <h2 className="text-sm font-bold text-white">1. Select Club Member</h2>
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={enrollQuery}
+                        onChange={(e) => setEnrollQuery(e.target.value)}
+                        placeholder="Search Member By Name, Phone, Or Member #..."
+                        aria-label="Search Member To Enroll"
+                        className="w-full pl-10 pr-10 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                      />
+                      {enrollQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setEnrollQuery('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#BDD0E2]"
+                          aria-label="Clear Member Search"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {selectedMember ? (
+                      <div className="p-3 rounded-xl bg-[#0C55C0]/15 border border-[#1981EC]/50 flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-bold text-white">{memberDisplayName(selectedMember)}</p>
+                          <p className="text-xs text-[#BDD0E2]">
+                            {selectedMember.member_number ? `Member #${selectedMember.member_number}` : 'Club Member'}
+                            {selectedMember.phone ? ` • ${selectedMember.phone}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMember(null)}
+                          className="min-h-[38px] px-3 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]"
+                        >
+                          Change Member
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {enrollSearching ? (
+                          <div className="py-4 flex items-center justify-center gap-2 text-xs text-[#9FB3C8]">
+                            <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF]" />
+                            Searching Members...
+                          </div>
+                        ) : enrollMatches.length === 0 ? (
+                          <p className="py-3 text-center text-xs text-[#9FB3C8]">
+                            No Members Found. Try Searching By Name Or Member Number.
+                          </p>
+                        ) : (
+                          enrollMatches.map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => selectMemberForEnrollment(m)}
+                              className="w-full text-left p-3 rounded-xl bg-[#0F2236] hover:bg-[#132A42] border border-[#445E77]/70 flex items-center justify-between gap-2 transition-colors"
+                            >
+                              <div>
+                                <p className="text-sm font-semibold text-white">{memberDisplayName(m)}</p>
+                                <p className="text-xs text-[#9FB3C8]">
+                                  {m.member_number ? `#${m.member_number}` : 'No Member #'}
+                                  {m.phone ? ` • ${m.phone}` : ''}
+                                </p>
+                              </div>
+                              <span className="text-xs font-semibold text-[#86DAFF]">Select</span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
                   </div>
+
+                  {selectedMember && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {/* Exclusion Enrollment Form */}
+                      <form
+                        onSubmit={handleEnrollExclusion}
+                        className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-4"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Ban className="w-5 h-5 text-[#EF4444]" />
+                          <h3 className="text-sm font-bold text-white">2A. Record Self-Exclusion Or Venue Ban</h3>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Exclusion Type</label>
+                            <select
+                              value={exclusionForm.exclusion_type}
+                              onChange={(e) => setExclusionForm((f) => ({ ...f, exclusion_type: e.target.value }))}
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
+                            >
+                              <option value="self">Self-Exclusion</option>
+                              <option value="cooling_off">Cooling-Off Period</option>
+                              <option value="venue_ban">Venue Ban</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Enforcement Scope</label>
+                            <select
+                              value={exclusionForm.scope}
+                              onChange={(e) => setExclusionForm((f) => ({ ...f, scope: e.target.value }))}
+                              className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#1981EC] focus:outline-none"
+                            >
+                              <option value="venue">This Venue Only</option>
+                              <option value="network">All Network Venues</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#BDD0E2] mb-1.5">Duration</label>
+                          <div className="grid grid-cols-3 gap-2">
+                            {DURATION_PRESETS.map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() => setExclusionForm((f) => ({ ...f, duration_days: preset.days }))}
+                                className={`min-h-[40px] px-2.5 rounded-xl text-xs font-semibold border transition-colors ${
+                                  exclusionForm.duration_days === preset.days
+                                    ? 'bg-[#EF4444]/20 border-[#EF4444] text-white'
+                                    : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2] hover:bg-[#1B3753]'
+                                }`}
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Reason Or Compliance Notes</label>
+                          <textarea
+                            rows={2}
+                            value={exclusionForm.reason}
+                            onChange={(e) => setExclusionForm((f) => ({ ...f, reason: e.target.value }))}
+                            placeholder="Optional Notes (e.g. Player-Requested Self-Exclusion Form Signed)"
+                            className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                          />
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={submittingExclusion}
+                          className="w-full min-h-[44px] rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                        >
+                          {submittingExclusion ? <Loader2 className="w-4 h-4 animate-spin" /> : <Ban className="w-4 h-4" />}
+                          Confirm Exclusion Enrollment
+                        </button>
+                      </form>
+
+                      {/* Spending & Time Limits Form */}
+                      <form
+                        onSubmit={handleSaveLimits}
+                        className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-4"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Sliders className="w-5 h-5 text-[#22D3EE]" />
+                            <h3 className="text-sm font-bold text-white">2B. Spending &amp; Time Limits</h3>
+                          </div>
+                          {limitsLoading && <Loader2 className="w-4 h-4 animate-spin text-[#86DAFF]" />}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          {[
+                            { key: 'daily_limit', label: 'Daily Buy-In Cap ($)' },
+                            { key: 'weekly_limit', label: 'Weekly Buy-In Cap ($)' },
+                            { key: 'monthly_limit', label: 'Monthly Buy-In Cap ($)' },
+                            { key: 'session_limit', label: 'Per-Session Cap ($)' },
+                            { key: 'loss_limit', label: 'Daily Loss Cap ($)' },
+                            { key: 'time_limit_hours', label: 'Daily Time Cap (Hours)' }
+                          ].map((field) => (
+                            <div key={field.key}>
+                              <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">{field.label}</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={limitsForm[field.key]}
+                                onChange={(e) => setLimitsForm((f) => ({ ...f, [field.key]: e.target.value }))}
+                                placeholder="No Limit"
+                                className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white placeholder-[#9FB3C8] focus:border-[#1981EC] focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <label className="flex items-center gap-2.5 text-sm text-[#F2F7FF] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={limitsForm.enabled}
+                            onChange={(e) => setLimitsForm((f) => ({ ...f, enabled: e.target.checked }))}
+                            className="w-4 h-4 accent-[#1981EC]"
+                          />
+                          Enforce Active Spending &amp; Time Limits For This Player
+                        </label>
+
+                        <button
+                          type="submit"
+                          disabled={savingLimits}
+                          className="w-full min-h-[44px] rounded-xl bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                        >
+                          {savingLimits ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                          Save Player Limits
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Manager Extend Modal */}
+        {extendTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Extend Exclusion"
+          >
+            <div className="w-full max-w-md bg-[#0A1829] border border-[#445E77] rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">Extend Exclusion</h3>
+                <button
+                  type="button"
+                  onClick={() => setExtendTarget(null)}
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#132A42]"
+                  aria-label="Close Extend Dialog"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-sm text-[#BDD0E2]">
+                Select Additional Exclusion Duration For <span className="text-white font-semibold">{extendTarget.player_name}</span>.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {EXTEND_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => setExtendDays(p.days)}
+                    className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border ${
+                      extendDays === p.days
+                        ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                        : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
                 ))}
               </div>
-            </div>
-
-            {/* Resources */}
-            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4">
-              <h3 className="text-sm font-bold text-white mb-2">Resources</h3>
-              <p className="text-xs text-[#BDD0E2]">National Problem Gambling Helpline: <span className="text-[#86DAFF] font-mono">1-800-522-4700</span></p>
-              <p className="text-xs text-[#BDD0E2] mt-1">Available 24/7 • Confidential</p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setExtendTarget(null)}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={mutatingId === extendTarget.id}
+                  onClick={handleConfirmExtend}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#0C55C0] text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {mutatingId === extendTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Apply Extension
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-        <InlineStyle css={`
-`} />
-      </>
+        )}
+
+        {/* Manager Lift Confirmation Modal */}
+        {liftTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Lift Exclusion"
+          >
+            <div className="w-full max-w-md bg-[#0A1829] border border-[#EF4444]/50 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-white">Confirm Lift Exclusion</h3>
+                <button
+                  type="button"
+                  onClick={() => setLiftTarget(null)}
+                  className="w-9 h-9 rounded-lg flex items-center justify-center text-[#BDD0E2] hover:bg-[#132A42]"
+                  aria-label="Close Lift Dialog"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-sm text-[#BDD0E2]">
+                Lift The Active Exclusion For <span className="text-white font-semibold">{liftTarget.player_name}</span>? Self-Exclusions Within The 7-Day Cooling-Off Period Cannot Be Lifted Early.
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLiftTarget(null)}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={mutatingId === liftTarget.id}
+                  onClick={handleConfirmLift}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#EF4444] text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {mutatingId === liftTarget.id && <Loader2 className="w-4 h-4 animate-spin" />}
+                  Confirm Lift
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Toast */}
+        {toast && (
+          <div
+            role="status"
+            className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-2xl border text-sm font-semibold flex items-center gap-2 max-w-sm ${
+              toast.type === 'success'
+                ? 'bg-[#0A1829] border-[#31A24C] text-[#F2F7FF]'
+                : 'bg-[#0A1829] border-[#EF4444] text-[#F2F7FF]'
+            }`}
+          >
+            {toast.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+            )}
+            <span className="flex-1">{toast.text}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-[#BDD0E2] hover:text-white"
+              aria-label="Dismiss Notification"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
     </CommanderLayout>
   );
 }

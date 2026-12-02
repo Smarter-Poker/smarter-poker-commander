@@ -3,9 +3,9 @@
  * Reference: IMPLEMENTATION_PHASES.md - Phase 6
  * Dark industrial sci-fi gaming theme
  */
-import React, { useState } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
-  Shield, User, Filter, Search, ChevronDown,
+  Shield, User, Filter, Search, ChevronDown, X,
   LogIn, UserPlus, Play,
   DollarSign, Gift, Settings, Download, AlertCircle
 } from 'lucide-react';
@@ -56,13 +56,40 @@ const CATEGORIES = [
   { value: 'admin', label: 'Admin' }
 ];
 
+function resolveActorName(log) {
+  if (!log) return 'System';
+  if (log.commander_staff?.display_name) return log.commander_staff.display_name;
+  if (log.commander_staff?.name) return log.commander_staff.name;
+  if (log.staff_name) return log.staff_name;
+  if (log.staff?.display_name) return log.staff.display_name;
+  if (log.staff?.name) return log.staff.name;
+  if (log.profiles?.display_name) return log.profiles.display_name;
+  if (log.actor_name) return log.actor_name;
+  if (log.metadata?.staff_name) return log.metadata.staff_name;
+  if (log.metadata?.actor_name) return log.metadata.actor_name;
+  return log.actor_type || 'System';
+}
+
+function localDateKey(timestamp) {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '';
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function LogEntry({ log }) {
   const [expanded, setExpanded] = useState(false);
-  const Icon = ACTION_ICONS[log.action_category] || AlertCircle;
-  const color = ACTION_COLORS[log.action_category] || '#6B7280';
+  const category = log.action_category || log.category || '';
+  const Icon = ACTION_ICONS[category] || AlertCircle;
+  const color = ACTION_COLORS[category] || '#6B7280';
 
   const formatTime = (timestamp) => {
+    if (!timestamp) return '--';
     const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return '--';
     const now = new Date();
     const diffMs = now - date;
     const diffMins = Math.floor(diffMs / 60000);
@@ -70,18 +97,14 @@ function LogEntry({ log }) {
     const diffDays = Math.floor(diffMs / 86400000);
 
     if (diffMins < 1) return 'Just Now';
-    if (diffMins < 60) return `${diffMins}m ago`;
-    if (diffHours < 24) return `${diffHours}h ago`;
-    if (diffDays < 7) return `${diffDays}d ago`;
+    if (diffMins < 60) return `${diffMins}m Ago`;
+    if (diffHours < 24) return `${diffHours}h Ago`;
+    if (diffDays < 7) return `${diffDays}d Ago`;
     return date.toLocaleDateString();
   };
 
-  const getActorName = () => {
-    if (log.commander_staff?.display_name) return log.commander_staff.display_name;
-    if (log.profiles?.display_name) return log.profiles.display_name;
-    if (log.actor_name) return log.actor_name;
-    return log.actor_type || 'Unknown';
-  };
+  const actionLabel = String(log.action || 'Unknown Action').replace(/_/g, ' ');
+  const actorName = resolveActorName(log);
 
   return (
     <div
@@ -100,15 +123,17 @@ function LogEntry({ log }) {
         {/* Content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-medium text-white text-sm">
-              {log.action.replace(/_/g, ' ')}
+            <span className="font-medium text-white text-sm capitalize">
+              {actionLabel}
             </span>
-            <span
-              className="px-1.5 py-0.5 text-xs rounded"
-              style={{ backgroundColor: `${color}20`, color }}
-            >
-              {log.action_category}
-            </span>
+            {category && (
+              <span
+                className="px-1.5 py-0.5 text-xs rounded capitalize"
+                style={{ backgroundColor: `${color}20`, color }}
+              >
+                {category}
+              </span>
+            )}
             {log.status === 'failure' && (
               <span className="px-1.5 py-0.5 text-xs rounded bg-red-500/20 text-red-400">
                 Failed
@@ -117,7 +142,7 @@ function LogEntry({ log }) {
           </div>
 
           <div className="flex items-center gap-2 mt-1 text-xs text-[#8FA6BE]">
-            <span>{getActorName()}</span>
+            <span>{actorName}</span>
             {log.target_type && (
               <>
                 <span>-</span>
@@ -137,22 +162,28 @@ function LogEntry({ log }) {
       {expanded && (
         <div className="mt-3 ml-11 space-y-2">
           {/* Changes */}
-          {log.changes && Object.keys(log.changes || {}).length > 0 && (
+          {log.changes && typeof log.changes === 'object' && Object.keys(log.changes).length > 0 && (
             <div className="p-2 rounded-lg text-xs bg-[#0D192E]">
               <div className="text-[#9FB3C8] mb-1">Changes:</div>
-              {Object.entries(log.changes || {}).map(([field, change]) => (
+              {Object.entries(log.changes).map(([field, change]) => (
                 <div key={field} className="flex gap-2">
                   <span className="text-[#8FA6BE]">{field}:</span>
-                  <span className="text-red-400 line-through">{JSON.stringify(change.old)}</span>
-                  <span className="text-[#8FA6BE]">-</span>
-                  <span className="text-green-400">{JSON.stringify(change.new)}</span>
+                  {change && typeof change === 'object' && ('old' in change || 'new' in change) ? (
+                    <>
+                      <span className="text-red-400 line-through">{JSON.stringify(change.old)}</span>
+                      <span className="text-[#8FA6BE]">-</span>
+                      <span className="text-green-400">{JSON.stringify(change.new)}</span>
+                    </>
+                  ) : (
+                    <span className="text-[#BDD0E2]">{JSON.stringify(change)}</span>
+                  )}
                 </div>
               ))}
             </div>
           )}
 
           {/* Metadata */}
-          {log.metadata && Object.keys(log.metadata || {}).length > 0 && (
+          {log.metadata && typeof log.metadata === 'object' && Object.keys(log.metadata).length > 0 && (
             <div className="p-2 rounded-lg text-xs bg-[#0D192E]">
               <div className="text-[#9FB3C8] mb-1">Details:</div>
               <pre className="text-gray-300 whitespace-pre-wrap">
@@ -169,9 +200,11 @@ function LogEntry({ log }) {
           )}
 
           {/* Full timestamp */}
-          <div className="text-xs text-[#8FA6BE]">
-            {new Date(log.created_at).toLocaleString()}
-          </div>
+          {log.created_at && (
+            <div className="text-xs text-[#8FA6BE]">
+              {new Date(log.created_at).toLocaleString()}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -193,14 +226,90 @@ export default function AuditLogViewer({
     dateTo: ''
   });
   const [showFilters, setShowFilters] = useState(false);
+  const searchTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    };
+  }, []);
+
+  const emitFilters = (nextFilters) => {
+    onFilterChange?.({
+      category: nextFilters.category || '',
+      search: (nextFilters.search || '').trim(),
+      dateFrom: nextFilters.dateFrom || '',
+      dateTo: nextFilters.dateTo || '',
+    });
+  };
 
   const handleFilterChange = (key, value) => {
     const newFilters = { ...filters, [key]: value };
     setFilters(newFilters);
-    onFilterChange?.(newFilters);
+    if (key === 'search') {
+      if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = setTimeout(() => {
+        emitFilters(newFilters);
+      }, 250);
+    } else {
+      emitFilters(newFilters);
+    }
   };
 
-  if (isLoading && logs.length === 0) {
+  const clearFilters = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    const cleared = { category: '', search: '', dateFrom: '', dateTo: '' };
+    setFilters(cleared);
+    emitFilters(cleared);
+  };
+
+  const activeFilterCount = [
+    filters.category,
+    filters.search.trim(),
+    filters.dateFrom,
+    filters.dateTo
+  ].filter(Boolean).length;
+
+  const safeLogs = Array.isArray(logs) ? logs : [];
+
+  // Client-side filter guarantee so results stay accurate alongside server filtering
+  const visibleLogs = useMemo(() => {
+    if (activeFilterCount === 0) return safeLogs;
+    const term = filters.search.trim().toLowerCase();
+    const catFilter = filters.category.toLowerCase();
+    return safeLogs.filter((log) => {
+      if (!log) return false;
+      if (catFilter) {
+        const logCat = String(log.action_category || log.category || '').toLowerCase();
+        if (logCat !== catFilter) return false;
+      }
+      if (filters.dateFrom || filters.dateTo) {
+        const dayKey = localDateKey(log.created_at);
+        if (filters.dateFrom && (!dayKey || dayKey < filters.dateFrom)) return false;
+        if (filters.dateTo && (!dayKey || dayKey > filters.dateTo)) return false;
+      }
+      if (term) {
+        const haystack = [
+          log.action,
+          log.action_category,
+          log.category,
+          resolveActorName(log),
+          log.target_type,
+          log.target_name,
+          log.target_id,
+          log.error_message,
+          log.metadata ? JSON.stringify(log.metadata) : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(term)) return false;
+      }
+      return true;
+    });
+  }, [safeLogs, filters, activeFilterCount]);
+
+  if (isLoading && safeLogs.length === 0) {
     return (
       <div className="cmd-panel overflow-hidden">
         <div className="p-4 border-b border-[#445E77]">
@@ -227,18 +336,37 @@ export default function AuditLogViewer({
       <div className="p-4 border-b border-[#445E77] flex items-center justify-between">
         <div>
           <h3 className="font-semibold text-white">Audit Logs</h3>
-          <p className="text-xs text-[#8FA6BE]">{total.toLocaleString()} Total Entries</p>
+          <p className="text-xs text-[#8FA6BE]">
+            {activeFilterCount > 0
+              ? `Showing ${visibleLogs.length.toLocaleString()} Matching Entries`
+              : `${(Number(total) || safeLogs.length).toLocaleString()} Total Entries`}
+          </p>
         </div>
-        <button
-          onClick={() => setShowFilters(!showFilters)}
-          className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
-            showFilters ? 'bg-[#22D3EE] text-white' : 'text-[#9FB3C8] hover:bg-[#132240]'
-          }`}
-        >
-          <Filter size={16} />
-          Filters
-          <ChevronDown size={14} className={`transition-transform ${showFilters ? 'rotate-180' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2">
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="flex items-center gap-1 px-2.5 py-2 rounded-lg text-xs text-[#BDD0E2] hover:bg-[#132240] transition-colors"
+            >
+              <X size={14} />
+              Clear Filters
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowFilters(!showFilters)}
+            className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-colors ${
+              showFilters || activeFilterCount > 0
+                ? 'bg-[#0C55C0] text-white'
+                : 'text-[#9FB3C8] hover:bg-[#132240]'
+            }`}
+          >
+            <Filter size={16} />
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            <ChevronDown size={14} className={`transition-transform ${showFilters ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -249,7 +377,7 @@ export default function AuditLogViewer({
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8FA6BE]" />
             <input
               type="text"
-              placeholder="Search..."
+              placeholder="Search Action, Staff, Target..."
               value={filters.search}
               onChange={(e) => handleFilterChange('search', e.target.value)}
               className="cmd-input w-full pl-9 pr-3 py-2 text-sm"
@@ -261,6 +389,7 @@ export default function AuditLogViewer({
             value={filters.category}
             onChange={(e) => handleFilterChange('category', e.target.value)}
             className="cmd-input px-3 py-2 text-sm"
+            aria-label="Filter By Category"
           >
             {CATEGORIES.map(cat => (
               <option key={cat.value} value={cat.value}>{cat.label}</option>
@@ -273,6 +402,7 @@ export default function AuditLogViewer({
             value={filters.dateFrom}
             onChange={(e) => handleFilterChange('dateFrom', e.target.value)}
             className="cmd-input px-3 py-2 text-sm"
+            aria-label="From Date"
           />
 
           {/* Date to */}
@@ -281,21 +411,26 @@ export default function AuditLogViewer({
             value={filters.dateTo}
             onChange={(e) => handleFilterChange('dateTo', e.target.value)}
             className="cmd-input px-3 py-2 text-sm"
+            aria-label="To Date"
           />
         </div>
       )}
 
       {/* Logs */}
-      {logs.length === 0 ? (
+      {visibleLogs.length === 0 ? (
         <div className="p-8 text-center">
           <Shield size={32} className="mx-auto text-[#8FA6BE] mb-2" />
           <p className="text-[#9FB3C8]">No Audit Logs Found</p>
-          <p className="text-xs text-[#8FA6BE]">Logs Will Appear As Actions Are Performed</p>
+          <p className="text-xs text-[#8FA6BE]">
+            {activeFilterCount > 0
+              ? 'Try Adjusting Or Clearing Your Active Filters'
+              : 'Logs Will Appear As Actions Are Performed'}
+          </p>
         </div>
       ) : (
         <div className="max-h-[600px] overflow-y-auto">
-          {logs.map(log => (
-            <LogEntry key={log.id} log={log} />
+          {visibleLogs.map((log, idx) => (
+            <LogEntry key={log.id || idx} log={log} />
           ))}
         </div>
       )}
@@ -304,6 +439,7 @@ export default function AuditLogViewer({
       {hasMore && (
         <div className="p-4 border-t border-[#445E77]">
           <button
+            type="button"
             onClick={onLoadMore}
             disabled={isLoading}
             className="w-full py-2 text-center text-sm text-[#22D3EE] hover:bg-[#132240] rounded-lg transition-colors"

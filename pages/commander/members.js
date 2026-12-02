@@ -1,15 +1,21 @@
 import dynamic from 'next/dynamic';
 /**
  * Club Commander - Members Page
- * Full member management: list, search, add, scan, detail view
+ * Full member management: list, search, quick status filters, sort, CSV import/export,
+ * USB barcode/QR wedge scan, ScanMemberModal callbacks, Full Profile links, detail view.
  * NO EMOJIS (per /no-emoji-commander)
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import useSWR from 'swr';
 import Image from 'next/image';
 import { useRouter } from 'next/router';
+import { businessDateKey } from '../../src/lib/commander/businessDate';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User, Clock, Loader2, DollarSign, CreditCard } from 'lucide-react';
+import {
+  Users, UserPlus, ScanLine, Search, Filter, ChevronDown, User,
+  Clock, Loader2, DollarSign, CreditCard, Upload, Download,
+  ExternalLink, ArrowUpDown, ShieldAlert, Check, AlertCircle, X,
+} from 'lucide-react';
 import AddMemberModal from '../../src/components/commander/members/AddMemberModal';
 import ScanMemberModal from '../../src/components/commander/members/ScanMemberModal';
 import useDebounce from '../../src/hooks/useDebounce';
@@ -18,399 +24,882 @@ const MemberDetailPanel = dynamic(() => import('../../src/components/commander/m
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getToken, getStaffSession } from '../../src/lib/commander/clientAuth';
+import { getStaffSession } from '../../src/lib/commander/clientAuth';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
-import { apiData, apiError, apiFailed, asArray } from '../../src/lib/commander/apiShape';
+import { apiData, apiError, apiFailed, asArray, readJson } from '../../src/lib/commander/apiShape';
 import LoadError from '../../src/components/commander/shared/LoadError';
 
-const TIER_COLORS = { daily: '#3B82F6', weekly: '#22D3EE', monthly: '#10B981', yearly: '#5AA9FF' };
-const TIER_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
-const STATUS_COLORS = { active: '#31A24C', suspended: '#EF4444', expired: '#9FB3C8', banned: '#DC2626' };
+const TIER_COLORS = {
+  daily: '#3B82F6',
+  weekly: '#22D3EE',
+  monthly: '#10B981',
+  yearly: '#5AA9FF',
+  vip: '#86DAFF',
+  standard: '#BDD0E2',
+};
+const TIER_LABELS = {
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+  yearly: 'Yearly',
+  vip: 'VIP',
+  standard: 'Standard',
+};
+const STATUS_COLORS = {
+  active: '#31A24C',
+  suspended: '#22D3EE',
+  expired: '#9FB3C8',
+  banned: '#EF4444',
+};
+const STATUS_LABELS = {
+  active: 'Active',
+  suspended: 'Suspended',
+  expired: 'Expired',
+  banned: 'Banned',
+};
+
+const QUICK_CHIPS = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'expiring_soon', label: 'Expiring Soon' },
+  { id: 'expired', label: 'Expired' },
+  { id: 'suspended_banned', label: 'Suspended / Banned' },
+  { id: 'vip', label: 'VIP' },
+  { id: 'has_time', label: 'Has Time' },
+  { id: 'has_comps', label: 'Has Comps' },
+];
+
+function extractErrText(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function formatStatusLabel(status) {
+  if (!status) return 'Unknown';
+  const key = String(status).toLowerCase();
+  return STATUS_LABELS[key] || key.replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatTierLabel(tier) {
+  if (!tier) return '--';
+  const key = String(tier).toLowerCase();
+  return TIER_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function csvCell(val) {
+  const s = val == null ? '' : String(val);
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
 
 export default function MembersPage() {
-    const router = useRouter();
-    const [staff, setStaff] = useState(null);
-    const [venueId, setVenueId] = useState(null);
-    const [venueName, setVenueName] = useState('');
+  const router = useRouter();
+  const [staff, setStaff] = useState(null);
+  const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
 
-    // Data
-    const [members, setMembers] = useState([]);
-    const [total, setTotal] = useState(0);
-    const [page, setPage] = useState(1);
+  // Data
+  const [members, setMembers] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
 
-    // Filters
-    const [search, setSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState('');
-    const [tierFilter, setTierFilter] = useState('');
-    const [showFilters, setShowFilters] = useState(false);
+  // Filters & Sorting
+  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [quickFilter, setQuickFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [tierFilter, setTierFilter] = useState('');
+  const [sortBy, setSortBy] = useState('created_at');
+  const [sortDir, setSortDir] = useState('desc');
+  const [showFilters, setShowFilters] = useState(false);
 
-    useEffect(() => { setPage(1); }, [statusFilter, tierFilter]);
+  // Actions / UI state
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showScanModal, setShowScanModal] = useState(false);
+  const [selectedMember, setSelectedMember] = useState(null);
+  const [exporting, setExporting] = useState(false);
+  const [wedgeScanning, setWedgeScanning] = useState(false);
+  const [toast, setToast] = useState(null);
 
-    // Modals
-    const [showAddModal, setShowAddModal] = useState(false);
-    const [showScanModal, setShowScanModal] = useState(false);
-    const [selectedMember, setSelectedMember] = useState(null);
+  useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
 
-    useEffect(() => { busEmit.sessionStart('commander-members'); }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-    // Auth
-    useEffect(() => {
-        const stored = getStaffSession();
-        if (!stored) { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); return; }
-        try {
-            const data = JSON.parse(stored);
-            setStaff(data);
-            setVenueId(data.venue_id);
-            setVenueName(data.venue_name || '');
-        } catch { router.push('/commander/login').catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); }
-    }, [router]);
-
-    // SWR-backed members list - auto-revalidates on focus/interval
-    const membersKey = venueId ? (() => {
-        const params = new URLSearchParams({ venue_id: venueId, page, limit: 50 });
-        if (search) params.set('search', search);
-        if (statusFilter) params.set('status', statusFilter);
-        if (tierFilter) params.set('tier', tierFilter);
-        return `/api/commander/members?${params}`;
-    })() : null;
-
-    const { data: membersData, isLoading: loading, mutate: fetchMembers } = useSWR(
-        membersKey,
-        (url) => {
-            const token = getToken();
-            const staffSession = getStaffSession() || '';
-            return fetch(url, { headers: { Authorization: `Bearer ${token}`, 'x-staff-session': staffSession } }).then(r => r.json()).catch(() => null);
-        },
-        { revalidateOnFocus: true, dedupingInterval: 5000 }
-    );
-
-    useEffect(() => {
-        if (membersData?.success) {
-            setMembers(asArray(apiData(membersData).members));
-            const fetchedTotal = apiData(membersData).total || 0;
-            setTotal(fetchedTotal);
-            // ═══ CRITICAL: Refresh selectedMember with fresh data from API ═══
-            setSelectedMember(prev => {
-                if (!prev) return null;
-                const fresh = asArray(apiData(membersData).members).find(m => m.id === prev.id);
-                return fresh || prev;
-            });
-
-            const newTotalPages = Math.ceil(fetchedTotal / 50);
-            if (page > newTotalPages && newTotalPages > 0) {
-                setPage(newTotalPages);
-            }
-        }
-    }, [membersData, page]);
-
-    // Commander Data Bus - sync members across tabs
-    useCommanderSync(venueId, fetchMembers, { entities: ['members'] });
-
-    // Search debounce
-    const [searchInput, setSearchInput] = useState('');
-    const debouncedSearchInput = useDebounce(searchInput, 300);
-
-    useEffect(() => {
-        setSearch(debouncedSearchInput);
-        setPage(1);
-    }, [debouncedSearchInput]);
-
-    const handleMemberCreated = (newMember) => {
-        setMembers(prev => [newMember, ...prev]);
-        setTotal(prev => prev + 1);
-        setSelectedMember(newMember);
-        broadcastChange('members');
-        busEmit.celebration('confetti');
+  // Auth
+  useEffect(() => {
+    const toLogin = () => {
+      router.push('/commander/login').catch((e) => console.warn('[App] Handled promise rejection:', e?.message || e));
     };
+    const stored = getStaffSession();
+    if (!stored) { toLogin(); return; }
+    try {
+      const data = JSON.parse(stored);
+      if (!data?.venue_id) { toLogin(); return; }
+      setStaff(data);
+      setVenueId(data.venue_id);
+      setVenueName(data.venue_name || '');
+    } catch {
+      toLogin();
+    }
+  }, [router]);
 
-    const handleMemberUpdated = (updatedMember) => {
-        setMembers(prev => prev.map(m => m.id === updatedMember.id ? updatedMember : m));
-        setSelectedMember(updatedMember);
+  const buildMembersParams = useCallback((override = {}) => {
+    const params = new URLSearchParams({
+      venue_id: String(venueId),
+      page: String(override.page ?? page),
+      limit: String(override.limit ?? 50),
+      sort: sortBy,
+      dir: sortDir,
+    });
+    if (search) params.set('search', search);
+
+    // Quick chip filters
+    if (quickFilter === 'active') params.set('status', 'active');
+    else if (quickFilter === 'expiring_soon') params.set('expiring_soon', 'true');
+    else if (quickFilter === 'expired') params.set('expired', 'true');
+    else if (quickFilter === 'suspended_banned') params.set('status', 'suspended_banned');
+    else if (quickFilter === 'vip') params.set('vip', 'true');
+    else if (quickFilter === 'has_time') params.set('has_time', 'true');
+    else if (quickFilter === 'has_comps') params.set('has_comps', 'true');
+
+    // Explicit dropdown overrides
+    if (statusFilter) params.set('status', statusFilter);
+    if (tierFilter) params.set('tier', tierFilter);
+
+    return params;
+  }, [venueId, page, sortBy, sortDir, search, quickFilter, statusFilter, tierFilter]);
+
+  const membersKey = venueId ? `/api/commander/members?${buildMembersParams().toString()}` : null;
+
+  const { data: membersData, isLoading: loading, mutate: fetchMembers } = useSWR(
+    membersKey,
+    async (url) => {
+      const res = await commanderFetch(url);
+      const json = await readJson(res);
+      if (!res.ok) {
+        return {
+          success: false,
+          status: res.status,
+          error: extractErrText(json, `Request Failed (${res.status})`),
+        };
+      }
+      return json || { success: false, error: 'Empty Response' };
+    },
+    { revalidateOnFocus: true, dedupingInterval: 5000 }
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [quickFilter, statusFilter, tierFilter, sortBy, sortDir]);
+
+  useEffect(() => {
+    if (membersData?.success) {
+      const payload = apiData(membersData);
+      const list = asArray(payload.members);
+      const fetchedTotal = typeof payload.total === 'number' ? payload.total : list.length;
+      setMembers(list);
+      setTotal(fetchedTotal);
+      setSelectedMember((prev) => {
+        if (!prev) return null;
+        const fresh = list.find((m) => m.id === prev.id);
+        return fresh ? { ...prev, ...fresh } : prev;
+      });
+      const newTotalPages = Math.ceil(fetchedTotal / 50);
+      if (page > newTotalPages && newTotalPages > 0) {
+        setPage(newTotalPages);
+      }
+    }
+  }, [membersData, page]);
+
+  // Commander Data Bus - wrap callback so AbortSignal is never passed as SWR args
+  useCommanderSync(venueId, () => fetchMembers(), { entities: ['members'] });
+
+  // Search debounce
+  const debouncedSearchInput = useDebounce(searchInput, 300);
+  useEffect(() => {
+    setSearch(debouncedSearchInput);
+    setPage(1);
+  }, [debouncedSearchInput]);
+
+  // Open MemberDetailPanel with fresh full record (ensures DOB / ID / Notes are present)
+  const openMemberDetail = useCallback(async (m) => {
+    if (!m) return;
+    setSelectedMember(m);
+    try {
+      const res = await commanderFetch(`/api/commander/members/${m.id}`);
+      const json = await readJson(res);
+      const fullMember = apiData(json).member;
+      if (res.ok && json?.success && fullMember) {
+        setSelectedMember((prev) => (prev && prev.id === fullMember.id ? fullMember : prev));
+      }
+    } catch { /* keep list row if refresh fails */ }
+  }, []);
+
+  // USB Barcode / QR Wedge auto-scan directly in the search input
+  const handleSearchKeyDown = async (e) => {
+    if (e.key !== 'Enter') return;
+    const raw = searchInput.trim();
+    if (!raw) return;
+    const looksLikeScan = /^CMD-/i.test(raw) || /\/check-in\//i.test(raw);
+    if (!looksLikeScan || !venueId) return;
+
+    e.preventDefault();
+    setWedgeScanning(true);
+    try {
+      const res = await commanderFetch('/api/commander/members/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qr_code: raw, venue_id: venueId }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrText(json, 'Scan Failed') });
+        return;
+      }
+      const scanned = apiData(json).member;
+      if (scanned) {
+        setSearchInput('');
+        setSearch('');
+        setToast({ type: 'success', text: `Checked In ${scanned.first_name || ''} ${scanned.last_name || ''}`.trim() });
+        openMemberDetail(scanned);
+        fetchMembers();
         broadcastChange('members');
-    };
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Scan Failed. Please Try Again.' });
+    } finally {
+      setWedgeScanning(false);
+    }
+  };
 
-    return (
-        <CommanderLayout title="Members" backHref="/commander/dashboard?card=waitlist">
-            <>
-                <SEOHead
-                    title="Commander - Member Management"
-                    description="Club Commander Poker Room Management Tool."
-                    noindex={true}
-                />
+  // ScanMemberModal real action callbacks
+  const handleScanCheckIn = useCallback(async (m) => {
+    if (!m?.id) return;
+    try {
+      const res = await commanderFetch('/api/commander/members/checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ member_id: m.id }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrText(json, 'Check-In Failed') });
+        return;
+      }
+      const name = `${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member';
+      setToast({ type: 'success', text: `Checked In ${name}` });
+      setShowScanModal(false);
+      fetchMembers();
+      broadcastChange('members');
+    } catch {
+      setToast({ type: 'error', text: 'Check-In Failed. Please Try Again.' });
+    }
+  }, [fetchMembers]);
 
-                {!staff ? (
-                    <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
-                        <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
-                    </div>
-                ) : (
-                    <div className="min-h-screen bg-[#040D18]">
-                        {/* Header */}
-                        <PageBar
-                            title="Members"
-                            summary="Your Club's Member Directory. Search By Name, Number, Phone Or Email, Filter By Tier Or Status, And Tap A Member For Their Profile, Balances And History. Scan Reads An ID To Find Or Add A Member."
-                            status={`${total} Total Members`}
-                            className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
-                            innerClassName="max-w-6xl mx-auto"
-                        >
-                                <div className="flex items-center gap-2">
-                                    <button onClick={() => setShowScanModal(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors">
-                                        <ScanLine className="w-4 h-4" /> Scan
-                                    </button>
-                                    <button onClick={() => setShowAddModal(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors">
-                                        <UserPlus className="w-4 h-4" /> Add Member
-                                    </button>
+  const handleScanWaitlist = useCallback((m) => {
+    if (!m) return;
+    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+    setShowScanModal(false);
+    router.push(`/commander/waitlist/desk?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+  }, [router]);
+
+  const handleScanViewProfile = useCallback((m) => {
+    if (!m?.id) return;
+    setShowScanModal(false);
+    router.push(`/commander/members/${m.id}`);
+  }, [router]);
+
+  const handleScanCashier = useCallback((m) => {
+    if (!m) return;
+    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+    setShowScanModal(false);
+    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+  }, [router]);
+
+  const handleMemberCreated = (newMember) => {
+    if (!newMember?.id) return;
+    setMembers((prev) => {
+      const exists = prev.some((m) => m.id === newMember.id);
+      if (exists) return prev.map((m) => (m.id === newMember.id ? newMember : m));
+      setTotal((t) => t + 1);
+      return [newMember, ...prev];
+    });
+    setSelectedMember(newMember);
+    broadcastChange('members');
+    busEmit.celebration('confetti');
+  };
+
+  const handleMemberUpdated = (updatedMember) => {
+    if (!updatedMember?.id) return;
+    setMembers((prev) => prev.map((m) => (m.id === updatedMember.id ? updatedMember : m)));
+    setSelectedMember(updatedMember);
+    broadcastChange('members');
+  };
+
+  const toggleSort = (col) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir(col === 'name' ? 'asc' : 'desc');
+    }
+  };
+
+  // Export current filtered roster to CSV
+  const handleExportCSV = async () => {
+    if (!venueId || exporting) return;
+    setExporting(true);
+    try {
+      const params = buildMembersParams({ page: 1, limit: 500 });
+      const res = await commanderFetch(`/api/commander/members?${params.toString()}`);
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractErrText(json, 'Export Failed') });
+        return;
+      }
+      const list = asArray(apiData(json).members);
+      if (list.length === 0) {
+        setToast({ type: 'error', text: 'No Members To Export' });
+        return;
+      }
+
+      const headers = [
+        'Member Number', 'First Name', 'Last Name', 'Phone', 'Email',
+        'Tier', 'Status', 'Membership Expires', 'Time Balance (Minutes)',
+        'Comp Balance', 'Total Visits', 'DOB', 'Notes',
+      ];
+      const lines = [headers.map(csvCell).join(',')];
+      for (const m of list) {
+        lines.push([
+          m.member_number || '',
+          m.first_name || '',
+          m.last_name || '',
+          m.phone || '',
+          m.email || '',
+          m.membership_tier || '',
+          m.membership_status || '',
+          m.membership_expires || '',
+          m.time_balance_minutes ?? 0,
+          Number(m.comp_balance || 0).toFixed(2),
+          m.total_visits ?? 0,
+          m.date_of_birth || '',
+          m.notes || '',
+        ].map(csvCell).join(','));
+      }
+
+      const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `members-export-${businessDateKey()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setToast({ type: 'success', text: `Exported ${list.length} Members` });
+    } catch {
+      setToast({ type: 'error', text: 'Export Failed. Please Try Again.' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <CommanderLayout title="Members" backHref="/commander/dashboard?card=waitlist">
+      <>
+        <SEOHead
+          title="Commander - Member Management"
+          description="Club Commander Poker Room Management Tool."
+          noindex={true}
+        />
+
+        {!staff ? (
+          <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#040D18' }}>
+            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          </div>
+        ) : (
+          <div className="min-h-screen bg-[#040D18]">
+            {/* Header */}
+            <PageBar
+              title="Members"
+              summary="Your Club's Member Directory. Search By Name, Number, Phone Or Email, Filter By Status Or Tier, Import Or Export CSV Rosters, And Tap A Member For Their Full Profile, Balances, And History."
+              status={`${total} Total Members`}
+              className="bg-[#0A1829] border-b border-[#445E77] sticky top-0 z-30 px-4 py-1.5"
+              innerClassName="max-w-6xl mx-auto"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => router.push('/commander/member-import')}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors"
+                >
+                  <Upload className="w-4 h-4" /> Import CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  disabled={exporting}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
+                >
+                  {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowScanModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 bg-[#132A42] hover:bg-[#1B3753] text-[#F2F7FF] rounded-lg text-sm font-medium transition-colors"
+                >
+                  <ScanLine className="w-4 h-4" /> Scan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-lg text-sm font-medium transition-colors"
+                >
+                  <UserPlus className="w-4 h-4" /> Add Member
+                </button>
+              </div>
+            </PageBar>
+
+            {/* Search & Quick Filter Chips */}
+            <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="flex-1 relative">
+                  {wedgeScanning
+                    ? <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#86DAFF] animate-spin" />
+                    : <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9FB3C8]" />}
+                  <input
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    onKeyDown={handleSearchKeyDown}
+                    placeholder="Search By Name, Number, Phone, Email, Or Scan QR Code..."
+                    className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none placeholder-[#9FB3C8]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowFilters(!showFilters)}
+                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${showFilters ? 'bg-[#0C55C0] text-white' : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'}`}
+                >
+                  <Filter className="w-4 h-4" /> Filters
+                </button>
+              </div>
+
+              {/* Quick Status Filter Chips */}
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Quick Member Filters">
+                {QUICK_CHIPS.map((chip) => {
+                  const active = quickFilter === chip.id;
+                  const isAlertChip = chip.id === 'suspended_banned' || chip.id === 'expired';
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => {
+                        setQuickFilter(chip.id);
+                        if (chip.id === 'all') { setStatusFilter(''); setTierFilter(''); }
+                        else { setStatusFilter(''); }
+                      }}
+                      aria-pressed={active}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors border ${
+                        active
+                          ? (isAlertChip
+                            ? 'bg-[#EF4444]/20 border-[#EF4444] text-[#F2F7FF]'
+                            : 'bg-[#0C55C0] border-[#1981EC] text-white')
+                          : 'bg-[#0A1829] border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Advanced Filter Dropdowns */}
+              {showFilters && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <select
+                    aria-label="Filter By Status"
+                    value={statusFilter}
+                    onChange={(e) => { setStatusFilter(e.target.value); setQuickFilter('all'); setPage(1); }}
+                    className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
+                  >
+                    <option value="">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="expired">Expired</option>
+                    <option value="banned">Banned</option>
+                  </select>
+                  <select
+                    aria-label="Filter By Tier"
+                    value={tierFilter}
+                    onChange={(e) => { setTierFilter(e.target.value); setPage(1); }}
+                    className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
+                  >
+                    <option value="">All Tiers</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="monthly">Monthly</option>
+                    <option value="yearly">Yearly</option>
+                    <option value="vip">VIP</option>
+                  </select>
+                  {(statusFilter || tierFilter || quickFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => { setStatusFilter(''); setTierFilter(''); setQuickFilter('all'); setPage(1); }}
+                      className="px-3 py-2 text-[#86DAFF] text-sm font-medium"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Members List */}
+            <div className="max-w-6xl mx-auto px-4 pb-8">
+              {loading ? (
+                <div className="text-center py-16">
+                  <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" />
+                  <p className="text-sm text-[#BDD0E2]">Loading Members...</p>
+                </div>
+              ) : membersData !== undefined && apiFailed(null, membersData) ? (
+                <LoadError message={apiError(null, membersData, 'Members')} onRetry={() => fetchMembers()} />
+              ) : members.length === 0 ? (
+                <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
+                  <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
+                  <h3 className="text-lg font-medium text-[#F2F7FF] mb-1">
+                    {search || quickFilter !== 'all' || statusFilter || tierFilter ? 'No Members Found' : 'No Members Yet'}
+                  </h3>
+                  <p className="text-sm text-[#BDD0E2] mb-4">
+                    {search || quickFilter !== 'all' || statusFilter || tierFilter
+                      ? 'Try A Different Search Term Or Clear Your Filters'
+                      : 'Add Your First Club Member To Get Started'}
+                  </p>
+                  {!search && quickFilter === 'all' && !statusFilter && !tierFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddModal(true)}
+                      className="px-6 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium"
+                    >
+                      Add First Member
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Desktop Table */}
+                  <div className="hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b border-[#445E77]">
+                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
+                            <button type="button" onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
+                              Member <ArrowUpDown className="w-3 h-3" />
+                            </button>
+                          </th>
+                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Membership</th>
+                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
+                            <button type="button" onClick={() => toggleSort('expires')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
+                              Expires <ArrowUpDown className="w-3 h-3" />
+                            </button>
+                          </th>
+                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
+                            <button type="button" onClick={() => toggleSort('time')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
+                              Time Balance <ArrowUpDown className="w-3 h-3" />
+                            </button>
+                          </th>
+                          <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">
+                            <button type="button" onClick={() => toggleSort('comps')} className="inline-flex items-center gap-1 hover:text-[#F2F7FF]">
+                              Comps <ArrowUpDown className="w-3 h-3" />
+                            </button>
+                          </th>
+                          <th className="text-right px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Profile</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {members.map((m) => {
+                          const timeMin = m.time_balance_minutes || 0;
+                          const timeH = Math.floor(timeMin / 60);
+                          const timeM = timeMin % 60;
+                          const timeStr = timeMin > 0 ? `${timeH}h ${timeM > 0 ? `${timeM}m` : ''}`.trim() : '0h';
+                          const compBal = m.comp_balance || 0;
+                          const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+                          const expiresDate = m.membership_expires ? new Date(m.membership_expires) : null;
+                          const isExpired = expiresDate && expiresDate < new Date();
+                          const expiresStr = expiresDate
+                            ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                            : '--';
+                          const statusColor = STATUS_COLORS[m.membership_status] || '#9FB3C8';
+                          const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
+                          const isBannedOrSuspended = m.membership_status === 'banned' || m.membership_status === 'suspended';
+
+                          return (
+                            <tr key={m.id} className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors">
+                              <td className="px-4 py-3 cursor-pointer" onClick={() => openMemberDetail(m)}>
+                                <div className="flex items-center gap-3">
+                                  <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
+                                    {m.photo_url
+                                      ? <Image src={m.photo_url} alt="" width={36} height={36} className="w-9 h-9 rounded-full object-cover" />
+                                      : <User className="w-4 h-4 text-[#BDD0E2]" />}
+                                  </div>
+                                  <div>
+                                    <div className="text-sm font-medium text-[#F2F7FF] flex items-center gap-1.5">
+                                      <span>{m.first_name} {m.last_name}</span>
+                                      {isBannedOrSuspended && <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" />}
+                                    </div>
+                                    <div className="text-xs font-mono text-[#86DAFF]">{m.member_number}</div>
+                                  </div>
                                 </div>
-                        </PageBar>
-
-                        {/* Search & Filters */}
-                        <div className="max-w-6xl mx-auto px-4 py-4">
-                            <div className="flex items-center gap-3">
-                                <div className="flex-1 relative">
-                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9FB3C8]" />
-                                    <input type="text" value={searchInput} onChange={e => setSearchInput(e.target.value)}
-                                        placeholder="Search By Name, Number, Phone, Or Email..."
-                                        className="w-full pl-10 pr-4 py-2.5 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm focus:border-[#1981EC] focus:outline-none placeholder-[#9FB3C8]" />
-                                </div>
-                                <button onClick={() => setShowFilters(!showFilters)}
-                                    className={`flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${showFilters ? 'bg-[#0C55C0] text-white' : 'bg-[#0A1829] border border-[#445E77] text-[#BDD0E2] hover:bg-[#132A42]'}`}>
-                                    <Filter className="w-4 h-4" /> Filters
+                              </td>
+                              {/* Membership tier - click to go to cashier membership */}
+                              <td className="px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+                                  }}
+                                  className="group flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+                                  title="Click To Update Membership"
+                                >
+                                  <span
+                                    className="text-xs px-2 py-0.5 rounded-full font-medium"
+                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                  >
+                                    {formatTierLabel(m.membership_tier)}
+                                  </span>
+                                  <span
+                                    className="text-xs px-1.5 py-0.5 rounded-full font-medium"
+                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                  >
+                                    {formatStatusLabel(m.membership_status)}
+                                  </span>
+                                  <CreditCard className="w-3 h-3 text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity" />
                                 </button>
-                            </div>
+                              </td>
+                              {/* Expires */}
+                              <td className="px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+                                  }}
+                                  className="text-sm hover:underline transition-colors"
+                                  style={{ color: isExpired ? '#EF4444' : '#BDD0E2' }}
+                                  title="Click To Renew Membership"
+                                >
+                                  {expiresStr}
+                                </button>
+                              </td>
+                              {/* Time Balance - click to add time */}
+                              <td className="px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+                                  }}
+                                  className="flex items-center gap-1.5 group hover:opacity-80 transition-opacity"
+                                  title="Click To Add Time"
+                                >
+                                  <Clock className="w-3.5 h-3.5 text-[#3B82F6]" />
+                                  <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
+                                  <span className="text-[10px] text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity">+ Add</span>
+                                </button>
+                              </td>
+                              {/* Comp Balance - click to open Comps */}
+                              <td className="px-4 py-3">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`);
+                                  }}
+                                  className="flex items-center gap-1.5 hover:opacity-80 transition-opacity"
+                                  title="Click To Manage Comps"
+                                >
+                                  <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
+                                  <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                                    ${Number(compBal).toFixed(2)}
+                                  </span>
+                                </button>
+                              </td>
+                              {/* Full Profile Link */}
+                              <td className="px-4 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    router.push(`/commander/members/${m.id}`);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] rounded-lg text-xs font-medium transition-colors"
+                                >
+                                  Full Profile <ExternalLink className="w-3 h-3" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
 
-                            {/* Filter Dropdowns */}
-                            {showFilters && (
-                                <div className="flex gap-3 mt-3">
-                                    <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}
-                                        className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm">
-                                        <option value="">All Statuses</option>
-                                        <option value="active">Active</option>
-                                        <option value="suspended">Suspended</option>
-                                        <option value="expired">Expired</option>
-                                        <option value="banned">Banned</option>
-                                    </select>
-                                    <select value={tierFilter} onChange={e => { setTierFilter(e.target.value); setPage(1); }}
-                                        className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm">
-                                        <option value="">All Tiers</option>
-                                        <option value="daily">Daily</option>
-                                        <option value="weekly">Weekly</option>
-                                        <option value="monthly">Monthly</option>
-                                        <option value="yearly">Yearly</option>
-                                    </select>
-                                    {(statusFilter || tierFilter) && (
-                                        <button onClick={() => { setStatusFilter(''); setTierFilter(''); setPage(1); }}
-                                            className="px-3 py-2 text-[#86DAFF] text-sm font-medium">Clear</button>
-                                    )}
+                  {/* Mobile Cards */}
+                  <div className="md:hidden space-y-2">
+                    {members.map((m) => {
+                      const timeMin = m.time_balance_minutes || 0;
+                      const timeH = Math.floor(timeMin / 60);
+                      const timeM = timeMin % 60;
+                      const timeStr = timeMin > 0 ? `${timeH}h ${timeM > 0 ? `${timeM}m` : ''}`.trim() : '0h';
+                      const compBal = m.comp_balance || 0;
+                      const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
+                      const expiresDate = m.membership_expires ? new Date(m.membership_expires) : null;
+                      const isExpired = expiresDate && expiresDate < new Date();
+                      const expiresStr = expiresDate
+                        ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                        : '--';
+                      const statusColor = STATUS_COLORS[m.membership_status] || '#9FB3C8';
+                      const tierColor = TIER_COLORS[m.membership_tier] || '#BDD0E2';
+
+                      return (
+                        <div key={m.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors">
+                          <div className="flex items-center gap-3 mb-3">
+                            <button type="button" onClick={() => openMemberDetail(m)} className="flex items-center gap-3 flex-1 min-w-0 text-left">
+                              <div className="w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
+                                {m.photo_url
+                                  ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" />
+                                  : <User className="w-5 h-5 text-[#BDD0E2]" />}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-sm font-semibold text-[#F2F7FF] truncate">{m.first_name} {m.last_name}</div>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <span
+                                    className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                                    style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
+                                  >
+                                    {formatTierLabel(m.membership_tier)}
+                                  </span>
+                                  <span
+                                    className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                                    style={{ backgroundColor: `${statusColor}20`, color: statusColor }}
+                                  >
+                                    {formatStatusLabel(m.membership_status)}
+                                  </span>
                                 </div>
-                            )}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/commander/members/${m.id}`)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#132A42] hover:bg-[#1B3753] text-[#86DAFF] rounded-lg text-xs font-medium"
+                              aria-label={`Full Profile For ${memberName}`}
+                            >
+                              Full Profile <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
+                              className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
+                            >
+                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Expires</div>
+                              <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>{expiresStr}</div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
+                              className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
+                            >
+                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Time</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>
+                                <Clock className="w-3 h-3" />{timeStr}
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/commander/comps?member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
+                              className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
+                            >
+                              <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
+                              <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
+                                <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
+                              </div>
+                            </button>
+                          </div>
                         </div>
+                      );
+                    })}
+                  </div>
 
-                        {/* Members List */}
-                        <div className="max-w-6xl mx-auto px-4 pb-8">
-                            {loading ? (
-                                <div className="text-center py-16"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" /><p className="text-sm text-[#BDD0E2]">Loading Members...</p></div>
-                            ) : membersData !== undefined && apiFailed(null, membersData) ? (
-                                <LoadError message={apiError(null, membersData, 'Members')} onRetry={() => fetchMembers()} />
-                            ) : members.length === 0 ? (
-                                <div className="text-center py-16 bg-[#0A1829] rounded-xl border border-[#445E77]">
-                                    <Users className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                                    <h3 className="text-lg font-medium text-[#F2F7FF] mb-1">{search ? 'No Members Found' : 'No Members Yet'}</h3>
-                                    <p className="text-sm text-[#BDD0E2] mb-4">{search ? 'Try A Different Search Term' : 'Add Your First Club Member To Get Started'}</p>
-                                    {!search && (
-                                        <button onClick={() => setShowAddModal(true)} className="px-6 py-2.5 bg-[#0C55C0] text-white rounded-lg text-sm font-medium">
-                                            Add First Member
-                                        </button>
-                                    )}
-                                </div>
-                            ) : (
-                                <>
-                                    {/* Desktop Table */}
-                                    <div className="hidden md:block bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
-                                        <table className="w-full">
-                                            <thead>
-                                                <tr className="border-b border-[#445E77]">
-                                                    <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Member</th>
-                                                    <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Membership</th>
-                                                    <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Expires</th>
-                                                    <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Time Balance</th>
-                                                    <th className="text-left px-4 py-3 text-xs text-[#9FB3C8] font-medium uppercase tracking-wider">Comps</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {members.map(m => {
-                                                    const timeMin = m.time_balance_minutes || 0;
-                                                    const timeH = Math.floor(timeMin / 60);
-                                                    const timeM = timeMin % 60;
-                                                    const timeStr = timeMin > 0 ? `${timeH}h ${timeM > 0 ? timeM + 'm' : ''}`.trim() : '0h';
-                                                    const compBal = m.comp_balance || 0;
-                                                    const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
-                                                    const expiresDate = m.membership_expires ? new Date(m.membership_expires) : null;
-                                                    const isExpired = expiresDate && expiresDate < new Date();
-                                                    const expiresStr = expiresDate
-                                                        ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                                                        : '--';
+                  {/* Pagination */}
+                  <Pagination
+                    className="mt-6"
+                    currentPage={page}
+                    totalPages={Math.ceil(total / 50)}
+                    onPageChange={setPage}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
-                                                    return (
-                                                        <tr key={m.id} className="border-b border-[#445E77] last:border-0 hover:bg-[#132A42]/30 transition-colors">
-                                                            <td className="px-4 py-3 cursor-pointer" onClick={() => setSelectedMember(m)}>
-                                                                <div className="flex items-center gap-3">
-                                                                    <div className="w-9 h-9 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
-                                                                        {m.photo_url ? <Image src={m.photo_url} alt="" width={36} height={36} className="w-9 h-9 rounded-full object-cover" /> : <User className="w-4 h-4 text-[#BDD0E2]" />}
-                                                                    </div>
-                                                                    <div>
-                                                                        <div className="text-sm font-medium text-[#F2F7FF]">{m.first_name} {m.last_name}</div>
-                                                                        <div className="text-xs font-mono text-[#86DAFF]">{m.member_number}</div>
-                                                                    </div>
-                                                                </div>
-                                                            </td>
-                                                            {/* Membership tier - click to go to cashier membership */}
-                                                            <td className="px-4 py-3">
-                                                                <button
-                                                                    onClick={(e) => { e.stopPropagation(); router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`); }}
-                                                                    className="group flex items-center gap-1.5 hover:opacity-80 transition-opacity"
-                                                                    title="Click To Update Membership"
-                                                                >
-                                                                    <span className="text-xs px-2 py-0.5 rounded-full font-medium"
-                                                                        style={{ backgroundColor: (TIER_COLORS[m.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[m.membership_tier] || '#BDD0E2' }}>
-                                                                        {TIER_LABELS[m.membership_tier] || m.membership_tier || '--'}
-                                                                    </span>
-                                                                    <span className="text-xs px-1.5 py-0.5 rounded-full font-medium"
-                                                                        style={{ backgroundColor: (STATUS_COLORS[m.membership_status] || '#9FB3C8') + '20', color: STATUS_COLORS[m.membership_status] }}>
-                                                                        {m.membership_status || '--'}
-                                                                    </span>
-                                                                    <CreditCard className="w-3 h-3 text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity" />
-                                                                </button>
-                                                            </td>
-                                                            {/* Expires */}
-                                                            <td className="px-4 py-3">
-                                                                <button
-                                                                    onClick={(e) => { e.stopPropagation(); router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`); }}
-                                                                    className="text-sm hover:underline transition-colors"
-                                                                    style={{ color: isExpired ? '#EF4444' : '#BDD0E2' }}
-                                                                    title="Click To Renew Membership"
-                                                                >
-                                                                    {expiresStr}
-                                                                </button>
-                                                            </td>
-                                                            {/* Time Balance - click to add time */}
-                                                            <td className="px-4 py-3">
-                                                                <button
-                                                                    onClick={(e) => { e.stopPropagation(); router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`); }}
-                                                                    className="flex items-center gap-1.5 group hover:opacity-80 transition-opacity"
-                                                                    title="Click To Add Time"
-                                                                >
-                                                                    <Clock className="w-3.5 h-3.5 text-[#3B82F6]" />
-                                                                    <span className={`text-sm font-semibold ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>{timeStr}</span>
-                                                                    <span className="text-[10px] text-[#9FB3C8] opacity-0 group-hover:opacity-100 transition-opacity">+ Add</span>
-                                                                </button>
-                                                            </td>
-                                                            {/* Comp Balance */}
-                                                            <td className="px-4 py-3">
-                                                                <div className="flex items-center gap-1.5">
-                                                                    <DollarSign className="w-3.5 h-3.5 text-[#10B981]" />
-                                                                    <span className={`text-sm font-semibold ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
-                                                                        ${Number(compBal).toFixed(2)}
-                                                                    </span>
-                                                                </div>
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
-                                    </div>
+        {/* Modals */}
+        <AddMemberModal
+          isOpen={showAddModal}
+          onClose={() => setShowAddModal(false)}
+          onSubmit={handleMemberCreated}
+          venueId={venueId}
+        />
+        <ScanMemberModal
+          isOpen={showScanModal}
+          onClose={() => setShowScanModal(false)}
+          venueId={venueId}
+          onMemberFound={(m) => { setShowScanModal(false); openMemberDetail(m); }}
+          onCheckIn={handleScanCheckIn}
+          onWaitlist={handleScanWaitlist}
+          onViewProfile={handleScanViewProfile}
+          onCashier={handleScanCashier}
+        />
+        {selectedMember && (
+          <MemberDetailPanel
+            member={selectedMember}
+            venueName={venueName}
+            onClose={() => setSelectedMember(null)}
+            onUpdate={handleMemberUpdated}
+          />
+        )}
 
-                                    {/* Mobile Cards */}
-                                    <div className="md:hidden space-y-2">
-                                        {members.map(m => {
-                                            const timeMin = m.time_balance_minutes || 0;
-                                            const timeH = Math.floor(timeMin / 60);
-                                            const timeM = timeMin % 60;
-                                            const timeStr = timeMin > 0 ? `${timeH}h ${timeM > 0 ? timeM + 'm' : ''}`.trim() : '0h';
-                                            const compBal = m.comp_balance || 0;
-                                            const memberName = `${m.first_name || ''} ${m.last_name || ''}`.trim();
-                                            const expiresDate = m.membership_expires ? new Date(m.membership_expires) : null;
-                                            const isExpired = expiresDate && expiresDate < new Date();
-                                            const expiresStr = expiresDate
-                                                ? expiresDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-                                                : '--';
+        {/* Toast */}
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl text-white text-sm font-semibold shadow-2xl flex items-center gap-2 max-w-sm"
+            style={{ background: toast.type === 'success' ? '#31A24C' : '#EF4444' }}
+          >
+            {toast.type === 'success' ? <Check className="w-4 h-4 flex-shrink-0" /> : <AlertCircle className="w-4 h-4 flex-shrink-0" />}
+            <span>{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} className="ml-2 p-0.5 hover:opacity-80" aria-label="Dismiss Notification">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
-                                            return (
-                                                <div key={m.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 hover:bg-[#132A42]/30 transition-colors">
-                                                    {/* Top row - name + member detail */}
-                                                    <button onClick={() => setSelectedMember(m)} className="w-full text-left">
-                                                        <div className="flex items-center gap-3 mb-3">
-                                                            <div className="w-10 h-10 bg-[#132A42] rounded-full flex items-center justify-center flex-shrink-0 overflow-hidden">
-                                                                {m.photo_url ? <Image src={m.photo_url} alt="" width={40} height={40} className="w-10 h-10 rounded-full object-cover" /> : <User className="w-5 h-5 text-[#BDD0E2]" />}
-                                                            </div>
-                                                            <div className="flex-1 min-w-0">
-                                                                <div className="text-sm font-semibold text-[#F2F7FF]">{m.first_name} {m.last_name}</div>
-                                                                <div className="flex items-center gap-2 mt-0.5">
-                                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                                                        style={{ backgroundColor: (TIER_COLORS[m.membership_tier] || '#BDD0E2') + '20', color: TIER_COLORS[m.membership_tier] || '#BDD0E2' }}>
-                                                                        {TIER_LABELS[m.membership_tier] || m.membership_tier || '--'}
-                                                                    </span>
-                                                                    <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                                                                        style={{ backgroundColor: (STATUS_COLORS[m.membership_status] || '#9FB3C8') + '20', color: STATUS_COLORS[m.membership_status] }}>
-                                                                        {m.membership_status}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-                                                            <ChevronDown className="w-4 h-4 text-[#9FB3C8] -rotate-90" />
-                                                        </div>
-                                                    </button>
-                                                    {/* Bottom row - account data shortcuts */}
-                                                    <div className="grid grid-cols-3 gap-2">
-                                                        <button
-                                                            onClick={() => router.push(`/commander/cashier?action=membership&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                                                            className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
-                                                        >
-                                                            <div className="text-[10px] text-[#9FB3C8] mb-0.5">Expires</div>
-                                                            <div className={`text-xs font-bold ${isExpired ? 'text-[#EF4444]' : 'text-[#BDD0E2]'}`}>{expiresStr}</div>
-                                                        </button>
-                                                        <button
-                                                            onClick={() => router.push(`/commander/cashier?action=addtime&member=${encodeURIComponent(memberName)}&member_id=${m.id}`)}
-                                                            className="bg-[#040D18] rounded-lg p-2 text-center hover:bg-[#132A42]/50 transition-colors"
-                                                        >
-                                                            <div className="text-[10px] text-[#9FB3C8] mb-0.5">Time</div>
-                                                            <div className={`text-xs font-bold flex items-center justify-center gap-1 ${timeMin > 0 ? 'text-[#3B82F6]' : 'text-[#9FB3C8]'}`}>
-                                                                <Clock className="w-3 h-3" />{timeStr}
-                                                            </div>
-                                                        </button>
-                                                        <div className="bg-[#040D18] rounded-lg p-2 text-center">
-                                                            <div className="text-[10px] text-[#9FB3C8] mb-0.5">Comps</div>
-                                                            <div className={`text-xs font-bold flex items-center justify-center gap-0.5 ${compBal > 0 ? 'text-[#10B981]' : 'text-[#9FB3C8]'}`}>
-                                                                <DollarSign className="w-3 h-3" />{Number(compBal).toFixed(2)}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            );
-                                        })}
-                                    </div>
-
-                                    {/* Pagination */}
-                                    <Pagination
-                                        className="mt-6"
-                                        currentPage={page}
-                                        totalPages={Math.ceil(total / 50)}
-                                        onPageChange={setPage}
-                                    />
-                                </>
-                            )}
-                        </div>
-                    </div>
-                )}
-
-                {/* Modals */}
-                <AddMemberModal isOpen={showAddModal} onClose={() => setShowAddModal(false)} onSubmit={handleMemberCreated} venueId={venueId} />
-                <ScanMemberModal isOpen={showScanModal} onClose={() => setShowScanModal(false)} venueId={venueId} onMemberFound={(m) => { setShowScanModal(false); setSelectedMember(m); }} />
-                {selectedMember && <MemberDetailPanel member={selectedMember} venueName={venueName} onClose={() => setSelectedMember(null)} onUpdate={handleMemberUpdated} />}
-                <InlineStyle css={`
+        <InlineStyle css={`
 `} />
-            </>
-        </CommanderLayout>
-    );
+      </>
+    </CommanderLayout>
+  );
 }

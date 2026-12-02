@@ -1,0 +1,401 @@
+/**
+ * Shared Cashier Cage utilities:
+ * - Safe API error string extraction (prevents React error-object crashes)
+ * - HTML escaping for thermal receipts and printed member cards
+ * - Type-aware transaction metadata & thermal receipt HTML generation
+ * - Scannable QR payload resolver (NEVER falls back to raw UUID `member.id`)
+ * - Daily Cage Drawer reconciliation calculator
+ */
+import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+
+/**
+ * Safely extract a displayable string from any API error payload.
+ * Handles string errors, `{ code, message }` objects (e.g., guardStaff 401/403),
+ * and unexpected non-JSON/null responses without ever returning an object.
+ */
+export function extractErrorMessage(payload, fallback = 'Transaction Failed') {
+  if (!payload) return fallback;
+  if (typeof payload === 'string') return payload.trim() || fallback;
+  if (typeof payload === 'object') {
+    const err = payload.error;
+    if (typeof err === 'string' && err.trim()) return err.trim();
+    if (err && typeof err === 'object' && typeof err.message === 'string' && err.message.trim()) {
+      return err.message.trim();
+    }
+    if (typeof payload.message === 'string' && payload.message.trim()) {
+      return payload.message.trim();
+    }
+  }
+  return fallback;
+}
+
+/**
+ * Escape HTML special characters before interpolating into print window HTML.
+ */
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Resolve semantic transaction type, supporting both native chip_fill / table_credit
+ * rows and CHECK-constraint fallback rows prefixed with [CHIP FILL] / [TABLE CREDIT].
+ */
+export function resolveTxType(tx) {
+  if (!tx) return 'buy_in';
+  if (tx.effective_type) return tx.effective_type;
+  if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
+  const notes = String(tx.notes || '');
+  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
+  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  return tx.type || 'buy_in';
+}
+
+const TX_META = {
+  buy_in: {
+    title: 'Cash Game Buy-In Receipt',
+    heading: 'BUY-IN',
+    label: 'Buy-In',
+    sign: '+',
+    tone: 'emerald',
+  },
+  add_on: {
+    title: 'Cash Game Add-On Receipt',
+    heading: 'ADD-ON',
+    label: 'Add-On',
+    sign: '+',
+    tone: 'emerald',
+  },
+  cash_out: {
+    title: 'Cash-Out Receipt',
+    heading: 'CASH-OUT',
+    label: 'Cash-Out',
+    sign: '-',
+    tone: 'crimson',
+  },
+  time_purchase: {
+    title: 'Time Purchase Receipt',
+    heading: 'TIME PURCHASE',
+    label: 'Time Purchase',
+    sign: '+',
+    tone: 'cyan',
+  },
+  membership: {
+    title: 'Membership Receipt',
+    heading: 'MEMBERSHIP',
+    label: 'Membership',
+    sign: '+',
+    tone: 'cobalt',
+  },
+  chip_fill: {
+    title: 'Table Chip Fill Receipt',
+    heading: 'CHIP FILL',
+    label: 'Chip Fill',
+    sign: '-',
+    tone: 'cyan',
+  },
+  table_credit: {
+    title: 'Table Credit Receipt',
+    heading: 'TABLE CREDIT',
+    label: 'Table Credit',
+    sign: '+',
+    tone: 'cobalt',
+  },
+  void: {
+    title: 'Void / Refund Receipt',
+    heading: 'VOID / REFUND',
+    label: 'Void / Refund',
+    sign: '-',
+    tone: 'crimson',
+  },
+};
+
+export function getTxDisplayMeta(tx) {
+  const type = resolveTxType(tx);
+  const base = TX_META[type] || {
+    title: 'Cashier Receipt',
+    heading: 'TRANSACTION',
+    label: 'Transaction',
+    sign: '',
+    tone: 'cobalt',
+  };
+  if (tx?.voided_at && type !== 'void') {
+    return {
+      ...base,
+      heading: `${base.heading} (VOIDED)`,
+      label: `${base.label} (Voided)`,
+      tone: 'crimson',
+    };
+  }
+  return base;
+}
+
+/**
+ * Resolve the scannable QR code payload for printing a member card.
+ * MUST return `qr_code` (preferred, e.g. CMD-...) or `member_number`.
+ * NEVER falls back to `member.id` (UUID), which is unscannable by ScanMemberModal
+ * and `/api/commander/members/scan`.
+ */
+export function getMemberCardQrPayload(member) {
+  if (!member || typeof member !== 'object') return null;
+  const qr = typeof member.qr_code === 'string' ? member.qr_code.trim() : '';
+  if (qr) return qr;
+  const num = typeof member.member_number === 'string' ? member.member_number.trim() : '';
+  if (num) return num;
+  return null;
+}
+
+function roundMoney(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+export function formatCurrency(amount) {
+  const n = roundMoney(amount);
+  const abs = Math.abs(n);
+  const formatted = abs.toLocaleString(undefined, {
+    minimumFractionDigits: Number.isInteger(abs) ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return n < 0 ? `-$${formatted}` : `$${formatted}`;
+}
+
+/**
+ * Compute Live Daily Cage Drawer Reconciliation from server summary + transactions list.
+ * Prefers server summary fields when provided, while guaranteeing clean numeric defaults
+ * even if the API returns partial data or an empty array.
+ */
+export function computeDrawerReconciliation(transactions = [], serverSummary = null, openingBank = 0) {
+  const list = Array.isArray(transactions) ? transactions : [];
+  const active = list.filter(t => !t.voided_at && resolveTxType(t) !== 'void');
+  const voided = list.filter(t => !!t.voided_at && resolveTxType(t) !== 'void');
+
+  const sumType = (types) => roundMoney(
+    active
+      .filter(t => types.includes(resolveTxType(t)))
+      .reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0)
+  );
+
+  const clientBuyInsOnly = sumType(['buy_in', 'add_on']);
+  const clientCashOuts = sumType(['cash_out']);
+  const clientTimeSales = sumType(['time_purchase']);
+  const clientMemberships = sumType(['membership']);
+  const clientChipFills = sumType(['chip_fill']);
+  const clientTableCredits = sumType(['table_credit']);
+  const clientVoidTotal = roundMoney(voided.reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0));
+
+  let clientCashIn = 0;
+  let clientCardIn = 0;
+  let clientCompIn = 0;
+  let clientOtherIn = 0;
+  let clientCashOutCash = 0;
+
+  for (const t of active) {
+    const type = resolveTxType(t);
+    const amt = parseFloat(t.amount) || 0;
+    const method = String(t.payment_method || 'cash').toLowerCase();
+    if (['buy_in', 'add_on', 'time_purchase', 'membership'].includes(type)) {
+      if (method === 'cash') clientCashIn += amt;
+      else if (method === 'card' || method === 'credit') clientCardIn += amt;
+      else if (method === 'comp') clientCompIn += amt;
+      else clientOtherIn += amt;
+    } else if (type === 'cash_out') {
+      if (method === 'cash') clientCashOutCash += amt;
+    }
+  }
+
+  const s = serverSummary && typeof serverSummary === 'object' ? serverSummary : null;
+  const byMethod = s?.by_payment_method && typeof s.by_payment_method === 'object' ? s.by_payment_method : null;
+
+  const buyIns = s?.buy_ins_only !== undefined ? roundMoney(s.buy_ins_only) : clientBuyInsOnly;
+  const cashOuts = s?.total_cash_outs !== undefined ? roundMoney(s.total_cash_outs) : clientCashOuts;
+  const timeCollected = s?.total_time_sales !== undefined ? roundMoney(s.total_time_sales) : clientTimeSales;
+  const memberships = s?.total_memberships !== undefined ? roundMoney(s.total_memberships) : clientMemberships;
+  const chipFills = s?.total_chip_fills !== undefined ? roundMoney(s.total_chip_fills) : clientChipFills;
+  const tableCredits = s?.total_table_credits !== undefined ? roundMoney(s.total_table_credits) : clientTableCredits;
+  const voidCount = s?.void_count !== undefined ? Number(s.void_count) || 0 : voided.length;
+  const voidTotal = s?.void_total !== undefined ? roundMoney(s.void_total) : clientVoidTotal;
+
+  const cashIn = byMethod?.cash_in !== undefined ? roundMoney(byMethod.cash_in) : roundMoney(clientCashIn);
+  const cashOutCash = byMethod?.cash_out !== undefined ? roundMoney(byMethod.cash_out) : roundMoney(clientCashOutCash);
+  const cardIn = byMethod?.card_in !== undefined ? roundMoney(byMethod.card_in) : roundMoney(clientCardIn);
+  const compIn = byMethod?.comp_in !== undefined ? roundMoney(byMethod.comp_in) : roundMoney(clientCompIn);
+  const otherIn = byMethod?.other_in !== undefined ? roundMoney(byMethod.other_in) : roundMoney(clientOtherIn);
+
+  const bank = roundMoney(openingBank);
+  const netCashFlow = s?.expected_cash_drawer !== undefined
+    ? roundMoney(s.expected_cash_drawer)
+    : roundMoney(cashIn - cashOutCash);
+
+  return {
+    buyIns,
+    cashOuts,
+    netChipDrop: roundMoney(buyIns - cashOuts),
+    timeCollected,
+    memberships,
+    chipFills,
+    tableCredits,
+    netTableChips: roundMoney(tableCredits - chipFills),
+    voidCount,
+    voidTotal,
+    cashIn,
+    cashOutCash,
+    cardIn,
+    compIn,
+    otherIn,
+    openingBank: bank,
+    expectedCashDrawer: roundMoney(bank + netCashFlow),
+    netCashFlow,
+  };
+}
+
+/**
+ * Build 80mm thermal receipt HTML for ANY transaction type.
+ * Every dynamic value is HTML-escaped to prevent injection.
+ */
+export function buildThermalReceiptHtml(tx, options = {}) {
+  const type = resolveTxType(tx);
+  const meta = getTxDisplayMeta(tx);
+  const venueName = escapeHtml(options.venueName || tx?.venue_name || 'SMARTER.POKER');
+  const playerName = escapeHtml(tx?.player_name || 'Walk-Up');
+  const staffName = tx?.staff_name ? escapeHtml(tx.staff_name) : '';
+  const paymentLabel = escapeHtml(cashTxPaymentMethodLabel(tx?.payment_method || 'cash').toUpperCase());
+  const amountNum = parseFloat(tx?.amount) || 0;
+  const amountFormatted = escapeHtml(formatCurrency(amountNum));
+  const timestamp = escapeHtml(new Date(tx?.created_at || tx?.timestamp || Date.now()).toLocaleString());
+  const txIdShort = tx?.id ? escapeHtml(String(tx.id).slice(0, 8).toUpperCase()) : '';
+
+  const extraRows = [];
+  if (tx?.table_number) {
+    extraRows.push(`<div class="row sm"><span>Table:</span><span class="bold">Table #${escapeHtml(tx.table_number)}</span></div>`);
+  }
+  if (tx?.seat_number) {
+    extraRows.push(`<div class="row sm"><span>Seat:</span><span class="bold">Seat ${escapeHtml(tx.seat_number)}</span></div>`);
+  }
+  if (type === 'time_purchase') {
+    if (tx?.timeLabel) {
+      extraRows.push(`<div class="row sm"><span>Time Added:</span><span class="bold">${escapeHtml(tx.timeLabel)}</span></div>`);
+    }
+    if (tx?.new_balance_minutes !== undefined && tx?.new_balance_minutes !== null) {
+      const balH = Math.floor((tx.new_balance_minutes || 0) / 60);
+      const balM = (tx.new_balance_minutes || 0) % 60;
+      extraRows.push(`<div class="row sm"><span>New Balance:</span><span class="bold">${balH}h ${balM}m</span></div>`);
+    }
+  }
+  if (type === 'membership') {
+    if (tx?.tier) {
+      extraRows.push(`<div class="row sm"><span>Tier:</span><span class="bold">${escapeHtml(tx.tier)}</span></div>`);
+    }
+    if (tx?.expires) {
+      extraRows.push(`<div class="row sm"><span>Expires:</span><span class="bold">${escapeHtml(tx.expires)}</span></div>`);
+    }
+  }
+  if (tx?.notes) {
+    extraRows.push(`<div class="row sm"><span>Notes:</span><span class="bold">${escapeHtml(tx.notes)}</span></div>`);
+  }
+  if (tx?.voided_at && tx?.void_reason) {
+    extraRows.push(`<div class="row sm"><span>Void Reason:</span><span class="bold">${escapeHtml(tx.void_reason)}</span></div>`);
+  }
+
+  return `<!DOCTYPE html><html><head><title>${escapeHtml(meta.title)}</title>
+<style>
+  @page { margin: 0; size: 80mm auto; }
+  body { font-family: 'Courier New', monospace; margin: 0; padding: 0; color: #000; }
+  .receipt { width: 72mm; padding: 4mm; margin: 0 auto; }
+  .center { text-align: center; }
+  .bold { font-weight: bold; }
+  .big { font-size: 24px; }
+  .med { font-size: 14px; }
+  .sm { font-size: 11px; }
+  .divider { border-top: 1px dashed #000; margin: 3mm 0; }
+  .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 1mm; }
+</style></head><body>
+<div class="receipt">
+  <div class="center bold med">${venueName}</div>
+  <div class="center sm">${escapeHtml(meta.title)}</div>
+  <div class="divider"></div>
+  <div class="center bold med">${escapeHtml(meta.heading)}</div>
+  <div class="divider"></div>
+  <div class="row sm"><span>${type === 'chip_fill' || type === 'table_credit' ? 'Table / Runner:' : 'Player:'}</span><span class="bold">${playerName}</span></div>
+  ${extraRows.join('\n  ')}
+  ${staffName ? `<div class="row sm"><span>Processed By:</span><span class="bold">${staffName}</span></div>` : ''}
+  ${txIdShort ? `<div class="row sm"><span>Receipt #:</span><span class="bold">${txIdShort}</span></div>` : ''}
+  <div class="divider"></div>
+  <div class="center bold big">${amountFormatted}</div>
+  <div class="center sm">${paymentLabel}</div>
+  <div class="divider"></div>
+  <div class="sm center" style="opacity:0.65">${timestamp}</div>
+  <div class="sm center" style="opacity:0.45;margin-top:1mm">Smarter.Poker</div>
+</div></body></html>`;
+}
+
+/**
+ * Open a browser print window for an 80mm thermal receipt.
+ * Returns true if opened, false if blocked by a popup blocker.
+ */
+export function printThermalReceipt(tx, options = {}) {
+  if (typeof window === 'undefined') return false;
+  const printWindow = window.open('', '_blank', 'width=400,height=600');
+  if (!printWindow) return false;
+  const html = buildThermalReceiptHtml(tx, options);
+  printWindow.document.write(html);
+  printWindow.document.close();
+  setTimeout(() => {
+    try {
+      printWindow.print();
+      printWindow.close();
+    } catch { /* ignore closed print window */ }
+  }, 450);
+  return true;
+}
+
+/**
+ * Build printable 86mm x 54mm Member Card HTML.
+ * Encodes `getMemberCardQrPayload(member)` (`qr_code` or `member_number`) — NEVER `member.id` UUID.
+ */
+export function buildMemberCardHtml(member, venueName = 'SMARTER.POKER') {
+  const qrPayload = getMemberCardQrPayload(member);
+  if (!qrPayload) return null;
+
+  const rawName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Member';
+  const tierRaw = member.membership_tier
+    ? member.membership_tier.charAt(0).toUpperCase() + member.membership_tier.slice(1)
+    : 'Standard';
+  const displayId = member.member_number || qrPayload;
+
+  const safeVenue = escapeHtml(venueName);
+  const safeName = escapeHtml(rawName);
+  const safeTier = escapeHtml(tierRaw);
+  const safeDisplayId = escapeHtml(displayId);
+  const encodedQr = encodeURIComponent(qrPayload);
+
+  return `<!DOCTYPE html><html><head><title>Member Card</title>
+<style>
+  @page { margin: 0; size: 86mm 54mm; }
+  body { margin: 0; padding: 0; font-family: 'Inter', 'Segoe UI', Arial, sans-serif; }
+  .card { width: 86mm; height: 54mm; background: linear-gradient(135deg, #040D18, #0A1829, #132A42); color: #F2F7FF; position: relative; overflow: hidden; box-sizing: border-box; padding: 4mm; display: flex; flex-direction: column; justify-content: space-between; }
+  .card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00D4FF, transparent); }
+  .card::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, #00D4FF, transparent); }
+  .logo { font-size: 13px; font-weight: 800; letter-spacing: 0.1em; color: #00D4FF; }
+  .name { font-size: 16px; font-weight: 700; margin: 2mm 0 1mm; max-width: 50mm; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tier { font-size: 10px; font-weight: 600; color: #BDD0E2; text-transform: uppercase; letter-spacing: 0.15em; }
+  .id { font-size: 9px; color: #86DAFF; margin-top: 1mm; }
+  .qr { position: absolute; right: 4mm; top: 50%; transform: translateY(-50%); }
+  .qr img { width: 22mm; height: 22mm; border-radius: 2px; background: #FFFFFF; padding: 1mm; }
+</style></head><body>
+<div class="card">
+  <div class="logo">${safeVenue}</div>
+  <div>
+    <div class="name">${safeName}</div>
+    <div class="tier">${safeTier} Member</div>
+    <div class="id">ID: ${safeDisplayId}</div>
+  </div>
+  <div class="qr"><img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodedQr}" alt="QR Code" /></div>
+</div>
+</body></html>`;
+}

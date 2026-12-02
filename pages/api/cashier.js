@@ -1,11 +1,13 @@
 /**
  * Cash Game Transactions API
  * GET /api/commander/cashier?venue_id=X - List transactions (optional: table_number, session_id, type, date)
- * POST /api/commander/cashier - Record buy-in, cash-out, add-on, time_purchase, or membership
- * PATCH /api/commander/cashier - Mark a transaction as voided (sets voided_at, voided_by, void_reason)
+ * POST /api/commander/cashier - Record buy_in, cash_out, add_on, time_purchase, membership, chip_fill, table_credit, or void
+ * PATCH /api/commander/cashier - Mark a transaction as voided (atomic double-void protection)
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { normalizeCashTxPaymentMethod } from '../../src/lib/commander/paymentMethods';
 import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -14,32 +16,159 @@ import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-const VALID_TYPES = ['buy_in', 'cash_out', 'add_on', 'time_purchase', 'membership', 'void'];
+export const VALID_TYPES = [
+  'buy_in',
+  'cash_out',
+  'add_on',
+  'time_purchase',
+  'membership',
+  'chip_fill',
+  'table_credit',
+  'void',
+];
+
 // Upper bound on a single cashier transaction (column is numeric(10,2)).
 const MAX_TXN_AMOUNT = 1000000;
 
-// Auth: STAFF - requires valid staff session
+function roundMoney(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * Resolve semantic transaction type, supporting both native chip_fill / table_credit
+ * rows and legacy CHECK-constraint fallback rows tagged with [CHIP FILL] / [TABLE CREDIT].
+ */
+export function classifyCashTxType(tx) {
+  if (!tx) return 'buy_in';
+  if (tx.type === 'chip_fill' || tx.type === 'table_credit') return tx.type;
+  const notes = String(tx.notes || '');
+  if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
+  if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  return tx.type || 'buy_in';
+}
+
+function normalizeRow(tx) {
+  const effectiveType = classifyCashTxType(tx);
+  return {
+    ...tx,
+    type: effectiveType,
+    effective_type: effectiveType,
+  };
+}
+
+function buildDailySummary(transactions) {
+  const active = transactions.filter(t => !t.voided_at && t.type !== 'void');
+  const voided = transactions.filter(t => !!t.voided_at && t.type !== 'void');
+
+  const buyInsOnly = active.filter(t => t.type === 'buy_in' || t.type === 'add_on');
+  const timeSales = active.filter(t => t.type === 'time_purchase');
+  const memberships = active.filter(t => t.type === 'membership');
+  const cashOuts = active.filter(t => t.type === 'cash_out');
+  const chipFills = active.filter(t => t.type === 'chip_fill');
+  const tableCredits = active.filter(t => t.type === 'table_credit');
+
+  const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+
+  const buyInsOnlyTotal = sum(buyInsOnly);
+  const timeSalesTotal = sum(timeSales);
+  const membershipsTotal = sum(memberships);
+  const totalCashOuts = sum(cashOuts);
+  const totalChipFills = sum(chipFills);
+  const totalTableCredits = sum(tableCredits);
+
+  // Backwards-compatible total_buy_ins includes buy_in + add_on + time_purchase + membership
+  const allMoneyIn = [...buyInsOnly, ...timeSales, ...memberships];
+  const totalMoneyIn = sum(allMoneyIn);
+
+  let cashIn = 0;
+  let cardIn = 0;
+  let compIn = 0;
+  let chipsIn = 0;
+  let otherIn = 0;
+  for (const t of allMoneyIn) {
+    const amt = parseFloat(t.amount) || 0;
+    const method = String(t.payment_method || 'cash').toLowerCase();
+    if (method === 'cash') cashIn += amt;
+    else if (method === 'card' || method === 'credit') cardIn += amt;
+    else if (method === 'comp') compIn += amt;
+    else if (method === 'chips') chipsIn += amt;
+    else otherIn += amt;
+  }
+
+  let cashOutPaidCash = 0;
+  let cashOutOther = 0;
+  for (const t of cashOuts) {
+    const amt = parseFloat(t.amount) || 0;
+    const method = String(t.payment_method || 'cash').toLowerCase();
+    if (method === 'cash') cashOutPaidCash += amt;
+    else cashOutOther += amt;
+  }
+
+  cashIn = roundMoney(cashIn);
+  cashOutPaidCash = roundMoney(cashOutPaidCash);
+  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash);
+
+  return {
+    total_buy_ins: totalMoneyIn,
+    buy_ins_only: buyInsOnlyTotal,
+    buy_ins_only_count: buyInsOnly.length,
+    total_cash_outs: totalCashOuts,
+    buy_in_count: allMoneyIn.length,
+    cash_out_count: cashOuts.length,
+    total_time_sales: timeSalesTotal,
+    time_sale_count: timeSales.length,
+    total_memberships: membershipsTotal,
+    membership_count: memberships.length,
+    total_chip_fills: totalChipFills,
+    chip_fill_count: chipFills.length,
+    total_table_credits: totalTableCredits,
+    table_credit_count: tableCredits.length,
+    net_drop: roundMoney(totalMoneyIn - totalCashOuts),
+    net_chip_drop: roundMoney(buyInsOnlyTotal - totalCashOuts),
+    net_table_chips: roundMoney(totalTableCredits - totalChipFills),
+    void_count: voided.length,
+    void_total: sum(voided),
+    expected_cash_drawer: expectedCashDrawer,
+    by_payment_method: {
+      cash_in: cashIn,
+      cash_out: cashOutPaidCash,
+      cash_net: expectedCashDrawer,
+      card_in: roundMoney(cardIn),
+      comp_in: roundMoney(compIn),
+      chips_in: roundMoney(chipsIn),
+      other_in: roundMoney(otherIn),
+      cash_out_other: roundMoney(cashOutOther),
+    },
+  };
+}
+
+// Auth: STAFF - requires valid staff session (Owner JWT or PIN terminal)
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
+    } else if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff = await guardStaff(req, res); if (!staff) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
 
     if (req.method === 'GET') return handleGet(req, res, staff);
     if (req.method === 'POST') return handlePost(req, res, staff);
     if (req.method === 'PATCH') return handlePatch(req, res, staff);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -49,48 +178,48 @@ export default async function handler(req, res) {
 
 async function handleGet(req, res, staff) {
   try {
-    const { table_number, session_id, type, date, player_name, limit: rawLimit = '100' } = req.query;
-    const venue_id = req.query.venue_id || staff.venue_id;
-    if (!venue_id) return res.status(400).json({ success: false, error: 'venue_id required' });
-    const limit = Math.min(parseInt(rawLimit) || 100, 500);
+    const { table_number, session_id, type, date, player_name, limit: rawLimit = '100' } = req.query || {};
+    const venue_id = req.query?.venue_id || staff.venue_id;
+    if (!venue_id) {
+      return res.status(400).json({ success: false, error: 'Venue ID Required' });
+    }
+
+    if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Ledger')) return;
+
+    const limit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 500);
 
     let query = getSupabase()
       .from('commander_cash_transactions')
       .select('*')
       .eq('venue_id', venue_id)
       .order('created_at', { ascending: false })
-      .limit(parseInt(limit));
+      .limit(limit);
 
-    if (table_number) query = query.eq('table_number', parseInt(table_number));
+    if (table_number) query = query.eq('table_number', parseInt(table_number, 10));
     if (session_id) query = query.eq('session_id', session_id);
-    if (type) query = query.eq('type', type);
+    if (type && type !== 'chip_fill' && type !== 'table_credit') {
+      query = query.eq('type', type);
+    }
     if (player_name) query = query.eq('player_name', player_name);
     if (date) {
       // `date` is a venue business day: local midnight to local midnight.
-      // setHours() on the server meant UTC on Vercel, so the evening drawer
-      // (from 6 PM Central) fell into the next day's totals.
       const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-      const day = businessDayRange(isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone), timeZone);
+      const day = businessDayRange(
+        isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone),
+        timeZone
+      );
       if (day) query = query.gte('created_at', day.start).lt('created_at', day.end);
     }
 
     const { data, error } = await query;
     if (error) throw error;
 
-    const transactions = data || [];
-    // Exclude voided transactions AND void audit records from summary calculations
-    // void-type records are audit trail only - the original transaction is already excluded via voided_at
-    const active = transactions.filter(t => !t.voided_at && t.type !== 'void');
-    const buyIns = active.filter(t => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type));
-    const cashOuts = active.filter(t => ['cash_out'].includes(t.type));
+    let transactions = (data || []).map(normalizeRow);
+    if (type) {
+      transactions = transactions.filter(t => t.type === type);
+    }
 
-    const summary = {
-      total_buy_ins: buyIns.reduce((s, t) => s + parseFloat(t.amount), 0),
-      total_cash_outs: cashOuts.reduce((s, t) => s + parseFloat(t.amount), 0),
-      buy_in_count: buyIns.length,
-      cash_out_count: cashOuts.length,
-      net_drop: buyIns.reduce((s, t) => s + parseFloat(t.amount), 0) - cashOuts.reduce((s, t) => s + parseFloat(t.amount), 0),
-    };
+    const summary = buildDailySummary(transactions);
 
     return res.status(200).json({ success: true, data: transactions, summary });
   } catch (err) {
@@ -101,100 +230,177 @@ async function handleGet(req, res, staff) {
 
 async function handlePost(req, res, staff) {
   try {
-    const { venue_id, session_id, player_name, table_number, seat_number, type, amount, chip_count, payment_method, notes, pin_verified_by } = req.body;
+    const {
+      venue_id: rawVenueId,
+      session_id,
+      player_name: rawPlayerName,
+      table_number,
+      seat_number,
+      type,
+      amount,
+      chip_count,
+      payment_method,
+      notes: rawNotes,
+      pin_verified_by,
+    } = req.body || {};
+
+    const venue_id = rawVenueId || staff.venue_id;
+    const isTableChipOp = type === 'chip_fill' || type === 'table_credit';
+    const parsedTableNumber = table_number !== undefined && table_number !== null && table_number !== ''
+      ? parseInt(table_number, 10)
+      : null;
+
+    const player_name = (typeof rawPlayerName === 'string' && rawPlayerName.trim())
+      ? rawPlayerName.trim()
+      : (isTableChipOp ? (parsedTableNumber ? `Table ${parsedTableNumber}` : 'Floor Cage') : '');
 
     if (!venue_id || !player_name || !type) {
-      return res.status(400).json({ success: false, error: 'venue_id, player_name, and type required' });
+      return res.status(400).json({ success: false, error: 'Venue ID, Player Name, And Type Required' });
     }
 
-    // BUG #252 FIX: Enforce staff can only create transactions in their own venue
-    if (staff.venue_id && String(venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Cannot Create Transactions For Another Venue' });
-    }
+    if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
+
     if (!VALID_TYPES.includes(type)) {
-      return res.status(400).json({ success: false, error: `type must be one of: ${VALID_TYPES.join(', ')}` });
+      return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
     }
-    // 2026-07-28 audit fix: `parseFloat(amount) || 0` recorded $0 for a garbled
-    // amount instead of rejecting it - parseFloat('abc') is NaN which `|| 0`
-    // turned into a silent zero-dollar transaction, and parseFloat('12abc')
-    // silently became 12. Coerce strictly with Number() and reject anything that
-    // is not a finite, in-range value. amount stays optional (it is not required
-    // above); only a supplied-but-unparseable amount is rejected.
+
+    if (isTableChipOp && (!Number.isInteger(parsedTableNumber) || parsedTableNumber <= 0)) {
+      return res.status(400).json({ success: false, error: 'Valid Table Number Required' });
+    }
+
     const amountProvided = amount !== undefined && amount !== null && amount !== '';
     const parsedAmount = amountProvided
       ? ((typeof amount === 'number' || typeof amount === 'string') ? Number(amount) : NaN)
       : 0;
     if (!Number.isFinite(parsedAmount) || parsedAmount < 0 || parsedAmount > MAX_TXN_AMOUNT) {
-      return res.status(400).json({ success: false, error: `amount must be a number between 0 and ${MAX_TXN_AMOUNT}` });
+      return res.status(400).json({ success: false, error: 'Invalid Transaction Amount' });
+    }
+    if (['buy_in', 'cash_out', 'chip_fill', 'table_credit'].includes(type) && parsedAmount <= 0) {
+      return res.status(400).json({ success: false, error: 'Amount Must Be Greater Than Zero' });
     }
 
-    const { data, error } = await getSupabase()
+    const defaultMethod = isTableChipOp ? 'chips' : 'cash';
+    const normalizedMethod = normalizeCashTxPaymentMethod(payment_method, defaultMethod);
+
+    let notes = typeof rawNotes === 'string' && rawNotes.trim() ? rawNotes.trim() : null;
+    if (type === 'chip_fill') {
+      const prefix = '[CHIP FILL]';
+      if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
+      else if (!notes.startsWith(prefix)) notes = `${prefix} Table #${parsedTableNumber} - ${notes}`;
+    } else if (type === 'table_credit') {
+      const prefix = '[TABLE CREDIT]';
+      if (!notes) notes = `${prefix} Table #${parsedTableNumber}`;
+      else if (!notes.startsWith(prefix)) notes = `${prefix} Table #${parsedTableNumber} - ${notes}`;
+    }
+
+    const parsedSeatNumber = seat_number !== undefined && seat_number !== null && seat_number !== ''
+      ? parseInt(seat_number, 10)
+      : null;
+
+    const baseRow = {
+      venue_id,
+      session_id: session_id || null,
+      player_name,
+      table_number: Number.isInteger(parsedTableNumber) ? parsedTableNumber : null,
+      seat_number: Number.isInteger(parsedSeatNumber) ? parsedSeatNumber : null,
+      type,
+      amount: roundMoney(parsedAmount),
+      chip_count: chip_count !== undefined && chip_count !== null && chip_count !== ''
+        ? roundMoney(parseFloat(chip_count) || parsedAmount)
+        : roundMoney(parsedAmount),
+      payment_method: normalizedMethod,
+      processed_by: pin_verified_by || staff.id,
+      notes,
+    };
+
+    let insertResult = await getSupabase()
       .from('commander_cash_transactions')
-      .insert({
-        venue_id,
-        session_id: session_id || null,
-        player_name,
-        table_number: table_number ? parseInt(table_number) : null,
-        seat_number: seat_number ? parseInt(seat_number) : null,
-        type,
-        amount: parsedAmount,
-        chip_count: chip_count ? parseFloat(chip_count) : parsedAmount,
-        payment_method: payment_method || 'cash',
-        processed_by: pin_verified_by || staff.id,
-        notes: notes || null,
-      })
+      .insert(baseRow)
       .select()
       .maybeSingle();
 
-    if (error) throw error;
-    if (!data) return res.status(500).json({ success: false, error: 'Failed To Record Transaction' });
+    // Compatibility with live DB CHECK constraint on commander_cash_transactions.type:
+    // if chip_fill / table_credit violates CHECK (23514), persist under a constraint-safe
+    // type with payment_method='chips' and the structured [CHIP FILL]/[TABLE CREDIT] prefix
+    // so classifyCashTxType() and daily reconciliation classify it cleanly without failing.
+    if (insertResult.error && String(insertResult.error.code) === '23514' && isTableChipOp) {
+      const fallbackType = type === 'chip_fill' ? 'cash_out' : 'add_on';
+      insertResult = await getSupabase()
+        .from('commander_cash_transactions')
+        .insert({
+          ...baseRow,
+          type: fallbackType,
+          payment_method: 'chips',
+        })
+        .select()
+        .maybeSingle();
+    }
+
+    if (insertResult.error) throw insertResult.error;
+    if (!insertResult.data) {
+      return res.status(500).json({ success: false, error: 'Failed To Record Transaction' });
+    }
+
+    const saved = normalizeRow(insertResult.data);
 
     // Audit log
     await logAction({ action: `cashier_${type}`, category: 'cashier' }, {
       venueId: venue_id,
       staffId: pin_verified_by || staff.id,
-      targetId: data.id,
+      targetId: saved.id,
       targetType: 'commander_cash_transactions',
       targetName: player_name,
-      metadata: { amount: parsedAmount, method: payment_method },
-      req
+      metadata: {
+        amount: roundMoney(parsedAmount),
+        method: normalizedMethod,
+        table_number: baseRow.table_number,
+      },
+      req,
     });
 
-    // Get updated player totals for this session - EXCLUDE voided transactions
+    // Updated player totals for this session - EXCLUDE voided and table-chip rows
     let playerTotals = null;
     if (session_id) {
       const { data: txns } = await getSupabase()
         .from('commander_cash_transactions')
-        .select('type, amount, voided_at')
-        .eq('session_id', session_id);
+        .select('type, amount, voided_at, notes')
+        .eq('session_id', session_id)
+        .eq('venue_id', venue_id);
 
       if (txns) {
-        const active = txns.filter(t => !t.voided_at && t.type !== 'void');
-        const ins = active.filter(t => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type)).reduce((s, t) => s + parseFloat(t.amount), 0);
-        const outs = active.filter(t => ['cash_out'].includes(t.type)).reduce((s, t) => s + parseFloat(t.amount), 0);
-        playerTotals = { total_bought: ins, total_cashed: outs, net: outs - ins };
+        const active = txns.map(normalizeRow).filter(t => !t.voided_at && t.type !== 'void');
+        const ins = roundMoney(
+          active
+            .filter(t => ['buy_in', 'add_on', 'time_purchase', 'membership'].includes(t.type))
+            .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
+        );
+        const outs = roundMoney(
+          active
+            .filter(t => t.type === 'cash_out')
+            .reduce((s, t) => s + (parseFloat(t.amount) || 0), 0)
+        );
+        playerTotals = { total_bought: ins, total_cashed: outs, net: roundMoney(outs - ins) };
       }
     }
 
-    return res.status(201).json({ success: true, data, player_totals: playerTotals });
+    return res.status(201).json({ success: true, data: saved, player_totals: playerTotals });
   } catch (err) {
     console.warn('Cashier POST error:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-// PATCH - Mark transaction as voided (audit trail)
+// PATCH - Mark transaction as voided (atomic conditional update prevents double-void)
 async function handlePatch(req, res, staff) {
   try {
-    const { transaction_id, voided_by, void_reason } = req.body;
+    const { transaction_id, void_reason } = req.body || {};
     if (!transaction_id) {
-      return res.status(400).json({ success: false, error: 'transaction_id required' });
+      return res.status(400).json({ success: false, error: 'Transaction ID Required' });
     }
 
-    // SAFEGUARD: Fetch the transaction first to verify it exists and isn't already voided
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id')
+      .select('id, voided_at, venue_id, type')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -202,43 +408,48 @@ async function handlePatch(req, res, staff) {
       return res.status(404).json({ success: false, error: 'Transaction Not Found' });
     }
 
-    // SAFEGUARD: Prevent double-void - already voided transactions cannot be voided again
+    // Fail-closed venue scope check BEFORE revealing void status
+    if (denyCrossVenue(res, staff, existing, 'Transaction')) return;
+
+    if (existing.type === 'void') {
+      return res.status(400).json({ success: false, error: 'Cannot Void A Void Audit Record' });
+    }
+
     if (existing.voided_at) {
       return res.status(400).json({ success: false, error: 'Transaction Already Voided', data: existing });
     }
 
-    // SAFEGUARD: Scope to venue - staff can only void transactions in their venue
-    // BUG #254 FIX: Always use staff.venue_id, never fall back to req.body
-    if (staff.venue_id && existing.venue_id && String(existing.venue_id) !== String(staff.venue_id)) {
-      return res.status(403).json({ success: false, error: 'Cannot Void Transactions From Another Venue' });
-    }
-
+    // Conditional `.is('voided_at', null)` closes concurrent double-void races
     const { data, error } = await getSupabase()
       .from('commander_cash_transactions')
       .update({
         voided_at: new Date().toISOString(),
-        voided_by: staff.id, // BUG #253 FIX: Always use authenticated staff.id, never trust client input
-        void_reason: void_reason || 'Voided by staff',
+        voided_by: staff.id,
+        void_reason: void_reason || 'Voided By Staff',
       })
       .eq('id', transaction_id)
+      .eq('venue_id', existing.venue_id)
+      .is('voided_at', null)
       .select()
       .maybeSingle();
 
     if (error) throw error;
+    if (!data) {
+      return res.status(409).json({ success: false, error: 'Transaction Already Voided' });
+    }
 
-    // Audit log
     await logAction({ action: 'cashier_void', category: 'cashier' }, {
       venueId: existing.venue_id,
       staffId: staff.id,
       targetId: transaction_id,
       targetType: 'commander_cash_transactions',
-      metadata: { reason: void_reason },
-      req
+      metadata: { reason: void_reason || 'Voided By Staff' },
+      req,
     });
 
-    return res.status(200).json({ success: true, data });
+    return res.status(200).json({ success: true, data: normalizeRow(data) });
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Cashier PATCH error:', err);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

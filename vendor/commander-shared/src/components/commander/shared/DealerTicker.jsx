@@ -11,7 +11,7 @@
  *   - Custom ticker messages from venue settings
  * 
  * Props:
- *   accentColor: string (hex) - ticker text color (default: #86DAFF gold)
+ *   accentColor: string (hex) - ticker text color (default: #86DAFF)
  *   bgColor: string (hex) - background color (default: transparent)
  *   fontSize: number - font size in px (default: 18)
  *   borderColor: string - top border color (default: #333)
@@ -20,12 +20,36 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import { useCommanderSync } from '../../../lib/commander/useCommanderSync';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { getVenueId } from '../../../lib/commander/clientAuth';
 
 const PUSH_THRESHOLD = 30; // minutes
 
+function isPlainObject(v) {
+    return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+function apiData(json) {
+    return isPlainObject(json) && isPlainObject(json.data) ? json.data : {};
+}
+
+function asArray(v) {
+    return Array.isArray(v) ? v : [];
+}
+
+function extractList(json, key) {
+    const payload = apiData(json);
+    if (Array.isArray(payload[key])) return payload[key];
+    if (isPlainObject(json) && Array.isArray(json.data)) return json.data;
+    if (isPlainObject(json) && Array.isArray(json[key])) return json[key];
+    return [];
+}
+
 function minutesSince(dateStr) {
     if (!dateStr) return 0;
-    return Math.floor((Date.now() - new Date(dateStr).getTime()) / 60000);
+    const ms = new Date(dateStr).getTime();
+    if (Number.isNaN(ms)) return 0;
+    return Math.max(0, Math.floor((Date.now() - ms) / 60000));
 }
 
 export default function DealerTicker({
@@ -42,63 +66,81 @@ export default function DealerTicker({
     const [announcements, setAnnouncements] = useState([]);
     const [tickerMessage, setTickerMessage] = useState('');
 
-    const fetchAllData = useCallback(async () => {
+    const fetchAllData = useCallback(async (signal) => {
         try {
-            const staff = JSON.parse(localStorage.getItem('commander_staff') || '{}');
-            const venueId = staff.venue_id || '';
-            if (!venueId) return;
-            const headers = {
-                Authorization: `Bearer ${staff.token || ''}`,
-                'x-staff-session': localStorage.getItem('commander_staff') || ''
-            };
+            const activeVenueId = getVenueId();
+            if (!activeVenueId) return;
+            const fetchOpts = signal instanceof AbortSignal ? { signal } : {};
+            const safeJson = (url) =>
+                commanderFetch(url, fetchOpts)
+                    .then(r => (r.ok ? r.json().catch(() => null) : null))
+                    .catch(() => null);
 
             const [dRes, rRes, pRes, aRes, sRes] = await Promise.all([
-                fetch(`/api/commander/dealers?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({})),
-                fetch(`/api/commander/dealers/rotations?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({})),
-                fetch(`/api/commander/promotions?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({})),
-                fetch(`/api/commander/announcements?venue_id=${venueId}`, { headers }).then(r => r.json()).catch(() => ({})),
-                fetch('/api/commander/settings', { headers }).then(r => r.json()).catch(() => ({})),
+                safeJson(`/api/commander/dealers?venue_id=${encodeURIComponent(activeVenueId)}`),
+                safeJson(`/api/commander/dealers/rotations?venue_id=${encodeURIComponent(activeVenueId)}`),
+                safeJson(`/api/commander/promotions?venue_id=${encodeURIComponent(activeVenueId)}`),
+                safeJson(`/api/commander/announcements?venue_id=${encodeURIComponent(activeVenueId)}`),
+                safeJson('/api/commander/settings'),
             ]);
 
+            if (signal instanceof AbortSignal && signal.aborted) return;
+
             // Dealers
-            const dealersArr = dRes.data?.dealers || (Array.isArray(dRes.data) ? dRes.data : []);
-            setDealers(dealersArr.filter(d => d.is_active !== false));
-            const rotationsArr = rRes.data?.rotations || (Array.isArray(rRes.data) ? rRes.data : []);
-            setRotations(rotationsArr.filter(r => !r.ended_at));
+            const dealersArr = asArray(extractList(dRes, 'dealers'));
+            setDealers(dealersArr.filter(d => d && d.is_active !== false));
+            const rotationsArr = asArray(extractList(rRes, 'rotations'));
+            setRotations(rotationsArr.filter(r => r && !r.ended_at));
 
             // Promotions - only active ones
-            // API returns { data: { promotions: [...] } }
-            const promosArr = pRes.data?.promotions || (Array.isArray(pRes.data) ? pRes.data : []);
-            const promos = promosArr.filter(p => p.is_active !== false && p.status !== 'ended');
+            const promosArr = asArray(extractList(pRes, 'promotions'));
+            const promos = promosArr.filter(
+                p => p && p.is_active !== false && p.status !== 'ended' && p.status !== 'expired'
+            );
             setPromotions(promos);
 
             // Announcements - only non-expired
-            // API returns { data: { announcements: [...] } }
             const now = new Date();
-            const annsArr = aRes.data?.announcements || (Array.isArray(aRes.data) ? aRes.data : []);
+            const annsArr = asArray(extractList(aRes, 'announcements'));
             const anns = annsArr.filter(a => {
+                if (!a) return false;
                 if (!a.expires_at) return true;
-                return new Date(a.expires_at) > now;
+                const exp = new Date(a.expires_at);
+                return Number.isNaN(exp.getTime()) || exp > now;
             });
             setAnnouncements(anns);
 
             // Custom ticker message from settings
-            const customMsg = sRes.data?.desk_customization?.tickerMessage || '';
+            const settingsPayload = apiData(sRes);
+            const customMsg =
+                isPlainObject(settingsPayload.desk_customization) &&
+                typeof settingsPayload.desk_customization.tickerMessage === 'string'
+                    ? settingsPayload.desk_customization.tickerMessage
+                    : '';
             setTickerMessage(customMsg);
-        } catch (err) { console.warn('[App] Handled exception:', err?.message || err); }
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                console.warn('[App] Handled exception:', err?.message || err);
+            }
+        }
     }, []);
 
     useEffect(() => {
-        fetchAllData();
-        const poll = setInterval(fetchAllData, 60000); // fallback - real-time sync handles instant updates
-        return () => clearInterval(poll);
+        const controller = new AbortController();
+        fetchAllData(controller.signal);
+        const poll = setInterval(() => fetchAllData(), 60000); // fallback - real-time sync handles instant updates
+        return () => {
+            controller.abort();
+            clearInterval(poll);
+        };
     }, [fetchAllData]);
 
-    // Real-time sync - instant updates for dealer rotations, promotions, announcements
-    const [venueId] = useState(() => {
-        try { return JSON.parse(localStorage.getItem('commander_staff') || '{}').venue_id || null; } catch { return null; }
-    });
-    useCommanderSync(venueId, fetchAllData, { entities: ['dealers', 'settings'] });
+    // Real-time sync - instant updates for dealer rotations, announcements, settings
+    const [venueId] = useState(() => getVenueId());
+    const handleSync = useCallback(() => {
+        fetchAllData();
+    }, [fetchAllData]);
+    useCommanderSync(venueId, handleSync, { entities: ['dealers', 'settings', 'announcements'] });
 
     // Build ticker message parts
     const parts = [];
@@ -111,11 +153,11 @@ export default function DealerTicker({
         const name = dealer?.display_name || dealer?.name || r.dealer_name || 'Dealer';
         const tableNum = r.commander_tables?.table_number || r.table_number || '?';
         const mins = minutesSince(r.started_at);
-        const pushFlag = mins >= PUSH_THRESHOLD ? ' ⚠ PUSH' : mins >= 25 ? ' ⏱' : '';
-        dealingParts.push(`${name} → T${tableNum} (${mins}m${pushFlag})`);
+        const pushFlag = mins >= PUSH_THRESHOLD ? ' - PUSH' : mins >= 25 ? ' - DUE SOON' : '';
+        dealingParts.push(`${name} -> T${tableNum} (${mins}m${pushFlag})`);
     });
     if (dealingParts.length > 0) {
-        parts.push(`🃏 DEALING: ${dealingParts.join('  •  ')}`);
+        parts.push(`DEALING: ${dealingParts.join('  •  ')}`);
     }
 
     // Dealers on break
@@ -126,7 +168,7 @@ export default function DealerTicker({
             const mins = d.break_started_at ? minutesSince(d.break_started_at) : 0;
             return `${name} (${mins}m)`;
         });
-        parts.push(`☕ BREAK: ${breakParts.join('  •  ')}`);
+        parts.push(`BREAK: ${breakParts.join('  •  ')}`);
     }
 
     // Next push due
@@ -137,9 +179,9 @@ export default function DealerTicker({
         }, { mins: 0, r: null });
         if (oldest.r && oldest.mins < PUSH_THRESHOLD) {
             const remaining = PUSH_THRESHOLD - oldest.mins;
-            parts.push(`⏱ Next Push In ${remaining}m`);
+            parts.push(`Next Push In ${remaining}m`);
         } else if (oldest.r) {
-            parts.push(`⚠ PUSH OVERDUE`);
+            parts.push('PUSH OVERDUE');
         }
     }
 
@@ -149,16 +191,16 @@ export default function DealerTicker({
         const amount = p.prize_value || p.prize_amount || p.jackpot_amount || 0;
         const type = p.promotion_type || p.type || 'promotion';
         const typeLabels = {
-            high_hand: '🏆 HIGH HAND',
-            bad_beat: '💥 BAD BEAT JACKPOT',
-            bad_beat_jackpot: '💥 BAD BEAT JACKPOT',
-            splash_pot: '💦 SPLASH POT',
-            bonus: '🎁 BONUS',
-            freeroll: '♠️ FREEROLL',
-            progressive: '📈 PROGRESSIVE',
-            mystery_bounty: '🎭 MYSTERY BOUNTY',
+            high_hand: 'HIGH HAND',
+            bad_beat: 'BAD BEAT JACKPOT',
+            bad_beat_jackpot: 'BAD BEAT JACKPOT',
+            splash_pot: 'SPLASH POT',
+            bonus: 'BONUS',
+            freeroll: 'FREEROLL',
+            progressive: 'PROGRESSIVE',
+            mystery_bounty: 'MYSTERY BOUNTY',
         };
-        const label = typeLabels[type] || '🎯 PROMO';
+        const label = typeLabels[type] || 'PROMO';
         if (amount > 0) {
             parts.push(`${label}: ${name} - $${Number(amount).toLocaleString()}`);
         } else if (name) {
@@ -171,7 +213,7 @@ export default function DealerTicker({
         const msg = a.message || a.title || a.content || '';
         if (!msg) return;
         const priority = a.priority || 'normal';
-        const prefix = priority === 'urgent' ? '🚨' : priority === 'high' ? '📢' : '📣';
+        const prefix = priority === 'urgent' ? 'URGENT:' : priority === 'high' ? 'NOTICE:' : 'ANNOUNCEMENT:';
         parts.push(`${prefix} ${msg}`);
     });
 

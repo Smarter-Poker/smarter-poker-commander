@@ -1,47 +1,86 @@
 /**
- * Comp Rates API
- * Reference: IMPLEMENTATION_PHASES.md - Phase 5
- * GET /api/commander/comps/rates - List comp rates for venue
- * POST /api/commander/comps/rates - Create comp rate
+ * Comp Rates API - Full CRUD
+ * GET    /api/commander/comps/rates - List comp rates for venue
+ * POST   /api/commander/comps/rates - Create comp rate (owner/manager/dualrate, supports PIN override)
+ * PUT    /api/commander/comps/rates - Update comp rate (owner/manager/dualrate, supports PIN override)
+ * PATCH  /api/commander/comps/rates - Toggle/update comp rate
+ * DELETE /api/commander/comps/rates - Delete comp rate
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const MANAGER_ROLES = ['owner', 'manager', 'dualrate'];
+const VALID_RATE_TYPES = ['hourly', 'session', 'tournament', 'tier', 'bonus'];
+
+async function resolveManagerStaff(req, terminalStaff) {
+  const rawOverride = req.headers['x-staff-override'] || req.body?.override_staff_session;
+  if (!rawOverride) {
+    return { staff: terminalStaff };
+  }
+  const serialized = typeof rawOverride === 'string' ? rawOverride : JSON.stringify(rawOverride);
+  const verified = await verifyStaffSession({ headers: { 'x-staff-session': serialized } });
+  if (!verified?.staff) {
+    return { error: { status: 403, message: 'Invalid Or Expired Manager Override Session' } };
+  }
+  if (terminalStaff && terminalStaff.venue_id !== undefined && terminalStaff.venue_id !== null
+      && String(verified.staff.venue_id) !== String(terminalStaff.venue_id)) {
+    return { error: { status: 403, message: 'Override Staff Is Not Authorized For This Venue' } };
+  }
+  return { staff: verified.staff };
+}
+
+function assertManagerWrite(staff, res) {
+  if (!staff || !staff.role || !MANAGER_ROLES.includes(staff.role)) {
+    res.status(403).json({
+      success: false,
+      error: 'Manager, Owner, Or Dual Rate Role Required To Manage Comp Rates',
+    });
+    return false;
+  }
+  return true;
+}
+
+// Auth: STAFF (GET) / MANAGER+ (POST/PUT/PATCH/DELETE) - supports PIN terminals & owner JWT
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - a venue's comp rate card (rates, tiers and
-    // multipliers, i.e. commercial configuration) was readable by venue_id.
-    const _g = await guardStaff(req, res); if (!_g) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
 
     if (req.method === 'GET') {
-      return listRates(req, res, _g);
+      return listRates(req, res, staff);
     }
 
-    if (req.method === 'POST') {
-      return createRate(req, res);
+    const resolved = await resolveManagerStaff(req, staff);
+    if (resolved.error) {
+      return res.status(resolved.error.status).json({ success: false, error: resolved.error.message });
     }
+    const effectiveStaff = resolved.staff;
+    if (!assertManagerWrite(effectiveStaff, res)) return;
 
-    res.setHeader('Allow', ['GET', 'POST']);
+    if (req.method === 'POST') return createRate(req, res, effectiveStaff);
+    if (req.method === 'PUT' || req.method === 'PATCH') return updateRate(req, res, effectiveStaff);
+    if (req.method === 'DELETE') return deleteRate(req, res, effectiveStaff);
+
+    res.setHeader('Allow', ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -52,8 +91,7 @@ export default async function handler(req, res) {
 async function listRates(req, res, staff) {
   try {
     const { active_only = 'true' } = req.query;
-    // Venue scope comes from the verified staff session; a query venue_id is
-    // only honoured when it matches it.
+
     if (req.query.venue_id && staff && staff !== true
         && staff.venue_id !== undefined && staff.venue_id !== null
         && String(staff.venue_id) !== String(req.query.venue_id)) {
@@ -63,9 +101,7 @@ async function listRates(req, res, staff) {
       ? staff.venue_id
       : req.query.venue_id;
 
-    // If no venue_id, return a default rate for display purposes
     if (!venue_id) {
-      // Get any default rates for display
       const { data: defaultRates } = await getSupabase()
         .from('commander_comp_rates')
         .select('comp_value')
@@ -75,14 +111,9 @@ async function listRates(req, res, staff) {
         .limit(1);
 
       const ratePerHour = defaultRates?.[0]?.comp_value || 1;
-
-      res.setHeader('Cache-Control', 'private, max-age=30');
-    return res.status(200).json({
+      return res.status(200).json({
         success: true,
-        data: {
-          rates: [],
-          rate_per_hour: ratePerHour
-        }
+        data: { rates: [], rate_per_hour: ratePerHour },
       });
     }
 
@@ -92,132 +123,235 @@ async function listRates(req, res, staff) {
       .eq('venue_id', venue_id)
       .order('is_default', { ascending: false })
       .order('created_at', { ascending: false })
-          .limit(100);
+      .limit(100);
 
     if (active_only === 'true') {
-      query = query.eq('is_active', true)
-          .limit(100);
+      query = query.eq('is_active', true);
     }
 
     const { data, error } = await query;
-
     if (error) throw error;
 
-    // Find the default hourly rate
-    const defaultRate = data?.find(r => r.is_default && r.rate_type === 'hourly');
+    const rows = Array.isArray(data) ? data : [];
+    const defaultRate = rows.find(r => r.is_default && r.rate_type === 'hourly' && r.is_active !== false);
     const ratePerHour = defaultRate?.comp_value || 1;
 
     return res.status(200).json({
       success: true,
       data: {
-        rates: data,
-        rate_per_hour: ratePerHour
-      }
+        rates: rows,
+        rate_per_hour: ratePerHour,
+      },
     });
   } catch (error) {
     console.warn('List comp rates error:', error);
     return res.status(500).json({
       success: false,
-      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' }
+      error: { code: 'SERVER_ERROR', message: 'Internal Server Error' },
     });
   }
 }
 
-async function createRate(req, res) {
+function normalizeGameTypes(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map(s => String(s).trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',').map(s => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
+async function createRate(req, res, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ success: false, error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ success: false, error: 'Invalid Token' });
-    }
-
-    const { venue_id } = req.body;
-
-    if (!venue_id) {
-      return res.status(400).json({ success: false, error: 'Venue ID Required' });
-    }
-
-    // Check if user is manager/owner at this venue
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', venue_id)
-      .eq('user_id', user.id)
-      .in('role', ['owner', 'manager', 'dualrate'])
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (!staff) {
-      return res.status(403).json({ success: false, error: 'Manager Or Owner Role Required' });
+    const venueId = staff.venue_id;
+    if (req.body?.venue_id !== undefined && req.body?.venue_id !== null
+        && String(req.body.venue_id) !== String(venueId)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
     const {
       name,
       description,
-      rate_type,
+      rate_type = 'hourly',
       comp_value,
       per_unit = 1,
-      unit_label,
-      min_stakes,
+      unit_label = 'hr',
+      min_stakes = null,
       game_types,
-      min_session_hours,
+      min_session_hours = null,
       weekday_multiplier = 1.0,
       weekend_multiplier = 1.0,
       happy_hour_multiplier = 1.0,
       vip_multiplier = 1.0,
       is_active = true,
-      is_default = false
-    } = req.body;
+      is_default = false,
+    } = req.body || {};
 
-    if (!name || !rate_type || !comp_value) {
-      return res.status(400).json({ success: false, error: 'Name, Rate Type, And Comp Value Are Required' });
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    const parsedValue = Number(comp_value);
+    if (!trimmedName || !Number.isFinite(parsedValue) || parsedValue < 0) {
+      return res.status(400).json({ success: false, error: 'Rate Name And Valid Comp Value Are Required' });
     }
+    const cleanType = VALID_RATE_TYPES.includes(rate_type) ? rate_type : 'hourly';
 
-    // If setting as default, unset other defaults
     if (is_default) {
       await getSupabase()
         .from('commander_comp_rates')
         .update({ is_default: false })
-        .eq('venue_id', venue_id)
-        .eq('rate_type', rate_type);
+        .eq('venue_id', venueId)
+        .eq('rate_type', cleanType);
     }
 
     const { data: rate, error } = await getSupabase()
       .from('commander_comp_rates')
       .insert({
-        venue_id: venue_id,
-        name,
-        description,
-        rate_type,
-        comp_value,
-        per_unit,
-        unit_label,
-        min_stakes,
-        game_types,
-        min_session_hours,
-        weekday_multiplier,
-        weekend_multiplier,
-        happy_hour_multiplier,
-        vip_multiplier,
-        is_active,
-        is_default
+        venue_id: venueId,
+        name: trimmedName,
+        description: description ? String(description).trim() : null,
+        rate_type: cleanType,
+        comp_value: Math.round(parsedValue * 100) / 100,
+        per_unit: Number(per_unit) || 1,
+        unit_label: unit_label ? String(unit_label).trim() : 'hr',
+        min_stakes: min_stakes ? String(min_stakes).trim() : null,
+        game_types: normalizeGameTypes(game_types),
+        min_session_hours: min_session_hours !== null && min_session_hours !== '' ? Number(min_session_hours) : null,
+        weekday_multiplier: Number(weekday_multiplier) || 1.0,
+        weekend_multiplier: Number(weekend_multiplier) || 1.0,
+        happy_hour_multiplier: Number(happy_hour_multiplier) || 1.0,
+        vip_multiplier: Number(vip_multiplier) || 1.0,
+        is_active: Boolean(is_active),
+        is_default: Boolean(is_default),
       })
       .select()
       .maybeSingle();
 
     if (error) throw error;
+    if (!rate) return res.status(500).json({ success: false, error: 'Failed To Create Comp Rate' });
 
-    return res.status(201).json({ rate });
+    return res.status(201).json({ success: true, data: { rate }, rate });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Create comp rate error:', error);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}
+
+async function updateRate(req, res, staff) {
+  try {
+    const venueId = staff.venue_id;
+    const rateId = req.body?.id || req.query?.id;
+    if (!rateId) {
+      return res.status(400).json({ success: false, error: 'Comp Rate ID Required' });
+    }
+
+    const { data: existing, error: fetchErr } = await getSupabase()
+      .from('commander_comp_rates')
+      .select('*')
+      .eq('id', rateId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!existing) return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+    if (String(existing.venue_id) !== String(venueId)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
+
+    const b = req.body || {};
+    const updates = {};
+
+    if (b.name !== undefined) {
+      const n = String(b.name).trim();
+      if (!n) return res.status(400).json({ success: false, error: 'Rate Name Cannot Be Empty' });
+      updates.name = n;
+    }
+    if (b.description !== undefined) updates.description = b.description ? String(b.description).trim() : null;
+    if (b.rate_type !== undefined) {
+      updates.rate_type = VALID_RATE_TYPES.includes(b.rate_type) ? b.rate_type : existing.rate_type;
+    }
+    if (b.comp_value !== undefined) {
+      const v = Number(b.comp_value);
+      if (!Number.isFinite(v) || v < 0) return res.status(400).json({ success: false, error: 'Comp Value Must Be Non-Negative' });
+      updates.comp_value = Math.round(v * 100) / 100;
+    }
+    if (b.per_unit !== undefined) updates.per_unit = Number(b.per_unit) || 1;
+    if (b.unit_label !== undefined) updates.unit_label = b.unit_label ? String(b.unit_label).trim() : 'hr';
+    if (b.min_stakes !== undefined) updates.min_stakes = b.min_stakes ? String(b.min_stakes).trim() : null;
+    if (b.game_types !== undefined) updates.game_types = normalizeGameTypes(b.game_types);
+    if (b.min_session_hours !== undefined) {
+      updates.min_session_hours = b.min_session_hours !== null && b.min_session_hours !== '' ? Number(b.min_session_hours) : null;
+    }
+    if (b.weekday_multiplier !== undefined) updates.weekday_multiplier = Number(b.weekday_multiplier) || 1.0;
+    if (b.weekend_multiplier !== undefined) updates.weekend_multiplier = Number(b.weekend_multiplier) || 1.0;
+    if (b.happy_hour_multiplier !== undefined) updates.happy_hour_multiplier = Number(b.happy_hour_multiplier) || 1.0;
+    if (b.vip_multiplier !== undefined) updates.vip_multiplier = Number(b.vip_multiplier) || 1.0;
+    if (b.is_active !== undefined) updates.is_active = Boolean(b.is_active);
+    if (b.is_default !== undefined) updates.is_default = Boolean(b.is_default);
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No Valid Fields Provided To Update' });
+    }
+
+    if (updates.is_default === true) {
+      await getSupabase()
+        .from('commander_comp_rates')
+        .update({ is_default: false })
+        .eq('venue_id', venueId)
+        .eq('rate_type', updates.rate_type || existing.rate_type)
+        .neq('id', rateId);
+    }
+
+    const { data: updated, error } = await getSupabase()
+      .from('commander_comp_rates')
+      .update(updates)
+      .eq('id', rateId)
+      .eq('venue_id', venueId)
+      .select()
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!updated) return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+
+    return res.status(200).json({ success: true, data: { rate: updated }, rate: updated });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Update comp rate error:', error);
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
+  }
+}
+
+async function deleteRate(req, res, staff) {
+  try {
+    const venueId = staff.venue_id;
+    const rateId = req.query?.id || req.body?.id;
+    if (!rateId) {
+      return res.status(400).json({ success: false, error: 'Comp Rate ID Required' });
+    }
+
+    const { data: existing, error: fetchErr } = await getSupabase()
+      .from('commander_comp_rates')
+      .select('id, venue_id')
+      .eq('id', rateId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+    if (!existing) return res.status(404).json({ success: false, error: 'Comp Rate Not Found' });
+    if (String(existing.venue_id) !== String(venueId)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+    }
+
+    const { error } = await getSupabase()
+      .from('commander_comp_rates')
+      .delete()
+      .eq('id', rateId)
+      .eq('venue_id', venueId);
+
+    if (error) throw error;
+
+    return res.status(200).json({ success: true, data: { deleted: true, id: rateId } });
+  } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    console.warn('Delete comp rate error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

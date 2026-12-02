@@ -1,6 +1,6 @@
 /**
  * Time Billing Sessions API
- * GET /api/commander/time-billing/sessions - List sessions (active/completed)
+ * GET /api/commander/time-billing/sessions - List sessions (supports member_id, status, table_number, limit)
  * POST /api/commander/time-billing/sessions - Start new session
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
@@ -10,69 +10,195 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF - requires valid staff session (PIN or owner JWT)
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const staff = await guardStaff(req, res); if (!staff) return;
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    res.setHeader('Cache-Control', 'private, no-store');
 
     try {
-
       if (req.method === 'GET') {
-        const { data: sessions, error } = await getSupabase()
+        const { venue_id, member_id, status, table_number, limit: rawLimit } = req.query;
+
+        // Enforce venue ownership if venue_id query param is supplied
+        if (venue_id !== undefined && venue_id !== ''
+            && staff.venue_id !== undefined && staff.venue_id !== null
+            && String(venue_id) !== String(staff.venue_id)) {
+          return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+        }
+
+        const parsedLimit = Math.min(Math.max(parseInt(rawLimit, 10) || 100, 1), 200);
+
+        let query = getSupabase()
           .from('commander_table_sessions')
           .select('*')
           .eq('venue_id', staff.venue_id)
           .order('started_at', { ascending: false })
-          .limit(100);
+          .limit(parsedLimit);
+
+        // P0 Fix (MD-P0-1): Filter by member_id so member profiles never receive other patrons' sessions
+        if (member_id && String(member_id).trim()) {
+          query = query.eq('member_id', String(member_id).trim());
+        }
+
+        if (status && String(status).trim()) {
+          const statuses = String(status).split(',').map(s => s.trim()).filter(Boolean);
+          if (statuses.length === 1) {
+            query = query.eq('status', statuses[0]);
+          } else if (statuses.length > 1) {
+            query = query.in('status', statuses);
+          }
+        }
+
+        if (table_number !== undefined && table_number !== '') {
+          const tNum = parseInt(table_number, 10);
+          if (Number.isFinite(tNum)) {
+            query = query.eq('table_number', tNum);
+          }
+        }
+
+        const { data: sessions, error } = await query;
 
         if (error) {
-          // Table might not exist yet - return empty
           return res.status(200).json({ success: true, data: [] });
         }
-        return res.status(200).json({ success: true, data: sessions || [] });
+
+        const rows = Array.isArray(sessions) ? sessions : [];
+
+        // Enrich linked member sessions with live prepaid time & comp balances (non-fatal)
+        const memberIds = [...new Set(rows.filter(s => s.member_id).map(s => s.member_id))];
+        let memberMap = {};
+        if (memberIds.length > 0) {
+          try {
+            const { data: members } = await getSupabase()
+              .from('commander_members')
+              .select('id, time_balance_minutes, comp_balance, membership_tier, membership_status, member_number')
+              .eq('venue_id', staff.venue_id)
+              .in('id', memberIds);
+            if (Array.isArray(members)) {
+              memberMap = Object.fromEntries(members.map(m => [m.id, m]));
+            }
+          } catch (enrichErr) {
+            console.warn('Time sessions member enrich failed:', enrichErr?.message || enrichErr);
+          }
+        }
+
+        const enriched = rows.map(s => {
+          const m = s.member_id ? memberMap[s.member_id] : null;
+          if (!m) return s;
+          return {
+            ...s,
+            member_time_balance_minutes: m.time_balance_minutes ?? 0,
+            member_comp_balance: m.comp_balance ?? 0,
+            member_number: s.member_number || m.member_number || null,
+            membership_tier: s.membership_tier || m.membership_tier || null,
+            membership_status: m.membership_status || null,
+          };
+        });
+
+        return res.status(200).json({ success: true, data: enriched });
       }
 
       if (req.method === 'POST') {
-        const { player_name, table_number, seat_number, rate_per_hour } = req.body;
-        if (!player_name) return res.status(400).json({ success: false, error: 'Player Name Required' });
+        const {
+          player_name,
+          member_id,
+          table_number,
+          seat_number,
+          rate_per_hour,
+          time_allocated_minutes,
+        } = req.body || {};
 
-        // If no rate provided, look up venue's saved time_billing_rate
-        let finalRate = rate_per_hour;
-        if (!finalRate) {
+        const trimmedName = typeof player_name === 'string' ? player_name.trim() : '';
+        if (!trimmedName) {
+          return res.status(400).json({ success: false, error: 'Player Name Required' });
+        }
+
+        // Optional member verification scoped to staff's venue
+        let resolvedMemberId = null;
+        let memberNumber = null;
+        let membershipTier = null;
+        if (member_id) {
+          const { data: memberRow, error: memberErr } = await getSupabase()
+            .from('commander_members')
+            .select('id, venue_id, member_number, membership_tier, membership_status')
+            .eq('id', member_id)
+            .maybeSingle();
+
+          if (memberErr || !memberRow) {
+            return res.status(404).json({ success: false, error: 'Member Not Found' });
+          }
+          if (String(memberRow.venue_id) !== String(staff.venue_id)) {
+            return res.status(403).json({ success: false, error: 'Member Does Not Belong To This Venue' });
+          }
+          if ((memberRow.membership_status || '').toLowerCase() === 'banned') {
+            return res.status(403).json({ success: false, error: 'Member Is Banned - Cannot Start Session' });
+          }
+          resolvedMemberId = memberRow.id;
+          memberNumber = memberRow.member_number || null;
+          membershipTier = memberRow.membership_tier || null;
+        }
+
+        // If no valid rate provided, look up venue's saved time_billing_rate
+        let finalRate = Number(rate_per_hour);
+        if (!Number.isFinite(finalRate) || finalRate <= 0) {
           const { data: settings } = await getSupabase()
             .from('commander_venue_settings')
             .select('time_billing_rate')
             .eq('venue_id', staff.venue_id)
             .maybeSingle();
-          finalRate = settings?.time_billing_rate || 0;
+          const savedRate = Number(settings?.time_billing_rate);
+          finalRate = Number.isFinite(savedRate) && savedRate >= 0 ? savedRate : 0;
+        }
+
+        const parsedTable = table_number !== undefined && table_number !== null && table_number !== ''
+          ? parseInt(table_number, 10)
+          : null;
+        const parsedSeat = seat_number !== undefined && seat_number !== null && seat_number !== ''
+          ? parseInt(seat_number, 10)
+          : null;
+        const parsedAllocated = time_allocated_minutes !== undefined && time_allocated_minutes !== null && time_allocated_minutes !== ''
+          ? parseInt(time_allocated_minutes, 10)
+          : null;
+
+        const insertPayload = {
+          venue_id: staff.venue_id,
+          player_name: trimmedName,
+          table_number: Number.isFinite(parsedTable) ? parsedTable : null,
+          seat_number: Number.isFinite(parsedSeat) ? parsedSeat : null,
+          rate_per_hour: finalRate,
+          status: 'active',
+          started_at: new Date().toISOString(),
+          started_by: staff.id,
+          amount_paid: 0,
+          total_charge: 0,
+        };
+        if (resolvedMemberId) {
+          insertPayload.member_id = resolvedMemberId;
+          if (memberNumber) insertPayload.member_number = memberNumber;
+          if (membershipTier) insertPayload.membership_tier = membershipTier;
+        }
+        if (Number.isFinite(parsedAllocated) && parsedAllocated > 0) {
+          insertPayload.time_allocated_minutes = parsedAllocated;
         }
 
         const { data: session, error } = await getSupabase()
           .from('commander_table_sessions')
-          .insert({
-            venue_id: staff.venue_id,
-            player_name,
-            table_number: table_number || null,
-            seat_number: seat_number || null,
-            rate_per_hour: finalRate,
-            status: 'active',
-            started_at: new Date().toISOString(),
-            started_by: staff.id,
-            amount_paid: 0,
-            total_charge: 0
-          })
+          .insert(insertPayload)
           .select()
           .maybeSingle();
 
@@ -86,14 +212,14 @@ export default async function handler(req, res) {
         return res.status(201).json({ success: true, data: session });
       }
 
+      res.setHeader('Allow', ['GET', 'POST']);
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     } catch (err) {
       console.warn('Time billing error:', err);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

@@ -33,13 +33,15 @@ export default async function handler(req, res) {
 
       const _g = await guardStaff(req, res); if (!_g) return;
 
+      res.setHeader('Cache-Control', 'private, no-store');
+
       if (req.method !== 'GET') {
-          return res.status(405).json({ success: false, error: 'GET only' });
+          return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
       const { venue_id, period = 'all', limit = 50 } = req.query;
       if (!venue_id) {
-          return res.status(400).json({ success: false, error: 'venue_id required' });
+          return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
       }
 
       if (_g.venue_id !== undefined && _g.venue_id !== null
