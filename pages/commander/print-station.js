@@ -1,42 +1,32 @@
 /**
- * Floor Print Station
+ * Floor Print Station — Table Captain 1:1+ Thermal Receipt & Ticket Suite
  * /commander/print-station
  *
- * Park this on the tablet or PC sitting next to the receipt printer.
- *
- * WHY IT EXISTS
- * -------------
- * Seat change cards used to print only on the device that performed the break,
- * via window.open() guarded by `if (!pw) return;`. When the popup was blocked,
- * or when the break came from a table tablet or a background level advance, the
- * players were already moved and NOBODY got a card. There was no reprint and no
- * record that a card was owed.
- *
- * Now every break writes a row to commander_print_jobs. This page watches that
- * queue over Supabase Realtime (plus a 15s poll), and with Auto Print on it
- * claims, prints and closes each job the moment it lands. A blocked popup is
- * the one failure mode that matters, so it is handled explicitly: the job goes
- * straight back to `queued` with an error and a red banner tells the floor to
- * allow popups. Cards are never silently lost.
+ * Watches commander_print_jobs over Supabase Realtime + 15s poll.
+ * Features:
+ * - Multi-room station routing (inputMode="text" for iPad range typing like 1-12, 20)
+ * - Auto Print with bounded attemptedRef pruning and blocked-popup recovery
+ * - 80mm Thermal Print Test Receipt diagnostic & Web Audio new-job chime
+ * - Quick Print Suite: Cash Game Seat Slip, Member Club Card w/ QR, IRS Form W-2G Receipt
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
 import {
   Printer, RefreshCw, Check, X, RotateCcw, AlertTriangle,
-  Loader2, Bell, Layers, Zap, ZapOff
+  Loader2, Bell, Layers, Zap, ZapOff, Volume2, VolumeX,
+  FileText, CreditCard, Armchair, TestTube2
 } from 'lucide-react';
 import SEOHead from '../../src/components/seo/SEOHead';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
-import { getVenueId } from '../../src/lib/commander/clientAuth';
-import { buildJobHtml, printHtml } from '../../src/lib/commander/receiptTemplates';
+import { getVenueId, getStaffData } from '../../src/lib/commander/clientAuth';
+import { buildJobHtml, printHtml, escapeHtml } from '../../src/lib/commander/receiptTemplates';
 import { busEmit } from '../../src/engine/EventBus';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
-/* ─── Realtime client (never constructed during SSG) ─────────── */
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
 const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
@@ -45,28 +35,180 @@ const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKe
 
 const POLL_INTERVAL = 15000;
 const AUTO_PRINT_KEY = 'commander_print_station_autoprint';
-
-/* ─── Station identity (multi-room routing) ───────────────────
- * A venue with two rooms runs a printer in each. This device registers a
- * station: a name, the tables it is responsible for, and optionally a subset
- * of job types. The queue it pulls, and the queue Auto Print drains, are
- * filtered to that work, so the far room's seat change cards stop coming out
- * of the near room's printer.
- *
- * The station lives in localStorage on the device, not in the database:
- * "which printer is this" is a property of the hardware in front of you, and
- * it survives a logout, a different operator and a page reload without any
- * schema change.
- *
- * Jobs with no table number (payouts, chip race, custom) belong to no room.
- * They are delivered to every station by default and badged Unrouted, and the
- * All Jobs tab always shows the venue's whole queue, so no job can end up
- * routed into a hole where nobody sees it.
- */
+const CHIME_KEY = 'commander_print_station_chime';
 const STATION_KEY = 'commander_print_station_config';
 const DEFAULT_STATION = { name: '', tables: [], jobTypes: [], includeUnrouted: true };
 
-/** "1-4, 7" -> [1,2,3,4,7]. Junk is dropped, never guessed at. */
+/* ─── 80mm Thermal Table Captain Templates (Pure HTML Builders) ── */
+
+const THERMAL_80MM_CSS = `
+@page { margin: 0; size: 80mm auto; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Arial, Helvetica, sans-serif; background: #fff; color: #000; font-size: 13px; -webkit-print-color-adjust: exact; }
+.slip { width: 72mm; margin: 0 auto; padding: 5mm 4mm 8mm; border-bottom: 2px dashed #000; page-break-after: always; }
+.slip:last-child { page-break-after: avoid; border-bottom: none; }
+.c { text-align: center; }
+.b { font-weight: bold; }
+.venue { text-align: center; font-size: 20px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 1mm; }
+.title { text-align: center; font-size: 14px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; margin: 2mm 0; padding: 1.5mm 0; border-top: 2px solid #000; border-bottom: 2px solid #000; }
+.divider { border-top: 1px dashed #000; margin: 3mm 0; }
+.solid { border-top: 2px solid #000; margin: 3mm 0; }
+.row { display: flex; justify-content: space-between; align-items: baseline; margin: 2mm 0; font-size: 13px; gap: 2mm; }
+.big-name { text-align: center; font-size: 22px; font-weight: 900; text-transform: uppercase; margin: 2mm 0; word-break: break-word; }
+.boxes { display: flex; justify-content: center; gap: 6mm; margin: 4mm 0; }
+.box { text-align: center; width: 28mm; }
+.box-lbl { font-size: 12px; font-weight: bold; text-transform: uppercase; margin-bottom: 1mm; }
+.box-val { border: 2.5px solid #000; font-size: 28px; font-weight: 900; padding: 2mm 0; text-align: center; }
+.qr-wrap { text-align: center; margin: 3mm 0; }
+.qr-wrap img { width: 38mm; height: 38mm; display: inline-block; }
+.sig-lbl { font-size: 11px; font-weight: bold; text-transform: uppercase; margin-top: 5mm; }
+.sig-line { border-bottom: 1px solid #000; height: 8mm; }
+.foot { text-align: center; font-size: 11px; margin-top: 3mm; color: #333; }
+`.trim();
+
+function wrapThermalDoc(title, body) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${escapeHtml(title)}</title><style>${THERMAL_80MM_CSS}</style></head><body>${body}</body></html>`;
+}
+
+export function buildTestReceiptHtml(options = {}) {
+  const venueName = options.venueName || 'Club Commander Poker Room';
+  const stationName = options.stationName || 'Primary Print Station';
+  const stamp = options.timestamp ? new Date(options.timestamp) : new Date();
+  const body = `<div class="slip">
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">80mm Thermal Printer Test Slip</div>
+    <div class="row"><span>Station:</span><span class="b">${escapeHtml(stationName)}</span></div>
+    <div class="row"><span>Tables:</span><span class="b">${escapeHtml(options.tablesLabel || 'All Tables')}</span></div>
+    <div class="row"><span>Paper Width:</span><span class="b">80mm (72mm Print Area)</span></div>
+    <div class="row"><span>Date:</span><span class="b">${escapeHtml(stamp.toLocaleDateString('en-US'))}</span></div>
+    <div class="row"><span>Time:</span><span class="b">${escapeHtml(stamp.toLocaleTimeString('en-US'))}</span></div>
+    <div class="solid"></div>
+    <div class="c b" style="font-size:15px;margin:2mm 0;">ALIGNMENT &amp; POPUP OK</div>
+    <div class="c" style="font-family:monospace;font-size:11px;">|&lt;--- 72mm Thermal Alignment ---&gt;|</div>
+    <div class="divider"></div>
+    <div class="foot">Club Commander Print Station</div>
+    <div class="foot">Smarter.Poker</div>
+  </div>`;
+  return wrapThermalDoc('Printer Test Slip', body);
+}
+
+export function buildCashSeatReceiptHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || 'Poker Room';
+  const playerName = data.player_name || data.playerName || 'Player';
+  const gameLabel = `${String(data.game_type || 'NLH').toUpperCase()} ${data.stakes || ''}`.trim();
+  const tableNum = data.table_number ?? data.to_table ?? '--';
+  const seatNum = data.seat_number ?? data.to_seat ?? '--';
+  const fromTable = data.from_table ? `Table ${data.from_table}${data.from_seat ? `, Seat ${data.from_seat}` : ''}` : '';
+  const buyin = Number(data.buyin_amount || 0);
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+  const copies = Array.isArray(data.copies) && data.copies.length > 0 ? data.copies : ["Dealer's Copy", "Player's Copy"];
+
+  const body = copies.map(copyLabel => `<div class="slip">
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">Cash Game Seat Receipt</div>
+    <div class="c b" style="font-size:16px;margin-bottom:2mm;">${escapeHtml(gameLabel)}</div>
+    <div class="big-name">${escapeHtml(playerName)}</div>
+    <div class="boxes">
+      <div class="box"><div class="box-lbl">Table</div><div class="box-val">${escapeHtml(tableNum)}</div></div>
+      <div class="box"><div class="box-lbl">Seat</div><div class="box-val">${escapeHtml(seatNum)}</div></div>
+    </div>
+    ${fromTable ? `<div class="row"><span>Moved From:</span><span class="b">${escapeHtml(fromTable)}</span></div>` : ''}
+    ${buyin > 0 ? `<div class="row"><span>Buy-In / Chips:</span><span class="b">$${escapeHtml(buyin.toLocaleString())}</span></div>` : ''}
+    <div class="divider"></div>
+    <div class="row"><span>Issued:</span><span>${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</span></div>
+    <div class="foot b">${escapeHtml(copyLabel)}</div>
+  </div>`).join('\n');
+
+  return wrapThermalDoc('Cash Seat Receipt', body);
+}
+
+export function buildMemberCardReceiptHtml(data = {}) {
+  const venueName = data.venue_name || data.venueName || data.venue?.name || 'Poker Room';
+  const memberName = data.member_name || `${data.first_name || ''} ${data.last_name || ''}`.trim() || 'Member';
+  const memberNumber = data.member_number || data.id || '';
+  const tier = data.membership_tier || 'Member';
+  const qrValue = data.qr_code || memberNumber || data.id || memberName;
+  const qrSrc = data.qrCodeUrl
+    || `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(qrValue)}&bgcolor=ffffff&color=000000`;
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+
+  const body = `<div class="slip">
+    <div class="venue">${escapeHtml(venueName)}</div>
+    <div class="title">Member Club Card</div>
+    <div class="big-name">${escapeHtml(memberName)}</div>
+    <div class="row"><span>Member ID:</span><span class="b">${escapeHtml(memberNumber || '--')}</span></div>
+    <div class="row"><span>Tier:</span><span class="b">${escapeHtml(String(tier).toUpperCase())}</span></div>
+    <div class="qr-wrap"><img src="${escapeHtml(qrSrc)}" alt="Member QR Code" /></div>
+    <div class="c" style="font-family:monospace;font-size:11px;">${escapeHtml(qrValue)}</div>
+    <div class="divider"></div>
+    <div class="foot">Scan At Kiosk, Brush Desk, Or Table Tablet</div>
+    <div class="foot">Issued ${escapeHtml(stamp.toLocaleDateString('en-US'))} · Smarter.Poker</div>
+  </div>`;
+
+  return wrapThermalDoc('Member Club Card', body);
+}
+
+export function buildW2GReceiptHtml(data = {}) {
+  const payerName = data.payer_name || data.venue_name || 'Poker Room';
+  const winnerName = data.winner_name || data.player_name || 'Player';
+  const eventDate = data.box2_date_won || data.event_date || '';
+  const wagerType = data.box3_wager_type || data.event_type || 'Poker Tournament';
+  const gross = Number(data.gross_proceeds ?? data.gross_amount ?? 0) || 0;
+  const buyIn = Number(data.wager ?? data.buy_in ?? 0) || 0;
+  const net = Number(data.box1_reportable_winnings ?? data.net_amount ?? (gross - buyIn)) || 0;
+  const withheld = Number(data.box4_federal_withheld ?? data.withholding_amount ?? 0) || 0;
+  const taxYear = data.tax_year || (eventDate ? String(eventDate).slice(0, 4) : '');
+  const stamp = data.timestamp ? new Date(data.timestamp) : new Date();
+
+  const body = `<div class="slip">
+    <div class="venue">${escapeHtml(payerName)}</div>
+    <div class="title">IRS Form W-2G Tax Receipt${taxYear ? ` (${escapeHtml(taxYear)})` : ''}</div>
+    <div class="row"><span>Winner:</span><span class="b">${escapeHtml(winnerName)}</span></div>
+    <div class="row"><span>Box 2 Date Won:</span><span class="b">${escapeHtml(eventDate || '--')}</span></div>
+    <div class="row"><span>Box 3 Wager Type:</span><span class="b">${escapeHtml(wagerType)}</span></div>
+    <div class="divider"></div>
+    <div class="row"><span>Gross Proceeds:</span><span>$${escapeHtml(gross.toFixed(2))}</span></div>
+    <div class="row"><span>Less Buy-In / Wager:</span><span>$${escapeHtml(buyIn.toFixed(2))}</span></div>
+    <div class="solid"></div>
+    <div class="row" style="font-size:15px;"><span class="b">Box 1 Reportable Net:</span><span class="b">$${escapeHtml(net.toFixed(2))}</span></div>
+    <div class="row"><span class="b">Box 4 Federal Withheld:</span><span class="b">$${escapeHtml(withheld.toFixed(2))}</span></div>
+    <div class="divider"></div>
+    <div class="sig-lbl">Winner Signature</div>
+    <div class="sig-line"></div>
+    <div class="sig-lbl">Cage / Manager Signature</div>
+    <div class="sig-line"></div>
+    <div class="foot">Printed ${escapeHtml(stamp.toLocaleDateString('en-US'))} ${escapeHtml(stamp.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))}</div>
+    <div class="foot">Retain For Tax Reporting · IRS Form W-2G</div>
+  </div>`;
+
+  return wrapThermalDoc('IRS Form W-2G Receipt', body);
+}
+
+function playNewJobChime() {
+  try {
+    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(659.25, ctx.currentTime);
+    osc.frequency.setValueAtTime(987.77, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.1, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.38);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.38);
+  } catch { /* ignore */ }
+}
+
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error;
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
+  return fallback;
+}
+
 function parseTableInput(raw) {
   const out = new Set();
   String(raw || '').split(',').forEach(part => {
@@ -87,7 +229,6 @@ function parseTableInput(raw) {
   return [...out].sort((a, b) => a - b);
 }
 
-/** [1,2,3,7] -> "1-3, 7" so the saved station reads back the way it was typed. */
 function formatTableList(tables) {
   if (!Array.isArray(tables) || tables.length === 0) return '';
   const parts = [];
@@ -111,7 +252,7 @@ const JOB_TYPE_LABELS = {
   addon: 'Add-On',
   payout: 'Payout',
   chip_race: 'Chip Race',
-  custom: 'Custom'
+  custom: 'Custom',
 };
 
 const JOB_TYPE_COLORS = {
@@ -122,21 +263,21 @@ const JOB_TYPE_COLORS = {
   addon: '#22D3EE',
   payout: '#31A24C',
   chip_race: '#22D3EE',
-  custom: '#BDD0E2'
+  custom: '#BDD0E2',
 };
 
 const STATUS_COLORS = {
   queued: '#22D3EE',
   printing: '#1981EC',
   printed: '#31A24C',
-  voided: '#EF4444'
+  voided: '#EF4444',
 };
 
-function formatAge(iso) {
-  if (!iso) return '';
+function formatAge(iso, nowMs) {
+  if (!iso || !nowMs) return '';
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return '';
-  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  const secs = Math.max(0, Math.floor((nowMs - then) / 1000));
   if (secs < 45) return 'Just Now';
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins} Minute${mins === 1 ? '' : 's'} Ago`;
@@ -153,12 +294,22 @@ function titleFor(job) {
   return `${type}, ${count.toLocaleString()} Receipt${count === 1 ? '' : 's'}`;
 }
 
+function buildHtmlForAnyJob(job) {
+  const receipts = asArray(job?.payload?.receipts);
+  const firstKind = receipts[0]?.receipt_kind;
+  if (firstKind === 'cash_seat') return buildCashSeatReceiptHtml(receipts[0]);
+  if (firstKind === 'member_card') return buildMemberCardReceiptHtml(receipts[0]);
+  if (firstKind === 'w2g') return buildW2GReceiptHtml(receipts[0]);
+  if (firstKind === 'test_slip') return buildTestReceiptHtml(receipts[0]);
+  return buildJobHtml(job);
+}
+
 export default function PrintStation() {
   useEffect(() => { busEmit.sessionStart('commander-print-station'); }, []);
 
   const [venueId, setVenueId] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [queued, setQueued] = useState([]);
-  // Every queued job in the venue, filter or no filter. Backs the All Jobs tab.
   const [allQueued, setAllQueued] = useState([]);
   const [recent, setRecent] = useState([]);
   const [station, setStation] = useState(DEFAULT_STATION);
@@ -166,41 +317,55 @@ export default function PrintStation() {
   const [stationDraft, setStationDraft] = useState({ name: '', tables: '', jobTypes: [], includeUnrouted: true });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [offlineError, setOfflineError] = useState('');
   const [tab, setTab] = useState('queue');
   const [toast, setToast] = useState(null);
   const [autoPrint, setAutoPrint] = useState(false);
+  const [chimeOn, setChimeOn] = useState(true);
   const [popupBlocked, setPopupBlocked] = useState(false);
   const [flash, setFlash] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [nowTick, setNowTick] = useClientNow({ asNumber: true });
 
-  // Jobs already handed to the auto-printer. Without this, a job that is still
-  // mid-print when the next poll lands would be claimed and printed twice.
+  // Quick-Print Table Captain Suite modals
+  const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g'
+  const [cashForm, setCashForm] = useState({ player_name: '', game_type: 'NLH', stakes: '$1/$2', table_number: '1', seat_number: '1', from_table: '', buyin_amount: '' });
+  const [membersList, setMembersList] = useState([]);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [taxEvents, setTaxEvents] = useState([]);
+  const [quickLoading, setQuickLoading] = useState(false);
+
   const attemptedRef = useRef(new Set());
   const autoBusyRef = useRef(false);
   const seenRef = useRef(new Set());
   const seededRef = useRef(false);
   const autoPrintRef = useRef(false);
+  const chimeOnRef = useRef(true);
   const popupBlockedRef = useRef(false);
   const mountedRef = useRef(true);
-  // Read inside fetchJobs so changing the station never changes the callback's
-  // identity (which would restart the poll and the realtime subscription).
   const stationRef = useRef(DEFAULT_STATION);
 
   useEffect(() => { stationRef.current = station; }, [station]);
   useEffect(() => { autoPrintRef.current = autoPrint; }, [autoPrint]);
+  useEffect(() => { chimeOnRef.current = chimeOn; }, [chimeOn]);
   useEffect(() => { popupBlockedRef.current = popupBlocked; }, [popupBlocked]);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
   }, []);
 
-  /* ─── Mount: venue + saved Auto Print preference + station ─── */
+  // Mount: venue + preferences + station config
   useEffect(() => {
-    try { setVenueId(getVenueId()); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    try {
+      const s = getStaffData();
+      setVenueId(s?.venue_id || getVenueId());
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
     try {
       setAutoPrint(localStorage.getItem(AUTO_PRINT_KEY) === 'on');
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      const savedChime = localStorage.getItem(CHIME_KEY);
+      if (savedChime === 'off') setChimeOn(false);
+    } catch { /* ignore */ }
     try {
       const raw = localStorage.getItem(STATION_KEY);
       if (raw) {
@@ -213,7 +378,7 @@ export default function PrintStation() {
           jobTypes: Array.isArray(parsed?.jobTypes)
             ? parsed.jobTypes.filter(t => Object.keys(JOB_TYPE_LABELS).includes(t))
             : [],
-          includeUnrouted: parsed?.includeUnrouted !== false
+          includeUnrouted: parsed?.includeUnrouted !== false,
         };
         stationRef.current = loaded;
         setStation(loaded);
@@ -221,33 +386,30 @@ export default function PrintStation() {
           name: loaded.name,
           tables: formatTableList(loaded.tables),
           jobTypes: loaded.jobTypes,
-          includeUnrouted: loaded.includeUnrouted
+          includeUnrouted: loaded.includeUnrouted,
         });
       }
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    } catch { /* ignore */ }
   }, []);
 
-  /* ─── Toast auto-dismiss ───────────────────────────────────── */
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  /* ─── "New Cards" flash auto-dismiss ───────────────────────── */
   useEffect(() => {
     if (!flash) return;
     const t = setTimeout(() => setFlash(null), 8000);
     return () => clearTimeout(t);
   }, [flash]);
 
-  /* ─── Re-render once a minute so the ages stay honest ──────── */
   useEffect(() => {
     const t = setInterval(() => setNowTick(Date.now()), 30000);
     return () => clearInterval(t);
-  }, []);
+  }, [setNowTick]);
 
-  /* ─── Keep the screen awake: this tablet is unattended ─────── */
+  // Wake lock
   useEffect(() => {
     let wakeLock = null;
     const request = async () => {
@@ -255,25 +417,23 @@ export default function PrintStation() {
         if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
           wakeLock = await navigator.wakeLock.request('screen');
         }
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      } catch { /* ignore */ }
     };
     request();
     const onVisible = () => { if (document.visibilityState === 'visible') request(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
-      if (wakeLock) wakeLock.release().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+      if (wakeLock) wakeLock.release().catch(() => {});
     };
   }, []);
 
-  /* ─── Load the queue ───────────────────────────────────────── */
+  /* ─── Load Queue ───────────────────────────────────────────── */
   const fetchJobs = useCallback(async (signal) => {
     const opts = signal ? { signal } : {};
     const s = stationRef.current;
     const filterActive = s.tables.length > 0 || s.jobTypes.length > 0;
 
-    // The station's own slice of the queue. Full rows: Auto Print needs the
-    // receipts the moment a job lands.
     const stationParams = new URLSearchParams({ status: 'queued', limit: '100' });
     if (s.name) stationParams.set('station', s.name);
     if (s.tables.length > 0) {
@@ -285,33 +445,35 @@ export default function PrintStation() {
     try {
       const [queuedRes, allRes, everythingRes] = await Promise.all([
         commanderFetch(`/api/commander/print-jobs?${stationParams.toString()}`, opts),
-        // Recent list: summaries only. Nothing here renders the receipts, and
-        // the payload is the widest column in the table.
         commanderFetch('/api/commander/print-jobs?limit=40&fields=summary', opts),
-        // All Jobs tab. Skipped entirely when no station filter is set,
-        // because then it would be the same list as the first request.
         filterActive
           ? commanderFetch('/api/commander/print-jobs?status=queued&limit=100&fields=summary', opts)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
       ]);
 
       const queuedJson = await queuedRes.json().catch(() => null);
       const allJson = await allRes.json().catch(() => null);
       const everythingJson = everythingRes ? await everythingRes.json().catch(() => null) : null;
 
-      if (everythingJson?.success) {
-        setAllQueued(Array.isArray(everythingJson.data?.jobs) ? apiData(everythingJson).jobs : []);
-      }
-
-      if (queuedJson?.success) {
-        const jobs = Array.isArray(queuedJson.data?.jobs) ? apiData(queuedJson).jobs : [];
+      if (!queuedRes.ok || !queuedJson) {
+        const msg = extractError(queuedJson, `Print Queue Offline (HTTP ${queuedRes.status})`);
+        setOfflineError(msg);
+      } else if (!queuedJson.success) {
+        const msg = extractError(queuedJson, 'Could Not Read The Print Queue.');
+        setOfflineError(msg);
+        setToast({ type: 'error', text: msg });
+      } else {
+        setOfflineError('');
+        const jobs = asArray(apiData(queuedJson).jobs);
         setQueued(jobs);
-        // With no filter the station queue IS the venue queue, so the All Jobs
-        // tab reuses it rather than costing a second request.
         if (!filterActive) setAllQueued(jobs);
 
-        // Flag genuinely new arrivals. The first load only seeds the set, so
-        // opening the page on a backlog does not scream "New Cards".
+        // Prune attemptedRef so multi-day sessions never grow unboundedly
+        if (attemptedRef.current.size > 200) {
+          const liveIds = new Set(jobs.map(j => j.id));
+          attemptedRef.current = new Set([...attemptedRef.current].filter(id => liveIds.has(id)));
+        }
+
         if (!seededRef.current) {
           jobs.forEach(j => seenRef.current.add(j.id));
           seededRef.current = true;
@@ -321,22 +483,26 @@ export default function PrintStation() {
           if (fresh.length > 0) {
             setFlash({
               count: fresh.reduce((sum, j) => sum + (Number(j.receipt_count) || 0), 0),
-              label: titleFor(fresh[0])
+              label: titleFor(fresh[0]),
             });
-            try { busEmit.screenShake('light'); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+            if (chimeOnRef.current) playNewJobChime();
+            try { busEmit.screenShake('light'); } catch { /* ignore */ }
           }
         }
-      } else if (queuedJson?.error) {
-        setToast({ type: 'error', text: queuedJson.error.message || 'Could Not Read The Print Queue.' });
+      }
+
+      if (everythingJson?.success) {
+        setAllQueued(asArray(apiData(everythingJson).jobs));
       }
 
       if (allJson?.success) {
-        const jobs = Array.isArray(allJson.data?.jobs) ? apiData(allJson).jobs : [];
+        const jobs = asArray(apiData(allJson).jobs);
         setRecent(jobs.filter(j => j.status !== 'queued'));
       }
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[print-station] fetch failed:', err?.message || err);
+        setOfflineError('Network Error Reading Print Queue - Retrying Automatically');
       }
     } finally {
       setLoading(false);
@@ -351,7 +517,7 @@ export default function PrintStation() {
     return () => { controller.abort(); clearInterval(poll); };
   }, [fetchJobs]);
 
-  /* ─── Supabase Realtime on commander_print_jobs ────────────── */
+  // Supabase Realtime
   useEffect(() => {
     if (!supabase || !venueId) return;
     let reconnects = 0;
@@ -368,13 +534,12 @@ export default function PrintStation() {
           event: '*',
           schema: 'public',
           table: 'commander_print_jobs',
-          filter: `venue_id=eq.${venueId}`
+          filter: `venue_id=eq.${venueId}`,
         }, () => fetchJobs())
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn(`[print-station] Realtime channel error: ${status}`);
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
               setTimeout(connectChannel, 3000 * reconnects);
@@ -388,59 +553,46 @@ export default function PrintStation() {
     return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
   }, [venueId, fetchJobs]);
 
-  /* ─── Job state transitions ────────────────────────────────── */
+  /* ─── Job State Transitions ────────────────────────────────── */
   const act = useCallback(async (jobId, action, extra = {}) => {
     try {
       const res = await commanderFetch(`/api/commander/print-jobs/${jobId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ...extra })
+        body: JSON.stringify({ action, ...extra }),
       });
       const json = await res.json().catch(() => null);
-      if (!json?.success) {
-        return { ok: false, message: json?.error?.message || 'Print Queue Action Failed.' };
+      if (!res.ok || !json?.success) {
+        return { ok: false, message: extractError(json, 'Print Queue Action Failed.') };
       }
-      return { ok: true, job: json.data?.job || null };
-    } catch (err) {
-      console.warn('[print-station] action failed:', err?.message || err);
+      return { ok: true, job: apiData(json).job || null };
+    } catch {
       return { ok: false, message: 'Print Queue Action Failed. Check The Network.' };
     }
   }, []);
 
-  /**
-   * The list views pull summaries, so a job from Recent or All Jobs arrives
-   * without its receipts. Fetch them for the one job being printed.
-   */
   const withReceipts = useCallback(async (job) => {
     if (Array.isArray(job?.payload?.receipts) && job.payload.receipts.length > 0) return job;
     try {
       const res = await commanderFetch(`/api/commander/print-jobs/${job.id}`, {});
       const json = await res.json().catch(() => null);
-      if (json?.success && json.data?.job) return apiData(json).job;
-    } catch (err) {
-      console.warn('[print-station] receipt fetch failed:', err?.message || err);
-    }
+      if (res.ok && json?.success && apiData(json).job) return apiData(json).job;
+    } catch { /* ignore */ }
     return job;
   }, []);
 
-  /**
-   * Claim, render, print, close out. Returns false when nothing reached paper.
-   * A blocked popup requeues the job so the cards stay owed rather than lost.
-   */
   const printJob = useCallback(async (jobArg, { silent = false } = {}) => {
     const job = await withReceipts(jobArg);
-    const html = buildJobHtml(job);
+    const html = buildHtmlForAnyJob(job);
     if (!html) {
       if (!silent) setToast({ type: 'error', text: 'This Job Has No Receipts To Print.' });
       return false;
     }
 
     let status = job.status;
-
     if (status === 'queued') {
       const claim = await act(job.id, 'claim');
       if (!claim.ok) {
-        // Another station already took it, or it was voided. Not an error.
         if (!silent) setToast({ type: 'error', text: claim.message });
         await fetchJobs();
         return false;
@@ -449,7 +601,6 @@ export default function PrintStation() {
     }
 
     const printed = printHtml(html, { title: titleFor(job) });
-
     if (!printed) {
       setPopupBlocked(true);
       await act(job.id, 'requeue', { error: 'Popup Blocked On The Print Station' });
@@ -467,20 +618,14 @@ export default function PrintStation() {
     return true;
   }, [act, fetchJobs, withReceipts]);
 
-  /* ─── Auto Print ───────────────────────────────────────────── */
+  // Auto Print
   useEffect(() => {
     if (!autoPrint || popupBlocked) return;
     if (queued.length === 0) return;
     if (autoBusyRef.current) return;
 
     autoBusyRef.current = true;
-
     (async () => {
-      // Oldest first: the floor hands out cards in the order the breaks happened.
-      // The batch captured here is drained to the end. Deliberately NOT aborted
-      // on effect cleanup: printJob refreshes the queue, which re-runs this
-      // effect, and bailing out there would leave the rest of a multi-job break
-      // sitting unprinted until the next poll.
       const ordered = [...queued].sort(
         (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
       );
@@ -489,8 +634,7 @@ export default function PrintStation() {
         if (attemptedRef.current.has(job.id)) continue;
         attemptedRef.current.add(job.id);
         const ok = await printJob(job, { silent: true });
-        if (!ok) break; // popup blocked or claim lost: stop and let the floor look
-        // Give the browser a beat between print windows.
+        if (!ok) break;
         await new Promise(resolve => setTimeout(resolve, 900));
       }
       autoBusyRef.current = false;
@@ -500,12 +644,18 @@ export default function PrintStation() {
   const toggleAutoPrint = () => {
     const next = !autoPrint;
     setAutoPrint(next);
-    try { localStorage.setItem(AUTO_PRINT_KEY, next ? 'on' : 'off'); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    try { localStorage.setItem(AUTO_PRINT_KEY, next ? 'on' : 'off'); } catch { /* ignore */ }
     if (next) {
-      // Turning it back on retries anything that was skipped.
       attemptedRef.current = new Set();
       setPopupBlocked(false);
     }
+  };
+
+  const toggleChime = () => {
+    const next = !chimeOn;
+    setChimeOn(next);
+    try { localStorage.setItem(CHIME_KEY, next ? 'on' : 'off'); } catch { /* ignore */ }
+    if (next) playNewJobChime();
   };
 
   const resumeAfterPopupFix = () => {
@@ -523,11 +673,21 @@ export default function PrintStation() {
       }
       const result = await act(job.id, action);
       if (result.ok) {
+        // When autoPrint is OFF and staff clicks Reprint, print immediately so paper comes out on tap!
+        if (action === 'reprint' && !autoPrintRef.current && result.job) {
+          const ok = await printJob(result.job);
+          if (ok) {
+            setToast({ type: 'success', text: 'Reprint Sent To Printer.' });
+          } else {
+            setTab('queue');
+          }
+          return;
+        }
         const msg = {
           printed: 'Marked As Printed.',
           void: 'Job Voided.',
           reprint: 'Reprint Queued.',
-          requeue: 'Job Put Back In The Queue.'
+          requeue: 'Job Put Back In The Queue.',
         }[action] || 'Done.';
         setToast({ type: 'success', text: msg });
       } else {
@@ -539,9 +699,122 @@ export default function PrintStation() {
     }
   };
 
+  /* ─── Quick Print Suite Actions ────────────────────────────── */
+
+  const handlePrintTestSlip = () => {
+    const html = buildTestReceiptHtml({
+      venueName: venueName || 'Club Commander Poker Room',
+      stationName: station.name || 'Primary Print Station',
+      tablesLabel: station.tables.length > 0 ? `Tables ${formatTableList(station.tables)}` : 'All Tables',
+    });
+    const ok = printHtml(html, { title: 'Test Receipt' });
+    if (!ok) {
+      setPopupBlocked(true);
+      setToast({ type: 'error', text: 'Popup Blocked! Allow Popups For This Site To Print.' });
+    } else {
+      setPopupBlocked(false);
+      setToast({ type: 'success', text: 'Test Receipt Sent To 80mm Thermal Printer.' });
+    }
+  };
+
+  const handlePrintCashSeat = (e) => {
+    e.preventDefault();
+    if (!cashForm.player_name.trim()) {
+      setToast({ type: 'error', text: 'Player Name Is Required.' });
+      return;
+    }
+    const html = buildCashSeatReceiptHtml({
+      venue_name: venueName || 'Poker Room',
+      ...cashForm,
+    });
+    const ok = printHtml(html, { title: 'Cash Seat Receipt' });
+    if (!ok) {
+      setPopupBlocked(true);
+      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups And Try Again.' });
+    } else {
+      setQuickModal(null);
+      setToast({ type: 'success', text: `Cash Seat Receipt Printed For ${cashForm.player_name.trim()}.` });
+    }
+  };
+
+  const openMemberCardModal = async () => {
+    setQuickModal('member_card');
+    if (!venueId) return;
+    setQuickLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=50`);
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        const d = apiData(json);
+        setMembersList(asArray(d.members).length > 0 ? asArray(d.members) : asArray(json.members));
+      }
+    } catch { /* non-fatal */ }
+    setQuickLoading(false);
+  };
+
+  const handlePrintMemberCard = async (memberId) => {
+    setQuickLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/members/card?memberId=${encodeURIComponent(memberId)}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Could Not Load Member Card.') });
+      } else {
+        const d = apiData(json);
+        const m = d.member || {};
+        const html = buildMemberCardReceiptHtml({
+          ...m,
+          venue_name: m.venue?.name || venueName || 'Poker Room',
+          qrCodeUrl: d.qrCodeUrl,
+        });
+        const ok = printHtml(html, { title: 'Member Club Card' });
+        if (!ok) {
+          setPopupBlocked(true);
+          setToast({ type: 'error', text: 'Popup Blocked. Allow Popups And Try Again.' });
+        } else {
+          setQuickModal(null);
+          setToast({ type: 'success', text: 'Member Club Card Sent To Printer.' });
+        }
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Loading Member Card.' });
+    }
+    setQuickLoading(false);
+  };
+
+  const openW2GModal = async () => {
+    setQuickModal('w2g');
+    if (!venueId) return;
+    setQuickLoading(true);
+    try {
+      const res = await commanderFetch(`/api/commander/tax/w2g?venue_id=${venueId}&limit=30`);
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setTaxEvents(asArray(apiData(json).events));
+      }
+    } catch { /* non-fatal */ }
+    setQuickLoading(false);
+  };
+
+  const handlePrintW2G = (ev) => {
+    const html = buildW2GReceiptHtml({
+      ...ev,
+      payer_name: venueName || 'Poker Room',
+      winner_name: ev.player_name || 'Player',
+    });
+    const ok = printHtml(html, { title: 'IRS Form W-2G Receipt' });
+    if (!ok) {
+      setPopupBlocked(true);
+      setToast({ type: 'error', text: 'Popup Blocked. Allow Popups And Try Again.' });
+    } else {
+      setQuickModal(null);
+      setToast({ type: 'success', text: `IRS Form W-2G Receipt Printed For ${ev.player_name || 'Player'}.` });
+    }
+  };
+
   const manualRefresh = () => { setRefreshing(true); fetchJobs(); };
 
-  /* ─── Station config ───────────────────────────────────────── */
+  /* ─── Station Config ───────────────────────────────────────── */
   const stationFilterActive = station.tables.length > 0 || station.jobTypes.length > 0;
 
   const saveStation = () => {
@@ -549,25 +822,24 @@ export default function PrintStation() {
       name: String(stationDraft.name || '').slice(0, 60).trim(),
       tables: parseTableInput(stationDraft.tables),
       jobTypes: Array.isArray(stationDraft.jobTypes) ? stationDraft.jobTypes : [],
-      includeUnrouted: stationDraft.includeUnrouted !== false
+      includeUnrouted: stationDraft.includeUnrouted !== false,
     };
     stationRef.current = next;
     setStation(next);
-    try { localStorage.setItem(STATION_KEY, JSON.stringify(next)); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    try { localStorage.setItem(STATION_KEY, JSON.stringify(next)); } catch { /* ignore */ }
     setStationDraft({
       name: next.name,
       tables: formatTableList(next.tables),
       jobTypes: next.jobTypes,
-      includeUnrouted: next.includeUnrouted
+      includeUnrouted: next.includeUnrouted,
     });
     setStationOpen(false);
-    // Anything previously skipped may now belong to this station.
     attemptedRef.current = new Set();
     setToast({
       type: 'success',
       text: next.tables.length > 0 || next.jobTypes.length > 0
         ? `Station Saved. This Printer Pulls ${next.tables.length > 0 ? `Tables ${formatTableList(next.tables)}` : 'Selected Job Types'}.`
-        : 'Station Saved. This Printer Pulls Every Job In The Venue.'
+        : 'Station Saved. This Printer Pulls Every Job In The Venue.',
     });
     setRefreshing(true);
     fetchJobs();
@@ -577,7 +849,7 @@ export default function PrintStation() {
     const next = { ...DEFAULT_STATION, name: station.name };
     stationRef.current = next;
     setStation(next);
-    try { localStorage.setItem(STATION_KEY, JSON.stringify(next)); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+    try { localStorage.setItem(STATION_KEY, JSON.stringify(next)); } catch { /* ignore */ }
     setStationDraft({ name: next.name, tables: '', jobTypes: [], includeUnrouted: true });
     attemptedRef.current = new Set();
     setRefreshing(true);
@@ -589,12 +861,11 @@ export default function PrintStation() {
       const current = Array.isArray(d.jobTypes) ? d.jobTypes : [];
       return {
         ...d,
-        jobTypes: current.includes(type) ? current.filter(t => t !== type) : [...current, type]
+        jobTypes: current.includes(type) ? current.filter(t => t !== type) : [...current, type],
       };
     });
   };
 
-  /** Does this job belong to the station in front of us? */
   const isMine = (job) => {
     if (!stationFilterActive) return true;
     if (station.jobTypes.length > 0 && !station.jobTypes.includes(job.job_type)) return false;
@@ -604,12 +875,15 @@ export default function PrintStation() {
   };
 
   const totalCards = queued.reduce((sum, j) => sum + (Number(j.receipt_count) || 0), 0);
-  // Queued jobs in the venue that this station is NOT pulling. They are not
-  // lost, they are one tap away on the All Jobs tab, and the tab says how many.
   const notMineCount = allQueued.filter(j => !isMine(j)).length;
   const list = tab === 'queue' ? queued : (tab === 'all' ? allQueued : recent);
 
-  /* ─── Render ───────────────────────────────────────────────── */
+  const filteredMembers = membersList.filter(m => {
+    if (!memberSearch.trim()) return true;
+    const q = memberSearch.trim().toLowerCase();
+    const full = `${m.first_name || ''} ${m.last_name || ''} ${m.member_number || ''}`.toLowerCase();
+    return full.includes(q);
+  });
 
   const renderJob = (job) => {
     const typeColor = JOB_TYPE_COLORS[job.job_type] || '#BDD0E2';
@@ -633,34 +907,29 @@ export default function PrintStation() {
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <span
-                className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg"
+                className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg"
                 style={{ background: `${typeColor}22`, color: typeColor }}
               >
                 {JOB_TYPE_LABELS[job.job_type] || 'Receipts'}
               </span>
               <span
-                className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg"
+                className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg"
                 style={{ background: `${statusColor}22`, color: statusColor }}
               >
                 {String(job.status || '').replace(/^./, c => c.toUpperCase())}
               </span>
               {job.table_number !== null && job.table_number !== undefined && (
-                <span className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#132A42] text-[#F2F7FF]">
+                <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#132A42] text-[#F2F7FF]">
                   Table {job.table_number}
                 </span>
               )}
-              {/* A job with no table belongs to no room. Say so, so nobody
-                  assumes another station has it covered. */}
               {(job.table_number === null || job.table_number === undefined) && job.status === 'queued' && (
-                <span className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#BDD0E2]/20 text-[#BDD0E2]">
+                <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#BDD0E2]/20 text-[#BDD0E2]">
                   Unrouted
                 </span>
               )}
-              {/* Visible on the All Jobs tab: queued work this station is not
-                  pulling, so the floor can print it here anyway if the other
-                  room's printer is down. */}
               {job.status === 'queued' && !isMine(job) && (
-                <span className="text-[11px] font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE]">
+                <span className="text-xs font-bold uppercase tracking-wide px-2 py-0.5 rounded-lg bg-[#22D3EE]/15 text-[#22D3EE]">
                   Another Station
                 </span>
               )}
@@ -670,7 +939,7 @@ export default function PrintStation() {
 
             <p className="text-xs text-[#BDD0E2] mt-1">
               {count.toLocaleString()} Card{count === 1 ? '' : 's'}
-              {' '}&middot;{' '}{formatAge(job.created_at)}
+              {' '}&middot;{' '}{formatAge(job.created_at, nowTick)}
               {job.source ? ` · ${String(job.source).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}` : ''}
             </p>
 
@@ -732,13 +1001,12 @@ export default function PrintStation() {
           noindex={true}
         />
         <Head>
-          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
         </Head>
 
         <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-
           {/* Header */}
-          <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-start gap-3" data-page-bar="">
+          <div className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5 flex items-start gap-2" data-page-bar="">
             <h1 className="sr-only">{station.name ? station.name : 'Print Station'}</h1>
             <div className="flex-1 min-w-0 min-h-[44px] flex flex-col justify-center" role="status">
               {station.name && (
@@ -761,21 +1029,44 @@ export default function PrintStation() {
               </p>
             </div>
             <button
+              onClick={toggleChime}
+              className="w-11 h-11 rounded-xl flex items-center justify-center active:bg-[#132A42]"
+              aria-label={chimeOn ? 'Mute Job Chime' : 'Enable Job Chime'}
+              title={chimeOn ? 'New Job Chime On' : 'New Job Chime Off'}
+            >
+              {chimeOn ? <Volume2 className="w-5 h-5 text-[#22D3EE]" /> : <VolumeX className="w-5 h-5 text-[#7F97B0]" />}
+            </button>
+            <button
               onClick={manualRefresh}
-              className="w-11 h-11 rounded-xl flex items-center justify-center active:bg-[#132A42] active:scale-[0.98]"
+              className="w-11 h-11 rounded-xl flex items-center justify-center active:bg-[#132A42]"
               aria-label="Refresh"
             >
               <RefreshCw className={`w-5 h-5 text-[#BDD0E2] ${refreshing ? 'animate-spin' : ''}`} />
             </button>
             <PageHelp
               title="Print Station"
-              summary="Prints Player Cards Sent From The Floor. Keep This Page Open On The Computer Next To The Printer; New Jobs Print On Their Own And The Count Shows What Is Still Waiting. If Popups Are Blocked, Allow Them And Resume; Nothing Is Lost."
+              summary="Prints Player Cards, Cash Seat Slips, Member Cards, And IRS Form W-2G Receipts On 80mm Thermal Printers. Keep This Page Open On The Station Next To The Printer."
             />
           </div>
 
           <div className="p-4 space-y-3">
+            {/* Offline / API Error Banner */}
+            {offlineError && (
+              <div className="bg-[#EF4444]/15 border border-[#EF4444] rounded-xl p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0" />
+                  <p className="text-sm font-bold text-white">{offlineError}</p>
+                </div>
+                <button
+                  onClick={manualRefresh}
+                  className="px-3 py-2 rounded-lg bg-[#EF4444] text-white text-xs font-bold shrink-0"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
 
-            {/* Popup blocked: the one failure that loses paper */}
+            {/* Popup Blocked Banner */}
             {popupBlocked && (
               <div className="bg-[#EF4444]/15 border border-[#EF4444] rounded-xl p-4">
                 <div className="flex items-start gap-3">
@@ -783,8 +1074,7 @@ export default function PrintStation() {
                   <div className="flex-1">
                     <p className="text-sm font-bold text-[#EF4444]">Popups Are Blocked. Cards Cannot Print.</p>
                     <p className="text-xs text-[#F2F7FF] mt-1">
-                      Allow Popups For This Site In The Browser Address Bar, Then Resume.
-                      Nothing Was Lost, Every Job Is Still In The Queue.
+                      Allow Popups For This Site In The Browser Address Bar, Then Resume. Nothing Was Lost, Every Job Is Still In The Queue.
                     </p>
                     <button
                       onClick={resumeAfterPopupFix}
@@ -797,7 +1087,7 @@ export default function PrintStation() {
               </div>
             )}
 
-            {/* New cards indicator */}
+            {/* New Cards Flash */}
             {flash && (
               <div className="bg-[#31A24C]/15 border border-[#31A24C] rounded-xl p-4 flex items-center gap-3 animate-pulse">
                 <Bell className="w-6 h-6 text-[#31A24C] shrink-0" />
@@ -810,8 +1100,43 @@ export default function PrintStation() {
               </div>
             )}
 
-            {/* Station routing. A venue with two rooms runs a printer in each,
-                and this is where a device says which work is its own. */}
+            {/* Quick-Print 80mm Thermal Suite Toolbar */}
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <div>
+                  <p className="text-sm font-bold text-white">80mm Thermal Quick Print</p>
+                  <p className="text-xs text-[#BDD0E2]">Instant Diagnostic Test Slip, Cash Seat Slips, Member Cards, And IRS Form W-2G</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  onClick={handlePrintTestSlip}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#22D3EE] flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <TestTube2 className="w-4 h-4 shrink-0" /> Print Test Receipt
+                </button>
+                <button
+                  onClick={() => setQuickModal('cash_seat')}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#86DAFF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <Armchair className="w-4 h-4 shrink-0" /> Cash Seat Slip
+                </button>
+                <button
+                  onClick={openMemberCardModal}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#31A24C] flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <CreditCard className="w-4 h-4 shrink-0" /> Member Club Card
+                </button>
+                <button
+                  onClick={openW2GModal}
+                  className="min-h-[44px] px-3 py-2 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-bold text-[#F2F7FF] flex items-center justify-center gap-2 active:scale-[0.98]"
+                >
+                  <FileText className="w-4 h-4 shrink-0" /> IRS Form W-2G
+                </button>
+              </div>
+            </div>
+
+            {/* Station Routing */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4">
               <div className="flex items-center gap-3">
                 <div className="flex-1 min-w-0">
@@ -855,13 +1180,13 @@ export default function PrintStation() {
                     <input
                       id="station-tables"
                       type="text"
-                      inputMode="numeric"
+                      inputMode="text"
                       value={stationDraft.tables}
                       onChange={e => setStationDraft(d => ({ ...d, tables: e.target.value }))}
                       placeholder="1-12, 20"
                       className="w-full min-h-[44px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
                     />
-                    <p className="text-[11px] text-[#BDD0E2] mt-1">
+                    <p className="text-xs text-[#BDD0E2] mt-1">
                       Ranges And Lists Both Work. Example: 1-12, 20, 21
                     </p>
                   </div>
@@ -895,9 +1220,8 @@ export default function PrintStation() {
                     />
                     Also Print Jobs That Have No Table
                   </label>
-                  <p className="text-[11px] text-[#BDD0E2]">
-                    Payouts And Chip Race Cards Carry No Table Number. Leave This
-                    On At One Station At Least, Or Nothing Will Print Them.
+                  <p className="text-xs text-[#BDD0E2]">
+                    Payouts And Chip Race Cards Carry No Table Number. Leave This On At One Station At Least, Or Nothing Will Print Them.
                   </p>
 
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -918,7 +1242,7 @@ export default function PrintStation() {
               )}
             </div>
 
-            {/* Auto print toggle */}
+            {/* Auto Print Toggle */}
             <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-4 flex items-center gap-3">
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-bold text-white">Auto Print</p>
@@ -959,13 +1283,11 @@ export default function PrintStation() {
             <div className="flex gap-2">
               {[
                 { key: 'queue', label: `Queue (${queued.length.toLocaleString()})` },
-                // Always present, even with no filter: the floor must have one
-                // place that shows every job in the venue.
                 {
                   key: 'all',
-                  label: `All Jobs (${allQueued.length.toLocaleString()})${notMineCount > 0 ? ` +${notMineCount}` : ''}`
+                  label: `All Jobs (${allQueued.length.toLocaleString()})${notMineCount > 0 ? ` +${notMineCount}` : ''}`,
                 },
-                { key: 'recent', label: 'Recent' }
+                { key: 'recent', label: 'Recent' },
               ].map(t => (
                 <button
                   key={t.key}
@@ -1009,9 +1331,160 @@ export default function PrintStation() {
                 {list.map(renderJob)}
               </div>
             )}
-
           </div>
         </div>
+
+        {/* ─── Quick-Print Modals ─────────────────────────────────── */}
+        {quickModal === 'cash_seat' && (
+          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+            <form onSubmit={handlePrintCashSeat} onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Print Cash Game Seat Slip</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2]"><X className="w-5 h-5" /></button>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Player Name</label>
+                <input
+                  type="text"
+                  value={cashForm.player_name}
+                  onChange={e => setCashForm(f => ({ ...f, player_name: e.target.value }))}
+                  placeholder="Player Name"
+                  className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Game Type</label>
+                  <input
+                    type="text"
+                    value={cashForm.game_type}
+                    onChange={e => setCashForm(f => ({ ...f, game_type: e.target.value }))}
+                    placeholder="NLH"
+                    className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Stakes</label>
+                  <input
+                    type="text"
+                    value={cashForm.stakes}
+                    onChange={e => setCashForm(f => ({ ...f, stakes: e.target.value }))}
+                    placeholder="$1/$2"
+                    className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Table</label>
+                  <input
+                    type="text"
+                    value={cashForm.table_number}
+                    onChange={e => setCashForm(f => ({ ...f, table_number: e.target.value }))}
+                    className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Seat</label>
+                  <input
+                    type="text"
+                    value={cashForm.seat_number}
+                    onChange={e => setCashForm(f => ({ ...f, seat_number: e.target.value }))}
+                    className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-[#BDD0E2] mb-1">Buy-In ($)</label>
+                  <input
+                    type="text"
+                    value={cashForm.buyin_amount}
+                    onChange={e => setCashForm(f => ({ ...f, buyin_amount: e.target.value }))}
+                    placeholder="300"
+                    className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+                  />
+                </div>
+              </div>
+              <button type="submit" className="w-full min-h-[44px] rounded-xl bg-[#0C55C0] text-white text-sm font-bold">
+                Print 80mm Cash Seat Receipt
+              </button>
+            </form>
+          </div>
+        )}
+
+        {quickModal === 'member_card' && (
+          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+            <div onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Print Member Club Card With QR</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2]"><X className="w-5 h-5" /></button>
+              </div>
+              <input
+                type="text"
+                value={memberSearch}
+                onChange={e => setMemberSearch(e.target.value)}
+                placeholder="Search Member Name Or Number..."
+                className="w-full min-h-[42px] rounded-xl bg-[#040D18] border border-[#445E77] px-3 text-sm text-white"
+              />
+              <div className="flex-1 overflow-y-auto space-y-2">
+                {quickLoading ? (
+                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                ) : filteredMembers.length === 0 ? (
+                  <p className="text-sm text-[#BDD0E2] text-center py-6">No Members Found</p>
+                ) : (
+                  filteredMembers.slice(0, 25).map(m => (
+                    <div key={m.id} className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-white truncate">{`${m.first_name || ''} ${m.last_name || ''}`.trim() || 'Member'}</p>
+                        <p className="text-xs text-[#BDD0E2]">#{m.member_number || m.id} · {m.membership_tier || 'Member'}</p>
+                      </div>
+                      <button
+                        onClick={() => handlePrintMemberCard(m.id)}
+                        className="px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+                      >
+                        Print Card
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {quickModal === 'w2g' && (
+          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+            <div onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-white">Print IRS Form W-2G Tax Receipt</h2>
+                <button type="button" onClick={() => setQuickModal(null)} aria-label="Close" className="text-[#BDD0E2]"><X className="w-5 h-5" /></button>
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-2">
+                {quickLoading ? (
+                  <div className="py-8 text-center"><Loader2 className="w-6 h-6 text-[#86DAFF] animate-spin mx-auto" /></div>
+                ) : taxEvents.length === 0 ? (
+                  <p className="text-sm text-[#BDD0E2] text-center py-6">No Reportable W-2G Tax Events Found</p>
+                ) : (
+                  taxEvents.map(ev => (
+                    <div key={ev.id} className="bg-[#040D18] border border-[#445E77] rounded-xl p-3 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-white truncate">{ev.player_name || 'Player'}</p>
+                        <p className="text-xs text-[#BDD0E2]">
+                          {ev.event_date || ''} · Net ${Number(ev.net_amount || 0).toLocaleString()}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handlePrintW2G(ev)}
+                        className="px-3 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold shrink-0"
+                      >
+                        Print W-2G
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </>
     </CommanderLayout>
   );

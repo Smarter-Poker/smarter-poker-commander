@@ -12,6 +12,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 
 let _supabase = null;
 function getSupabase() {
@@ -23,14 +24,21 @@ function getSupabase() {
     return _supabase;
 }
 
-// Only the columns the tablet actually renders, plus the two pause columns the
-// billing maths needs. `select('*')` also dragged rate_per_hour, total_charge,
-// amount_paid and ended_by to an unauthenticated kiosk on every poll.
+// Only the columns the tablet actually renders, plus the pause/status columns the
+// billing maths & seat badges need. `select('*')` also dragged rate_per_hour,
+// total_charge, amount_paid and ended_by to an unauthenticated kiosk on every poll.
 const SESSION_COLUMNS = [
     'id', 'member_id', 'player_name', 'table_number', 'seat_number',
+    'status', 'missed_blinds',
     'membership_tier', 'member_number', 'time_allocated_minutes',
     'time_added_minutes', 'started_at', 'paused_at', 'total_paused_minutes'
 ].join(', ');
+
+const ANNOUNCEMENT_PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+function normalizeStakesKey(stakes) {
+    return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
 
 // Display heartbeat throttle. Every tablet in the room polls this route every
 // 10 seconds and each poll used to fire an unconditional upsert into
@@ -70,6 +78,7 @@ function claimHeartbeat(deviceId) {
 
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (!applyRateLimit(req, res, LIMITS.read)) return;
 
       if (req.method !== 'GET') {
@@ -128,10 +137,12 @@ export default async function handler(req, res) {
               venueRes,
               promoRes,
               announcementRes,
-              tournamentEntriesRes
-              // The eighth element of the batch is the display heartbeat. It is
+              tournamentEntriesRes,
+              highHandsRes,
+              waitlistRes
+              // The last element of the batch is the display heartbeat. It is
               // deliberately not destructured: it rides along in the same batch
-              // instead of adding a tenth serial round trip to the end of the
+              // instead of adding an extra serial round trip to the end of the
               // request, and nothing in the response depends on its result.
           ] = await Promise.all([
               resolvedVenueId
@@ -146,7 +157,7 @@ export default async function handler(req, res) {
                       .from('commander_table_sessions')
                       .select(SESSION_COLUMNS)
                       .eq('table_number', tableNum)
-                      .eq('status', 'active')
+                      .in('status', ['active', 'paused', 'meal_break'])
                       .order('seat_number', { ascending: true })
               ),
               withVenue(
@@ -177,11 +188,10 @@ export default async function handler(req, res) {
               resolvedVenueId
                   ? getSupabase()
                       .from('commander_club_announcements')
-                      .select('id, title, message, type, priority')
+                      .select('id, title, message, type, priority, starts_at, expires_at, created_at')
                       .eq('venue_id', resolvedVenueId)
-                      .eq('status', 'active')
                       .order('created_at', { ascending: false })
-                      .limit(5)
+                      .limit(15)
                   : Promise.resolve(noRows),
               isTournamentTable
                   ? getSupabase()
@@ -194,6 +204,24 @@ export default async function handler(req, res) {
                       // they are still in the event but hold no chair.
                       .in('status', ['active', 'seated'])
                       .order('seat_number', { ascending: true })
+                  : Promise.resolve(noRows),
+              resolvedVenueId
+                  ? getSupabase()
+                      .from('commander_high_hands')
+                      .select('id, player_name, notes, cards, hand_rank, prize_amount, table_number, verified_at, created_at')
+                      .eq('venue_id', resolvedVenueId)
+                      .not('verified_at', 'is', null)
+                      .gte('created_at', businessDayStartISO(new Date()))
+                      .order('created_at', { ascending: false })
+                      .limit(25)
+                  : Promise.resolve(noRows),
+              resolvedVenueId && !isTournamentTable
+                  ? getSupabase()
+                      .from('commander_waitlist')
+                      .select('id, game_type, stakes')
+                      .eq('venue_id', resolvedVenueId)
+                      .eq('status', 'waiting')
+                      .limit(200)
                   : Promise.resolve(noRows),
               heartbeatMode === HEARTBEAT_MODE_REGISTER
                   ? getSupabase()
@@ -245,9 +273,10 @@ export default async function handler(req, res) {
               // Billing freezes while paused/on meal break: subtract accumulated paused
               // minutes plus any still-open paused span from wall-clock elapsed time.
               const pausedSeconds = (s.total_paused_minutes || 0) * 60
-                  + (s.paused_at ? Math.floor((now - new Date(s.paused_at)) / 1000) : 0);
+                  + (s.paused_at ? Math.max(0, Math.floor((now - new Date(s.paused_at)) / 1000)) : 0);
               const elapsedSeconds = Math.max(0, Math.floor((now - new Date(s.started_at)) / 1000) - pausedSeconds);
               const timeRemaining = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
+              const sessionStatus = s.status || 'active';
 
               return {
                   session_id: s.id,
@@ -255,6 +284,11 @@ export default async function handler(req, res) {
                   player_name: s.player_name,
                   table_number: s.table_number,
                   seat_number: s.seat_number,
+                  status: sessionStatus,
+                  session_status: sessionStatus,
+                  paused_at: s.paused_at || null,
+                  total_paused_minutes: s.total_paused_minutes || 0,
+                  missed_blinds: s.missed_blinds || 0,
                   membership_tier: s.membership_tier,
                   member_number: s.member_number,
                   time_allocated_minutes: s.time_allocated_minutes,
@@ -321,8 +355,38 @@ export default async function handler(req, res) {
           // 5. Active promotions for ticker
           const promotions = promoRes.data || [];
 
-          // 6. Active announcements for ticker
-          const announcements = announcementRes.data || [];
+          // 6. Active announcements for ticker (filtered by starts_at/expires_at window, sorted by priority)
+          const nowMs = now.getTime();
+          const announcements = (announcementRes.data || [])
+              .filter(a => {
+                  if (a.starts_at && new Date(a.starts_at).getTime() > nowMs) return false;
+                  if (a.expires_at && new Date(a.expires_at).getTime() < nowMs) return false;
+                  return true;
+              })
+              .sort((a, b) => {
+                  const pa = ANNOUNCEMENT_PRIORITY_RANK[(a.priority || 'normal').toLowerCase()] ?? 2;
+                  const pb = ANNOUNCEMENT_PRIORITY_RANK[(b.priority || 'normal').toLowerCase()] ?? 2;
+                  return pa - pb;
+              })
+              .slice(0, 8);
+
+          // 6b. Current highest verified high hand today
+          const highHand = (highHandsRes.data || []).reduce(
+              (best, h) => ((Number(h.hand_rank) || 0) > (Number(best?.hand_rank) || 0) ? h : best),
+              null
+          );
+
+          // 6c. Waiting list count for this table's game_type + normalized stakes
+          let waitlistCount = 0;
+          if (!isTournamentTable && Array.isArray(waitlistRes.data)) {
+              const targetGame = String(tableData?.game_type || '').trim().toLowerCase();
+              const targetStakes = normalizeStakesKey(tableData?.stakes);
+              waitlistCount = waitlistRes.data.filter(w => {
+                  const gMatch = !targetGame || String(w.game_type || '').trim().toLowerCase() === targetGame;
+                  const sMatch = !targetStakes || normalizeStakesKey(w.stakes) === targetStakes;
+                  return gMatch && sMatch;
+              }).length;
+          }
 
           // 7. Tablet heartbeat: issued in the batch above, throttled by
           //    claimHeartbeat so a polling kiosk writes at most every 30s.
@@ -375,6 +439,8 @@ export default async function handler(req, res) {
                   venue_name,
                   promotions,
                   announcements,
+                  high_hand: highHand,
+                  waitlist_count: waitlistCount,
               }
 
           });

@@ -1,84 +1,187 @@
 /**
  * Membership Gate / Player Kiosk
  * /commander/kiosk
- * Self-service check-in terminal for players entering the poker room
- * - Image-based welcome screen with invisible hitboxes
- * - Check In: search waitlist by name/phone, confirm check-in for all games
- * - Join Waitlist: enter name, select game(s), add to waitlist
- * - New Member: popup directing to staff for membership registration
- * Designed for tablet at room entrance, large touch targets
+ *
+ * Self-service entrance terminal for players entering the poker room:
+ * - Check In: Scan Player Card / Search By Name / Search By Phone (persists real DB check-in via /api/commander/members/checkin + waitlist arrival)
+ * - Join Waitlist: Scan Card or Enter Name/Phone, select from live spreadable games (game-types + active tables + waitlist), shows instant Queue Position, Estimated Wait, SMS confirmation & Status QR
+ * - Add Time / Buy Hours: Self-service time purchase wired to POST /api/commander/kiosk/buy-time
+ * - New Member: Staff registration guidance modal
+ * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2, AlertTriangle, Plus, X } from 'lucide-react';
+import {
+  UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
+  AlertTriangle, Plus, X, Timer, QrCode, Camera, ArrowLeft, Delete, MessageSquare
+} from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
+import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { formatPhone, titleCase } from '../../src/lib/commander/formatters';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
 
-// formatPhone, titleCase imported from '@/lib/commander/formatters'
+const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
+const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
 
-// Live phone formatter: adds dashes as user types (XXX-XXX-XXXX)
+const TIME_PACKAGES = [
+  { minutes: 60, label: '1 Hour', sub: '60 Min' },
+  { minutes: 120, label: '2 Hours', sub: '120 Min' },
+  { minutes: 240, label: '4 Hours', sub: '240 Min' },
+  { minutes: 480, label: 'Day Pass', sub: '8 Hours' }
+];
+
 function liveFormatPhone(value) {
-  const digits = value.replace(/\D/g, '');
+  const digits = String(value || '').replace(/\D/g, '').slice(0, 10);
   if (digits.length <= 3) return digits;
   if (digits.length <= 6) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
   return `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6, 10)}`;
 }
 
-export default function MembershipKiosk() {
+function normalizeScanToken(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/\/check-in\/([^/?#]+)/i);
+  if (match && match[1]) {
+    try { return decodeURIComponent(match[1]).trim(); } catch { return match[1].trim(); }
+  }
+  return trimmed;
+}
 
+function formatStakesLabel(stakes) {
+  const s = String(stakes || '').trim();
+  if (!s) return '';
+  if (s.includes('$')) return s;
+  if (s.includes('/')) return s.split('/').map(p => `$${p.trim()}`).join('/');
+  return s;
+}
+
+function normalizeGameKey(gameType, stakes) {
+  const g = String(gameType || 'NLH').trim().toUpperCase();
+  const s = String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+  return `${g}|${s}`;
+}
+
+function extractErrorMsg(json, fallback) {
+  const e = json?.error;
+  if (!e) return json?.message || fallback;
+  if (typeof e === 'string') return e;
+  return e.message || fallback;
+}
+
+function checkMemberRestricted(member) {
+  const st = String(member?.membership_status || '').toLowerCase();
+  if (st === 'banned') return 'Member Is Banned From This Venue. Please See Staff.';
+  if (st === 'suspended') return 'Member Account Is Suspended. Please See Staff.';
+  return null;
+}
+
+function NumericKeypad({ value, onChange, maxDigits = 10 }) {
+  const append = (digit) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (digits.length >= maxDigits) return;
+    onChange(liveFormatPhone(digits + digit));
+  };
+  const backspace = () => {
+    const digits = String(value || '').replace(/\D/g, '').slice(0, -1);
+    onChange(liveFormatPhone(digits));
+  };
+  const clear = () => onChange('');
+
+  return (
+    <div className="grid grid-cols-3 gap-2 pt-1">
+      {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
+        <button
+          key={d}
+          type="button"
+          onClick={() => append(d)}
+          className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
+        >
+          {d}
+        </button>
+      ))}
+      <button
+        type="button"
+        onClick={clear}
+        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#EF4444] text-sm font-bold active:bg-[#132A42]"
+      >
+        Clear
+      </button>
+      <button
+        type="button"
+        onClick={() => append('0')}
+        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-white text-xl font-bold active:bg-[#132A42]"
+      >
+        0
+      </button>
+      <button
+        type="button"
+        onClick={backspace}
+        aria-label="Backspace"
+        className="py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] flex items-center justify-center active:bg-[#132A42]"
+      >
+        <Delete className="w-5 h-5" />
+      </button>
+    </div>
+  );
+}
+
+export default function MembershipKiosk() {
   useEffect(() => { busEmit.sessionStart('commander-kiosk'); }, []);
   const router = useRouter();
+  const { clubName, logoUrl } = useClubBranding();
+
+  // Modes: home | checkin_pick | checkin_scan | checkin_name | checkin_phone
+  // | scan_join | join_name | join_game | buy_time_scan | buy_time_select | success
   const [mode, setMode] = useState('home');
-  // home | checkin_pick | checkin_scan | checkin_name | checkin_phone
-  // | scan_join | join_name | join_game | success
-  const [phone, setPhone] = useState('');
-  const [name, setName] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [searching, setSearching] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [successMeta, setSuccessMeta] = useState(null); // { position, estimatedWait, statusId, smsSent, timeReceipt }
   const [showNewMemberPopup, setShowNewMemberPopup] = useState(false);
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-  // FIX D1: gate the kiosk when there is no usable staff session. Without one the
-  // check-in PATCHes silently 401 and no-op, so we must surface a clear state
-  // instead of pretending check-ins worked.
+  const [staffHeader, setStaffHeader] = useState('');
   const [staffMissing, setStaffMissing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [origin, setOrigin] = useState('');
 
   // Join waitlist fields
   const [joinName, setJoinName] = useState('');
   const [joinPhone, setJoinPhone] = useState('');
   const [selectedGames, setSelectedGames] = useState([]);
   const [availableGames, setAvailableGames] = useState([]);
+  const [gamesLoading, setGamesLoading] = useState(false);
+  const [gamesError, setGamesError] = useState('');
 
-  // Check-in: waitlist matches
-  const [waitlistMatches, setWaitlistMatches] = useState([]);
-
-  // QR Scan check-in
+  // QR Scan / Check-In fields
   const [scanQR, setScanQR] = useState('');
   const [scanError, setScanError] = useState('');
-
-  // Check-in context: track whether player was found on waitlist
-  const [checkinIsWaitlisted, setCheckinIsWaitlisted] = useState(false);
-
-  // Check-in search fields for name/phone modes
+  const [noMatchPrompt, setNoMatchPrompt] = useState(null); // { name?, phone? }
+  const [checkinIsWaitlisted, setCheckinIsWaitlisted] = useState(true);
   const [checkinName, setCheckinName] = useState('');
   const [checkinPhone, setCheckinPhone] = useState('');
 
-  // Staff session header for API calls
-  const [staffHeader, setStaffHeader] = useState('');
+  // Buy-Time Kiosk state
+  const [buyTimeMember, setBuyTimeMember] = useState(null);
+  const [selectedMinutes, setSelectedMinutes] = useState(60);
 
-  // ── Toast notification state ──
+  // Optional Front-Camera QR Scanner (when BarcodeDetector is available)
+  const [cameraActive, setCameraActive] = useState(false);
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const scanIntervalRef = useRef(null);
+
+  // Toast notification state
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  useEffect(() => {
+    if (typeof window !== 'undefined') setOrigin(window.location.origin);
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
@@ -87,7 +190,6 @@ export default function MembershipKiosk() {
 
   // Load venue info from staff session
   useEffect(() => {
-    const _ctrl = new AbortController();
     try {
       const staffStr = getStaffSession();
       if (staffStr) {
@@ -95,380 +197,548 @@ export default function MembershipKiosk() {
         if (staffData.venue_name) setVenueName(staffData.venue_name);
         if (staffData.venue_id) setVenueId(staffData.venue_id);
         setStaffHeader(staffStr);
-        // FIX D1: a staff session with no venue cannot drive check-ins
         if (!staffData.venue_id) setStaffMissing(true);
       } else {
-        // FIX D1: no staff session at all - gate the kiosk
         setStaffMissing(true);
       }
-    } catch (e) { console.warn("[kiosk.js]", e); setStaffMissing(true); }
-    return () => _ctrl.abort();
+    } catch (e) {
+      console.warn('[kiosk.js]', e);
+      setStaffMissing(true);
+    }
   }, []);
 
-  // Keep screen awake - this is a player-facing kiosk
   useWakeLock();
 
-  // Commander Data Bus - sync waitlist + games across tabs
-  useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games'] });
-
-  const reset = () => {
-    setMode('home'); setPhone(''); setName(''); setSearchResults([]);
-    setSuccessMsg(''); setShowNewMemberPopup(false);
-    setJoinName(''); setJoinPhone(''); setSelectedGames([]);
-    setWaitlistMatches([]); setScanQR(''); setScanError('');
-    setCheckinIsWaitlisted(false); setCheckinName(''); setCheckinPhone('');
-  };
-
-  // Auto-reset after inactivity on success
-  useEffect(() => {
-    if (mode === 'success') {
-      const t = setTimeout(reset, 8000);
-      return () => clearTimeout(t);
+  const stopCamera = useCallback(() => {
+    if (scanIntervalRef.current) {
+      clearInterval(scanIntervalRef.current);
+      scanIntervalRef.current = null;
     }
-  }, [mode]);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  }, []);
+
+  useEffect(() => {
+    return () => stopCamera();
+  }, [stopCamera]);
+
+  const reset = useCallback(() => {
+    stopCamera();
+    setMode('home');
+    setSuccessMsg('');
+    setSuccessMeta(null);
+    setShowNewMemberPopup(false);
+    setJoinName('');
+    setJoinPhone('');
+    setSelectedGames([]);
+    setScanQR('');
+    setScanError('');
+    setNoMatchPrompt(null);
+    setCheckinIsWaitlisted(true);
+    setCheckinName('');
+    setCheckinPhone('');
+    setBuyTimeMember(null);
+    setSelectedMinutes(60);
+  }, [stopCamera]);
+
+  // 60-second inactivity PII auto-reset across ALL non-home screens (+ 12s on success)
+  useEffect(() => {
+    if (mode === 'home') return;
+    const timeoutMs = mode === 'success' ? SUCCESS_RESET_MS : IDLE_RESET_MS;
+    let timer = setTimeout(reset, timeoutMs);
+
+    const bumpActivity = () => {
+      if (mode === 'success') return;
+      clearTimeout(timer);
+      timer = setTimeout(reset, IDLE_RESET_MS);
+    };
+
+    window.addEventListener('pointerdown', bumpActivity, { passive: true });
+    window.addEventListener('keydown', bumpActivity);
+    window.addEventListener('touchstart', bumpActivity, { passive: true });
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointerdown', bumpActivity);
+      window.removeEventListener('keydown', bumpActivity);
+      window.removeEventListener('touchstart', bumpActivity);
+    };
+  }, [mode, reset]);
 
   // Auto-dismiss new member popup
   useEffect(() => {
-    if (showNewMemberPopup) {
-      const t = setTimeout(() => setShowNewMemberPopup(false), 10000);
-      return () => clearTimeout(t);
-    }
+    if (!showNewMemberPopup) return;
+    const t = setTimeout(() => setShowNewMemberPopup(false), 10000);
+    return () => clearTimeout(t);
   }, [showNewMemberPopup]);
 
-  // ── Fetch available games for this venue ──
-  const fetchGames = async () => {
+  // Fetch spreadable games: merge venue game-types + live cash tables + existing waitlist
+  const fetchGames = useCallback(async () => {
     if (!venueId) return;
+    setGamesLoading(true);
+    setGamesError('');
+    try {
+      const headers = staffHeader ? { 'x-staff-session': staffHeader } : {};
+      const [gtRes, tblRes, wlRes] = await Promise.all([
+        commanderFetch(`/api/commander/game-types?venue_id=${venueId}`, { headers }).catch(() => null),
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, { headers }).catch(() => null),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, { headers }).catch(() => null)
+      ]);
+
+      const [gtJson, tblJson, wlJson] = await Promise.all([
+        gtRes && gtRes.ok ? gtRes.json().catch(() => ({})) : Promise.resolve({}),
+        tblRes && tblRes.ok ? tblRes.json().catch(() => ({})) : Promise.resolve({}),
+        wlRes && wlRes.ok ? wlRes.json().catch(() => ({})) : Promise.resolve({})
+      ]);
+
+      if ((!gtRes || !gtRes.ok) && (!tblRes || !tblRes.ok) && (!wlRes || !wlRes.ok)) {
+        setGamesError('Could Not Load Available Games. Tap Retry.');
+        setGamesLoading(false);
+        return;
+      }
+
+      const merged = new Map();
+      const upsertGame = (gameType, stakes, patch = {}) => {
+        const gCode = String(gameType || '').trim().toUpperCase();
+        const sClean = formatStakesLabel(stakes);
+        if (!gCode) return;
+        const key = normalizeGameKey(gCode, sClean);
+        const existing = merged.get(key) || {
+          game_type: gCode,
+          stakes: sClean || '',
+          label: sClean ? `${sClean} ${gCode}` : gCode,
+          running_tables: 0,
+          waiting_count: 0
+        };
+        merged.set(key, {
+          ...existing,
+          running_tables: existing.running_tables + (patch.running_tables || 0),
+          waiting_count: existing.waiting_count + (patch.waiting_count || 0)
+        });
+      };
+
+      // 1. Live cash tables (in_use or reserved)
+      const tablesArr = Array.isArray(tblJson?.data)
+        ? tblJson.data
+        : asArray(apiData(tblJson).tables);
+      tablesArr
+        .filter(t => t && t.mode === 'cash' && ['in_use', 'reserved'].includes(t.status))
+        .forEach(t => {
+          const liveGame = Array.isArray(t.commander_games)
+            ? t.commander_games.find(g => g && g.status !== 'closed')
+            : null;
+          const gt = liveGame?.game_type || t.game_type;
+          const st = liveGame?.stakes || t.stakes;
+          if (gt) upsertGame(gt, st, { running_tables: 1 });
+        });
+
+      // 2. Configured venue game-types catalog (so empty waitlists still show spreadable games!)
+      const gameTypesArr = asArray(gtJson?.data);
+      gameTypesArr
+        .filter(gt => gt && gt.is_active !== false)
+        .forEach(gt => {
+          upsertGame(gt.short_code || gt.name, gt.stakes);
+        });
+
+      // 3. Existing waitlist entries (counts waiting players per game+stakes)
+      const wlArr = asArray(wlJson?.data);
+      wlArr
+        .filter(e => e && e.status === 'waiting')
+        .forEach(e => {
+          upsertGame(e.game_type, e.stakes, { waiting_count: 1 });
+        });
+
+      setAvailableGames(Array.from(merged.values()));
+    } catch (e) {
+      console.warn('[kiosk.js]', e);
+      setGamesError('Could Not Load Available Games. Tap Retry.');
+    } finally {
+      setGamesLoading(false);
+    }
+  }, [venueId, staffHeader]);
+
+  useCommanderSync(venueId, () => { fetchGames(); }, { entities: ['waitlist', 'games', 'tables'] });
+
+  // Helper: Check in matching waitlist entries for a member (returns matched game labels)
+  const checkInMatchingWaitlist = async (memberName, memberPhone) => {
     try {
       const res = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
         headers: { 'x-staff-session': staffHeader }
       });
-      // HIGH FIX #2e: Add response.ok check before .json()
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => 'Unknown Error');
-        throw new Error(`HTTP ${res.status}: ${errorText}`);
-      }
-      const json = await res.json();
-      if (json.success && json.data) {
-        // Extract unique game_type + stakes combos from current waitlist
-        const seen = new Set();
-        const games = [];
-        asArray(json.data).forEach(e => {
-          const key = `${e.game_type}|${e.stakes}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            games.push({ game_type: e.game_type, stakes: e.stakes, label: `${e.stakes} ${e.game_type}` });
-          }
-        });
-        if (games.length > 0) {
-          setAvailableGames(games);
-          return; // Have real games, skip fallback
-        }
-      }
-    } catch (e) { console.warn("[kiosk.js]", e); }
-    // FIX D4: no fabricated game menu. If the waitlist has no active games, the
-    // kiosk must show "no games currently spread" - never a hardcoded list, which
-    // let players join waitlists for games that are not actually being spread.
-    setAvailableGames([]);
-  };
-
-  // ── CHECK IN: Search waitlist for player ──
-  const searchWaitlist = async () => {
-    const query = (phone || name).trim();
-    if (!query || query.length < 2 || !venueId) return;
-    setSearching(true);
-    try {
-      // Fetch all active waitlist entries for this venue
-      const res = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-        headers: { 'x-staff-session': staffHeader }
+      if (!res.ok) return [];
+      const json = await res.json().catch(() => ({}));
+      const list = asArray(json?.data);
+      const normName = String(memberName || '').toLowerCase().trim();
+      const normPhone = String(memberPhone || '').replace(/\D/g, '').slice(-10);
+      const matches = list.filter(w => {
+        if (w.status !== 'waiting' && w.status !== 'called') return false;
+        if (w.checked_in_at) return false;
+        const wName = String(w.player_name || '').toLowerCase().trim();
+        const wPhone = String(w.player_phone || '').replace(/\D/g, '').slice(-10);
+        if (normPhone.length >= 7 && wPhone && normPhone === wPhone) return true;
+        if (normName && wName && wName === normName) return true;
+        return false;
       });
-      // HIGH FIX #2f: Add response.ok check before .json()
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => 'Unknown Error');
-        throw new Error(`HTTP ${res.status}: ${errorText}`);
-      }
-      const json = await res.json();
-      if (json.success && json.data) {
-        const q = query.toLowerCase();
-        const matches = asArray(json.data).filter(entry => {
-          const nameMatch = entry.player_name?.toLowerCase().includes(q);
-          const phoneMatch = entry.player_phone?.replace(/\D/g, '').includes(q.replace(/\D/g, ''));
-          return nameMatch || phoneMatch;
-        });
-        setWaitlistMatches(matches);
-      }
-    } catch (err) { console.warn(err); setLoadError("Failed To Load Kiosk Data."); }
-    finally { setSearching(false); }
-  };
-
-  // ── CHECK IN: Confirm check-in for all matching games ──
-  const confirmCheckIn = async () => {
-    if (waitlistMatches.length === 0) return;
-    setSubmitting(true);
-    try {
-      // Check in all matched waitlist entries
-      let successCount = 0;
-      for (const entry of waitlistMatches) {
-        const res = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+      const checkedGames = [];
+      for (const entry of matches) {
+        const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-staff-session': staffHeader
-          },
+          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
           body: JSON.stringify({ checked_in_at: new Date().toISOString() })
         });
-        if (res.ok) successCount++;
+        if (patchRes.ok) {
+          checkedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
+        }
       }
-      if (successCount > 0) {
-        const playerName = titleCase(waitlistMatches[0]?.player_name || 'Player');
-        const gameList = waitlistMatches.map(e => `${e.stakes} ${e.game_type}`).join(', ');
-        setSuccessMsg(`✓ ${playerName} - Checked In!\n${gameList}`);
-        setMode('success');
-        broadcastChange('waitlist');
-      } else {
-        throw new Error('Check-In Failed On Server');
-      }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setSubmitting(false); }
+      if (checkedGames.length > 0) broadcastChange('waitlist');
+      return checkedGames;
+    } catch {
+      return [];
+    }
   };
 
-  // ── SCAN CARD: Look up member by QR code and check in ──
-  const handleScanCheckIn = async () => {
-    if (!scanQR.trim() || !venueId) return;
+  // Helper: Persist real member check-in via POST /api/commander/members/checkin
+  const recordMemberCheckIn = async (memberId) => {
+    const res = await commanderFetch('/api/commander/members/checkin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+      body: JSON.stringify({ member_id: memberId })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.success) {
+      return { ok: false, error: extractErrorMsg(json, 'Check-In Failed. Please See Front Desk.') };
+    }
+    broadcastChange('members');
+    return { ok: true, data: apiData(json) };
+  };
+
+  // Start optional camera QR scanner for scan modes
+  const startCameraScan = async (onDetected) => {
+    setScanError('');
+    if (typeof window === 'undefined' || !('BarcodeDetector' in window)) {
+      setScanError('Camera QR Scanner Is Not Supported On This Browser. Use USB Scanner Or Type Card Number.');
+      return;
+    }
+    setCameraActive(true);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      scanIntervalRef.current = setInterval(async () => {
+        if (!videoRef.current || videoRef.current.readyState < 2) return;
+        try {
+          const barcodes = await detector.detect(videoRef.current);
+          if (barcodes.length > 0 && barcodes[0].rawValue) {
+            stopCamera();
+            setScanQR(barcodes[0].rawValue);
+            onDetected(barcodes[0].rawValue);
+          }
+        } catch { /* ignore transient frame errors */ }
+      }, 300);
+    } catch {
+      stopCamera();
+      setScanError('Camera Access Denied. Please Use Scanner Or Type Card Number.');
+    }
+  };
+
+  // ── SCAN CARD: Check In ──
+  const handleScanCheckIn = async (overrideCode) => {
+    const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
+    if (!rawCode || !venueId) return;
     setSubmitting(true);
     setScanError('');
-    let foundOnWaitlist = false;
     try {
+      // 1. Look up member without mutating visits yet (so banned/suspended checks + checkin API own the write)
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({ qr_code: scanQR.trim(), venue_id: venueId })
+        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
       });
-      // HIGH FIX #2g: Add response.ok check before .json()
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => 'Unknown Error');
-        throw new Error(`HTTP ${res.status}: ${errorText}`);
-      }
-      const json = await res.json();
-      if (!json.success || !json.data?.member) {
-        setScanError('Card Not Recognized. Please Try Again Or Search By Name.');
-        setSubmitting(false);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success || !apiData(json).member) {
+        setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Try Again Or Search By Name.'));
         return;
       }
       const member = apiData(json).member;
-
-      // Also check in to waitlist if they have matching entries
-      try {
-        const wlRes = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-          headers: { 'x-staff-session': staffHeader }
-        });
-        // HIGH FIX #2h: Add response.ok check before .json()
-        if (!wlRes.ok) {
-          const errorText = await wlRes.text().catch(() => 'Unknown Error');
-          throw new Error(`HTTP ${wlRes.status}: ${errorText}`);
-        }
-        const wlData = await wlRes.json();
-        if (wlData.success && wlData.data) {
-          const memberName = (member.name || `${member.first_name} ${member.last_name}`).toLowerCase().trim();
-          const memberPhone = (member.phone || '').replace(/\D/g, '');
-          const matchingEntries = (wlData.data || []).filter(w => {
-            if (w.status !== 'waiting' && w.status !== 'called') return false;
-            if (w.checked_in_at) return false;
-            const wName = (w.player_name || '').toLowerCase().trim();
-            const wPhone = (w.player_phone || '').replace(/\D/g, '');
-            if (memberPhone && wPhone && memberPhone.slice(-10) === wPhone.slice(-10)) return true;
-            if (wName && memberName && wName === memberName) return true;
-            return false;
-          });
-          if (matchingEntries.length > 0) foundOnWaitlist = true;
-          let successCount = 0;
-          for (const entry of matchingEntries) {
-            const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-              body: JSON.stringify({ checked_in_at: new Date().toISOString() })
-            });
-            if (patchRes.ok) successCount++;
-          }
-          if (successCount > 0) {
-            broadcastChange('waitlist');
-          }
-        }
-      } catch (e) {
-        console.warn("[kiosk.js]", e);
+      const restrictedErr = checkMemberRestricted(member);
+      if (restrictedErr) {
+        setScanError(restrictedErr);
+        return;
       }
 
-      setCheckinIsWaitlisted(foundOnWaitlist);
-      broadcastChange('members'); // Push member check-in to Activity Feed globally
-      setSuccessMsg(`✓ ${titleCase(member.first_name || member.name || 'Player')} - Checked In!`);
+      // 2. Persist real DB check-in via POST /api/commander/members/checkin
+      const checkinResult = await recordMemberCheckIn(member.id);
+      if (!checkinResult.ok) {
+        setScanError(checkinResult.error);
+        return;
+      }
+
+      // 3. Also check in matching waitlist entries
+      const fullName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim();
+      const checkedGames = await checkInMatchingWaitlist(fullName, member.phone);
+
+      setCheckinIsWaitlisted(true);
+      setSuccessMeta(null);
+      setSuccessMsg(
+        checkedGames.length > 0
+          ? `${titleCase(member.first_name || fullName || 'Player')} Checked In!\n${checkedGames.join(', ')}`
+          : `${titleCase(member.first_name || fullName || 'Player')} Checked In!`
+      );
       setMode('success');
     } catch (err) {
-      console.warn(err);
+      console.warn('[kiosk.js]', err);
       setScanError('Scan Failed. Please Try Again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  // ── CHECK IN BY NAME: Search waitlist by name and check in ──
+  // ── CHECK IN BY NAME (real waitlist + member DB write, zero fake success) ──
   const handleNameCheckIn = async () => {
     const q = checkinName.trim();
     if (!q || q.length < 2 || !venueId) return;
     setSubmitting(true);
     setScanError('');
+    setNoMatchPrompt(null);
     try {
-      const res = await commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
-        headers: { 'x-staff-session': staffHeader }
-      });
-      // HIGH FIX #2i: Add response.ok check before .json()
-      if (!res.ok) {
-        const errorText = await res.text().catch(() => 'Unknown Error');
-        throw new Error(`HTTP ${res.status}: ${errorText}`);
+      const [wlRes, memRes] = await Promise.all([
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+          headers: { 'x-staff-session': staffHeader }
+        }),
+        commanderFetch(`/api/commander/members?venue_id=${venueId}&search=${encodeURIComponent(q)}&limit=10`, {
+          headers: { 'x-staff-session': staffHeader }
+        })
+      ]);
+
+      const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
+      const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
+
+      if (!wlRes.ok && !memRes.ok) {
+        setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
+        return;
       }
-      const json = await res.json();
-      if (json.success && json.data) {
-        const qLower = q.toLowerCase();
-        const matches = asArray(json.data).filter(entry =>
-          entry.player_name?.toLowerCase().includes(qLower) &&
-          entry.status !== 'seated' && !entry.checked_in_at
-        );
-        if (matches.length > 0) {
-          // Check in all matching entries
-          let successCount = 0;
-          for (const entry of matches) {
-            const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-              body: JSON.stringify({ checked_in_at: new Date().toISOString() })
-            });
-            if (patchRes.ok) successCount++;
-          }
-          // FIX D2: only show success if a check-in write actually succeeded
-          if (successCount > 0) {
-            const gameList = matches.map(e => `${e.stakes} ${e.game_type}`).join(', ');
-            setCheckinIsWaitlisted(true);
-            setSuccessMsg(`✓ ${titleCase(matches[0]?.player_name || q)} - Checked In!\n${gameList}`);
-            setMode('success');
-            broadcastChange('waitlist');
-          } else {
-            setScanError('Check-In Failed. Please Try Again.');
-          }
-        } else {
-          // Not on waitlist - still check in but show non-member popup
-          setCheckinIsWaitlisted(false);
-          setSuccessMsg(`✓ ${titleCase(q)} - Checked In!`);
-          setMode('success');
+
+      const qLower = q.toLowerCase();
+      const membersList = asArray(memJson?.data?.members || memJson?.data);
+      const matchedMember = membersList.find(m => {
+        const full = `${m.first_name || ''} ${m.last_name || ''}`.trim().toLowerCase();
+        return full === qLower || full.includes(qLower);
+      }) || null;
+
+      // Block banned/suspended members before any check-in write
+      if (matchedMember) {
+        const restrictedErr = checkMemberRestricted(matchedMember);
+        if (restrictedErr) {
+          setScanError(restrictedErr);
+          return;
         }
-      } else {
-        // API failed - still allow check-in
-        setCheckinIsWaitlisted(false);
-        setSuccessMsg(`✓ ${titleCase(q)} - Checked In!`);
+      }
+
+      const wlMatches = asArray(wlJson?.data).filter(entry =>
+        entry.player_name?.toLowerCase().includes(qLower) &&
+        (entry.status === 'waiting' || entry.status === 'called') &&
+        !entry.checked_in_at
+      );
+
+      let memberCheckedIn = false;
+      if (matchedMember) {
+        const ciRes = await recordMemberCheckIn(matchedMember.id);
+        if (!ciRes.ok) {
+          setScanError(ciRes.error);
+          return;
+        }
+        memberCheckedIn = true;
+      }
+
+      let wlCheckedGames = [];
+      for (const entry of wlMatches) {
+        const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() })
+        });
+        if (patchRes.ok) {
+          wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
+        }
+      }
+      if (wlCheckedGames.length > 0) broadcastChange('waitlist');
+
+      if (memberCheckedIn || wlCheckedGames.length > 0) {
+        const displayName = matchedMember
+          ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
+          : (wlMatches[0]?.player_name || q);
+        setCheckinIsWaitlisted(memberCheckedIn || wlCheckedGames.length > 0);
+        setSuccessMeta(null);
+        setSuccessMsg(
+          wlCheckedGames.length > 0
+            ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
+            : `${titleCase(displayName)} Checked In!`
+        );
         setMode('success');
+      } else {
+        setNoMatchPrompt({ name: q });
+        setScanError('No Matching Member Or Waitlist Entry Found.');
       }
     } catch (err) {
-      console.warn(err);
+      console.warn('[kiosk.js]', err);
       setScanError('Search Failed. Please Try Again.');
+    } finally {
+      setSubmitting(false);
     }
-    finally { setSubmitting(false); }
   };
 
-  // ── CHECK IN BY PHONE: Search waitlist by phone and check in ──
+  // ── CHECK IN BY PHONE (real waitlist + member DB write, zero fake success) ──
   const handlePhoneCheckIn = async () => {
     const q = checkinPhone.replace(/\D/g, '');
     if (!q || q.length < 7 || !venueId) return;
     setSubmitting(true);
     setScanError('');
+    setNoMatchPrompt(null);
     try {
-      const json = await commanderFetchJSON(`/api/commander/waitlist?venue_id=${venueId}`, {
-        headers: { 'x-staff-session': staffHeader }
-      });
-      if (json.success && json.data) {
-        const matches = asArray(json.data).filter(entry => {
-          const entryPhone = (entry.player_phone || '').replace(/\D/g, '');
-          return entryPhone && entryPhone.slice(-10) === q.slice(-10) &&
-            entry.status !== 'seated' && !entry.checked_in_at;
-        });
-        if (matches.length > 0) {
-          let successCount = 0;
-          for (const entry of matches) {
-            const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-              body: JSON.stringify({ checked_in_at: new Date().toISOString() })
-            });
-            if (patchRes.ok) successCount++;
-          }
-          // FIX D2: only show success if a check-in write actually succeeded
-          if (successCount > 0) {
-            const gameList = matches.map(e => `${e.stakes} ${e.game_type}`).join(', ');
-            setCheckinIsWaitlisted(true);
-            setSuccessMsg(`✓ ${titleCase(matches[0]?.player_name || 'Player')} - Checked In!\n${gameList}`);
-            setMode('success');
-            broadcastChange('waitlist');
-          } else {
-            setScanError('Check-In Failed. Please Try Again.');
-          }
-        } else {
-          // Not on waitlist - still check in but show non-member popup
-          setCheckinIsWaitlisted(false);
-          setSuccessMsg(`✓ ${formatPhone(checkinPhone)} - Checked In!`);
-          setMode('success');
+      const [wlRes, memRes] = await Promise.all([
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, {
+          headers: { 'x-staff-session': staffHeader }
+        }),
+        commanderFetch(`/api/commander/members?venue_id=${venueId}&search=${encodeURIComponent(q.slice(-10))}&limit=10`, {
+          headers: { 'x-staff-session': staffHeader }
+        })
+      ]);
+
+      const wlJson = wlRes.ok ? await wlRes.json().catch(() => ({})) : {};
+      const memJson = memRes.ok ? await memRes.json().catch(() => ({})) : {};
+
+      if (!wlRes.ok && !memRes.ok) {
+        setScanError('Check-In Service Temporarily Unavailable. Please See Front Desk.');
+        return;
+      }
+
+      const last10 = q.slice(-10);
+      const membersList = asArray(memJson?.data?.members || memJson?.data);
+      const matchedMember = membersList.find(m => {
+        const mPhone = String(m.phone || '').replace(/\D/g, '').slice(-10);
+        return mPhone && mPhone === last10;
+      }) || null;
+
+      if (matchedMember) {
+        const restrictedErr = checkMemberRestricted(matchedMember);
+        if (restrictedErr) {
+          setScanError(restrictedErr);
+          return;
         }
-      } else {
-        setCheckinIsWaitlisted(false);
-        setSuccessMsg(`✓ ${formatPhone(checkinPhone)} - Checked In!`);
+      }
+
+      const wlMatches = asArray(wlJson?.data).filter(entry => {
+        const entryPhone = String(entry.player_phone || '').replace(/\D/g, '').slice(-10);
+        return entryPhone && entryPhone === last10 &&
+          (entry.status === 'waiting' || entry.status === 'called') &&
+          !entry.checked_in_at;
+      });
+
+      let memberCheckedIn = false;
+      if (matchedMember) {
+        const ciRes = await recordMemberCheckIn(matchedMember.id);
+        if (!ciRes.ok) {
+          setScanError(ciRes.error);
+          return;
+        }
+        memberCheckedIn = true;
+      }
+
+      let wlCheckedGames = [];
+      for (const entry of wlMatches) {
+        const patchRes = await commanderFetch(`/api/commander/waitlist/${entry.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+          body: JSON.stringify({ checked_in_at: new Date().toISOString() })
+        });
+        if (patchRes.ok) {
+          wlCheckedGames.push(`${formatStakesLabel(entry.stakes)} ${String(entry.game_type || '').toUpperCase()}`.trim());
+        }
+      }
+      if (wlCheckedGames.length > 0) broadcastChange('waitlist');
+
+      if (memberCheckedIn || wlCheckedGames.length > 0) {
+        const displayName = matchedMember
+          ? `${matchedMember.first_name || ''} ${matchedMember.last_name || ''}`.trim()
+          : (wlMatches[0]?.player_name || formatPhone(checkinPhone));
+        setCheckinIsWaitlisted(true);
+        setSuccessMeta(null);
+        setSuccessMsg(
+          wlCheckedGames.length > 0
+            ? `${titleCase(displayName)} Checked In!\n${wlCheckedGames.join(', ')}`
+            : `${titleCase(displayName)} Checked In!`
+        );
         setMode('success');
+      } else {
+        setNoMatchPrompt({ phone: checkinPhone });
+        setScanError('No Matching Member Or Waitlist Entry Found.');
       }
     } catch (err) {
-      console.warn(err);
+      console.warn('[kiosk.js]', err);
       setScanError('Search Failed. Please Try Again.');
+    } finally {
+      setSubmitting(false);
     }
-    finally { setSubmitting(false); }
   };
 
-  // ── SCAN CARD → JOIN WAITLIST: Look up member, pre-fill name/phone, go to game select ──
-  const handleScanJoinWaitlist = async () => {
-    if (!scanQR.trim() || !venueId) return;
+  // ── SCAN CARD -> JOIN WAITLIST (record_visit: false so cancelling doesn't inflate visits) ──
+  const handleScanJoinWaitlist = async (overrideCode) => {
+    const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
+    if (!rawCode || !venueId) return;
     setSubmitting(true);
     setScanError('');
     try {
       const res = await commanderFetch('/api/commander/members/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
-        body: JSON.stringify({ qr_code: scanQR.trim(), venue_id: venueId })
+        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success || !json.data?.member) {
-        setScanError('Card Not Recognized. Please Enter Your Name Manually.');
-        setSubmitting(false);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success || !apiData(json).member) {
+        setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Enter Your Name Manually.'));
         return;
       }
       const member = apiData(json).member;
+      const restrictedErr = checkMemberRestricted(member);
+      if (restrictedErr) {
+        setScanError(restrictedErr);
+        return;
+      }
       const memberName = member.name || `${member.first_name || ''} ${member.last_name || ''}`.trim() || 'Player';
       setJoinName(memberName);
-      setJoinPhone(member.phone || '');
+      setJoinPhone(member.phone ? liveFormatPhone(member.phone) : '');
       fetchGames();
       setMode('join_game');
     } catch (err) {
-      console.warn(err);
+      console.warn('[kiosk.js]', err);
       setScanError('Scan Failed. Please Enter Your Name Manually.');
+    } finally {
+      setSubmitting(false);
     }
-    finally { setSubmitting(false); }
   };
 
-  // ── JOIN WAITLIST: Add player to selected games ──
+  // ── JOIN WAITLIST: Submit selected games + surface position, wait time, SMS & status QR ──
   const submitJoinWaitlist = async () => {
     if (!joinName.trim() || selectedGames.length === 0 || !venueId) return;
     setSubmitting(true);
+    setScanError('');
     try {
       let successCount = 0;
+      let firstCreated = null;
+      let lastError = '';
       for (const game of selectedGames) {
         const res = await commanderFetch('/api/commander/waitlist', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-staff-session': staffHeader
-          },
+          headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
           body: JSON.stringify({
             venue_id: venueId,
             game_type: game.game_type,
@@ -478,66 +748,193 @@ export default function MembershipKiosk() {
             signup_method: 'kiosk'
           })
         });
-        if (res.ok) successCount++;
+        const json = await res.json().catch(() => ({}));
+        if (res.ok && json.success) {
+          successCount++;
+          if (!firstCreated) {
+            const payload = apiData(json);
+            firstCreated = {
+              id: payload.entry?.id || payload.id || null,
+              position: payload.position ?? payload.entry?.position ?? null,
+              estimatedWait: payload.estimated_wait ?? payload.entry?.estimated_wait_minutes ?? null
+            };
+          }
+        } else {
+          lastError = extractErrorMsg(json, 'Failed To Join Waitlist');
+        }
       }
       if (successCount > 0) {
         const gameList = selectedGames.map(g => g.label).join(', ');
-        setSuccessMsg(`✓ ${titleCase(joinName.trim())} Added To Waitlist!\n${gameList}`);
+        setCheckinIsWaitlisted(true);
+        setSuccessMeta({
+          position: firstCreated?.position || null,
+          estimatedWait: firstCreated?.estimatedWait || null,
+          statusId: firstCreated?.id || null,
+          smsSent: joinPhone.replace(/\D/g, '').length >= 10
+        });
+        setSuccessMsg(`${titleCase(joinName.trim())} Added To Waitlist!\n${gameList}`);
         setMode('success');
         broadcastChange('waitlist');
+      } else {
+        setToast({ type: 'error', text: lastError || 'Could Not Join Waitlist. Please Try Again.' });
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
-    finally { setSubmitting(false); }
+    } catch (err) {
+      console.warn('[kiosk.js]', err);
+      setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  // Haptic feedback for touch devices (iPads, mobiles)
+  // ── BUY TIME: Step 1 Scan Member Card ──
+  const handleScanBuyTime = async (overrideCode) => {
+    const rawCode = normalizeScanToken(overrideCode !== undefined ? overrideCode : scanQR);
+    if (!rawCode || !venueId) return;
+    setSubmitting(true);
+    setScanError('');
+    try {
+      const res = await commanderFetch('/api/commander/members/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+        body: JSON.stringify({ qr_code: rawCode, venue_id: venueId, record_visit: false })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success || !apiData(json).member) {
+        setScanError(extractErrorMsg(json, 'Card Not Recognized. Please Scan Again Or See Front Desk.'));
+        return;
+      }
+      const member = apiData(json).member;
+      const restrictedErr = checkMemberRestricted(member);
+      if (restrictedErr) {
+        setScanError(restrictedErr);
+        return;
+      }
+      setBuyTimeMember(member);
+      setSelectedMinutes(60);
+      setMode('buy_time_select');
+    } catch (err) {
+      console.warn('[kiosk.js]', err);
+      setScanError('Scan Failed. Please Try Again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // ── BUY TIME: Step 2 Confirm Purchase -> POST /api/commander/kiosk/buy-time ──
+  const handleConfirmBuyTime = async () => {
+    if (!buyTimeMember?.id || !selectedMinutes) return;
+    setSubmitting(true);
+    setScanError('');
+    try {
+      const idempotencyKey = `kiosk-${buyTimeMember.id}-${selectedMinutes}-${Date.now()}`;
+      const res = await commanderFetch('/api/commander/kiosk/buy-time', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-staff-session': staffHeader },
+        body: JSON.stringify({
+          member_id: buyTimeMember.id,
+          minutes: selectedMinutes,
+          payment_method: 'kiosk',
+          idempotency_key: idempotencyKey
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setScanError(extractErrorMsg(json, 'Time Purchase Failed. Please See Front Desk.'));
+        return;
+      }
+      const receipt = apiData(json);
+      const displayName = buyTimeMember.first_name || buyTimeMember.name || 'Member';
+      broadcastChange('members');
+      broadcastChange('tables');
+      setCheckinIsWaitlisted(true);
+      setSuccessMeta({
+        timeReceipt: {
+          minutesAdded: receipt.minutes_added || selectedMinutes,
+          newBalance: receipt.new_balance ?? ((buyTimeMember.time_balance_minutes || 0) + selectedMinutes),
+          addedToSeat: !!receipt.added_to_active_session
+        }
+      });
+      setSuccessMsg(
+        receipt.added_to_active_session
+          ? `${titleCase(displayName)} — +${selectedMinutes} Min Added To Active Seat!`
+          : `${titleCase(displayName)} — +${selectedMinutes} Min Added To Card!`
+      );
+      setMode('success');
+    } catch (err) {
+      console.warn('[kiosk.js]', err);
+      setScanError('Purchase Failed. Please See Front Desk.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const haptic = () => {
-    try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { console.warn("[kiosk.js]", e); }
+    try { if (navigator.vibrate) navigator.vibrate(15); } catch { /* ignore */ }
   };
 
-  // FIX D1: no staff session - check-ins cannot be recorded, so block the kiosk
-  // and direct staff to sign in rather than accepting no-op check-ins.
   if (staffMissing) return (
-    <div style={{ minHeight: '100vh', background: '#111', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#fff', padding: 24, textAlign: 'center' }}>
+    <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
       <AlertTriangle style={{ width: 44, height: 44, color: '#22D3EE' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
-      <button onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', background: '#1981EC', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</button>
+      <button onClick={() => router.push('/commander/login')} style={{ padding: '10px 24px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontWeight: 600 }}>Go To Staff Sign-In</button>
     </div>
   );
+
   if (loadError) return (
-    <div style={{ minHeight: '100vh', background: '#111', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#fff' }}>
+    <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, color: '#F2F7FF' }}>
       <span style={{ fontSize: 18 }}>{loadError}</span>
-      <button onClick={() => { setLoadError(null); }} style={{ padding: '8px 20px', background: '#1981EC', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</button>
+      <button onClick={() => setLoadError(null)} style={{ padding: '8px 20px', background: '#0C55C0', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Dismiss</button>
     </div>
   );
+
+  const displayVenueName = venueName || (clubName && clubName !== 'Poker Room' ? clubName : '');
+  const statusQrUrl = successMeta?.statusId && origin
+    ? `${origin}/commander/waitlist/status/${successMeta.statusId}`
+    : '';
+  const statusQrImg = statusQrUrl
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(statusQrUrl)}`
+    : '';
+
   return (
     <>
       <SEOHead
-        title="Commander - Player Kiosk"
-        description="Club Commander Poker Room Management Tool."
+        title={displayVenueName ? `${displayVenueName} — Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
+        description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk."
         noindex={true}
       />
-      <div className="min-h-screen bg-[#000000] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-0" style={{ overflow: 'hidden' }}>
 
-        {/* ===== HOME (#SMARTERDESIGN, Dan 2026-11-27) =====
-            Was a painted metal "Welcome" frame (kiosk-welcome.png) with three
-            invisible hitboxes over painted buttons. Same three actions, now
-            real buttons with live text on one steel-rimmed surface. */}
+        {/* ===== HOME ATTRACT SCREEN ===== */}
         {mode === 'home' && (
           <div className="cmd-kiosk-home">
             <section className="sd-panel cmd-kiosk-welcome" aria-labelledby="kiosk-welcome-title">
+              {logoUrl && (
+                <img
+                  src={logoUrl}
+                  alt={displayVenueName || 'Club Logo'}
+                  className="w-20 h-20 rounded-2xl object-contain mx-auto mb-3 bg-white/5 p-2 border border-[#445E77]/60"
+                />
+              )}
+              {displayVenueName && (
+                <p className="text-sm font-bold uppercase tracking-widest text-[#86DAFF] mb-1 text-center">
+                  {displayVenueName}
+                </p>
+              )}
               <h1 id="kiosk-welcome-title" className="cmd-kiosk-welcome__title">Welcome</h1>
-              <p className="cmd-kiosk-welcome__sub">Tap To Get Started</p>
+              <p className="cmd-kiosk-welcome__sub">Tap An Option To Get Started</p>
               <div className="cmd-kiosk-welcome__actions">
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setMode('checkin_pick'); }}>
-                  <UserCheck size={30} aria-hidden="true" /> Check In
+                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanError(''); setNoMatchPrompt(null); setMode('checkin_pick'); }}>
+                  <UserCheck size={28} aria-hidden="true" /> Check In
                 </button>
-                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); fetchGames(); setMode('join_name'); }}>
-                  <Users size={30} aria-hidden="true" /> Join Waitlist
+                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); fetchGames(); setScanError(''); setMode('join_name'); }}>
+                  <Users size={28} aria-hidden="true" /> Join Waitlist
+                </button>
+                <button type="button" className="sd-button sd-primary cmd-kiosk-action" onClick={() => { haptic(); setScanQR(''); setScanError(''); setBuyTimeMember(null); setMode('buy_time_scan'); }}>
+                  <Timer size={28} aria-hidden="true" /> Add Time / Buy Hours
                 </button>
                 <button type="button" className="sd-button cmd-kiosk-action" onClick={() => { haptic(); setShowNewMemberPopup(true); }}>
-                  <Plus size={30} aria-hidden="true" /> New Member
+                  <Plus size={28} aria-hidden="true" /> New Member
                 </button>
               </div>
             </section>
@@ -549,107 +946,53 @@ export default function MembershipKiosk() {
           <div
             onClick={() => setShowNewMemberPopup(false)}
             style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.85)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 100,
-              padding: '24px'
+              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+              zIndex: 100, padding: '24px'
             }}
           >
             <div
               onClick={e => e.stopPropagation()}
               style={{
-                background: 'linear-gradient(145deg, #2a2d30, #1a1c1f)',
-                border: '2px solid rgba(0,200,255,0.3)',
-                borderRadius: '20px',
-                padding: '48px 40px',
-                maxWidth: '480px',
-                width: '100%',
-                textAlign: 'center',
-                boxShadow: '0 0 40px rgba(0,200,255,0.15), inset 0 1px 0 rgba(255,255,255,0.08)',
-                position: 'relative'
+                background: '#0A1829', border: '2px solid rgba(34,211,238,0.4)',
+                borderRadius: '20px', padding: '44px 36px', maxWidth: '460px',
+                width: '100%', textAlign: 'center', position: 'relative',
+                boxShadow: '0 0 40px rgba(34,211,238,0.15)'
               }}
             >
-              {/* Close Button */}
               <button
+                type="button"
+                aria-label="Close"
                 onClick={() => setShowNewMemberPopup(false)}
                 style={{
-                  position: 'absolute',
-                  top: '16px',
-                  right: '16px',
-                  background: 'rgba(255,255,255,0.08)',
-                  border: '1px solid rgba(255,255,255,0.15)',
-                  borderRadius: '50%',
-                  width: '40px',
-                  height: '40px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  color: '#BDD0E2'
+                  position: 'absolute', top: '16px', right: '16px',
+                  background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)',
+                  borderRadius: '50%', width: '40px', height: '40px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  cursor: 'pointer', color: '#BDD0E2'
                 }}
               >
                 <X className="w-5 h-5" />
               </button>
 
-              {/* Icon */}
               <div style={{
-                width: '80px',
-                height: '80px',
-                borderRadius: '50%',
-                background: 'linear-gradient(135deg, #1981EC, #0d5bbd)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 24px',
-                boxShadow: '0 0 20px rgba(25, 129, 236,0.4)'
+                width: '76px', height: '76px', borderRadius: '50%',
+                background: 'linear-gradient(135deg, #1981EC, #0C55C0)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                margin: '0 auto 20px'
               }}>
-                <Users className="w-10 h-10" style={{ color: '#fff' }} />
+                <Users className="w-9 h-9 text-white" />
               </div>
 
-              <h2 style={{
-                fontSize: '28px',
-                fontWeight: '700',
-                color: '#fff',
-                marginBottom: '16px',
-                fontFamily: "var(--font-inter), sans-serif"
-              }}>
-                Welcome!
-              </h2>
-
-              <p style={{
-                fontSize: '20px',
-                color: '#F2F7FF',
-                lineHeight: '1.5',
-                marginBottom: '32px',
-                fontFamily: "var(--font-inter), sans-serif"
-              }}>
-                Please See{' '}
-                <span style={{
-                  color: '#1981EC',
-                  fontWeight: '700'
-                }}>
-                  {venueName || 'Our'}
-                </span>{' '}
-                Staff To Register For Membership.
+              <h2 className="text-2xl font-bold text-white mb-3">Welcome!</h2>
+              <p className="text-lg text-[#F2F7FF] leading-relaxed mb-7">
+                Please See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Our'}</span> Staff To Register For Membership.
               </p>
 
               <button
+                type="button"
                 onClick={() => setShowNewMemberPopup(false)}
-                style={{
-                  padding: '16px 48px',
-                  borderRadius: '12px',
-                  background: 'linear-gradient(135deg, #2A4560, #2a2b2c)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  color: '#F2F7FF',
-                  fontSize: '18px',
-                  fontWeight: '600',
-                  cursor: 'pointer',
-                  fontFamily: "var(--font-inter), sans-serif"
-                }}
+                className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
               >
                 Got It
               </button>
@@ -657,31 +1000,24 @@ export default function MembershipKiosk() {
           </div>
         )}
 
-        {/* ===== NON-HOME MODES ===== */}
+        {/* ===== INTERACTIVE MODES ===== */}
         {mode !== 'home' && (
           <div className="w-full max-w-md mx-auto p-6" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
 
-            {/* Back button */}
-            <button onClick={reset}
+            {/* Top-Left Back To Home Button */}
+            <button
+              type="button"
+              onClick={reset}
               style={{
-                position: 'fixed',
-                top: '24px',
-                left: '24px',
-                background: 'rgba(255,255,255,0.08)',
-                border: '1px solid rgba(255,255,255,0.15)',
-                borderRadius: '12px',
-                padding: '12px 20px',
-                color: '#F2F7FF',
-                fontSize: '16px',
-                fontWeight: '600',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                zIndex: 50,
-                fontFamily: "var(--font-inter), sans-serif"
-              }}>
-              ← Back
+                position: 'fixed', top: '20px', left: '20px',
+                background: '#0A1829', border: '1px solid #445E77',
+                borderRadius: '12px', padding: '12px 18px',
+                color: '#F2F7FF', fontSize: '15px', fontWeight: '600',
+                cursor: 'pointer', display: 'flex', alignItems: 'center',
+                gap: '8px', zIndex: 50
+              }}
+            >
+              <ArrowLeft className="w-4 h-4" /> Home
             </button>
 
             {/* ===== CHECK-IN: 3-Option Picker ===== */}
@@ -692,87 +1028,116 @@ export default function MembershipKiosk() {
                     <UserCheck className="w-10 h-10 text-[#86DAFF]" />
                   </div>
                   <h2 className="text-3xl font-bold text-white mb-2">Check In</h2>
-                  <p className="text-[#BDD0E2] text-base">Choose How You'd Like To Check In</p>
+                  <p className="text-[#BDD0E2] text-base">Choose How You Would Like To Check In</p>
                 </div>
 
-                {/* Option 1: Scan Card */}
                 <button
+                  type="button"
                   onClick={() => { haptic(); setScanQR(''); setScanError(''); setMode('checkin_scan'); }}
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <svg className="w-8 h-8 text-[#86DAFF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
+                  <QrCode className="w-7 h-7 text-[#86DAFF]" />
                   Scan Player Card
                 </button>
 
-                {/* Option 2: Search by Name */}
                 <button
-                  onClick={() => { haptic(); setCheckinName(''); setScanError(''); setMode('checkin_name'); }}
+                  type="button"
+                  onClick={() => { haptic(); setCheckinName(''); setScanError(''); setNoMatchPrompt(null); setMode('checkin_name'); }}
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <Search className="w-8 h-8 text-[#86DAFF]" />
+                  <Search className="w-7 h-7 text-[#86DAFF]" />
                   Search By Name
                 </button>
 
-                {/* Option 3: Search by Phone */}
                 <button
-                  onClick={() => { haptic(); setCheckinPhone(''); setScanError(''); setMode('checkin_phone'); }}
+                  type="button"
+                  onClick={() => { haptic(); setCheckinPhone(''); setScanError(''); setNoMatchPrompt(null); setMode('checkin_phone'); }}
                   className="w-full py-6 rounded-2xl bg-[#0A1829] border-2 border-[#1981EC] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-4"
                 >
-                  <Phone className="w-8 h-8 text-[#86DAFF]" />
+                  <Phone className="w-7 h-7 text-[#86DAFF]" />
                   Search By Phone
                 </button>
-
               </div>
             )}
 
             {/* ===== CHECK-IN: Scan Card ===== */}
             {mode === 'checkin_scan' && (
               <div className="w-full max-w-md space-y-4">
-                <div className="text-center mb-4">
-                  <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
-                    <svg className="w-10 h-10 text-[#86DAFF]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
+                <div className="text-center mb-2">
+                  <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
+                    <QrCode className="w-10 h-10 text-[#86DAFF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-2">Scan Your Player Card</h2>
-                  <p className="text-[#BDD0E2] text-sm">Hold Your Card&apos;s QR Code Up To The Scanner</p>
+                  <h2 className="text-2xl font-bold text-white mb-1">Scan Your Player Card</h2>
+                  <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner Or Enter Card Number</p>
                 </div>
+
+                {cameraActive ? (
+                  <div className="space-y-2">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#22D3EE] bg-black">
+                      <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                    >
+                      Stop Camera
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startCameraScan((val) => handleScanCheckIn(val))}
+                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                  >
+                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                  </button>
+                )}
 
                 <input
                   type="text"
                   value={scanQR}
                   onChange={e => setScanQR(e.target.value)}
                   onKeyDown={e => { if (e.key === 'Enter') handleScanCheckIn(); }}
-                  placeholder="Waiting For Scan..."
+                  placeholder="Scan QR Or Enter Member Number..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
                 />
 
-                <button onClick={handleScanCheckIn} disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleScanCheckIn()}
+                  disabled={!scanQR.trim() || submitting}
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   Check In
                 </button>
 
                 {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-medium">{scanError}</p>
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
                   </div>
                 )}
 
-                <button onClick={() => setMode('checkin_pick')}
-                  className="w-full py-5 rounded-2xl bg-[#0A1829] border-2 border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#132A42] flex items-center justify-center gap-2">
-                  ← Other Check-In Options
+                <button
+                  type="button"
+                  onClick={() => { stopCamera(); setMode('checkin_pick'); }}
+                  className="w-full py-4 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                >
+                  Other Check-In Options
                 </button>
               </div>
             )}
 
-            {/* ===== CHECK-IN: Search by Name ===== */}
+            {/* ===== CHECK-IN: Search By Name ===== */}
             {mode === 'checkin_name' && (
               <div className="w-full max-w-md space-y-4">
-                <div className="text-center mb-4">
-                  <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
+                <div className="text-center mb-2">
+                  <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-3">
                     <Search className="w-10 h-10 text-[#86DAFF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-2">Check In By Name</h2>
+                  <h2 className="text-2xl font-bold text-white mb-1">Check In By Name</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter Your First And Last Name</p>
                 </div>
 
@@ -786,33 +1151,64 @@ export default function MembershipKiosk() {
                   className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
                 />
 
-                <button onClick={handleNameCheckIn} disabled={!checkinName.trim() || checkinName.trim().length < 2 || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleNameCheckIn}
+                  disabled={checkinName.trim().length < 2 || submitting}
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   Check In
                 </button>
 
                 {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-medium">{scanError}</p>
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center space-y-3">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
+                    {noMatchPrompt && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setJoinName(noMatchPrompt.name || '');
+                            setScanError('');
+                            setNoMatchPrompt(null);
+                            fetchGames();
+                            setMode('join_name');
+                          }}
+                          className="flex-1 py-2.5 rounded-lg bg-[#31A24C] text-white text-sm font-semibold"
+                        >
+                          Join Waitlist Instead
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowNewMemberPopup(true)}
+                          className="flex-1 py-2.5 rounded-lg bg-[#132A42] text-[#F2F7FF] text-sm font-semibold"
+                        >
+                          See Front Desk
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
-                <button onClick={() => setMode('checkin_pick')}
-                  className="w-full py-5 rounded-2xl bg-[#0A1829] border-2 border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#132A42] flex items-center justify-center gap-2">
-                  ← Other Check-In Options
+                <button
+                  type="button"
+                  onClick={() => setMode('checkin_pick')}
+                  className="w-full py-4 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                >
+                  Other Check-In Options
                 </button>
               </div>
             )}
 
-            {/* ===== CHECK-IN: Search by Phone ===== */}
+            {/* ===== CHECK-IN: Search By Phone (With Touch Keypad) ===== */}
             {mode === 'checkin_phone' && (
-              <div className="w-full max-w-md space-y-4">
-                <div className="text-center mb-4">
-                  <div className="w-20 h-20 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-4">
-                    <Phone className="w-10 h-10 text-[#86DAFF]" />
+              <div className="w-full max-w-md space-y-3">
+                <div className="text-center mb-1">
+                  <div className="w-16 h-16 rounded-full bg-[#0C55C0]/20 flex items-center justify-center mx-auto mb-2">
+                    <Phone className="w-8 h-8 text-[#86DAFF]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-2">Check In By Phone</h2>
+                  <h2 className="text-2xl font-bold text-white mb-1">Check In By Phone</h2>
                   <p className="text-[#BDD0E2] text-sm">Enter The Phone Number On Your Account</p>
                 </div>
 
@@ -823,25 +1219,163 @@ export default function MembershipKiosk() {
                   onChange={e => setCheckinPhone(liveFormatPhone(e.target.value))}
                   onKeyDown={e => { if (e.key === 'Enter') handlePhoneCheckIn(); }}
                   placeholder="555-123-4567"
-                  autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
+                  className="w-full bg-[#132A42] border-2 border-[#1981EC]/50 rounded-xl px-5 py-4 text-white text-2xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#1981EC]"
                 />
 
-                <button onClick={handlePhoneCheckIn} disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2">
+                <NumericKeypad value={checkinPhone} onChange={setCheckinPhone} />
+
+                <button
+                  type="button"
+                  onClick={handlePhoneCheckIn}
+                  disabled={checkinPhone.replace(/\D/g, '').length < 7 || submitting}
+                  className="w-full py-4 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-6 h-6" />}
                   Check In
                 </button>
 
                 {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-medium">{scanError}</p>
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center space-y-3">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
+                    {noMatchPrompt && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setJoinPhone(noMatchPrompt.phone || '');
+                          setScanError('');
+                          setNoMatchPrompt(null);
+                          fetchGames();
+                          setMode('join_name');
+                        }}
+                        className="w-full py-2.5 rounded-lg bg-[#31A24C] text-white text-sm font-semibold"
+                      >
+                        Join Waitlist Instead
+                      </button>
+                    )}
                   </div>
                 )}
 
-                <button onClick={() => setMode('checkin_pick')}
-                  className="w-full py-5 rounded-2xl bg-[#0A1829] border-2 border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#132A42] flex items-center justify-center gap-2">
-                  ← Other Check-In Options
+                <button
+                  type="button"
+                  onClick={() => setMode('checkin_pick')}
+                  className="w-full py-3.5 rounded-2xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-base font-semibold active:bg-[#132A42]"
+                >
+                  Other Check-In Options
+                </button>
+              </div>
+            )}
+
+            {/* ===== BUY TIME: Step 1 Scan Card ===== */}
+            {mode === 'buy_time_scan' && (
+              <div className="w-full max-w-md space-y-4">
+                <div className="text-center mb-2">
+                  <div className="w-20 h-20 rounded-full bg-[#22D3EE]/15 flex items-center justify-center mx-auto mb-3">
+                    <Timer className="w-10 h-10 text-[#22D3EE]" />
+                  </div>
+                  <h2 className="text-2xl font-bold text-white mb-1">Add Time / Buy Hours</h2>
+                  <p className="text-[#BDD0E2] text-sm">Scan Your Player Card Or Enter Your Member Number</p>
+                </div>
+
+                {cameraActive ? (
+                  <div className="space-y-2">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#22D3EE] bg-black">
+                      <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                    >
+                      Stop Camera
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startCameraScan((val) => handleScanBuyTime(val))}
+                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#86DAFF] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                  >
+                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                  </button>
+                )}
+
+                <input
+                  type="text"
+                  value={scanQR}
+                  onChange={e => setScanQR(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') handleScanBuyTime(); }}
+                  placeholder="Scan QR Or Enter Member Number..."
+                  autoFocus
+                  className="w-full bg-[#132A42] border-2 border-[#22D3EE]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#22D3EE]"
+                />
+
+                <button
+                  type="button"
+                  onClick={() => handleScanBuyTime()}
+                  disabled={!scanQR.trim() || submitting}
+                  className="w-full py-5 rounded-2xl bg-[#0C55C0] text-white text-xl font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <ChevronRight className="w-6 h-6" />}
+                  Continue
+                </button>
+
+                {scanError && (
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ===== BUY TIME: Step 2 Select Package ===== */}
+            {mode === 'buy_time_select' && buyTimeMember && (
+              <div className="w-full max-w-md space-y-5">
+                <div className="text-center">
+                  <div className="w-16 h-16 rounded-full bg-[#22D3EE]/15 flex items-center justify-center mx-auto mb-3">
+                    <Timer className="w-8 h-8 text-[#22D3EE]" />
+                  </div>
+                  <h2 className="text-2xl font-bold text-white">
+                    {titleCase(`${buyTimeMember.first_name || ''} ${buyTimeMember.last_name || ''}`.trim() || buyTimeMember.name || 'Member')}
+                  </h2>
+                  <p className="text-sm text-[#BDD0E2] mt-1">
+                    Current Time Balance: <span className="text-[#86DAFF] font-bold">{buyTimeMember.time_balance_minutes || 0} Min</span>
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {TIME_PACKAGES.map(pkg => {
+                    const active = selectedMinutes === pkg.minutes;
+                    return (
+                      <button
+                        key={pkg.minutes}
+                        type="button"
+                        onClick={() => { haptic(); setSelectedMinutes(pkg.minutes); }}
+                        className={`py-5 rounded-2xl text-center border-2 ${active
+                          ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
+                          : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF]'
+                          }`}
+                      >
+                        <p className="text-xl font-bold">{pkg.label}</p>
+                        <p className="text-xs text-[#BDD0E2] mt-1">{pkg.sub}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {scanError && (
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleConfirmBuyTime}
+                  disabled={submitting}
+                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <CheckCircle2 className="w-6 h-6" />}
+                  Confirm +{selectedMinutes} Min
                 </button>
               </div>
             )}
@@ -849,13 +1383,36 @@ export default function MembershipKiosk() {
             {/* ===== SCAN CARD MODE (JOIN WAITLIST) ===== */}
             {mode === 'scan_join' && (
               <div className="w-full max-w-md space-y-4">
-                <div className="text-center mb-4">
-                  <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-4">
-                    <svg className="w-10 h-10 text-[#31A24C]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
+                <div className="text-center mb-2">
+                  <div className="w-20 h-20 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-3">
+                    <QrCode className="w-10 h-10 text-[#31A24C]" />
                   </div>
-                  <h2 className="text-2xl font-bold text-white mb-2">Scan Card To Join</h2>
-                  <p className="text-[#BDD0E2] text-sm">Hold Your Card&apos;s QR Code Up To The Scanner</p>
+                  <h2 className="text-2xl font-bold text-white mb-1">Scan Card To Join</h2>
+                  <p className="text-[#BDD0E2] text-sm">Hold Your Card QR Code Up To The Scanner</p>
                 </div>
+
+                {cameraActive ? (
+                  <div className="space-y-2">
+                    <div className="rounded-xl overflow-hidden border-2 border-[#31A24C] bg-black">
+                      <video ref={videoRef} playsInline muted className="w-full aspect-[4/3] object-cover" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="w-full py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+                    >
+                      Stop Camera
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startCameraScan((val) => handleScanJoinWaitlist(val))}
+                    className="w-full py-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-2 active:bg-[#132A42]"
+                  >
+                    <Camera className="w-4 h-4" /> Use Front Camera Scanner
+                  </button>
+                )}
 
                 <input
                   type="text"
@@ -864,67 +1421,88 @@ export default function MembershipKiosk() {
                   onKeyDown={e => { if (e.key === 'Enter') handleScanJoinWaitlist(); }}
                   placeholder="Waiting For Scan..."
                   autoFocus
-                  className="w-full bg-[#132A42] border-2 border-[#31A24C]/50 rounded-xl px-5 py-5 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                  className="w-full bg-[#132A42] border-2 border-[#31A24C]/50 rounded-xl px-5 py-4 text-white text-lg text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
                 />
 
-                <button onClick={handleScanJoinWaitlist} disabled={!scanQR.trim() || submitting}
-                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleScanJoinWaitlist()}
+                  disabled={!scanQR.trim() || submitting}
+                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
                   {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Users className="w-6 h-6" />}
-                  Join Waitlist
+                  Continue To Game Select
                 </button>
 
                 {scanError && (
-                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/30 rounded-xl p-4 text-center">
-                    <p className="text-[#EF4444] text-sm font-medium">{scanError}</p>
+                  <div className="bg-[#EF4444]/10 border border-[#EF4444]/40 rounded-xl p-4 text-center">
+                    <p className="text-[#EF4444] text-sm font-semibold">{scanError}</p>
                   </div>
                 )}
 
-                <div className="text-center pt-2">
-                  <button onClick={() => { fetchGames(); setMode('join_name'); }}
-                    className="text-[#31A24C] text-sm font-medium underline">
+                <div className="text-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => { stopCamera(); fetchGames(); setMode('join_name'); }}
+                    className="text-[#86DAFF] text-sm font-semibold underline"
+                  >
                     Enter Name Manually Instead
                   </button>
                 </div>
               </div>
             )}
 
-            {/* ===== JOIN WAITLIST: Enter Name ===== */}
+            {/* ===== JOIN WAITLIST: Enter Name & Phone ===== */}
             {mode === 'join_name' && (
               <div className="w-full max-w-md space-y-4">
-                <h2 className="text-2xl font-bold text-white text-center mb-2">Join Waitlist</h2>
+                <h2 className="text-2xl font-bold text-white text-center mb-1">Join Waitlist</h2>
 
-                {/* Scan Card - Primary Action */}
-                <button onClick={() => { setScanQR(''); setScanError(''); setMode('scan_join'); }}
-                  className="w-full py-5 rounded-2xl bg-[#0A1829] border-2 border-[#31A24C] text-[#F2F7FF] text-xl font-semibold active:bg-[#132A42] flex items-center justify-center gap-3">
-                  <svg className="w-6 h-6 text-[#31A24C]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" /></svg>
+                <button
+                  type="button"
+                  onClick={() => { setScanQR(''); setScanError(''); setMode('scan_join'); }}
+                  className="w-full py-4 rounded-2xl bg-[#0A1829] border-2 border-[#31A24C] text-[#F2F7FF] text-lg font-semibold active:bg-[#132A42] flex items-center justify-center gap-3"
+                >
+                  <QrCode className="w-6 h-6 text-[#31A24C]" />
                   Scan Player Card
                 </button>
 
-                {/* Divider */}
                 <div className="flex items-center gap-3">
-                  <div className="flex-1 h-px bg-[#132A42]" />
+                  <div className="flex-1 h-px bg-[#445E77]/60" />
                   <span className="text-xs text-[#BDD0E2]">Or Enter Manually</span>
-                  <div className="flex-1 h-px bg-[#132A42]" />
+                  <div className="flex-1 h-px bg-[#445E77]/60" />
                 </div>
 
                 <div>
                   <label className="text-sm text-[#BDD0E2] mb-1 block">Your Name *</label>
-                  <input type="text" value={joinName} onChange={e => setJoinName(e.target.value)}
+                  <input
+                    type="text"
+                    value={joinName}
+                    onChange={e => setJoinName(e.target.value)}
                     placeholder="First And Last Name"
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]" />
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                  />
                 </div>
 
                 <div>
-                  <label className="text-sm text-[#BDD0E2] mb-1 block">Phone</label>
-                  <input type="tel" inputMode="numeric" value={joinPhone} onChange={e => setJoinPhone(liveFormatPhone(e.target.value))}
-                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]" />
+                  <label className="text-sm text-[#BDD0E2] mb-1 block">Mobile Phone (For SMS Seat Alert)</label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    value={joinPhone}
+                    onChange={e => setJoinPhone(liveFormatPhone(e.target.value))}
+                    placeholder="555-123-4567"
+                    className="w-full bg-[#132A42] border border-[#5A7590] rounded-xl px-5 py-4 text-white text-xl font-mono text-center placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#31A24C]"
+                  />
                 </div>
 
-                <button onClick={() => { if (joinName.trim()) setMode('join_game'); }}
+                <button
+                  type="button"
+                  onClick={() => { if (joinName.trim()) { fetchGames(); setMode('join_game'); } }}
                   disabled={!joinName.trim()}
-                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2">
+                  className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                >
                   <ChevronRight className="w-6 h-6" />
-                  Next - Select Game
+                  Next — Select Game
                 </button>
               </div>
             )}
@@ -933,35 +1511,62 @@ export default function MembershipKiosk() {
             {mode === 'join_game' && (
               <div className="w-full max-w-md space-y-4">
                 <h2 className="text-2xl font-bold text-white text-center mb-1">Select Game</h2>
-                <p className="text-center text-[#BDD0E2] text-sm mb-4">
+                <p className="text-center text-[#BDD0E2] text-sm mb-2">
                   Joining As <span className="text-white font-bold">{titleCase(joinName)}</span>
                 </p>
 
-                {availableGames.length === 0 ? (
-                  /* FIX D4: no fabricated menu - reflect reality when nothing is running */
+                {gamesLoading ? (
+                  <div className="text-center py-10">
+                    <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin mx-auto mb-2" />
+                    <p className="text-sm text-[#BDD0E2]">Loading Available Games...</p>
+                  </div>
+                ) : gamesError ? (
+                  <div className="text-center py-8 space-y-3">
+                    <p className="text-sm text-[#EF4444] font-semibold">{gamesError}</p>
+                    <button
+                      type="button"
+                      onClick={fetchGames}
+                      className="px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : availableGames.length === 0 ? (
                   <div className="text-center py-10">
                     <p className="text-lg font-bold text-white">No Games Currently Spread</p>
                     <p className="text-sm text-[#BDD0E2] mt-2">Please Check With The Floor For Today&apos;s Games.</p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3 max-h-[50vh] overflow-y-auto pr-1">
                     {availableGames.map(g => {
                       const isSelected = selectedGames.some(s => s.label === g.label);
                       return (
-                        <button key={g.label}
+                        <button
+                          key={g.label}
+                          type="button"
                           onClick={() => {
+                            haptic();
                             if (isSelected) {
                               setSelectedGames(selectedGames.filter(s => s.label !== g.label));
                             } else {
                               setSelectedGames([...selectedGames, g]);
                             }
                           }}
-                          className={`py-5 rounded-2xl text-center border-2 ${isSelected
-                            ? 'bg-[#31A24C]/20 border-[#31A24C] text-[#31A24C]'
+                          className={`py-4 px-3 rounded-2xl text-center border-2 ${isSelected
+                            ? 'bg-[#31A24C]/20 border-[#31A24C] text-white'
                             : 'bg-[#0A1829] border-[#445E77] text-[#F2F7FF] active:border-[#31A24C]'
-                            }`}>
+                            }`}
+                        >
                           <p className="text-lg font-bold">{g.label}</p>
-                          {isSelected && <p className="text-sm mt-1">✓ Selected</p>}
+                          <p className="text-xs text-[#BDD0E2] mt-1">
+                            {g.running_tables > 0 ? `${g.running_tables} Running` : 'Interest List'}
+                            {g.waiting_count > 0 ? ` · ${g.waiting_count} Waiting` : ''}
+                          </p>
+                          {isSelected && (
+                            <p className="text-xs font-bold text-[#31A24C] mt-1 flex items-center justify-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Selected
+                            </p>
+                          )}
                         </button>
                       );
                     })}
@@ -969,50 +1574,99 @@ export default function MembershipKiosk() {
                 )}
 
                 {selectedGames.length > 0 && (
-                  <button onClick={submitJoinWaitlist} disabled={submitting}
-                    className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={submitJoinWaitlist}
+                    disabled={submitting}
+                    className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
                     {submitting ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
                     Join {selectedGames.length} Waitlist{selectedGames.length > 1 ? 's' : ''}
                   </button>
                 )}
 
-                <button onClick={() => setMode('join_name')}
-                  className="w-full py-3 rounded-xl bg-transparent text-[#BDD0E2] text-base active:text-white">
-                  ← Back To Name
+                <button
+                  type="button"
+                  onClick={() => setMode('join_name')}
+                  className="w-full py-3 rounded-xl bg-transparent text-[#BDD0E2] text-base active:text-white"
+                >
+                  Back To Name
                 </button>
               </div>
             )}
 
             {/* ===== SUCCESS ===== */}
             {mode === 'success' && (
-              <div className="w-full max-w-md text-center space-y-6">
+              <div className="w-full max-w-md text-center space-y-5">
                 <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-12 h-12 text-[#31A24C]" />
                 </div>
                 <h2 className="text-2xl font-bold text-white whitespace-pre-line">{successMsg}</h2>
 
-                {/* Membership reminder - only shown when player was NOT found on waitlist */}
+                {/* Waitlist Queue Position + SMS + Status QR */}
+                {successMeta && !successMeta.timeReceipt && (
+                  <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 space-y-3">
+                    {(successMeta.position || successMeta.estimatedWait) && (
+                      <div className="flex items-center justify-center gap-6">
+                        {successMeta.position && (
+                          <div>
+                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Position</p>
+                            <p className="text-3xl font-bold text-[#86DAFF]">#{successMeta.position}</p>
+                          </div>
+                        )}
+                        {successMeta.estimatedWait && (
+                          <div>
+                            <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Est. Wait</p>
+                            <p className="text-3xl font-bold text-[#22D3EE]">~{successMeta.estimatedWait}m</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {successMeta.smsSent && (
+                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#31A24C]/15 border border-[#31A24C]/30 text-xs font-semibold text-[#31A24C]">
+                        <MessageSquare className="w-3.5 h-3.5" /> SMS Seat Alerts Enabled
+                      </div>
+                    )}
+                    {statusQrImg && (
+                      <div className="pt-2">
+                        <div className="bg-white p-2 rounded-xl inline-block">
+                          <img src={statusQrImg} alt="Track Live Waitlist Position QR Code" className="w-28 h-28 block" />
+                        </div>
+                        <p className="text-xs text-[#BDD0E2] mt-2">Scan To Track Your Live Position On Your Phone</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Buy-Time Receipt */}
+                {successMeta?.timeReceipt && (
+                  <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4 space-y-1">
+                    <p className="text-sm text-[#BDD0E2]">
+                      {successMeta.timeReceipt.addedToSeat
+                        ? 'Minutes Added Directly To Your Active Table Clock'
+                        : `New Time Balance: ${successMeta.timeReceipt.newBalance} Min`}
+                    </p>
+                  </div>
+                )}
+
                 {!checkinIsWaitlisted && (
-                  <div style={{
-                    background: 'linear-gradient(145deg, #2a2d30, #1a1c1f)',
-                    border: '1px solid rgba(34, 211, 238,0.4)',
-                    borderRadius: '16px',
-                    padding: '20px 24px',
-                    marginTop: '16px'
-                  }}>
-                    <div className="flex items-center gap-3 mb-2">
-                      <AlertTriangle className="w-6 h-6 text-[#22D3EE] flex-shrink-0" />
-                      <p className="text-lg font-semibold text-[#22D3EE]">Not A Member Yet?</p>
+                  <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-2xl p-4">
+                    <div className="flex items-center justify-center gap-2 mb-1">
+                      <AlertTriangle className="w-5 h-5 text-[#22D3EE]" />
+                      <p className="text-base font-semibold text-[#22D3EE]">Not A Member Yet?</p>
                     </div>
-                    <p className="text-[#F2F7FF] text-base leading-relaxed">
-                      Please See <span className="text-[#86DAFF] font-bold">{venueName || 'Venue'}</span> Staff To Sign Up For Membership.
+                    <p className="text-[#F2F7FF] text-sm">
+                      Please See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Venue'}</span> Staff To Sign Up For Membership.
                     </p>
                   </div>
                 )}
 
                 <p className="text-[#BDD0E2] text-sm">This Screen Will Reset Automatically</p>
-                <button onClick={reset}
-                  className="px-8 py-4 rounded-xl bg-[#132A42] text-[#F2F7FF] text-lg font-medium active:bg-[#1B3753]">
+                <button
+                  type="button"
+                  onClick={reset}
+                  className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
+                >
                   Done
                 </button>
               </div>
@@ -1023,25 +1677,24 @@ export default function MembershipKiosk() {
 
         {/* Branding */}
         <div className="fixed bottom-4 right-6">
-          <p className="text-white/10 text-xs">Powered By Smarter.Poker</p>
+          <p className="text-white/15 text-xs">Powered By Smarter.Poker</p>
         </div>
       </div>
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          maxWidth: 360,
+          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
+          <button type="button" onClick={() => setToast(null)} style={{
             background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
+            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8
           }}>×</button>
         </div>
       )}

@@ -24,6 +24,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -32,21 +33,26 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const { table_number, venue_id } = req.body;
+      const { table_number, device_id: rawDeviceId, venue_id } = req.body || {};
 
-      if (!table_number || !venue_id) {
-          return res.status(400).json({ success: false, error: 'table_number and venue_id required' });
+      if ((!table_number && !rawDeviceId) || !venue_id) {
+          return res.status(400).json({ success: false, error: 'Table Number Or Device ID And Venue ID Are Required' });
       }
 
-      // 2026-07-25 audit fix: table_number must be a small positive integer
-      const tableNum = Number(table_number);
-      if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > 999) {
-          return res.status(400).json({ success: false, error: 'table_number must be a positive integer' });
+      let deviceId = '';
+      if (rawDeviceId && typeof rawDeviceId === 'string' && rawDeviceId.trim().length > 0 && rawDeviceId.trim().length <= 128) {
+          deviceId = rawDeviceId.trim();
+      } else {
+          // 2026-07-25 audit fix: table_number must be a small positive integer
+          const tableNum = Number(table_number);
+          if (!Number.isInteger(tableNum) || tableNum < 1 || tableNum > 999) {
+              return res.status(400).json({ success: false, error: 'Table Number Must Be A Positive Integer' });
+          }
+          // Deterministic device_id from venue + table (matches registration)
+          deviceId = `tablet-${venue_id}-table-${tableNum}`;
       }
 
       try {
-          // Deterministic device_id from venue + table (matches registration)
-          const deviceId = `tablet-${venue_id}-table-${tableNum}`;
           const now = new Date().toISOString();
 
           // 2026-07-25 audit fix: UPDATE only - never create rows from an

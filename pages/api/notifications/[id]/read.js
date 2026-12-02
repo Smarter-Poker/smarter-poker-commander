@@ -4,23 +4,26 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF - requires valid staff session scoped to the notification's venue
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
@@ -37,13 +40,13 @@ export default async function handler(req, res) {
     const { id } = req.query;
 
     try {
-      // 2026-08-20 audit fix: the update ran on a bare id with no venue check,
-      // so any staff member could mark another venue's notifications read.
-      const { data: target } = await getSupabase()
+      const { data: target, error: loadError } = await getSupabase()
         .from('commander_notifications')
         .select('id, venue_id')
         .eq('id', id)
         .maybeSingle();
+
+      if (loadError) throw loadError;
 
       if (!target) {
         return res.status(404).json({
@@ -52,13 +55,7 @@ export default async function handler(req, res) {
         });
       }
 
-      if (_staff.venue_id !== undefined && _staff.venue_id !== null
-          && String(target.venue_id) !== String(_staff.venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-        });
-      }
+      if (denyCrossVenue(res, _staff, target, 'Notification')) return;
 
       const { data: notification, error } = await getSupabase()
         .from('commander_notifications')
@@ -66,6 +63,7 @@ export default async function handler(req, res) {
           read_at: new Date().toISOString()
         })
         .eq('id', id)
+        .eq('venue_id', _staff.venue_id)
         .select()
         .maybeSingle();
 
@@ -82,9 +80,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Mark As Read' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

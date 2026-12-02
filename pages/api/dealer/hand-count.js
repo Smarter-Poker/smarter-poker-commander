@@ -97,27 +97,27 @@ export default async function handler(req, res) {
                   newCount = updated;
               }
 
-              // Also increment the active dealer rotation (fire-and-forget, non-blocking)
-              getSupabase()
-                  .from('commander_dealer_rotations')
-                  .select('id, hands_dealt')
-                  .eq('venue_id', staff.venue_id)
-                  .eq('table_number', tableNum)
-                  .is('ended_at', null)
-                  .order('started_at', { ascending: false })
-                  .limit(1)
-                  .maybeSingle()
-                  .then(({ data: rotation }) => {
-                      if (rotation) {
-                          getSupabase()
-                              .from('commander_dealer_rotations')
-                              .update({ hands_dealt: (rotation.hands_dealt || 0) + 1 })
-                              .eq('id', rotation.id)
-                              .then(() => { })
-                              .catch(console.warn);
-                      }
-                  })
-                  .catch(e => { console.warn('[App] Handled promise rejection:', e?.message || e); });
+              // Also increment the active dealer rotation (non-blocking, no query-builder .catch())
+              try {
+                  const { data: rotation } = await getSupabase()
+                      .from('commander_dealer_rotations')
+                      .select('id, hands_dealt')
+                      .eq('venue_id', staff.venue_id)
+                      .eq('table_number', tableNum)
+                      .is('ended_at', null)
+                      .order('started_at', { ascending: false })
+                      .limit(1)
+                      .maybeSingle();
+                  if (rotation) {
+                      const { error: rotUpErr } = await getSupabase()
+                          .from('commander_dealer_rotations')
+                          .update({ hands_dealt: (rotation.hands_dealt || 0) + 1 })
+                          .eq('id', rotation.id);
+                      if (rotUpErr) console.warn('[hand-count] rotation increment warning:', rotUpErr.message || rotUpErr);
+                  }
+              } catch (e) {
+                  console.warn('[App] Handled promise rejection:', e?.message || e);
+              }
           } else {
               // ── RESET ──
               newCount = 0;

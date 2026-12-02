@@ -1,26 +1,25 @@
 /**
  * Player Mobile Check-In Page
  * /commander/check-in/[code]
- * 
+ *
  * When a player scans their QR code (CMD-xxxx-xxxxxxxx), this page loads.
  * Shows them:
- * - Their membership status
- * - Time balance remaining on their card
- * - Current table session (if seated) with live countdown
- * - Quick actions: add to waitlist, buy time
- * 
+ * - Venue name & membership status
+ * - Time balance & comp balance on their card
+ * - Current table session (if seated, including paused/meal_break) with live drift-free countdown
+ * - Active waitlist entries with links to live status
+ * - Live running cash games with 1-tap mobile waitlist join
+ *
  * No login required - QR code IS the authentication.
- * Mobile-optimized, auto-refreshes.
+ * Mobile-optimized, auto-refreshes via Realtime + polling.
  */
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { Shield, Timer, Loader2, CheckCircle2, XCircle } from 'lucide-react';
+import { Shield, Timer, Loader2, CheckCircle2, XCircle, RefreshCw, Users, DollarSign, Pause, UtensilsCrossed, Clock, ChevronRight } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
-// 2026-07-25 audit fix: commanderFetch removed - its 401 redirect sent players to staff login
-import { getVenueId } from '../../../src/lib/commander/clientAuth';
-import useClientNow from '../../../src/hooks/useClientNow';
-import { apiData } from '../../../src/lib/commander/apiShape';
+import { getToken, getVenueId } from '../../../src/lib/commander/clientAuth';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined || seconds < 0) return '--:--';
@@ -32,11 +31,28 @@ function formatCountdown(seconds) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-function getTimeColor(seconds) {
+function getTimeColor(seconds, status) {
+  if (status === 'paused' || status === 'meal_break') return '#22D3EE';
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
   if (seconds <= 900) return '#22D3EE';
   return '#31A24C';
+}
+
+function formatGameLabel(gameType, stakes) {
+  const g = String(gameType || 'NLH').toUpperCase();
+  const s = String(stakes || '').trim();
+  const formattedStakes = s && !s.includes('$') && s.includes('/')
+    ? s.split('/').map(p => `$${p.trim()}`).join('/')
+    : s;
+  return formattedStakes ? `${formattedStakes} ${g}` : g;
+}
+
+function extractErrorMsg(json, fallback) {
+  const e = json?.error;
+  if (!e) return json?.message || fallback;
+  if (typeof e === 'string') return e;
+  return e.message || fallback;
 }
 
 const TIER_LABELS = { standard: 'Standard', gold: 'Gold', platinum: 'Platinum', vip: 'VIP' };
@@ -46,77 +62,159 @@ export default function PlayerCheckIn() {
   const router = useRouter();
   const { code } = router.query;
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [member, setMember] = useState(null);
   const [membershipActive, setMembershipActive] = useState(false);
   const [timeBalance, setTimeBalance] = useState(0);
+  const [compBalance, setCompBalance] = useState(0);
   const [activeSession, setActiveSession] = useState(null);
-  const [now, setNow] = useClientNow();
+  const [venue, setVenue] = useState(null);
+  const [activeGames, setActiveGames] = useState([]);
+  const [waitlistEntries, setWaitlistEntries] = useState([]);
+  const [resolvedVenueId, setResolvedVenueId] = useState(() => getVenueId());
+  const [joiningGameId, setJoiningGameId] = useState(null);
+  const [joinNotice, setJoinNotice] = useState(null);
 
-  
-  // fetchMember declared first - must precede useEffect/useCommanderSync that reference it
-  const fetchMember = async () => {
+  // Monotonic anchor for drift-free local countdown
+  const sessionAnchorRef = useRef({ remaining: null, at: 0, status: 'active' });
+  const [displaySeconds, setDisplaySeconds] = useState(null);
+
+  const fetchMember = useCallback(async (signal, isManual = false) => {
+    if (!router.isReady || !code) return;
+    if (isManual) setRefreshing(true);
     try {
-      // 2026-07-25 audit fix: this is a player page with no staff session -
-      // the old staff-guarded /api/commander/dealer/scan call always 401'd and
-      // commanderFetch then hard-redirected players to staff login. Use the
-      // public self-check-in endpoint with plain fetch instead.
-      const res = await fetch('/api/checkin/self', {
+      // Public self-check-in endpoint with plain fetch (never commanderFetch on player pages)
+      const fetchOpts = {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code })
-      });
+      };
+      if (signal && typeof signal === 'object' && 'aborted' in signal) {
+        fetchOpts.signal = signal;
+      }
+      const res = await fetch('/api/checkin/self', fetchOpts);
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
-        setError(json.error || 'Member Not Found');
+        setError(extractErrorMsg(json, 'Member Not Found'));
         setLoading(false);
+        setRefreshing(false);
         return;
       }
 
-      setMember(apiData(json).member);
-      setMembershipActive(apiData(json).membership_active);
-      setTimeBalance(apiData(json).time_balance_minutes || 0);
-      // already_seated now carries table/seat/time directly (no staff sessions call)
-      setActiveSession(apiData(json).already_seated || null);
+      const d = apiData(json);
+      setError(null);
+      setMember(d.member || null);
+      setMembershipActive(!!d.membership_active);
+      setTimeBalance(Number(d.time_balance_minutes) || 0);
+      setCompBalance(Number(d.comp_balance) || 0);
+      const seated = d.already_seated || null;
+      setActiveSession(seated);
+      if (seated && typeof seated.time_remaining === 'number') {
+        sessionAnchorRef.current = {
+          remaining: seated.time_remaining,
+          at: Date.now(),
+          status: seated.status || 'active'
+        };
+        setDisplaySeconds(seated.time_remaining);
+      } else {
+        sessionAnchorRef.current = { remaining: null, at: 0, status: 'active' };
+        setDisplaySeconds(null);
+      }
+      setVenue(d.venue || null);
+      if (d.venue?.id) setResolvedVenueId(d.venue.id);
+      setActiveGames(asArray(d.active_games));
+      setWaitlistEntries(asArray(d.waitlist_entries));
     } catch (err) {
-      setError('Failed To Load Member Data');
+      if (err?.name !== 'AbortError') {
+        setError('Failed To Load Member Data');
+      }
     } finally {
       setLoading(false);
+      setRefreshing(false);
+    }
+  }, [router.isReady, code]);
+
+  useEffect(() => {
+    if (!router.isReady || !code) return;
+    const ctrl = new AbortController();
+    fetchMember(ctrl.signal);
+    const poll = setInterval(() => fetchMember(ctrl.signal), 30000);
+    return () => {
+      ctrl.abort();
+      clearInterval(poll);
+    };
+  }, [router.isReady, code, fetchMember]);
+
+  // Commander Data Bus - real-time sync using resolved venueId from API response
+  useCommanderSync(resolvedVenueId, () => fetchMember(), { entities: ['members', 'tables', 'waitlist'] });
+
+  // Drift-free local 1s countdown ticker (freezes cleanly when paused or on meal break)
+  useEffect(() => {
+    if (!activeSession?.session_id) return;
+    const isPaused = activeSession.status === 'paused' || activeSession.status === 'meal_break';
+    if (isPaused) {
+      setDisplaySeconds(sessionAnchorRef.current.remaining);
+      return;
+    }
+    const ticker = setInterval(() => {
+      const anchor = sessionAnchorRef.current;
+      if (anchor.remaining === null || anchor.remaining === undefined) return;
+      const elapsed = Math.floor((Date.now() - anchor.at) / 1000);
+      setDisplaySeconds(Math.max(0, anchor.remaining - elapsed));
+    }, 1000);
+    return () => clearInterval(ticker);
+  }, [activeSession?.session_id, activeSession?.status]);
+
+  const handleJoinGame = async (game) => {
+    if (!resolvedVenueId || !game) return;
+    setJoiningGameId(game.id || `${game.game_type}-${game.stakes}`);
+    setJoinNotice(null);
+    try {
+      const token = getToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+
+      const res = await fetch('/api/commander/waitlist/public-join', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          venue_id: resolvedVenueId,
+          game_type: game.game_type,
+          stakes: game.stakes,
+          player_name: member?.first_name || 'Player'
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        setJoinNotice({
+          type: 'info',
+          text: 'Sign In To Smarter.Poker Or Visit The Kiosk To Join This Waitlist.'
+        });
+        return;
+      }
+      if (!res.ok || !json.success) {
+        setJoinNotice({
+          type: 'error',
+          text: extractErrorMsg(json, 'Could Not Join Waitlist')
+        });
+        return;
+      }
+      const created = apiData(json);
+      const entryId = created.entry?.id || created.id;
+      if (entryId) {
+        router.push(`/commander/waitlist/status/${entryId}`);
+      } else {
+        setJoinNotice({ type: 'success', text: `Joined ${formatGameLabel(game.game_type, game.stakes)} Waitlist!` });
+        fetchMember();
+      }
+    } catch {
+      setJoinNotice({ type: 'error', text: 'Connection Error. Please Try Again.' });
+    } finally {
+      setJoiningGameId(null);
     }
   };
 
-useEffect(() => {
-
-  if (!router.isReady) return;
-
-    if (!code) return;
-    fetchMember();
-    const poll = setInterval(fetchMember, 30000); // fallback - real-time sync handles instant updates
-    return () => clearInterval(poll);
-  }, [code]);
-
-  // Extract venueId for cross-device Supabase sync
-  const [venueId] = useState(() => {
-    return getVenueId();
-  });
-
-  // Commander Data Bus - sync member status in real-time
-  useCommanderSync(venueId, fetchMember, { entities: ['members', 'tables'] });
-
-  // Local countdown ticker
-  useEffect(() => {
-    const _ctrl = new AbortController();
-    const ticker = setInterval(() => {
-      if (activeSession) {
-        setActiveSession(prev => prev ? ({
-          ...prev,
-          time_remaining: Math.max(0, (prev.time_remaining || 0) - 1)
-        }) : null);
-      }
-      setNow(new Date());
-    }, 1000);
-    return () => { _ctrl.abort(); clearInterval(ticker); };
-  }, [activeSession?.session_id]);
   if (loading) return (
     <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
       <div className="text-center">
@@ -130,39 +228,71 @@ useEffect(() => {
     <div className="min-h-screen bg-[#040D18] flex items-center justify-center p-6">
       <div className="text-center max-w-sm">
         <XCircle className="w-16 h-16 text-[#EF4444] mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-white mb-2">Not Found</h2>
+        <h2 className="text-xl font-bold text-white mb-2">Check-In Unavailable</h2>
         <p className="text-[#BDD0E2]">{error}</p>
         <p className="text-sm text-[#BDD0E2] mt-4">Show This Screen To Staff For Help.</p>
+        <button
+          type="button"
+          onClick={() => fetchMember(undefined, true)}
+          className="mt-5 px-6 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold active:bg-[#0A4AA8] inline-flex items-center gap-2"
+        >
+          <RefreshCw className="w-4 h-4" /> Try Again
+        </button>
       </div>
     </div>
   );
 
   const tierColor = TIER_COLORS[member?.membership_tier] || '#BDD0E2';
   const tierLabel = TIER_LABELS[member?.membership_tier] || 'Standard';
-  const t = activeSession?.time_remaining;
+  const t = displaySeconds !== null ? displaySeconds : activeSession?.time_remaining;
+  const sessionStatus = activeSession?.status || 'active';
+  const isPaused = sessionStatus === 'paused';
+  const isMealBreak = sessionStatus === 'meal_break';
+  const sessionColor = getTimeColor(t, sessionStatus);
+
+  // Deduplicate active games by game_type + stakes for clean waitlist joining
+  const uniqueGames = [];
+  const seenGames = new Set();
+  for (const g of activeGames) {
+    const key = `${String(g.game_type || '').toLowerCase()}|${String(g.stakes || '').replace(/\$/g, '').replace(/\s+/g, '')}`;
+    if (!seenGames.has(key)) {
+      seenGames.add(key);
+      uniqueGames.push(g);
+    }
+  }
 
   return (
     <>
       <SEOHead
-        title="Commander - Details"
-        description="Club Commander Poker Room Management Tool."
+        title={venue?.name ? `${venue.name} Check-In | Club Commander` : 'Player Check-In | Club Commander'}
+        description="Club Commander Self-Service Player Check-In And Live Time Balance."
         noindex={true}
       />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] p-4 pb-12 max-w-md mx-auto">
 
-        {/* Header */}
-        <div className="text-center mb-6 pt-2">
-          <h1 className="text-2xl font-bold text-white">
-            {/* 2026-07-25 audit fix: public endpoint returns first name only (no extra PII) */}
-            {member?.first_name}
-          </h1>
-          <div className="flex items-center justify-center gap-2 mt-1">
-            <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tierColor }} />
-            <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
+        {/* Top Venue & Refresh Bar */}
+        <div className="flex items-center justify-between mb-4 pt-1">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#86DAFF] truncate">
+              {venue?.name || 'Poker Room'}
+            </p>
+            <h1 className="text-2xl font-bold text-white truncate">
+              {member?.first_name || 'Member'}
+            </h1>
+            <div className="flex items-center gap-2 mt-0.5">
+              <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: tierColor }} />
+              <span className="text-sm font-medium" style={{ color: tierColor }}>{tierLabel} Member</span>
+            </div>
           </div>
-          {member?.member_number && (
-            <p className="text-xs text-[#BDD0E2] mt-1">{member.member_number}</p>
-          )}
+          <button
+            type="button"
+            onClick={() => fetchMember(undefined, true)}
+            disabled={refreshing}
+            aria-label="Refresh Account"
+            className="w-11 h-11 rounded-xl bg-[#0A1829] border border-[#445E77] flex items-center justify-center active:bg-[#132A42] flex-shrink-0"
+          >
+            <RefreshCw className={`w-5 h-5 text-[#86DAFF] ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
         </div>
 
         {/* Membership Status */}
@@ -171,7 +301,7 @@ useEffect(() => {
           : 'bg-[#EF4444]/10 border-[#EF4444]/30'
           }`}>
           <div className="flex items-center gap-3">
-            <Shield className="w-6 h-6" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }} />
+            <Shield className="w-6 h-6 flex-shrink-0" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }} />
             <div>
               <p className="text-base font-semibold" style={{ color: membershipActive ? '#31A24C' : '#EF4444' }}>
                 {membershipActive ? 'Membership Active' : 'Membership Inactive'}
@@ -183,40 +313,63 @@ useEffect(() => {
           </div>
         </div>
 
-        {/* Time Balance */}
-        <div className={`rounded-2xl p-5 mb-3 border text-center ${timeBalance > 0
-          ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
-          : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'
-          }`}>
-          <Timer className="w-8 h-8 mx-auto mb-2" style={{ color: timeBalance > 0 ? '#1981EC' : '#22D3EE' }} />
-          <p className="text-3xl font-bold text-white">{timeBalance} Min</p>
-          <p className="text-sm text-[#BDD0E2]">Time Balance On Card</p>
-          {timeBalance === 0 && (
-            <p className="text-xs text-[#22D3EE] mt-2">Visit The Kiosk Or Front Desk To Add Time</p>
-          )}
+        {/* Time Balance & Comp Balance */}
+        <div className="grid grid-cols-2 gap-3 mb-3">
+          <div className={`rounded-2xl p-4 border text-center ${timeBalance > 0
+            ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
+            : 'bg-[#22D3EE]/10 border-[#22D3EE]/30'
+            }`}>
+            <Timer className="w-6 h-6 mx-auto mb-1.5" style={{ color: timeBalance > 0 ? '#86DAFF' : '#22D3EE' }} />
+            <p className="text-2xl font-bold text-white">{timeBalance} Min</p>
+            <p className="text-xs text-[#BDD0E2]">Time Balance</p>
+          </div>
+          <div className="rounded-2xl p-4 border bg-[#0A1829] border-[#445E77] text-center">
+            <DollarSign className="w-6 h-6 mx-auto mb-1.5 text-[#31A24C]" />
+            <p className="text-2xl font-bold text-white">${compBalance.toFixed(2)}</p>
+            <p className="text-xs text-[#BDD0E2]">Comp Balance</p>
+          </div>
         </div>
+        {timeBalance === 0 && !activeSession && (
+          <div className="rounded-xl p-3 mb-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-center">
+            <p className="text-xs text-[#22D3EE] font-medium">Visit The Kiosk Or Front Desk To Add Time</p>
+          </div>
+        )}
 
-        {/* Active Session / Countdown */}
+        {/* Active Session / Live Countdown */}
         {activeSession && (
           <div className="rounded-2xl p-5 mb-3 border text-center"
             style={{
-              backgroundColor: `${getTimeColor(t)}10`,
-              borderColor: `${getTimeColor(t)}40`
+              backgroundColor: `${sessionColor}10`,
+              borderColor: `${sessionColor}40`
             }}>
-            <p className="text-sm text-[#BDD0E2] mb-1">Currently Seated</p>
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <p className="text-sm text-[#BDD0E2]">Currently Seated</p>
+              {isPaused && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
+                  <Pause className="w-3 h-3" /> Paused
+                </span>
+              )}
+              {isMealBreak && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE]">
+                  <UtensilsCrossed className="w-3 h-3" /> Meal Break
+                </span>
+              )}
+            </div>
             <p className="text-lg font-bold text-white mb-3">
               Table {activeSession.table_number}, Seat {activeSession.seat_number}
             </p>
-            <p className="text-5xl font-mono font-bold mb-1" style={{ color: getTimeColor(t) }}>
+            <p className="text-5xl font-mono font-bold mb-1 tabular-nums" style={{ color: sessionColor }}>
               {t !== null && t !== undefined ? formatCountdown(t) : '--:--'}
             </p>
-            <p className="text-sm" style={{ color: getTimeColor(t) }}>
-              {t <= 0 ? 'Time Expired, Add More Time' :
-                t <= 300 ? 'Time Is Running Out!' :
-                  t <= 900 ? 'Time Is Getting Low' :
-                    'Time Remaining'}
+            <p className="text-sm" style={{ color: sessionColor }}>
+              {isMealBreak ? 'Clock Frozen For Meal Break' :
+                isPaused ? 'Clock Paused' :
+                  t <= 0 ? 'Time Expired, Add More Time' :
+                    t <= 300 ? 'Time Is Running Out!' :
+                      t <= 900 ? 'Time Is Getting Low' :
+                        'Time Remaining'}
             </p>
-            {t <= 900 && t > 0 && (
+            {!isPaused && !isMealBreak && t <= 900 && t > 0 && (
               <p className="text-xs text-[#22D3EE] mt-3">
                 Visit The Kiosk Or Ask A Dealer To Add More Time
               </p>
@@ -224,37 +377,112 @@ useEffect(() => {
           </div>
         )}
 
+        {/* Active Waitlist Entries */}
+        {waitlistEntries.length > 0 && (
+          <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 mb-3 space-y-2">
+            <div className="flex items-center gap-2 mb-1">
+              <Clock className="w-4 h-4 text-[#86DAFF]" />
+              <h2 className="text-sm font-bold text-white">Your Waitlist Entries</h2>
+            </div>
+            {waitlistEntries.map(wl => (
+              <button
+                key={wl.id}
+                type="button"
+                onClick={() => router.push(`/commander/waitlist/status/${wl.id}`)}
+                className="w-full p-3 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-between text-left active:bg-[#1B3753]"
+              >
+                <div>
+                  <p className="text-sm font-bold text-white">{formatGameLabel(wl.game_type, wl.stakes)}</p>
+                  <p className="text-xs text-[#BDD0E2]">
+                    {wl.status === 'called' ? 'Seat Ready Now!' : wl.checked_in_at ? 'Checked In · Waiting' : 'Waiting In Queue'}
+                  </p>
+                </div>
+                <ChevronRight className="w-5 h-5 text-[#86DAFF]" />
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Quick Stats */}
-        <div className="grid grid-cols-2 gap-2 mb-3">
+        <div className="grid grid-cols-2 gap-3 mb-3">
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <p className="text-lg font-bold text-white">{member?.total_visits || 0}</p>
-            <p className="text-[10px] text-[#BDD0E2]">Total Visits</p>
+            <p className="text-xs text-[#BDD0E2]">Total Visits</p>
           </div>
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <p className="text-lg font-bold text-white">
-              {member?.total_visits ? new Date(member.last_visit || member.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}
+              {member?.last_visit
+                ? new Date(member.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+                : '--'}
             </p>
-            <p className="text-[10px] text-[#BDD0E2]">Last Visit</p>
+            <p className="text-xs text-[#BDD0E2]">Last Visit</p>
           </div>
         </div>
 
-        {/* Actions */}
-        {!activeSession && (
-          <div className="space-y-2">
-            {timeBalance > 0 && membershipActive && (
-              <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-4 text-center">
-                <CheckCircle2 className="w-6 h-6 text-[#31A24C] mx-auto mb-2" />
-                <p className="text-sm text-[#31A24C] font-medium">
-                  Ready To Play! Show This Screen To A Dealer To Be Seated.
-                </p>
+        {/* Ready Banner */}
+        {!activeSession && timeBalance > 0 && membershipActive && (
+          <div className="bg-[#31A24C]/10 border border-[#31A24C]/30 rounded-xl p-4 text-center mb-3">
+            <CheckCircle2 className="w-6 h-6 text-[#31A24C] mx-auto mb-2" />
+            <p className="text-sm text-[#31A24C] font-medium">
+              Ready To Play! Show This Screen To A Dealer To Be Seated.
+            </p>
+          </div>
+        )}
+
+        {/* Live Games With 1-Tap Waitlist Join */}
+        {uniqueGames.length > 0 && (
+          <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl p-4 mb-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#86DAFF]" />
+                <h2 className="text-sm font-bold text-white">Live Games Now Playing</h2>
+              </div>
+              <span className="text-xs text-[#BDD0E2]">{uniqueGames.length} Running</span>
+            </div>
+
+            {joinNotice && (
+              <div className={`rounded-xl p-3 text-xs font-medium border ${
+                joinNotice.type === 'success'
+                  ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                  : joinNotice.type === 'error'
+                    ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                    : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+              }`}>
+                {joinNotice.text}
               </div>
             )}
+
+            <div className="space-y-2">
+              {uniqueGames.map(g => {
+                const key = g.id || `${g.game_type}-${g.stakes}`;
+                const isJoining = joiningGameId === key;
+                return (
+                  <div key={key} className="p-3 rounded-xl bg-[#040D18] border border-[#445E77] flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white truncate">{formatGameLabel(g.game_type, g.stakes)}</p>
+                      <p className="text-xs text-[#BDD0E2]">
+                        {g.current_players || 0}/{g.max_players || 9} Seated
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleJoinGame(g)}
+                      disabled={isJoining}
+                      className="px-4 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold active:bg-[#0A4AA8] disabled:opacity-50 flex items-center gap-1.5 flex-shrink-0"
+                    >
+                      {isJoining ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                      Join Waitlist
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Branding */}
         <div className="mt-8 text-center">
-          <p className="text-white/10 text-xs tracking-wider">Powered By Smarter.Poker</p>
+          <p className="text-white/20 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
     </>

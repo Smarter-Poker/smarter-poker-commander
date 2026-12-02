@@ -1,46 +1,208 @@
 /**
- * Commander Send Notification API - POST /api/commander/notifications/send [Staff/System]
- * Send notifications to players
- * Reference: API_REFERENCE.md - Notifications section
+ * Commander Send Notification API
+ * GET  /api/commander/notifications/send?preview=1&target=all|waitlist|seated[&game_type=...] - Preview recipient count
+ * POST /api/commander/notifications/send - Send direct notification, venue broadcast, or retry a failed notification
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { normalizePhoneNumber, isSmsConfigured } from '../../../src/lib/commander/notifications';
 import { sendSMS as twilioSendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { isOneSignalConfigured } from '../../../src/lib/commander/pushNotifications';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// 2026-07-25 audit fix: added 'announcement' for venue-wide broadcasts
-const VALID_TYPES = ['seat_available', 'tournament_starting', 'called_for_seat', 'promotion', 'custom', 'announcement'];
+const VALID_TYPES = ['seat_available', 'tournament_starting', 'called_for_seat', 'promotion', 'custom', 'announcement', 'alert'];
 const VALID_CHANNELS = ['sms', 'push', 'email', 'in_app'];
 const VALID_TARGETS = ['all', 'waitlist', 'seated'];
+const DISPATCH_CONCURRENCY = 8;
 
-// Auth: STAFF_WRITE - requires manager or owner role
+async function runWithBoundedConcurrency(items, limit, worker) {
+  const results = [];
+  let idx = 0;
+  async function next() {
+    while (idx < items.length) {
+      const current = idx++;
+      try {
+        const value = await worker(items[current]);
+        results[current] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[current] = { status: 'rejected', reason };
+      }
+    }
+  }
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => next());
+  await Promise.all(workers);
+  return results;
+}
+
+/**
+ * Resolve deduped broadcast recipients across waitlist, active player sessions,
+ * active table sessions, and occupied game seats (AN-P0-2).
+ */
+async function resolveBroadcastRecipients(venueId, target, gameType) {
+  const recipients = new Map();
+  let waitlistCount = 0;
+  let seatedCount = 0;
+
+  const addRecipient = (playerId, phone, source) => {
+    const key = playerId ? `p:${playerId}` : (phone ? `ph:${phone}` : null);
+    if (!key) return;
+    if (!recipients.has(key)) {
+      recipients.set(key, { player_id: playerId || null, phone: phone || null });
+      if (source === 'waitlist') waitlistCount++;
+      if (source === 'seated') seatedCount++;
+    } else if (phone && !recipients.get(key).phone) {
+      recipients.get(key).phone = phone;
+    }
+  };
+
+  const normalizedGame = gameType && gameType !== 'all' ? String(gameType).trim().toLowerCase() : null;
+
+  if (target === 'waitlist' || target === 'all') {
+    let wlQuery = getSupabase()
+      .from('commander_waitlist')
+      .select('player_id, player_phone, game_type')
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'called']);
+
+    const { data: wlRows, error: wlError } = await wlQuery;
+    if (wlError) console.warn('Announcement waitlist query error:', wlError);
+    for (const row of wlRows || []) {
+      if (normalizedGame && row.game_type && String(row.game_type).toLowerCase() !== normalizedGame) {
+        continue;
+      }
+      addRecipient(row.player_id, row.player_phone, 'waitlist');
+    }
+  }
+
+  if (target === 'seated' || target === 'all') {
+    // Source 1: active commander_player_sessions
+    const { data: sessionRows, error: sessError } = await getSupabase()
+      .from('commander_player_sessions')
+      .select('player_id')
+      .eq('venue_id', venueId)
+      .is('check_out_at', null);
+    if (sessError) console.warn('Announcement player sessions query error:', sessError);
+    for (const row of sessionRows || []) {
+      if (row.player_id) addRecipient(row.player_id, null, 'seated');
+    }
+
+    // Source 2: active commander_table_sessions (walk-ins & time-billed players)
+    const { data: tableSessRows, error: tsError } = await getSupabase()
+      .from('commander_table_sessions')
+      .select('member_id, player_id')
+      .eq('venue_id', venueId)
+      .eq('status', 'active');
+    if (!tsError) {
+      for (const row of tableSessRows || []) {
+        const pid = row.player_id || row.member_id || null;
+        if (pid) addRecipient(pid, null, 'seated');
+      }
+    }
+
+    // Source 3: occupied seats on active venue games (also supports game_type filtering)
+    let gamesQuery = getSupabase()
+      .from('commander_games')
+      .select('id, game_type')
+      .eq('venue_id', venueId)
+      .in('status', ['waiting', 'running'])
+      .limit(100);
+    const { data: activeGames, error: gamesErr } = await gamesQuery;
+    if (!gamesErr && Array.isArray(activeGames) && activeGames.length > 0) {
+      const matchingGames = normalizedGame
+        ? activeGames.filter(g => String(g.game_type || '').toLowerCase() === normalizedGame)
+        : activeGames;
+      const gameIds = matchingGames.map(g => g.id).filter(Boolean);
+      if (gameIds.length > 0) {
+        const { data: seatRows, error: seatErr } = await getSupabase()
+          .from('commander_seats')
+          .select('player_id')
+          .in('game_id', gameIds)
+          .eq('status', 'occupied')
+          .limit(500);
+        if (!seatErr) {
+          for (const seat of seatRows || []) {
+            if (seat.player_id) addRecipient(seat.player_id, null, 'seated');
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    recipients: Array.from(recipients.values()),
+    waitlistCount,
+    seatedCount
+  };
+}
+
+// Auth: STAFF - GET preview uses guardStaff; POST uses guardWriteStaff
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (req.method === 'GET') {
+      if (!applyRateLimit(req, res, LIMITS.read)) return;
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+
+      const requestedVenueId = req.query?.venue_id ?? staff.venue_id;
+      if (denyCrossVenue(res, staff, { venue_id: requestedVenueId }, 'Notification Audience')) return;
+
+      const target = req.query?.target || 'all';
+      if (!VALID_TARGETS.includes(target)) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: `Invalid Target. Must Be One Of: ${VALID_TARGETS.join(', ')}` }
+        });
+      }
+
+      const { recipients, waitlistCount, seatedCount } = await resolveBroadcastRecipients(
+        staff.venue_id,
+        target,
+        req.query?.game_type
+      );
+
+      return res.status(200).json({
+        success: true,
+        data: {
+          recipient_count: recipients.length,
+          waitlist_count: waitlistCount,
+          seated_count: seatedCount,
+          target
+        }
+      });
+    }
+
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
+    const _g = await guardWriteStaff(req, res);
+    if (!_g) return;
 
     // Rate limit: 20 notifications per minute per IP
-    const fwd = req.headers["x-forwarded-for"];
-    const ip = fwd ? fwd.split(",")[0].trim() : req.socket?.remoteAddress || "0";
+    const fwd = req.headers['x-forwarded-for'];
+    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
     const rl = checkMemoryRateLimit(`notif:${ip}`, 20, 60000);
-    if (!rl.allowed) { return res.status(429).json({ success: false, error: { code: "RATE_LIMITED", message: `Rate Limited. Retry In ${rl.retryAfter}s.` } }); }
+    if (!rl.allowed) {
+      return res.status(429).json({
+        success: false,
+        error: { code: 'RATE_LIMITED', message: `Rate Limited. Retry In ${rl.retryAfter}s.` }
+      });
+    }
 
     if (req.method !== 'POST') {
       return res.status(405).json({
@@ -50,40 +212,73 @@ export default async function handler(req, res) {
     }
 
     try {
-      // 2026-07-25 audit fix: use the staff object already verified by the
-      // guard - the legacy inline re-auth looked up commander_staff by
-      // sessionData.id, which 401'd owner sessions (no staff row).
       const staff = _g;
-
       const {
+        retry_notification_id,
         player_id,
         phone,
         venue_id: bodyVenueId,
         type,
         target,
+        game_type,
         channels = ['in_app'],
         title,
         message,
         metadata = {}
-      } = req.body;
+      } = req.body || {};
 
-      // 2026-07-25 audit fix: venue always comes from the verified session;
-      // an explicitly different body venue_id is rejected.
-      if (bodyVenueId && String(bodyVenueId) !== String(staff.venue_id)) {
-        return res.status(403).json({
-          success: false,
-          error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
-        });
+      // Enforce venue scope
+      if (bodyVenueId !== undefined && bodyVenueId !== null && bodyVenueId !== '') {
+        if (denyCrossVenue(res, staff, { venue_id: bodyVenueId }, 'Notification')) return;
       }
       const venue_id = staff.venue_id;
 
+      // Retry an existing failed notification row (NT-P1-2)
+      if (retry_notification_id) {
+        const { data: existing, error: loadErr } = await getSupabase()
+          .from('commander_notifications')
+          .select('*')
+          .eq('id', retry_notification_id)
+          .maybeSingle();
+
+        if (loadErr) throw loadErr;
+        if (!existing) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Notification Not Found' }
+          });
+        }
+        if (denyCrossVenue(res, staff, existing, 'Notification')) return;
+
+        await getSupabase()
+          .from('commander_notifications')
+          .update({
+            status: 'pending',
+            metadata: { ...(existing.metadata || {}), retried_at: new Date().toISOString(), error: null }
+          })
+          .eq('id', existing.id);
+
+        await processNotification(existing, existing.channel || 'in_app', existing.metadata?.phone || null);
+
+        const { data: refreshed } = await getSupabase()
+          .from('commander_notifications')
+          .select('*')
+          .eq('id', existing.id)
+          .maybeSingle();
+
+        return res.status(200).json({
+          success: true,
+          data: { notification: refreshed || existing }
+        });
+      }
+
       // Validation
-      if (!type || !message) {
+      if (!type || !message || !String(message).trim()) {
         return res.status(400).json({
           success: false,
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'type and message are required'
+            message: 'Type And Message Are Required'
           }
         });
       }
@@ -98,9 +293,21 @@ export default async function handler(req, res) {
         });
       }
 
-      // 2026-07-25 audit fix: broadcast announcements - recipients are
-      // resolved server-side from the venue's waitlist / active sessions.
-      if (type === 'announcement') {
+      const requestedChannels = Array.isArray(channels) && channels.length > 0 ? channels : ['in_app'];
+      const invalidChannels = requestedChannels.filter(c => !VALID_CHANNELS.includes(c));
+      if (invalidChannels.length > 0) {
+        return res.status(400).json({
+          success: false,
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: `Invalid Channels: ${invalidChannels.join(', ')}. Must Be One Of: ${VALID_CHANNELS.join(', ')}`
+          }
+        });
+      }
+
+      // Venue-wide / audience broadcast path (AN-P0-2: honors channels, supports push/sms/email/in_app, batched DB inserts + bounded concurrency)
+      const isBroadcast = type === 'announcement' || (!player_id && !phone && Boolean(target));
+      if (isBroadcast) {
         const tgt = target || 'all';
         if (!VALID_TARGETS.includes(tgt)) {
           return res.status(400).json({
@@ -112,89 +319,95 @@ export default async function handler(req, res) {
           });
         }
 
-        // Resolve recipients (deduped by player_id, or phone when anonymous)
-        const recipients = new Map();
-        if (tgt === 'waitlist' || tgt === 'all') {
-          const { data: wlRows, error: wlError } = await getSupabase()
-            .from('commander_waitlist')
-            .select('player_id, player_phone')
-            .eq('venue_id', venue_id)
-            .in('status', ['waiting', 'called']);
-          if (wlError) console.warn('Announcement waitlist query error:', wlError);
-          for (const row of wlRows || []) {
-            const key = row.player_id ? `p:${row.player_id}` : (row.player_phone ? `ph:${row.player_phone}` : null);
-            if (!key) continue;
-            if (!recipients.has(key)) recipients.set(key, { player_id: row.player_id || null, phone: row.player_phone || null });
-            else if (row.player_phone && !recipients.get(key).phone) recipients.get(key).phone = row.player_phone;
-          }
-        }
-        if (tgt === 'seated' || tgt === 'all') {
-          const { data: sessionRows, error: sessError } = await getSupabase()
-            .from('commander_player_sessions')
-            .select('player_id')
-            .eq('venue_id', venue_id)
-            .is('check_out_at', null);
-          if (sessError) console.warn('Announcement sessions query error:', sessError);
-          for (const row of sessionRows || []) {
-            if (!row.player_id) continue;
-            const key = `p:${row.player_id}`;
-            if (!recipients.has(key)) recipients.set(key, { player_id: row.player_id, phone: null });
-          }
-        }
+        const { recipients } = await resolveBroadcastRecipients(venue_id, tgt, game_type);
+        const nowIso = new Date().toISOString();
+        const trimmedMessage = String(message).trim();
+        const resolvedTitle = title ? String(title).trim() : getDefaultTitle(type);
 
         let sent_count = 0;
         let failed_count = 0;
 
-        for (const recipient of recipients.values()) {
-          const { data: notification, error: insertError } = await getSupabase()
-            .from('commander_notifications')
-            .insert({
+        // Build batched rows per requested channel
+        const inAppRows = [];
+        const dispatchRows = [];
+
+        for (const recipient of recipients) {
+          for (const channel of requestedChannels) {
+            const baseRow = {
               venue_id,
               player_id: recipient.player_id,
-              notification_type: 'announcement',
-              channel: 'in_app',
-              title: title || getDefaultTitle('announcement'),
-              message,
-              status: 'sent',
-              sent_at: new Date().toISOString(),
-              metadata: { ...metadata, target: tgt, phone: recipient.phone || null }
-            })
-            .select()
-            .maybeSingle();
-
-          if (insertError || !notification) {
-            if (insertError) console.warn('Announcement notification insert error:', insertError);
-            failed_count++;
-            continue;
-          }
-          sent_count++;
-
-          // Best-effort SMS via the existing path (separate sms row so its
-          // status tracking never clobbers the in_app record)
-          if (recipient.phone || recipient.player_id) {
-            try {
-              const { data: smsRow } = await getSupabase()
-                .from('commander_notifications')
-                .insert({
-                  venue_id,
-                  player_id: recipient.player_id,
-                  notification_type: 'announcement',
-                  channel: 'sms',
-                  title: title || getDefaultTitle('announcement'),
-                  message,
-                  status: 'pending',
-                  metadata: { ...metadata, target: tgt, phone: recipient.phone || null }
-                })
-                .select()
-                .maybeSingle();
-              if (smsRow) await sendSmsNotification(smsRow, recipient.phone);
-            } catch (smsError) {
-              console.warn('Announcement SMS best-effort failed:', smsError?.message || smsError);
+              notification_type: type,
+              channel,
+              title: resolvedTitle,
+              message: trimmedMessage,
+              status: channel === 'in_app' ? 'sent' : 'pending',
+              ...(channel === 'in_app' ? { sent_at: nowIso } : {}),
+              metadata: {
+                ...metadata,
+                target: tgt,
+                game_type: game_type || null,
+                phone: recipient.phone || null
+              }
+            };
+            if (channel === 'in_app') {
+              inAppRows.push(baseRow);
+            } else {
+              dispatchRows.push(baseRow);
             }
           }
         }
 
-        return res.status(200).json({ success: true, data: { sent_count, failed_count } });
+        // Batch insert in_app rows
+        if (inAppRows.length > 0) {
+          const { data: insertedInApp, error: inAppErr } = await getSupabase()
+            .from('commander_notifications')
+            .insert(inAppRows)
+            .select();
+          if (inAppErr) {
+            console.warn('Broadcast in_app batch insert error:', inAppErr);
+            failed_count += inAppRows.length;
+          } else {
+            sent_count += (insertedInApp || inAppRows).length;
+          }
+        }
+
+        // Batch insert external channel rows (sms, push, email), then dispatch with bounded concurrency
+        if (dispatchRows.length > 0) {
+          const { data: insertedDispatch, error: dispatchErr } = await getSupabase()
+            .from('commander_notifications')
+            .insert(dispatchRows)
+            .select();
+
+          if (dispatchErr) {
+            console.warn('Broadcast external channel batch insert error:', dispatchErr);
+            failed_count += dispatchRows.length;
+          } else {
+            const rowsToDispatch = insertedDispatch || [];
+            const dispatchResults = await runWithBoundedConcurrency(
+              rowsToDispatch,
+              DISPATCH_CONCURRENCY,
+              async (row) => {
+                await processNotification(row, row.channel, row.metadata?.phone || null);
+                return row.id;
+              }
+            );
+            for (const r of dispatchResults) {
+              if (r.status === 'fulfilled') sent_count++;
+              else failed_count++;
+            }
+          }
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: {
+            sent_count,
+            failed_count,
+            recipient_count: recipients.length,
+            channels: requestedChannels,
+            target: tgt
+          }
+        });
       }
 
       if (!player_id && !phone) {
@@ -202,27 +415,16 @@ export default async function handler(req, res) {
           success: false,
           error: {
             code: 'VALIDATION_ERROR',
-            message: 'Either player_id Or Phone Is Required'
+            message: 'Either Player ID Or Phone Is Required'
           }
         });
       }
 
-      const invalidChannels = channels.filter(c => !VALID_CHANNELS.includes(c));
-      if (invalidChannels.length > 0) {
-        return res.status(400).json({
-          success: false,
-          error: {
-            code: 'VALIDATION_ERROR',
-            message: `Invalid Channels: ${invalidChannels.join(', ')}. Must Be One Of: ${VALID_CHANNELS.join(', ')}`
-          }
-        });
-      }
-
-      // Create notification records for each channel
+      // Direct notification to a specific player/phone across requested channels
       const notifications = [];
       const errors = [];
 
-      for (const channel of channels) {
+      for (const channel of requestedChannels) {
         const { data: notification, error } = await getSupabase()
           .from('commander_notifications')
           .insert({
@@ -230,8 +432,8 @@ export default async function handler(req, res) {
             player_id: player_id || null,
             notification_type: type,
             channel,
-            title: title || getDefaultTitle(type),
-            message,
+            title: title ? String(title).trim() : getDefaultTitle(type),
+            message: String(message).trim(),
             status: 'pending',
             metadata: {
               ...metadata,
@@ -244,10 +446,8 @@ export default async function handler(req, res) {
         if (error) {
           console.warn(`Commander notification insert error (${channel}):`, error);
           errors.push({ channel, error: error.message });
-        } else {
+        } else if (notification) {
           notifications.push(notification);
-
-          // Process notification based on channel
           await processNotification(notification, channel, phone);
         }
       }
@@ -256,6 +456,8 @@ export default async function handler(req, res) {
         success: true,
         data: {
           notifications,
+          sent_count: notifications.length,
+          failed_count: errors.length,
           errors: errors.length > 0 ? errors : undefined
         }
       });
@@ -266,7 +468,6 @@ export default async function handler(req, res) {
         error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
       });
     }
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -278,10 +479,10 @@ function getDefaultTitle(type) {
   const titles = {
     seat_available: 'Seat Available',
     tournament_starting: 'Tournament Starting',
-    called_for_seat: 'Your Seat is Ready',
+    called_for_seat: 'Your Seat Is Ready',
     promotion: 'Promotion Alert',
-    // 2026-07-25 audit fix: title for broadcast announcements
     announcement: 'Announcement',
+    alert: 'Room Alert',
     custom: 'Notification'
   };
   return titles[type] || 'Notification';
@@ -299,7 +500,6 @@ async function processNotification(notification, channel, phone) {
         break;
 
       case 'in_app':
-        // In-app notifications are immediately available
         await getSupabase()
           .from('commander_notifications')
           .update({
@@ -319,7 +519,7 @@ async function processNotification(notification, channel, phone) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: error.message }
+        metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
   }
@@ -334,10 +534,8 @@ async function sendSmsNotification(notification, phone) {
     return;
   }
 
-  // Get phone number from notification or player profile
   let toPhone = phone;
   if (!toPhone && notification.player_id) {
-    // First check player preferences for this venue
     const { data: prefs } = await getSupabase()
       .from('commander_player_preferences')
       .select('notification_preferences')
@@ -345,7 +543,6 @@ async function sendSmsNotification(notification, phone) {
       .eq('venue_id', notification.venue_id)
       .maybeSingle();
 
-    // If no phone in preferences, get from profiles table
     if (!prefs?.notification_preferences?.phone) {
       const { data: profile } = await getSupabase()
         .from('profiles')
@@ -363,27 +560,25 @@ async function sendSmsNotification(notification, phone) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: 'No Phone Number Available' }
+        metadata: { ...(notification.metadata || {}), error: 'No Phone Number Available' }
       })
       .eq('id', notification.id);
     return;
   }
 
   try {
-    // Normalize the phone number to E.164 format using shared utility
     const normalizedPhone = normalizePhoneNumber(toPhone);
     if (!normalizedPhone) {
       await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'failed',
-          metadata: { ...notification.metadata, error: 'Invalid Phone Number Format' }
+          metadata: { ...(notification.metadata || {}), error: 'Invalid Phone Number Format' }
         })
         .eq('id', notification.id);
       return;
     }
 
-    // Use shared Twilio utility for SMS sending
     const smsResult = await twilioSendSMS(normalizedPhone, notification.message);
 
     if (smsResult.success) {
@@ -392,7 +587,7 @@ async function sendSmsNotification(notification, phone) {
         .update({
           status: 'sent',
           sent_at: new Date().toISOString(),
-          metadata: { ...notification.metadata, message_sid: smsResult.messageId }
+          metadata: { ...(notification.metadata || {}), message_sid: smsResult.messageId }
         })
         .eq('id', notification.id);
     } else {
@@ -400,7 +595,7 @@ async function sendSmsNotification(notification, phone) {
         .from('commander_notifications')
         .update({
           status: 'failed',
-          metadata: { ...notification.metadata, error: smsResult.reason }
+          metadata: { ...(notification.metadata || {}), error: smsResult.reason }
         })
         .eq('id', notification.id);
     }
@@ -410,7 +605,7 @@ async function sendSmsNotification(notification, phone) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: error.message }
+        metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
   }
@@ -425,13 +620,12 @@ async function sendEmailNotification(notification) {
       .from('commander_notifications')
       .update({
         status: 'pending',
-        metadata: { ...notification.metadata, email_pending: true }
+        metadata: { ...(notification.metadata || {}), email_pending: true }
       })
       .eq('id', notification.id);
     return;
   }
 
-  // Get player email
   let toEmail = notification.metadata?.email;
   if (!toEmail && notification.player_id) {
     const { data: profile } = await getSupabase()
@@ -447,7 +641,7 @@ async function sendEmailNotification(notification) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: 'No Email Address Available' }
+        metadata: { ...(notification.metadata || {}), error: 'No Email Address Available' }
       })
       .eq('id', notification.id);
     return;
@@ -490,7 +684,7 @@ async function sendEmailNotification(notification) {
         .update({
           status: 'sent',
           sent_at: new Date().toISOString(),
-          metadata: { ...notification.metadata, resend_id: result.id }
+          metadata: { ...(notification.metadata || {}), resend_id: result.id }
         })
         .eq('id', notification.id);
     } else {
@@ -498,7 +692,7 @@ async function sendEmailNotification(notification) {
         .from('commander_notifications')
         .update({
           status: 'failed',
-          metadata: { ...notification.metadata, error: result.message || 'Email Send Failed' }
+          metadata: { ...(notification.metadata || {}), error: result.message || 'Email Send Failed' }
         })
         .eq('id', notification.id);
     }
@@ -508,14 +702,13 @@ async function sendEmailNotification(notification) {
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: error.message }
+        metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
   }
 }
 
 async function sendPushNotification(notification) {
-  // Use shared push notification utility for configuration check
   if (!isOneSignalConfigured()) {
     await getSupabase()
       .from('commander_notifications')
@@ -524,10 +717,20 @@ async function sendPushNotification(notification) {
     return;
   }
 
+  if (!notification.player_id) {
+    await getSupabase()
+      .from('commander_notifications')
+      .update({
+        status: 'failed',
+        metadata: { ...(notification.metadata || {}), error: 'No Player Account For Push' }
+      })
+      .eq('id', notification.id);
+    return;
+  }
+
   const appId = process.env.ONESIGNAL_APP_ID;
   const apiKey = process.env.ONESIGNAL_REST_API_KEY;
 
-  // Get player's push subscriptions
   const { data: subscriptions } = await getSupabase()
     .from('commander_push_subscriptions')
     .select('subscription_data, endpoint')
@@ -535,7 +738,6 @@ async function sendPushNotification(notification) {
     .eq('is_active', true);
 
   if (!subscriptions || subscriptions.length === 0) {
-    // No push subscription, try sending by external_user_id (player_id)
     try {
       const response = await fetch('https://onesignal.com/api/v1/notifications', {
         method: 'POST',
@@ -552,7 +754,7 @@ async function sendPushNotification(notification) {
             notification_id: notification.id,
             type: notification.notification_type,
             venue_id: notification.venue_id,
-            ...notification.metadata
+            ...(notification.metadata || {})
           }
         })
       });
@@ -566,7 +768,7 @@ async function sendPushNotification(notification) {
           .update({
             status: 'sent',
             sent_at: new Date().toISOString(),
-            metadata: { ...notification.metadata, onesignal_id: result.id }
+            metadata: { ...(notification.metadata || {}), onesignal_id: result.id }
           })
           .eq('id', notification.id);
       } else {
@@ -574,7 +776,7 @@ async function sendPushNotification(notification) {
           .from('commander_notifications')
           .update({
             status: 'failed',
-            metadata: { ...notification.metadata, error: result.errors?.[0] || 'No Recipients' }
+            metadata: { ...(notification.metadata || {}), error: result.errors?.[0] || 'No Recipients' }
           })
           .eq('id', notification.id);
       }
@@ -584,58 +786,32 @@ async function sendPushNotification(notification) {
         .from('commander_notifications')
         .update({
           status: 'failed',
-          metadata: { ...notification.metadata, error: error.message }
+          metadata: { ...(notification.metadata || {}), error: error.message }
         })
         .eq('id', notification.id);
     }
     return;
   }
 
-  // Send to all active subscriptions
   try {
     const playerIds = subscriptions
       .map(s => s.subscription_data?.playerId)
       .filter(Boolean);
 
-    if (playerIds.length === 0) {
-      // Fallback to external_user_id
-      const response = await fetch('https://onesignal.com/api/v1/notifications', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Basic ${apiKey}`
-        },
-        body: JSON.stringify({
-          app_id: appId,
-          include_external_user_ids: [notification.player_id],
-          headings: { en: notification.title },
-          contents: { en: notification.message },
-          data: {
-            notification_id: notification.id,
-            type: notification.notification_type,
-            venue_id: notification.venue_id,
-            ...notification.metadata
-          }
-        })
-      });
-
-      if (!response.ok) throw new Error(`Request failed (${response.status})`);
-      const result = await response.json();
-
-      await getSupabase()
-        .from('commander_notifications')
-        .update({
-          status: result.id ? 'sent' : 'failed',
-          sent_at: result.id ? new Date().toISOString() : null,
-          metadata: {
-            ...notification.metadata,
-            onesignal_id: result.id,
-            error: result.errors?.[0]
-          }
-        })
-        .eq('id', notification.id);
-      return;
-    }
+    const payload = {
+      app_id: appId,
+      ...(playerIds.length > 0
+        ? { include_player_ids: playerIds }
+        : { include_external_user_ids: [notification.player_id] }),
+      headings: { en: notification.title },
+      contents: { en: notification.message },
+      data: {
+        notification_id: notification.id,
+        type: notification.notification_type,
+        venue_id: notification.venue_id,
+        ...(notification.metadata || {})
+      }
+    };
 
     const response = await fetch('https://onesignal.com/api/v1/notifications', {
       method: 'POST',
@@ -643,18 +819,7 @@ async function sendPushNotification(notification) {
         'Content-Type': 'application/json',
         'Authorization': `Basic ${apiKey}`
       },
-      body: JSON.stringify({
-        app_id: appId,
-        include_player_ids: playerIds,
-        headings: { en: notification.title },
-        contents: { en: notification.message },
-        data: {
-          notification_id: notification.id,
-          type: notification.notification_type,
-          venue_id: notification.venue_id,
-          ...notification.metadata
-        }
-      })
+      body: JSON.stringify(payload)
     });
 
     if (!response.ok) throw new Error(`Request failed (${response.status})`);
@@ -666,20 +831,21 @@ async function sendPushNotification(notification) {
         status: result.id ? 'sent' : 'failed',
         sent_at: result.id ? new Date().toISOString() : null,
         metadata: {
-          ...notification.metadata,
+          ...(notification.metadata || {}),
           onesignal_id: result.id,
-          recipients: result.recipients
+          recipients: result.recipients,
+          ...(result.id ? {} : { error: result.errors?.[0] || 'Push Send Failed' })
         }
       })
       .eq('id', notification.id);
   } catch (error) {
-      try { reportApiError(error, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('OneSignal push error:', error);
     await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
-        metadata: { ...notification.metadata, error: error.message }
+        metadata: { ...(notification.metadata || {}), error: error.message }
       })
       .eq('id', notification.id);
   }

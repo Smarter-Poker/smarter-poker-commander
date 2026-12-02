@@ -4,22 +4,25 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF - requires valid staff session
+// Auth: STAFF - requires valid staff session scoped to the caller's venue
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     // Auth guard: require staff auth
@@ -33,51 +36,103 @@ export default async function handler(req, res) {
       });
     }
 
-    const { venue_id } = req.query;
+    const requestedVenueId = req.query?.venue_id ?? _staff.venue_id;
 
-    if (!venue_id) {
+    if (requestedVenueId === undefined || requestedVenueId === null || requestedVenueId === '') {
       return res.status(400).json({
         success: false,
-        error: { code: 'MISSING_FIELDS', message: 'venue_id required' }
+        error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' }
       });
     }
 
+    // Fail-closed cross-venue tenant isolation (ST-P0-1)
+    if (denyCrossVenue(res, _staff, { venue_id: requestedVenueId }, 'Venue Streams')) return;
+    const venueId = _staff.venue_id;
+
     try {
-      // Get all tables for venue
+      // Get all tables for the verified staff venue
       const { data: tables, error: tablesError } = await getSupabase()
         .from('commander_tables')
         .select('id, table_number, status, max_seats')
-        .eq('venue_id', venue_id)
+        .eq('venue_id', venueId)
         .order('table_number')
-            .limit(100)
+        .limit(100);
 
       if (tablesError) throw tablesError;
 
-      // Get existing stream records
-      const tableIds = (tables || []).map(t => t.id);
+      const safeTables = Array.isArray(tables) ? tables : [];
+      const tableIds = safeTables.map(t => t.id);
 
       let streams = [];
-      if (tableIds.length > 0) {
-        const { data: streamData, error: streamError } = await getSupabase()
-          .from('commander_streams')
-          .select('*')
-          .in('table_id', tableIds);
+      let games = [];
+      let seatsByGame = {};
+      let tableSeatsByNumber = {};
 
-        if (!streamError) {
-          streams = streamData || [];
+      // Guard .in() queries when tableIds is empty (ST-P0-5)
+      if (tableIds.length > 0) {
+        const [streamRes, gamesRes, tableSeatsRes] = await Promise.all([
+          getSupabase()
+            .from('commander_streams')
+            .select('*')
+            .eq('venue_id', venueId)
+            .in('table_id', tableIds),
+          getSupabase()
+            .from('commander_games')
+            .select('id, table_id, game_type, stakes, current_players')
+            .in('table_id', tableIds)
+            .in('status', ['waiting', 'running'])
+            .limit(100),
+          getSupabase()
+            .from('commander_table_seats')
+            .select('table_number, seat_number, player_name, status')
+            .eq('venue_id', venueId)
+            .eq('status', 'occupied')
+            .limit(300)
+        ]);
+
+        if (!streamRes.error && Array.isArray(streamRes.data)) {
+          streams = streamRes.data;
+        }
+        if (!gamesRes.error && Array.isArray(gamesRes.data)) {
+          games = gamesRes.data;
+        }
+        if (!tableSeatsRes.error && Array.isArray(tableSeatsRes.data)) {
+          for (const seat of tableSeatsRes.data) {
+            const key = String(seat.table_number);
+            if (!tableSeatsByNumber[key]) tableSeatsByNumber[key] = [];
+            tableSeatsByNumber[key].push({
+              seat_number: seat.seat_number,
+              player_name: seat.player_name || `Seat ${seat.seat_number}`,
+              status: seat.status || 'occupied'
+            });
+          }
+        }
+
+        const gameIds = games.map(g => g.id).filter(Boolean);
+        if (gameIds.length > 0) {
+          const { data: seatRows, error: seatErr } = await getSupabase()
+            .from('commander_seats')
+            .select('game_id, seat_number, player_name, status')
+            .in('game_id', gameIds)
+            .eq('status', 'occupied')
+            .order('seat_number', { ascending: true })
+            .limit(300);
+
+          if (!seatErr && Array.isArray(seatRows)) {
+            for (const seat of seatRows) {
+              if (!seatsByGame[seat.game_id]) seatsByGame[seat.game_id] = [];
+              seatsByGame[seat.game_id].push({
+                seat_number: seat.seat_number,
+                player_name: seat.player_name || `Seat ${seat.seat_number}`,
+                status: seat.status || 'occupied'
+              });
+            }
+          }
         }
       }
 
-      // Get active games for tables
-      const { data: games } = await getSupabase()
-        .from('commander_games')
-        .select('id, table_id, game_type, stakes, current_players')
-        .in('table_id', tableIds)
-        .in('status', ['waiting', 'running'])
-            .limit(100)
-
       const gamesByTable = {};
-      (games || []).forEach(g => {
+      games.forEach(g => {
         gamesByTable[g.table_id] = g;
       });
 
@@ -86,31 +141,60 @@ export default async function handler(req, res) {
         streamsByTable[s.table_id] = s;
       });
 
-      // Build response with all tables and their stream status
-      const result = (tables || []).map(table => {
+      // Build response with all tables and their stream status + seated roster preview
+      const result = safeTables.map(table => {
         const stream = streamsByTable[table.id];
         const game = gamesByTable[table.id];
+        const rawRoster = (game && seatsByGame[game.id]?.length > 0)
+          ? seatsByGame[game.id]
+          : (tableSeatsByNumber[String(table.table_number)] || []);
+        const seated_players = [...rawRoster].sort((a, b) => (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0));
 
         return {
           table_id: table.id,
           table_number: table.table_number,
+          max_seats: table.max_seats || 9,
           status: stream?.status || 'offline',
-          platforms: stream?.platforms || [],
-          delay_minutes: stream?.delay_minutes || 15,
-          overlay_config: stream?.overlay_config || {},
+          platforms: Array.isArray(stream?.platforms) ? stream.platforms : [],
+          delay_minutes: stream?.delay_minutes ?? 15,
+          overlay_config: stream?.overlay_config && typeof stream.overlay_config === 'object' ? stream.overlay_config : {},
           started_at: stream?.started_at || null,
-          viewer_count: stream?.viewer_count || 0,
-          game_info: game ? `${game.stakes} ${game.game_type?.toUpperCase() || 'NLH'}` : null
+          ended_at: stream?.ended_at || null,
+          viewer_count: Number(stream?.viewer_count) || 0,
+          game_info: game ? `${game.stakes} ${game.game_type?.toUpperCase() || 'NLH'}` : null,
+          current_players: game?.current_players ?? seated_players.length,
+          seated_players
         };
       });
+
+      const recent_broadcasts = result
+        .filter(s => s.ended_at && s.started_at)
+        .sort((a, b) => new Date(b.ended_at).getTime() - new Date(a.ended_at).getTime())
+        .slice(0, 10)
+        .map(s => ({
+          table_id: s.table_id,
+          table_number: s.table_number,
+          platforms: s.platforms,
+          started_at: s.started_at,
+          ended_at: s.ended_at,
+          delay_minutes: s.delay_minutes,
+          stream_title: s.overlay_config?.streamTitle || null
+        }));
+
+      const liveStreams = result.filter(s => s.status === 'live');
+      const totalViewers = liveStreams.reduce((sum, s) => sum + (Number(s.viewer_count) || 0), 0);
+      const configuredCount = result.filter(s => (s.platforms?.length || 0) > 0 || Boolean(s.overlay_config?.streamTitle)).length;
 
       return res.status(200).json({
         success: true,
         data: {
           streams: result,
+          recent_broadcasts,
           summary: {
             total_tables: result.length,
-            live_count: result.filter(s => s.status === 'live').length
+            live_count: liveStreams.length,
+            total_viewers: totalViewers,
+            configured_count: configuredCount
           }
         }
       });
@@ -121,9 +205,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Fetch Streams' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

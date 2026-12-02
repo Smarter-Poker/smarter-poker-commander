@@ -22,6 +22,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {
@@ -231,16 +232,23 @@ async function getHighHandContent(venueId) {
   // hand_cards:cards).
   const { data: highHands } = await getSupabase()
     .from('commander_high_hands')
-    .select('id, player_name, hand_rank, hand_description:hand_rank, hand_cards:cards, board_cards, table_number, prize_amount, verified_at, created_at')
+    .select('id, player_name, hand_rank, notes, cards, board_cards, table_number, prize_amount, verified_at, created_at')
     .eq('venue_id', venueId)
     .gte('created_at', today)
     .not('verified_at', 'is', null)
-    .order('hand_rank', { ascending: false })
-    .limit(10);
+    .order('created_at', { ascending: false })
+    .limit(50);
+
+  // hand_rank is TEXT holding a numeric rank score, so sort numerically in JS
+  const sortedHands = [...(highHands || [])].sort(
+    (a, b) => (Number(b.hand_rank) || 0) - (Number(a.hand_rank) || 0)
+  );
 
   // 2026-07-25 audit fix: redact player names for public display
-  const redactedHands = (highHands || []).map(h => ({
+  const redactedHands = sortedHands.slice(0, 10).map(h => ({
     ...h,
+    hand_description: h.notes || h.hand_rank || '',
+    hand_cards: h.cards || null,
     player_name: redactName(h.player_name)
   }));
 
@@ -254,13 +262,23 @@ async function getHighHandContent(venueId) {
   };
 }
 
+function sumPrizePool(prizes) {
+  if (!Array.isArray(prizes) || prizes.length === 0) return null;
+  const total = prizes.reduce((acc, p) => {
+    const val = typeof p === 'number' ? p : Number(p?.amount ?? p?.prize_amount ?? p?.value ?? 0);
+    return acc + (Number.isFinite(val) ? val : 0);
+  }, 0);
+  return total > 0 ? total : null;
+}
+
 async function getLeaderboardContent(venueId) {
-  // Get active leaderboard
+  // Get active leaderboard using real schema columns (status, prizes - NOT is_active, prize_pool)
   const { data: leaderboard } = await getSupabase()
     .from('commander_leaderboards')
-    .select('id, name, period_type, prize_pool')
+    .select('id, name, period_type, leaderboard_type, prizes, start_date, end_date, status')
     .eq('venue_id', venueId)
-    .eq('is_active', true)
+    .eq('status', 'active')
+    .order('start_date', { ascending: false })
     .limit(1)
     .maybeSingle();
 
@@ -268,34 +286,60 @@ async function getLeaderboardContent(venueId) {
     return { active: false };
   }
 
-  // Get top entries
+  // Get top entries using real schema columns (score, points_earned - NOT points)
   const { data: entries } = await getSupabase()
     .from('commander_leaderboard_entries')
     .select(`
       id,
-      points,
+      player_id,
+      score,
+      points_earned,
+      hours_played,
+      sessions_count,
       rank,
-      profiles!inner (
+      profiles:player_id (
         id,
-        username,
+        display_name,
         avatar_url
       )
     `)
     .eq('leaderboard_id', leaderboard.id)
-    .order('points', { ascending: false })
+    .order('score', { ascending: false })
     .limit(10);
+
+  const rawEntries = Array.isArray(entries) ? entries : [];
+  const playerIds = rawEntries.map(e => e.player_id).filter(Boolean);
+  const memberMap = {};
+  if (playerIds.length > 0) {
+    const { data: members } = await getSupabase()
+      .from('commander_members')
+      .select('id, first_name, last_name, photo_url')
+      .in('id', playerIds)
+      .limit(100);
+    (members || []).forEach(m => { memberMap[m.id] = m; });
+  }
 
   return {
     active: true,
     leaderboard_name: leaderboard.name,
+    leaderboard_type: leaderboard.leaderboard_type || 'points',
     period: leaderboard.period_type,
-    prize_pool: leaderboard.prize_pool,
-    top_players: (entries || []).map((e, i) => ({
-      rank: i + 1,
-      // 2026-07-25 audit fix: redacted for public display
-      name: redactName(e.profiles?.username),
-      points: e.points,
-      avatar: e.profiles?.avatar_url
-    }))
+    prizes: Array.isArray(leaderboard.prizes) ? leaderboard.prizes : [],
+    prize_pool: sumPrizePool(leaderboard.prizes),
+    top_players: rawEntries.map((e, i) => {
+      const member = memberMap[e.player_id];
+      const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
+      const numericScore = Number(e.score ?? e.points_earned ?? 0) || 0;
+      return {
+        rank: e.rank || i + 1,
+        // 2026-07-25 audit fix: redacted for public display
+        name: redactName(memberName || e.profiles?.display_name),
+        score: numericScore,
+        points: Number(e.points_earned ?? numericScore) || 0,
+        hours_played: Number(e.hours_played || 0) || 0,
+        sessions_count: Number(e.sessions_count || 0) || 0,
+        avatar: member?.photo_url || e.profiles?.avatar_url || null
+      };
+    })
   };
 }

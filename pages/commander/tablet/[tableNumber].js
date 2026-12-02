@@ -1,43 +1,39 @@
 /**
- * Tablet Display - Fullscreen Kiosk View for a Single Table
+ * Tablet Display - Fullscreen Read-Only Kiosk View for a Single Table
  * /commander/tablet/[tableNumber]?venue=VENUE_ID
  *
  * Each physical tablet opens this URL locked to one table.
  * No auth required - the URL IS the assignment.
  *
  * Features:
- * - Fullscreen poker table with seat badges, live timers, dealer info
- * - Real-time via Supabase Realtime + 10s fallback polling
- * - Promotion/announcement ticker across bottom
- * - Screen-wake lock to prevent tablet sleep
- * - Heartbeat ping every 30s for admin online-status monitoring
- * - Landscape-optimized kiosk styling
+ * - Fullscreen poker table with seat badges, live drift-free timers, Paused / Meal Break / Missed Blinds badges
+ * - Live High Hand pill & Waitlist count badge in felt center
+ * - Player Food / Drink / Chip Runner service request drawer (POST /api/commander/services/request)
+ * - PIN-protected switch to Dealer Mode (/commander/dealer/[tableNumber])
+ * - Real-time via Supabase Realtime (sessions, rotations, games, entries, tournaments, announcements, promotions, high_hands) + 10s fallback polling
+ * - Promotion & room announcement marquee ticker (heartbeat handled automatically by tablet-data.js)
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { createClient } from '@supabase/supabase-js';
+import { Lock, Trophy, Users, UtensilsCrossed, Coffee, Coins, X, CheckCircle2, Loader2, Delete } from 'lucide-react';
 import { busEmit } from '../../../src/engine/EventBus';
-import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-// Seat badges scale with the seat box; 1100px is its width on a 1280px screen.
 const sp = seatScale(1100);
 
-/* ─── Supabase client for Realtime (no auth needed for display) ── */
-/* GUARD: createClient must NOT run during SSG - localStorage doesn't exist on server */
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey) ? createClient(supabaseUrl, supabaseAnonKey) : null;
+const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
+    ? createClient(supabaseUrl, supabaseAnonKey)
+    : null;
 
-/* ─── Constants ──────────────────────────────────────────────── */
-
-const POLL_INTERVAL = 10000; // 10s data poll
-const HEARTBEAT_INTERVAL = 30000; // 30s heartbeat
+const POLL_INTERVAL = 10000;
 
 function formatTime(seconds) {
     if (!seconds || seconds <= 0) return '0:00';
@@ -48,14 +44,21 @@ function formatTime(seconds) {
     return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function getTimerColor(seconds) {
+function getTimerColor(seconds, status) {
+    if (status === 'paused' || status === 'meal_break') return '#22D3EE';
     if (seconds <= 0) return '#EF4444';
     if (seconds <= 300) return '#EF4444';
     if (seconds <= 900) return '#22D3EE';
     return '#31A24C';
 }
 
-// Arc-length ellipse for equal seat spacing - same algo as table-tablets.js
+function extractErr(json, fallback) {
+    const e = json?.error;
+    if (!e) return json?.message || fallback;
+    if (typeof e === 'string') return e;
+    return e.message || fallback;
+}
+
 function computeSeatPositions(maxSeats) {
     const rx = 47, ry = 22, cxE = 50, cyE = 50;
     const STEPS = 360;
@@ -78,15 +81,14 @@ function computeSeatPositions(maxSeats) {
         const angle = startAngle + (idx / STEPS) * 2 * Math.PI;
         allPos.push({
             top: `${cyE + ry * Math.sin(angle)}%`,
-            left: `${cxE + rx * Math.cos(angle)}%` });
+            left: `${cxE + rx * Math.cos(angle)}%`
+        });
     }
     const dealerPos = allPos[0];
     const seatPositions = allPos.slice(1);
     seatPositions.forEach(p => { const t = parseFloat(p.top); if (t < 30) p.top = '30%'; });
     return { dealerPos, seatPositions };
 }
-
-/* ─── Page Component ─────────────────────────────────────────── */
 
 export default function TabletDisplay() {
     useEffect(() => { busEmit.sessionStart('commander-tablet-tableNumber'); }, []);
@@ -96,66 +98,92 @@ export default function TabletDisplay() {
     const [data, setData] = useState(null);
     const [promotions, setPromotions] = useState([]);
     const [announcements, setAnnouncements] = useState([]);
+    const [highHand, setHighHand] = useState(null);
+    const [waitlistCount, setWaitlistCount] = useState(0);
     const [venueName, setVenueName] = useState('');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
-    const lastFetchAt = useRef(Date.now());
-    // Tournament clock (only fetched when this table is a tournament table)
+    const lastFetchAt = useRef(0);
+
+    // Tournament clock
     const [clockData, setClockData] = useState(null);
     const clockAnchorRef = useRef({ remaining: null, at: 0, running: false });
 
-    // Resolve venue_id from query or localStorage
-    const venueId = venue || (() => {
-        return getVenueId();
-    })();
+    // Player Service Request Drawer
+    const [serviceOpen, setServiceOpen] = useState(false);
+    const [serviceType, setServiceType] = useState('food');
+    const [serviceSeat, setServiceSeat] = useState('');
+    const [serviceNotes, setServiceNotes] = useState('');
+    const [serviceBusy, setServiceBusy] = useState(false);
+    const [toastMsg, setToastMsg] = useState(null);
 
-    /* ─── Data Fetching ─────────────────────────────────────────── */
+    // PIN-Protected Dealer Mode Switch
+    const [pinOpen, setPinOpen] = useState(false);
+    const [pinValue, setPinValue] = useState('');
+    const [pinError, setPinError] = useState('');
+    const [pinBusy, setPinBusy] = useState(false);
 
-    const fetchData = useCallback(async () => {
-        if (!tableNumber) return;
-        try {
-            const url = `/api/commander/dealer/tablet-data?table=${tableNumber}${venueId ? `&venue_id=${venueId}` : ''}`;
-            const res = await fetch(url);
-            // HIGH FIX #2a: Add response.ok check before .json()
-            if (!res.ok) {
-                const errorText = await res.text().catch(() => 'Unknown Error');
-                throw new Error(`HTTP ${res.status}: ${errorText}`);
-            }
-            const json = await res.json();
-            if (json.success) {
-                setData(json.data);
-                if (apiData(json).venue_name) setVenueName(apiData(json).venue_name);
-                if (apiData(json).promotions) setPromotions(asArray(apiData(json).promotions));
-                if (apiData(json).announcements) setAnnouncements(asArray(apiData(json).announcements));
-                lastFetchAt.current = Date.now();
-                setError(null);
-            } else {
-                setError(json.error || 'Failed To Load Table Data');
-            }
-        } catch (err) {
-            console.warn('Tablet fetch error:', err);
-            setError('Connection Lost - Retrying...');
-        }
-        setLoading(false);
-    }, [tableNumber, venueId]);
+    const [fallbackVenueId] = useState(() => getVenueId());
+    const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
 
-    // Initial fetch + polling
     useEffect(() => {
-        if (!tableNumber) return;
-        fetchData();
-        const poll = setInterval(fetchData, POLL_INTERVAL);
-        return () => clearInterval(poll);
-    }, [tableNumber, fetchData]);
+        if (!toastMsg) return;
+        const t = setTimeout(() => setToastMsg(null), 4000);
+        return () => clearTimeout(t);
+    }, [toastMsg]);
 
-    // 1-second clock for live countdowns
+    /* ─── Data Fetching (plain fetch w/ AbortController — never commanderFetch!) ─── */
+    const fetchData = useCallback(async (signal) => {
+        if (!router.isReady || !tableNumber) return;
+        try {
+            const vidParam = venue || fallbackVenueId || '';
+            const url = `/api/commander/dealer/tablet-data?table=${tableNumber}${vidParam ? `&venue_id=${encodeURIComponent(vidParam)}` : ''}`;
+            const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+            const res = await fetch(url, fetchOpts);
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.success) {
+                setError(extractErr(json, 'Failed To Load Table Data'));
+                setLoading(false);
+                return;
+            }
+            const d = apiData(json);
+            setData(d);
+            if (d.venue_name) setVenueName(d.venue_name);
+            setPromotions(asArray(d.promotions));
+            setAnnouncements(asArray(d.announcements));
+            setHighHand(d.high_hand || null);
+            setWaitlistCount(Number(d.waitlist_count) || 0);
+            lastFetchAt.current = Date.now();
+            setError(null);
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                console.warn('[tablet/[tableNumber]] fetch error:', err);
+                setError('Connection Lost — Retrying...');
+            }
+        } finally {
+            setLoading(false);
+        }
+    }, [router.isReady, tableNumber, venue, fallbackVenueId]);
+
+    useEffect(() => {
+        if (!router.isReady || !tableNumber) return;
+        const ctrl = new AbortController();
+        fetchData(ctrl.signal);
+        const poll = setInterval(() => fetchData(ctrl.signal), POLL_INTERVAL);
+        return () => {
+            ctrl.abort();
+            clearInterval(poll);
+        };
+    }, [router.isReady, tableNumber, fetchData]);
+
+    // 1-second local clock for drift-free countdowns
     useEffect(() => {
         const tick = setInterval(() => setNow(Date.now()), 1000);
         return () => clearInterval(tick);
-    }, []);
+    }, [setNow]);
 
     /* ─── Screen Wake Lock ─────────────────────────────────────── */
-
     useEffect(() => {
         let wakeLock = null;
         const requestWakeLock = async () => {
@@ -163,42 +191,26 @@ export default function TabletDisplay() {
                 if ('wakeLock' in navigator) {
                     wakeLock = await navigator.wakeLock.request('screen');
                 }
-            } catch { /* Not supported or permission denied */ }
+            } catch { /* Not supported or denied */ }
         };
         requestWakeLock();
-        // Re-acquire on visibility change
         const handleVisibility = () => {
             if (document.visibilityState === 'visible') requestWakeLock();
         };
         document.addEventListener('visibilitychange', handleVisibility);
         return () => {
             document.removeEventListener('visibilitychange', handleVisibility);
-            if (wakeLock) wakeLock.release().catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
+            if (wakeLock) wakeLock.release().catch(() => {});
         };
     }, []);
 
-    /* ─── Heartbeat ────────────────────────────────────────────── */
-
+    /* ─── Supabase Realtime (includes tournaments, announcements, promotions, high_hands) ─── */
     useEffect(() => {
-        if (!tableNumber || !venueId) return;
-        const sendHeartbeat = () => {
-            commanderFetch('/api/commander/displays/heartbeat', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ table_number: parseInt(tableNumber), venue_id: venueId, device_type: 'tablet' }) }).then(res => { if (!res.ok) console.warn('Heartbeat failed'); }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e));
-        };
-        sendHeartbeat();
-        const hb = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL);
-        return () => clearInterval(hb);
-    }, [tableNumber, venueId]);
-
-    /* ─── Supabase Realtime ────────────────────────────────────── */
-
-    useEffect(() => {
-        if (!supabase || !tableNumber || !venueId) return;
+        if (!supabase || !router.isReady || !tableNumber || !venueId) return;
         let reconnects = 0;
         const MAX_RECONNECT = 3;
         let currentChannel = null;
+        let reconnectTimer = null;
 
         function connectChannel() {
             if (currentChannel) {
@@ -206,34 +218,21 @@ export default function TabletDisplay() {
             }
             const channel = supabase
                 .channel(`tablet-${tableNumber}-${Date.now()}`)
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'commander_table_sessions',
-                    filter: `table_number=eq.${tableNumber}` }, () => fetchData())
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'commander_dealer_rotations',
-                    filter: `table_number=eq.${tableNumber}` }, () => fetchData())
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'commander_games',
-                    filter: `venue_id=eq.${venueId}` }, () => fetchData())
-                .on('postgres_changes', {
-                    event: '*',
-                    schema: 'public',
-                    table: 'commander_tournament_entries',
-                    filter: `table_number=eq.${tableNumber}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_table_sessions', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_dealer_rotations', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_games', filter: `venue_id=eq.${venueId}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_tournament_entries', filter: `table_number=eq.${tableNumber}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_tournaments', filter: `venue_id=eq.${venueId}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_club_announcements', filter: `venue_id=eq.${venueId}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_promotions', filter: `venue_id=eq.${venueId}` }, () => fetchData())
+                .on('postgres_changes', { event: '*', schema: 'public', table: 'commander_high_hands', filter: `venue_id=eq.${venueId}` }, () => fetchData())
                 .subscribe((status) => {
                     if (status === 'SUBSCRIBED') {
                         reconnects = 0;
                     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-                        console.warn(`[Tablet] Realtime channel error: ${status}`);
                         if (reconnects < MAX_RECONNECT) {
                             reconnects++;
-                            setTimeout(connectChannel, 3000 * reconnects);
+                            reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
                         }
                     }
                 });
@@ -241,32 +240,36 @@ export default function TabletDisplay() {
         }
 
         connectChannel();
-        return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
-    }, [tableNumber, venueId, fetchData]);
+        return () => {
+            if (reconnectTimer) clearTimeout(reconnectTimer);
+            if (currentChannel) {
+                try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+            }
+        };
+    }, [router.isReady, tableNumber, venueId, fetchData]);
 
-    /* ─── Tournament Clock ─────────────────────────────────────── */
-    // tablet-data already tells us the table is in tournament mode and which
-    // tournament it belongs to. GET /clock is the public live-clock endpoint
-    // (staff auth is only required for POST), so this unauthenticated kiosk
-    // can read the level, blinds and remaining seconds directly.
+    /* ─── Tournament Clock (with AbortController cleanup) ──────── */
     const tournamentId = data?.table?.tournament_id || null;
     const isTournamentTable = data?.table?.mode === 'tournament' && !!tournamentId;
 
-    const fetchClock = useCallback(async () => {
+    const fetchClock = useCallback(async (signal) => {
         if (!tournamentId) return;
         try {
-            const res = await fetch(`/api/commander/tournaments/${tournamentId}/clock`);
+            const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+            const res = await fetch(`/api/commander/tournaments/${tournamentId}/clock`, fetchOpts);
             if (!res.ok) return;
-            const json = await res.json();
+            const json = await res.json().catch(() => ({}));
             if (!json.success) return;
-            setClockData(json.data);
-            const remaining = json.data?.clock?.timeRemaining;
+            const d = apiData(json);
+            setClockData(d);
+            const remaining = d.clock?.timeRemaining;
             clockAnchorRef.current = {
                 remaining: typeof remaining === 'number' ? remaining : null,
                 at: Date.now(),
-                running: !!json.data?.clock?.isRunning && !json.data?.clock?.isPaused };
+                running: !!d.clock?.isRunning && !d.clock?.isPaused
+            };
         } catch (err) {
-            console.warn('Tablet clock fetch error:', err);
+            if (err?.name !== 'AbortError') console.warn('Tablet clock fetch error:', err);
         }
     }, [tournamentId]);
 
@@ -276,31 +279,98 @@ export default function TabletDisplay() {
             clockAnchorRef.current = { remaining: null, at: 0, running: false };
             return;
         }
-        fetchClock();
-        const poll = setInterval(fetchClock, 30000);
-        return () => clearInterval(poll);
+        const ctrl = new AbortController();
+        fetchClock(ctrl.signal);
+        const poll = setInterval(() => fetchClock(ctrl.signal), 30000);
+        return () => {
+            ctrl.abort();
+            clearInterval(poll);
+        };
     }, [tournamentId, fetchClock]);
 
-    /* ─── Computed Values ──────────────────────────────────────── */
+    /* ─── Actions: Service Request & PIN Dealer Switch ─────────── */
+    const submitServiceRequest = async () => {
+        if (!venueId || !tableNumber) {
+            setToastMsg({ type: 'error', text: 'Venue Not Ready Yet.' });
+            return;
+        }
+        setServiceBusy(true);
+        try {
+            const res = await fetch('/api/commander/services/request', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    venue_id: venueId,
+                    table_number: parseInt(tableNumber, 10),
+                    seat_number: serviceSeat ? parseInt(serviceSeat, 10) : null,
+                    request_type: serviceType,
+                    source: 'table_tablet',
+                    details: serviceNotes.trim() ? { notes: serviceNotes.trim() } : {}
+                })
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok || !json.success) {
+                setToastMsg({ type: 'error', text: extractErr(json, 'Service Request Failed') });
+                return;
+            }
+            const label = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
+            setToastMsg({ type: 'success', text: `${label} Requested For Table ${tableNumber}!` });
+            setServiceOpen(false);
+            setServiceNotes('');
+        } catch {
+            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+        } finally {
+            setServiceBusy(false);
+        }
+    };
 
-    const adjustTime = useCallback((apiTimeRemaining) => {
+    const verifyPinAndSwitch = async () => {
+        if (!pinValue || pinValue.length !== 4) {
+            setPinError('Enter 4-Digit Staff PIN');
+            return;
+        }
+        setPinBusy(true);
+        setPinError('');
+        try {
+            const res = await fetch('/api/commander/staff/verify-pin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pin_code: pinValue, venue_id: venueId || undefined })
+            });
+            const json = await res.json().catch(() => ({}));
+            if (res.ok && json.success && apiData(json).staff) {
+                setPinOpen(false);
+                setPinValue('');
+                router.push(`/commander/dealer/${tableNumber}`);
+            } else {
+                setPinError(extractErr(json, 'Invalid Staff PIN'));
+            }
+        } catch {
+            setPinError('Network Error — Try Again');
+        } finally {
+            setPinBusy(false);
+        }
+    };
+
+    /* ─── Computed Values ──────────────────────────────────────── */
+    const adjustTime = useCallback((apiTimeRemaining, status) => {
         if (apiTimeRemaining == null) return null;
-        const elapsed = Math.floor((Date.now() - lastFetchAt.current) / 1000);
+        if (status === 'paused' || status === 'meal_break') return Math.max(0, apiTimeRemaining);
+        if (!lastFetchAt.current || !now) return Math.max(0, apiTimeRemaining);
+        const elapsed = Math.max(0, Math.floor((now - lastFetchAt.current) / 1000));
         return Math.max(0, apiTimeRemaining - elapsed);
-    }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [now]);
 
     const table = data?.table;
-    const players = data?.players || [];
+    const players = asArray(data?.players);
     const dealer = data?.dealer;
     const maxSeats = table?.max_seats || 9;
     const { dealerPos, seatPositions } = computeSeatPositions(maxSeats);
     const gameType = (table?.game_type || 'NLH').toUpperCase();
     const stakes = table?.stakes || '';
-    const tableNum = parseInt(tableNumber) || 0;
+    const tableNum = parseInt(tableNumber, 10) || 0;
     const isActive = table?.status === 'in_use';
 
-    // Tournament display values. `now` ticks every second, so the level clock
-    // counts down locally between the 30s clock polls and re-anchors on each.
     const tournamentName = clockData?.tournament?.name || '';
     const currentBlind = clockData?.currentBlind || null;
     const isBreakLevel = !!currentBlind?.isBreak;
@@ -313,11 +383,10 @@ export default function TabletDisplay() {
     const levelRemaining = (() => {
         const a = clockAnchorRef.current;
         if (a.remaining === null || a.remaining === undefined) return null;
-        if (!a.running) return a.remaining;
-        return Math.max(0, a.remaining - Math.floor((now - a.at) / 1000));
+        if (!a.running || !now) return a.remaining;
+        return Math.max(0, a.remaining - Math.max(0, Math.floor((now - a.at) / 1000)));
     })();
 
-    // Build seat array
     const seatArr = Array.from({ length: maxSeats }, (_, i) => {
         const seatNum = i + 1;
         const player = players.find(p => p.seat_number === seatNum);
@@ -325,14 +394,14 @@ export default function TabletDisplay() {
     });
     const occupiedCount = seatArr.filter(s => s.player).length;
 
-    // Ticker items
-    const tickerItems = [
+    // Build smooth continuous marquee track (repeat at least 4x so 1-item tracks never jump)
+    const rawTickerItems = [
+        ...announcements.map(a => `${a.priority === 'urgent' ? 'URGENT: ' : ''}${a.title || a.message || 'Announcement'}`),
         ...promotions.map(p => `${p.title || p.name || 'Promotion'}`),
-        ...announcements.map(a => `${a.title || a.message || 'Announcement'}`),
     ];
-    if (tickerItems.length === 0) tickerItems.push(`Welcome To ${venueName || 'The Poker Room'}`);
-
-    /* ─── Loading / Error States ───────────────────────────────── */
+    if (rawTickerItems.length === 0) rawTickerItems.push(`Welcome To ${venueName || 'The Poker Room'}`);
+    const repeatCount = rawTickerItems.length < 3 ? 4 : 2;
+    const marqueeTrack = Array.from({ length: repeatCount }).flatMap(() => rawTickerItems);
 
     if (!tableNumber) return null;
 
@@ -347,28 +416,55 @@ export default function TabletDisplay() {
         </div>
     );
 
-    /* ─── Main Render ──────────────────────────────────────────── */
-
     return (
         <>
             <Head>
                 <title>Table {tableNum} | {venueName || 'Tablet'}</title>
-                <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
 
             <div style={fullScreenStyle}>
-                {/* NO header for cash tables - fullscreen table view matching table-tablets.js */}
+                {/* Corner Floating Controls: Player Service + PIN Dealer Switch */}
+                <div style={{ position: 'absolute', top: isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                        type="button"
+                        onClick={() => { setServiceType('food'); setServiceSeat(''); setServiceOpen(true); }}
+                        style={{
+                            padding: '8px 14px', borderRadius: 10,
+                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            color: '#F2F7FF', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', gap: 6
+                        }}
+                    >
+                        <UtensilsCrossed size={14} color="#86DAFF" /> Service
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => { setPinValue(''); setPinError(''); setPinOpen(true); }}
+                        aria-label="Switch To Dealer Mode"
+                        title="Switch To Dealer Mode (PIN Required)"
+                        style={{
+                            padding: '8px 12px', borderRadius: 10,
+                            background: 'rgba(10,24,41,0.88)', border: '1px solid #445E77',
+                            color: '#BDD0E2', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                            display: 'flex', alignItems: 'center', gap: 6
+                        }}
+                    >
+                        <Lock size={14} /> Dealer
+                    </button>
+                </div>
 
                 {/* ── Tournament header (tournament tables only) ─────────── */}
                 {isTournamentTable && (
                     <div style={{
                         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         gap: 16, padding: '10px 24px',
-                        background: 'rgba(20,20,20,0.92)', borderBottom: '1px solid rgba(34, 211, 238,0.25)',
-                        flexShrink: 0, zIndex: 10 }}>
+                        background: 'rgba(10,24,41,0.95)', borderBottom: '1px solid rgba(34,211,238,0.25)',
+                        flexShrink: 0, zIndex: 10
+                    }}>
                         <div style={{ minWidth: 0 }}>
-                            <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: 2 }}>
+                            <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 2 }}>
                                 {venueName || 'Poker Room'} · Table {tableNum}
                             </div>
                             <div style={{ fontSize: 22, fontWeight: 900, color: '#22D3EE', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -377,19 +473,19 @@ export default function TabletDisplay() {
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0 }}>
                             <div style={{ textAlign: 'center' }}>
-                                <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: 1.5 }}>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>
                                     {isBreakLevel ? 'Status' : 'Level'}
                                 </div>
                                 <div style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF' }}>{levelLabel}</div>
                             </div>
                             {!isBreakLevel && blindsLabel && (
                                 <div style={{ textAlign: 'center' }}>
-                                    <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: 1.5 }}>Blinds</div>
+                                    <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>Blinds</div>
                                     <div style={{ fontSize: 20, fontWeight: 800, color: '#F2F7FF' }}>{blindsLabel}</div>
                                 </div>
                             )}
                             <div style={{ textAlign: 'center' }}>
-                                <div style={{ fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: 1.5 }}>Time Left</div>
+                                <div style={{ fontSize: 12, fontWeight: 600, color: '#BDD0E2', textTransform: 'uppercase', letterSpacing: 1.5 }}>Time Left</div>
                                 <div style={{ fontSize: 22, fontWeight: 900, color: '#31A24C', fontFamily: 'monospace' }}>
                                     {levelRemaining === null ? '--:--' : formatTime(levelRemaining)}
                                 </div>
@@ -399,50 +495,72 @@ export default function TabletDisplay() {
                 )}
 
                 {/* ── Table Visual (full height) ─────────── */}
-                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 24px', overflow: 'hidden' }}>
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '8px 24px 48px', overflow: 'hidden' }}>
                     <div style={{ width: '100%', maxWidth: 1100, position: 'relative' }}>
                         <div style={clubArenaRoomStyle({ position: 'relative', width: '100%', paddingBottom: '58%', overflow: 'hidden', borderRadius: 16 })}>
                             <div className={SEAT_BOX_CLASS} style={{ ...SEAT_BOX_STYLE, position: 'absolute', top: 0, left: 0, right: 0, aspectRatio: '1 / 1', marginTop: '-20%' }}>
-                                {/* Club Arena table skin (felt + rail) */}
                                 <ClubArenaTableFelt />
 
-                                {/* Center info */}
+                                {/* Center info + High Hand & Waitlist Pills */}
                                 <div className="ca-seat-center" style={{
                                     position: 'absolute', top: '48%', left: '50%',
-                                    transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center' }}>
-                                    <div style={{ fontSize: sp(14, 9), fontWeight: 600, color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: 2, marginBottom: 6 }}>
-                                        {venueName || 'Poker Room'}
+                                    transform: 'translate(-50%, -50%)', zIndex: 5, textAlign: 'center'
+                                }}>
+                                    <div style={{ fontSize: sp(14, 9), fontWeight: 600, color: 'rgba(255,255,255,0.55)', textTransform: 'uppercase', letterSpacing: 2, marginBottom: 6 }}>
+                                        {venueName || 'Poker Room'} · Table {tableNum}
                                     </div>
                                     {isTournamentTable ? (
                                         <>
                                             <div style={{ fontSize: sp(30, 14), fontWeight: 900, color: '#22D3EE', letterSpacing: 0.5 }}>
                                                 {tournamentName || 'Tournament'}
                                             </div>
-                                            <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.75)', marginTop: 4, fontWeight: 700 }}>
+                                            <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.8)', marginTop: 4, fontWeight: 700 }}>
                                                 {levelLabel}
                                             </div>
                                             {!isBreakLevel && blindsLabel && (
-                                                <div style={{ fontSize: sp(20, 10), color: 'rgba(255,255,255,0.6)', marginTop: 2, fontWeight: 700 }}>
+                                                <div style={{ fontSize: sp(20, 10), color: 'rgba(255,255,255,0.65)', marginTop: 2, fontWeight: 700 }}>
                                                     {blindsLabel}
                                                 </div>
                                             )}
-                                            <div style={{ fontSize: sp(14, 9), color: 'rgba(255,255,255,0.45)', marginTop: 8, fontWeight: 600, letterSpacing: 1 }}>
+                                            <div style={{ fontSize: sp(14, 9), color: 'rgba(255,255,255,0.5)', marginTop: 8, fontWeight: 600, letterSpacing: 1 }}>
                                                 {Number(occupiedCount).toLocaleString()} At This Table
                                             </div>
                                         </>
                                     ) : (
                                         <>
-                                            <div style={{ fontSize: sp(32, 14), fontWeight: 900, color: 'rgba(255,255,255,0.85)', textTransform: 'uppercase', letterSpacing: 1 }}>
+                                            <div style={{ fontSize: sp(32, 14), fontWeight: 900, color: 'rgba(255,255,255,0.9)', textTransform: 'uppercase', letterSpacing: 1 }}>
                                                 {gameType}
                                             </div>
-                                            <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.6)', marginTop: 4, fontWeight: 700 }}>
+                                            <div style={{ fontSize: sp(22, 11), color: 'rgba(255,255,255,0.65)', marginTop: 4, fontWeight: 700 }}>
                                                 {stakes}
                                             </div>
                                             {!isActive && (
-                                                <div style={{ fontSize: sp(14, 9), color: '#1981EC', fontWeight: 700, marginTop: 8, textTransform: 'uppercase', letterSpacing: 1 }}>
+                                                <div style={{ fontSize: sp(14, 9), color: '#86DAFF', fontWeight: 700, marginTop: 6, textTransform: 'uppercase', letterSpacing: 1 }}>
                                                     Table Open
                                                 </div>
                                             )}
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                                                {highHand && (
+                                                    <span style={{
+                                                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                                                        padding: '4px 10px', borderRadius: 999,
+                                                        background: 'rgba(34,211,238,0.16)', border: '1px solid rgba(34,211,238,0.45)',
+                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#22D3EE'
+                                                    }}>
+                                                        <Trophy size={12} /> High Hand: {highHand.notes || highHand.cards || 'Active'}{highHand.prize_amount ? ` ($${Number(highHand.prize_amount).toLocaleString()})` : ''}
+                                                    </span>
+                                                )}
+                                                {waitlistCount > 0 && (
+                                                    <span style={{
+                                                        display: 'inline-flex', alignItems: 'center', gap: 5,
+                                                        padding: '4px 10px', borderRadius: 999,
+                                                        background: 'rgba(25,129,236,0.2)', border: '1px solid rgba(134,218,255,0.4)',
+                                                        fontSize: sp(12, 9), fontWeight: 700, color: '#86DAFF'
+                                                    }}>
+                                                        <Users size={12} /> {waitlistCount} Waiting
+                                                    </span>
+                                                )}
+                                            </div>
                                         </>
                                     )}
                                 </div>
@@ -451,24 +569,26 @@ export default function TabletDisplay() {
                                 <div className={seatClass(50, 'ca-seat--dealer')} style={{
                                     position: 'absolute', top: dealerPos.top, left: dealerPos.left,
                                     transform: 'translate(-50%, -50%)', textAlign: 'center', width: sp(100, 40), zIndex: 3,
-                                    display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                                    display: 'flex', flexDirection: 'column', alignItems: 'center'
+                                }}>
                                     {dealer?.photo_url ? (
                                         <div className="ca-seat__avatar" style={{
                                             width: sp(76, 24), height: sp(76, 24), borderRadius: '50%', margin: '0 auto 6px',
                                             border: '3px solid #F2F7FF',
                                             boxShadow: '0 2px 16px rgba(0,0,0,0.6), 0 0 20px rgba(25, 129, 236,0.3)',
-                                            overflow: 'hidden' }}>
+                                            overflow: 'hidden'
+                                        }}>
                                             <img src={dealer.photo_url} alt={dealer.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                         </div>
                                     ) : (
                                         <div className="ca-seat__avatar" style={clubArenaDealerPuckStyle(sp(64, 22), { margin: '0 auto 6px', opacity: dealer ? 1 : 0.6 })}>D</div>
                                     )}
-                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#1981EC' : '#6B7280', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    <div className="ca-seat__name" style={{ fontSize: sp(13, 8), fontWeight: 700, color: dealer ? '#86DAFF' : '#9FB3C8', maxWidth: sp(110, 40), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                         {dealer?.name || 'No Dealer'}
                                     </div>
                                 </div>
 
-                                {/* Seat badges */}
+                                {/* Seat badges (including Paused, Meal Break, Missed Blinds) */}
                                 {seatArr.slice(0, seatPositions.length).map((seat, idx) => {
                                     const pos = seatPositions[idx];
                                     const isOccupied = !!seat.player;
@@ -484,73 +604,96 @@ export default function TabletDisplay() {
                                             : 'translate(-50%, -50%)';
                                     const badgeDirection = isRightSide ? 'row-reverse' : 'row';
 
+                                    const pStatus = seat.player?.status || seat.player?.session_status || 'active';
+                                    const isPaused = pStatus === 'paused';
+                                    const isMealBreak = pStatus === 'meal_break';
+                                    const missedBlinds = Number(seat.player?.missed_blinds) || 0;
+
                                     let timerText = null, timerColor = null;
                                     if (isOccupied && seat.player?.time_remaining != null) {
-                                        const rem = adjustTime(seat.player.time_remaining);
-                                        timerText = rem <= 0 ? 'EXPIRED' : formatTime(rem);
-                                        timerColor = getTimerColor(rem);
+                                        const rem = adjustTime(seat.player.time_remaining, pStatus);
+                                        timerText = (rem <= 0 && !isPaused && !isMealBreak) ? 'EXPIRED' : formatTime(rem);
+                                        timerColor = getTimerColor(rem, pStatus);
                                     }
 
-                                    const isExpired = seat.player?.is_expired;
-                                    const isCritical = seat.player?.is_critical;
+                                    const isExpired = !isPaused && !isMealBreak && seat.player?.is_expired;
+                                    const isCritical = !isPaused && !isMealBreak && seat.player?.is_critical;
                                     const borderColor = isOccupied
-                                        ? (isExpired ? '#EF4444' : isCritical ? '#22D3EE' : 'rgba(25, 129, 236,0.5)')
-                                        : 'rgba(62,64,66,0.5)';
+                                        ? (isExpired ? '#EF4444' : isPaused ? '#22D3EE' : isMealBreak ? '#5AA9FF' : isCritical ? '#22D3EE' : 'rgba(25, 129, 236,0.55)')
+                                        : 'rgba(68,94,119,0.5)';
 
                                     return (
                                         <div key={seat.number} className={seatClass(leftPct)} style={{
                                             position: 'absolute', top: pos.top, left: pos.left,
                                             transform: badgeTransform, zIndex: 2,
                                             display: 'flex', flexDirection: badgeDirection, alignItems: 'center', gap: sp(10, 3),
-                                            background: isExpired
-                                                ? 'rgba(239,68,68,0.15)'
-                                                : 'rgba(36,37,38,0.92)',
+                                            background: isExpired ? 'rgba(239,68,68,0.18)' : 'rgba(10,24,41,0.92)',
                                             borderRadius: sp(14, 6),
                                             padding: `${sp(6, 2)} ${sp(12, 4)} ${sp(6, 2)} ${sp(6, 2)}`,
                                             border: `2px solid ${borderColor}`,
                                             backdropFilter: 'blur(8px)',
                                             minWidth: sp(90, 30),
-                                            animation: isExpired ? 'pulse-border 1.5s ease-in-out infinite' : 'none' }}>
+                                            animation: isExpired ? 'pulse-border 1.5s ease-in-out infinite' : 'none'
+                                        }}>
                                             {/* Avatar circle */}
                                             <div className="ca-seat__avatar" style={{
+                                                position: 'relative',
                                                 width: sp(60, 20), height: sp(60, 20), borderRadius: '50%', flexShrink: 0,
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                                                 background: isOccupied
-                                                    ? 'linear-gradient(135deg, #1981EC 0%, #1565c0 100%)'
+                                                    ? 'linear-gradient(135deg, #1981EC 0%, #0C55C0 100%)'
                                                     : 'rgba(255,255,255,0.06)',
-                                                border: `2px solid ${borderColor}`,
-                                                overflow: 'hidden' }}>
+                                                border: `2px solid ${borderColor}`
+                                            }}>
                                                 {isOccupied ? (
                                                     <span style={{ fontSize: sp(26, 9), fontWeight: 800, color: '#fff' }}>{firstName.charAt(0).toUpperCase()}</span>
                                                 ) : (
-                                                    <span style={{ fontSize: sp(20, 8), fontWeight: 600, color: '#6B7280' }}>{seat.number}</span>
+                                                    <span style={{ fontSize: sp(20, 8), fontWeight: 600, color: '#9FB3C8' }}>{seat.number}</span>
+                                                )}
+                                                {isOccupied && missedBlinds > 0 && (
+                                                    <span style={{
+                                                        position: 'absolute', top: -4, right: -4,
+                                                        padding: '1px 5px', borderRadius: 999,
+                                                        background: '#EF4444', color: '#fff',
+                                                        fontSize: sp(10, 7), fontWeight: 900,
+                                                        border: '2px solid #040D18'
+                                                    }}>
+                                                        MB {missedBlinds}
+                                                    </span>
                                                 )}
                                             </div>
-                                            {/* Name + Timer */}
+                                            {/* Name + Status Badges + Timer */}
                                             <div className="ca-seat__text" style={{ overflow: 'hidden', textAlign: isRightSide ? 'right' : 'left' }}>
                                                 <div className="ca-seat__name" style={{
                                                     fontSize: sp(15, 9), fontWeight: 600, lineHeight: 1.2,
-                                                    color: isOccupied ? '#F2F7FF' : '#6B7280',
+                                                    color: isOccupied ? '#F2F7FF' : '#9FB3C8',
                                                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                                                    maxWidth: sp(140, 40) }}>
+                                                    maxWidth: sp(140, 40)
+                                                }}>
                                                     {isOccupied ? fullName : 'Open'}
                                                 </div>
-                                                {isOccupied && seat.player?.is_tournament_player && (
+                                                {isOccupied && (isPaused || isMealBreak) && (
                                                     <div className="ca-seat__meta" style={{
-                                                        fontSize: sp(14, 8), fontWeight: 700, color: '#22D3EE',
-                                                        fontFamily: 'monospace', lineHeight: 1.3 }}>
-                                                        {Number(seat.player.current_chips || 0).toLocaleString()}
+                                                        fontSize: sp(11, 8), fontWeight: 800,
+                                                        color: isMealBreak ? '#5AA9FF' : '#22D3EE',
+                                                        textTransform: 'uppercase', letterSpacing: 0.5, lineHeight: 1.2
+                                                    }}>
+                                                        {isMealBreak ? 'Meal Break' : 'Paused'}
                                                     </div>
                                                 )}
                                                 {isOccupied && seat.player?.is_tournament_player && (
-                                                    <div className="ca-seat__meta" style={{ fontSize: sp(11, 8), color: 'rgba(255,255,255,0.4)', fontWeight: 600 }}>
-                                                        Seat {seat.number}
+                                                    <div className="ca-seat__meta" style={{
+                                                        fontSize: sp(14, 8), fontWeight: 700, color: '#22D3EE',
+                                                        fontFamily: 'monospace', lineHeight: 1.3
+                                                    }}>
+                                                        {Number(seat.player.current_chips || 0).toLocaleString()}
                                                     </div>
                                                 )}
                                                 {timerText && (
                                                     <div className="ca-seat__meta" style={{
                                                         fontSize: sp(14, 8), fontWeight: 700, color: timerColor,
-                                                        fontFamily: 'monospace', lineHeight: 1.3 }}>
+                                                        fontFamily: 'monospace', lineHeight: 1.3
+                                                    }}>
                                                         {timerText}
                                                     </div>
                                                 )}
@@ -568,41 +711,159 @@ export default function TabletDisplay() {
                     </div>
                 </div>
 
-                {/* ── Promotion / announcement ticker (CSS marquee) ─────── */}
+                {/* ── Promotion / Announcement Ticker (CSS Marquee) ─────── */}
                 <div style={{
                     position: 'absolute', bottom: 0, left: 0, right: 0,
                     height: 44, display: 'flex', alignItems: 'center',
-                    background: 'rgba(20,20,20,0.92)', borderTop: '1px solid rgba(255,255,255,0.08)',
-                    overflow: 'hidden', whiteSpace: 'nowrap', zIndex: 15 }}>
+                    background: 'rgba(10,24,41,0.95)', borderTop: '1px solid rgba(68,94,119,0.5)',
+                    overflow: 'hidden', whiteSpace: 'nowrap', zIndex: 15
+                }}>
                     <div style={{
                         display: 'inline-flex', flexShrink: 0, willChange: 'transform',
-                        animation: 'ticker-marquee 40s linear infinite' }}>
-                        {[...tickerItems, ...tickerItems].map((item, i) => (
+                        animation: 'ticker-marquee 40s linear infinite'
+                    }}>
+                        {marqueeTrack.map((item, i) => (
                             <span key={i} style={{
                                 display: 'inline-block', padding: '0 40px',
-                                fontSize: 16, fontWeight: 600, color: '#F2F7FF', letterSpacing: 0.3 }}>
+                                fontSize: 16, fontWeight: 600, color: '#F2F7FF', letterSpacing: 0.3
+                            }}>
                                 {item}
                             </span>
                         ))}
                     </div>
                 </div>
 
-                {/* ── Error overlay ───────────────────────── */}
+                {/* ── Toast / Error Overlays ───────────────────────── */}
+                {toastMsg && (
+                    <div style={{
+                        position: 'absolute', top: 64, left: '50%', transform: 'translateX(-50%)',
+                        padding: '10px 20px', borderRadius: 12, zIndex: 30,
+                        background: toastMsg.type === 'success' ? '#31A24C' : '#EF4444',
+                        color: '#fff', fontSize: 14, fontWeight: 700, boxShadow: '0 8px 24px rgba(0,0,0,0.5)'
+                    }}>
+                        {toastMsg.text}
+                    </div>
+                )}
+
                 {error && (
                     <div style={{
-                        position: 'absolute', bottom: 60, left: '50%', transform: 'translateX(-50%)',
+                        position: 'absolute', bottom: 56, left: '50%', transform: 'translateX(-50%)',
                         padding: '8px 20px', borderRadius: 12,
-                        background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.3)',
-                        color: '#EF4444', fontSize: 13, fontWeight: 600, zIndex: 20 }}>
+                        background: 'rgba(239,68,68,0.18)', border: '1px solid rgba(239,68,68,0.45)',
+                        color: '#EF4444', fontSize: 13, fontWeight: 600, zIndex: 20
+                    }}>
                         {error}
+                    </div>
+                )}
+
+                {/* ── Player Service Request Modal ──────────────────── */}
+                {serviceOpen && (
+                    <div onClick={() => setServiceOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                        <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 400, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Table {tableNum} Service</h3>
+                                <button type="button" onClick={() => setServiceOpen(false)} aria-label="Close" style={{ background: '#132A42', border: 'none', borderRadius: 8, padding: 6, color: '#BDD0E2', cursor: 'pointer' }}>
+                                    <X size={18} />
+                                </button>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                                {[
+                                    { key: 'food', label: 'Food', Icon: UtensilsCrossed },
+                                    { key: 'drink', label: 'Drink', Icon: Coffee },
+                                    { key: 'chips', label: 'Chip Runner', Icon: Coins }
+                                ].map(({ key, label, Icon }) => (
+                                    <button key={key} type="button" onClick={() => setServiceType(key)} style={{
+                                        padding: '12px 8px', borderRadius: 12, cursor: 'pointer',
+                                        border: `2px solid ${serviceType === key ? '#86DAFF' : '#445E77'}`,
+                                        background: serviceType === key ? 'rgba(12,85,192,0.3)' : '#040D18',
+                                        color: '#F2F7FF', fontSize: 13, fontWeight: 700,
+                                        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6
+                                    }}>
+                                        <Icon size={20} color="#86DAFF" /> {label}
+                                    </button>
+                                ))}
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+                                {Array.from({ length: maxSeats }, (_, i) => String(i + 1)).map(s => (
+                                    <button key={s} type="button" onClick={() => setServiceSeat(serviceSeat === s ? '' : s)} style={{
+                                        padding: '8px 0', borderRadius: 8, cursor: 'pointer',
+                                        border: `1px solid ${serviceSeat === s ? '#86DAFF' : '#445E77'}`,
+                                        background: serviceSeat === s ? '#0C55C0' : '#040D18',
+                                        color: '#F2F7FF', fontSize: 12, fontWeight: 700
+                                    }}>S{s}</button>
+                                ))}
+                            </div>
+                            <input
+                                type="text"
+                                value={serviceNotes}
+                                onChange={e => setServiceNotes(e.target.value)}
+                                placeholder="Optional Order Or Chip Details..."
+                                style={{ padding: '12px 14px', borderRadius: 10, background: '#040D18', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 14 }}
+                            />
+                            <button type="button" onClick={submitServiceRequest} disabled={serviceBusy} style={{
+                                padding: '14px', borderRadius: 12, border: 'none', cursor: 'pointer',
+                                background: '#31A24C', color: '#fff', fontSize: 15, fontWeight: 700,
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8
+                            }}>
+                                {serviceBusy ? <Loader2 size={18} /> : <CheckCircle2 size={18} />} Send Request
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* ── PIN-Gated Dealer Mode Switch Modal ────────────── */}
+                {pinOpen && (
+                    <div onClick={() => setPinOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 45, background: 'rgba(0,0,0,0.86)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+                        <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                            <div style={{ textAlign: 'center' }}>
+                                <Lock size={28} color="#86DAFF" style={{ margin: '0 auto 8px' }} />
+                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Switch To Dealer Mode</h3>
+                                <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+                                {[0, 1, 2, 3].map(i => (
+                                    <div key={i} style={{
+                                        width: 40, height: 48, borderRadius: 10,
+                                        background: pinValue.length > i ? '#0C55C0' : '#040D18',
+                                        border: `2px solid ${pinValue.length > i ? '#86DAFF' : '#445E77'}`,
+                                        display: 'flex', alignItems: 'center', justifyContent: 'center'
+                                    }}>
+                                        {pinValue.length > i && <div style={{ width: 12, height: 12, borderRadius: '50%', background: '#fff' }} />}
+                                    </div>
+                                ))}
+                            </div>
+                            {pinError && <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: '#EF4444', textAlign: 'center' }}>{pinError}</p>}
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                                {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
+                                    <button key={d} type="button" onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + d); setPinError(''); } }} style={{
+                                        padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer'
+                                    }}>{d}</button>
+                                ))}
+                                <button type="button" onClick={() => { setPinValue(''); setPinError(''); }} style={{
+                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#EF4444', fontSize: 12, fontWeight: 700, cursor: 'pointer'
+                                }}>Clear</button>
+                                <button type="button" onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + '0'); setPinError(''); } }} style={{
+                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#F2F7FF', fontSize: 20, fontWeight: 700, cursor: 'pointer'
+                                }}>0</button>
+                                <button type="button" aria-label="Backspace" onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }} style={{
+                                    padding: '12px 0', borderRadius: 10, background: '#132A42', border: '1px solid #445E77', color: '#86DAFF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer'
+                                }}><Delete size={18} /></button>
+                            </div>
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <button type="button" onClick={() => setPinOpen(false)} style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Cancel</button>
+                                <button type="button" onClick={verifyPinAndSwitch} disabled={pinBusy || pinValue.length !== 4} style={{
+                                    flex: 1, padding: '12px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 14, fontWeight: 700, cursor: 'pointer', opacity: pinBusy || pinValue.length !== 4 ? 0.5 : 1
+                                }}>{pinBusy ? 'Checking...' : 'Unlock'}</button>
+                            </div>
+                        </div>
                     </div>
                 )}
             </div>
 
             <InlineStyle css={`
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body { overflow: hidden; background: #0A0A0A; }
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { overflow: hidden; background: #040D18; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         @keyframes pulse-border {
           0%, 100% { border-color: rgba(239,68,68,0.5); box-shadow: 0 0 0 0 rgba(239,68,68,0); }
@@ -615,11 +876,10 @@ export default function TabletDisplay() {
     );
 }
 
-/* ─── Styles ──────────────────────────────────────────────── */
-
 const fullScreenStyle = {
     position: 'fixed', inset: 0,
     display: 'flex', flexDirection: 'column',
-    background: '#0A0A0A', color: '#F2F7FF',
+    background: '#040D18', color: '#F2F7FF',
     fontFamily: 'Inter, sans-serif',
-    overflow: 'hidden' };
+    overflow: 'hidden'
+};

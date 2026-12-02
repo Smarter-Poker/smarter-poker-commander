@@ -1,45 +1,51 @@
 /**
  * Single Award API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
- * PUT /api/commander/promotions/[id]/awards/[awardId] - Update award (approve/pay/void)
+ * PUT / PATCH /api/commander/promotions/[id]/awards/[awardId] - Update award (approve/pay/void)
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+const ACTION_MESSAGES = {
+  approve: 'Award Approved',
+  pay: 'Award Marked Paid',
+  void: 'Award Voided',
+};
+
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardWriteStaff(req, res); if (!_g) return;
+    const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id: promotionId, awardId } = req.query;
-
     if (!promotionId || !awardId) {
-      return res.status(400).json({ error: 'Promotion ID And Award ID Required' });
+      return res.status(400).json({ success: false, error: 'Promotion ID And Award ID Required' });
     }
 
-    if (req.method === 'PUT') {
-      return updateAward(req, res, promotionId, awardId);
+    if (req.method === 'PUT' || req.method === 'PATCH') {
+      return updateAward(req, res, promotionId, awardId, _g);
     }
 
-    res.setHeader('Allow', ['PUT']);
-    return res.status(405).json({ error: 'Method Not Allowed' });
-
+    res.setHeader('Allow', ['PUT', 'PATCH']);
+    return res.status(405).json({ success: false, error: 'Method Not Allowed' });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -47,68 +53,56 @@ export default async function handler(req, res) {
   }
 }
 
-async function updateAward(req, res, promotionId, awardId) {
+async function updateAward(req, res, promotionId, awardId, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ error: 'Invalid Token' });
-    }
-
-    // Get award
     const { data: award } = await getSupabase()
       .from('commander_promotion_awards')
-      .select('id, venue_id, status')
+      .select('id, venue_id, status, prize_value')
       .eq('id', awardId)
       .eq('promotion_id', promotionId)
       .maybeSingle();
 
     if (!award) {
-      return res.status(404).json({ error: 'Award Not Found' });
+      return res.status(404).json({ success: false, error: 'Award Not Found' });
     }
 
-    // Check if user is staff at this venue
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', award.venue_id)
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (!staff) {
-      return res.status(403).json({ error: 'You Are Not Authorized To Update Awards' });
+    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
+    if (!staff || staff === true || String(staff.venue_id) !== String(award.venue_id)) {
+      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Update Awards' });
     }
 
-    const { action, notes } = req.body;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { action, notes } = body;
 
     if (!action || !['approve', 'pay', 'void'].includes(action)) {
-      return res.status(400).json({ error: 'Valid Action Required: Approve, Pay, Or Void' });
+      return res.status(400).json({ success: false, error: 'Valid Action Required: Approve, Pay, Or Void' });
     }
 
-    const updates = { metadata: { updated_by: user.id } };
+    const actorId = staff.id || staff.user_id || null;
+    const nowIso = new Date().toISOString();
+    const updates = { metadata: { updated_by: actorId, updated_at: nowIso } };
 
     if (action === 'approve') {
       if (award.status !== 'pending') {
-        return res.status(400).json({ error: 'Can Only Approve Pending Awards' });
+        return res.status(400).json({ success: false, error: 'Can Only Approve Pending Awards' });
       }
       updates.status = 'approved';
-      updates.approved_by = staff.id;
-      updates.approved_at = new Date().toISOString();
+      updates.approved_by = staff.id || null;
+      updates.approved_at = nowIso;
     } else if (action === 'pay') {
-      if (award.status !== 'approved') {
-        return res.status(400).json({ error: 'Can Only Pay Approved Awards' });
+      if (!['approved', 'pending'].includes(award.status)) {
+        return res.status(400).json({ success: false, error: 'Can Only Pay Pending Or Approved Awards' });
       }
       updates.status = 'paid';
-      updates.paid_at = new Date().toISOString();
+      updates.paid_at = nowIso;
+      if (!award.approved_at) {
+        updates.approved_by = staff.id || null;
+        updates.approved_at = nowIso;
+      }
     } else if (action === 'void') {
+      if (award.status === 'void') {
+        return res.status(400).json({ success: false, error: 'Award Already Voided' });
+      }
       updates.status = 'void';
     }
 
@@ -129,13 +123,34 @@ async function updateAward(req, res, promotionId, awardId) {
 
     if (error) throw error;
 
+    // Decrement parent totals when voiding an active award
+    if (action === 'void' && award.status !== 'void') {
+      const { data: promo } = await getSupabase()
+        .from('commander_promotions')
+        .select('total_awarded, total_value_awarded')
+        .eq('id', promotionId)
+        .maybeSingle();
+      if (promo) {
+        await getSupabase()
+          .from('commander_promotions')
+          .update({
+            total_awarded: Math.max(0, Number(promo.total_awarded || 0) - 1),
+            total_value_awarded: Math.max(0, Number(promo.total_value_awarded || 0) - Number(award.prize_value || 0)),
+            updated_at: nowIso,
+          })
+          .eq('id', promotionId);
+      }
+    }
+
     return res.status(200).json({
+      success: true,
       award: updatedAward,
-      message: `Award ${action}${action === 'pay' ? 'id' : action === 'void' ? 'ed' : 'd'}`
+      data: { award: updatedAward },
+      message: ACTION_MESSAGES[action] || 'Award Updated',
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update award error:', error);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }

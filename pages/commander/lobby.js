@@ -1,46 +1,50 @@
 /**
  * Lobby Display
  * /commander/lobby
- * 
+ *
  * Full-screen TV display for poker room lobby/entrance.
  * Walk-in players see at a glance:
- * - All currently running cash games with stakes
- * - Number of seats available per table
- * - Waitlist count per game type
+ * - All currently running cash games with stakes & open seats
+ * - Waitlist count scoped per Game Type + Stakes
+ * - Live High Hand / Jackpot banner
  * - Active tournaments with status
- * - Current promotions / high hand
- * 
- * Auto-refreshes, wake lock, fullscreen on tap.
+ * - Scrolling active promotions ticker
+ * - Scan-To-Join Waitlist QR code
+ *
+ * Auto-refreshes, wake lock, fullscreen on tap, auto-paginates when > 6 games run.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
+import { Trophy, Users, QrCode, AlertTriangle, Loader2, Sparkles } from 'lucide-react';
 import useWakeLock from '../../src/hooks/useWakeLock';
 import { useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
 import { getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import useClubBranding from '../../src/lib/commander/useClubBranding';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
-import { apiData } from '../../src/lib/commander/apiShape';
+import { apiData, asArray } from '../../src/lib/commander/apiShape';
+
+const GAMES_PER_PAGE = 6;
+
+function formatStakesLabel(stakes) {
+  const s = String(stakes || '').trim();
+  if (!s) return '';
+  if (s.includes('$')) return s;
+  if (s.includes('/')) return s.split('/').map(p => `$${p.trim()}`).join('/');
+  return s;
+}
+
+function buildGameStakesKey(gameType, stakes) {
+  const g = String(gameType || 'NLH').trim().toUpperCase();
+  const s = formatStakesLabel(stakes);
+  return s ? `${s} ${g}` : g;
+}
 
 /**
  * Live occupied-seat count for one commander_tables row.
- *
- * 2026-08-20 audit fix: this used to read `t.occupied_seats || t.player_count`.
- * Both are DEAD COLUMNS - nothing in the codebase writes either one, and the
- * production values have already drifted apart from each other (see the
- * dead-column note at the top of pages/api/tables/index.js). The lobby TV was
- * therefore drawing seat dots and "Open Seats" counts from stale numbers.
- *
- * Occupancy is derived from rows instead, in order of trustworthiness:
- *   1. seated_count from the tables API, which counts ACTIVE
- *      commander_table_sessions. That table is written on every seat-in and
- *      cleared on every unseat, so it is the real headcount (92 live rows in
- *      production against only 8 commander_table_seats rows).
- *   2. the `seats` array (commander_table_seats, status 'occupied'), which is
- *      authoritative for WHICH seats are taken when it has rows but is sparse.
- *   3. the joined live commander_games row's current_players.
  */
 function tableOccupancy(t) {
   const seatedCount = Number(t?.seated_count);
@@ -51,203 +55,322 @@ function tableOccupancy(t) {
   return Number(live?.current_players) || 0;
 }
 
+const GAME_COLORS = {
+  NLH: '#1981EC',
+  PLO: '#31A24C',
+  MIXED: '#22D3EE',
+  OMAHA: '#EF4444',
+  STUD: '#5AA9FF',
+  CASH: '#BDD0E2'
+};
+
+function getGameColor(name) {
+  const upper = String(name || '').toUpperCase();
+  for (const [key, color] of Object.entries(GAME_COLORS)) {
+    if (upper.includes(key)) return color;
+  }
+  return '#1981EC';
+}
+
 export default function LobbyDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-lobby'); }, []);
   const router = useRouter();
+  const isPreview = router.query.preview === '1';
+  const { clubName, logoUrl } = useClubBranding();
   const [tables, setTables] = useState([]);
   const [waitlists, setWaitlists] = useState({});
   const [tournaments, setTournaments] = useState([]);
+  const [highHand, setHighHand] = useState(null);
+  const [promotions, setPromotions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(null);
+  const [gamePage, setGamePage] = useState(0);
+  const [origin, setOrigin] = useState('');
   const [now, setNow] = useClientNow();
   useWakeLock();
-  const [venueId] = useState(() => {
-    return getVenueId();
-  });
+
+  const [venueId] = useState(() => getVenueId());
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') setOrigin(window.location.origin);
+  }, []);
 
   const fetchData = useCallback(async (signal) => {
-    if (!venueId) return;
+    if (!venueId) {
+      setLoading(false);
+      return;
+    }
     try {
-const headers = { };
-      const opts = signal ? { headers, signal } : { headers };
-      // 2026-08-20 audit fix: the tables and waitlist reads used bare fetch with
-      // no auth headers, which only worked because those routes were public
-      // (the waitlist one leaked player phone numbers). They now require a
-      // staff session, so route them through commanderFetch.
-      const [tablesRes, waitlistRes, tournamentsRes] = await Promise.all([
-        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, opts).then(r => r.json()).catch(() => ({ data: [] })),
-        commanderFetch(`/api/commander/tournaments?venue_id=${venueId}`, opts).then(r => r.json()).catch(() => ({ data: [] }))
+      const opts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+      const [tablesRes, waitlistRes, tournamentsRes, highHandsRes, promosRes] = await Promise.all([
+        commanderFetch(`/api/commander/tables?venue_id=${venueId}`, opts),
+        commanderFetch(`/api/commander/waitlist?venue_id=${venueId}`, opts),
+        commanderFetch(`/api/commander/tournaments?venue_id=${venueId}`, opts),
+        commanderFetch(`/api/commander/high-hands?venue_id=${venueId}`, opts).catch(() => null),
+        commanderFetch(`/api/commander/promotions?venue_id=${venueId}&status=active`, opts).catch(() => null)
       ]);
 
-      // Tables: data may be {tables: []} or array directly
-      const tablesArr = Array.isArray(tablesRes.data) ? tablesRes.data
-        : Array.isArray(tablesRes.data?.tables) ? apiData(tablesRes).tables : [];
+      if (!tablesRes.ok && !waitlistRes.ok) {
+        setFetchError(`Connection Issue (${tablesRes.status}) — Retrying Automatically`);
+        setLoading(false);
+        return;
+      }
+
+      const [tablesJson, waitlistJson, tournamentsJson, highHandsJson, promosJson] = await Promise.all([
+        tablesRes.ok ? tablesRes.json().catch(() => ({})) : Promise.resolve({}),
+        waitlistRes.ok ? waitlistRes.json().catch(() => ({})) : Promise.resolve({}),
+        tournamentsRes.ok ? tournamentsRes.json().catch(() => ({})) : Promise.resolve({}),
+        highHandsRes && highHandsRes.ok ? highHandsRes.json().catch(() => ({})) : Promise.resolve({}),
+        promosRes && promosRes.ok ? promosRes.json().catch(() => ({})) : Promise.resolve({})
+      ]);
+
+      setFetchError(null);
+
+      // Tables
+      const tablesPayload = apiData(tablesJson);
+      const tablesArr = Array.isArray(tablesJson?.data)
+        ? tablesJson.data
+        : asArray(tablesPayload.tables);
       setTables(tablesArr);
 
-      // Group waitlists by game type
+      // Waitlists grouped by BOTH Game Type AND normalized Stakes
       const grouped = {};
-      const waitlistArr = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
-      waitlistArr.filter(w => w.status === 'waiting').forEach(w => {
-        const game = w.game_type || 'Unknown';
-        grouped[game] = (grouped[game] || 0) + 1;
+      const waitlistArr = asArray(waitlistJson?.data);
+      waitlistArr.filter(w => w && w.status === 'waiting').forEach(w => {
+        const key = buildGameStakesKey(w.game_type, w.stakes);
+        grouped[key] = (grouped[key] || 0) + 1;
       });
       setWaitlists(grouped);
 
-      // Tournaments API nests under data.tournaments - handle both shapes
-      const tournamentsArr = Array.isArray(tournamentsRes.data) ? tournamentsRes.data
-        : Array.isArray(tournamentsRes.data?.tournaments) ? apiData(tournamentsRes).tournaments : [];
+      // Tournaments
+      const tournPayload = apiData(tournamentsJson);
+      const tournamentsArr = Array.isArray(tournamentsJson?.data)
+        ? tournamentsJson.data
+        : asArray(tournPayload.tournaments);
       setTournaments(tournamentsArr.filter(t =>
         ['scheduled', 'registering', 'registration', 'running', 'break', 'final_table'].includes(t.status)
       ).slice(0, 4));
-    } catch (err) { if (err.name !== 'AbortError') console.warn(err); }
-    setNow(new Date());
-  }, [venueId]);
+
+      // Current High Hand (supports both top-level and data-wrapped responses)
+      const hhData = apiData(highHandsJson);
+      const currentHigh = highHandsJson?.current_high || hhData.current_high || null;
+      setHighHand(currentHigh);
+
+      // Active Promotions
+      const promoPayload = apiData(promosJson);
+      const promoArr = Array.isArray(promosJson?.data)
+        ? promosJson.data
+        : asArray(promoPayload.promotions);
+      setPromotions(promoArr.filter(p => !p.status || p.status === 'active'));
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[lobby.js]', err);
+        setFetchError('Connection Lost — Retrying Automatically');
+      }
+    } finally {
+      setLoading(false);
+      setNow(new Date());
+    }
+  }, [venueId, setNow]);
 
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
-    const poll = setInterval(fetchData, 30000); // fallback - real-time sync handles instant updates
+    const poll = setInterval(() => fetchData(controller.signal), 30000);
     const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { controller.abort(); clearInterval(poll); clearInterval(clock); };
-  }, [fetchData]);
+    return () => {
+      controller.abort();
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [fetchData, setNow]);
 
-  // Cross-tab + cross-device real-time sync
-  useCommanderSync(venueId, fetchData, { entities: ['tables', 'waitlist', 'games', 'tournaments'] });
-
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
-
-  // Group running cash tables by game type.
-  //
-  // 2026-08-20 fix: this filtered `t.status === 'active'`, which is not a
-  // commander_tables status at all (the CHECK allows available / in_use /
-  // reserved / maintenance), so it matched nothing and the cash-game section of
-  // the lobby TV was permanently blank.
-  //
-  // The reason it was not flipped immediately was a fear that occupancy came
-  // from commander_table_seats, which holds only 8 rows in production, so every
-  // table would have advertised a nearly empty rack to walk-ins. That was the
-  // wrong source: commander_table_sessions carries 92 active rows and is
-  // written on every seat-in and unseat. The tables API now exposes that as
-  // seated_count and tableOccupancy prefers it, so the board shows real
-  // headcounts (verified in production: 2 to 6 players on 9-max tables).
-  //
-  // 'reserved' is included with 'in_use': a table held for an upcoming game is
-  // still part of the room a walk-in is looking at.
-  const activeTables = tables.filter(t =>
-    t.mode === 'cash' && ['in_use', 'reserved'].includes(t.status)
-  );
-  const gameGroups = {};
-  activeTables.forEach(t => {
-    const key = `${t.game_type || 'Cash'} ${t.stakes || ''}`.trim();
-    if (!gameGroups[key]) gameGroups[key] = { tables: [], totalSeats: 0, openSeats: 0 };
-    gameGroups[key].tables.push(t);
-    // `t.seats` is the occupied-seat ARRAY merged in by the tables API, so it
-    // must never be used as a seat COUNT fallback for max_seats.
-    const max = t.max_seats || 9;
-    const occupied = tableOccupancy(t);
-    gameGroups[key].totalSeats += max;
-    gameGroups[key].openSeats += Math.max(0, max - occupied);
+  useCommanderSync(venueId, () => fetchData(), {
+    entities: ['tables', 'waitlist', 'games', 'tournaments', 'high_hands', 'promotions']
   });
 
-  const GAME_COLORS = {
-    'NLH': '#1981EC', 'PLO': '#31A24C', 'Mixed': '#22D3EE',
-    'Omaha': '#EF4444', 'Stud': '#5AA9FF', 'Cash': '#BDD0E2'
+  const goFullscreen = () => {
+    try {
+      const p = document.documentElement.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* unsupported on iOS Safari */ }
   };
 
-  const getGameColor = (name) => {
-    for (const [key, color] of Object.entries(GAME_COLORS || {})) {
-      if (name.includes(key)) return color;
+  const activeTables = useMemo(() => tables.filter(t =>
+    t.mode === 'cash' && ['in_use', 'reserved'].includes(t.status)
+  ), [tables]);
+
+  const gameGroupEntries = useMemo(() => {
+    const groups = {};
+    activeTables.forEach(t => {
+      const key = buildGameStakesKey(t.game_type || 'Cash', t.stakes);
+      if (!groups[key]) groups[key] = { tables: [], totalSeats: 0, openSeats: 0 };
+      groups[key].tables.push(t);
+      const max = t.max_seats || 9;
+      const occupied = tableOccupancy(t);
+      groups[key].totalSeats += max;
+      groups[key].openSeats += Math.max(0, max - occupied);
+    });
+    return Object.entries(groups);
+  }, [activeTables]);
+
+  const totalPages = Math.max(1, Math.ceil(gameGroupEntries.length / GAMES_PER_PAGE));
+
+  useEffect(() => {
+    if (totalPages <= 1) {
+      setGamePage(0);
+      return;
     }
-    return '#1981EC';
-  };
+    const timer = setInterval(() => {
+      setGamePage(p => (p + 1) % totalPages);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [totalPages]);
+
+  const visibleGameGroups = gameGroupEntries.slice(
+    gamePage * GAMES_PER_PAGE,
+    gamePage * GAMES_PER_PAGE + GAMES_PER_PAGE
+  );
+
+  const totalWaiting = Object.values(waitlists).reduce((s, n) => s + n, 0);
+  const tickerItems = useMemo(() => {
+    const items = [];
+    if (highHand) {
+      const prize = highHand.prize_amount ? ` — $${Number(highHand.prize_amount).toLocaleString()}` : '';
+      items.push(`Current High Hand: ${highHand.notes || highHand.cards || 'Active'}${highHand.player_name ? ` (${highHand.player_name})` : ''}${prize}`);
+    }
+    promotions.forEach(p => {
+      const title = p.title || p.name || 'Room Promotion';
+      const prize = p.prize_value ? ` — $${Number(p.prize_value).toLocaleString()}` : (p.prize_description ? ` — ${p.prize_description}` : '');
+      items.push(`${title}${prize}`);
+    });
+    if (items.length === 0) {
+      items.push(`Welcome To ${clubName || 'The Poker Room'} · Scan Your Member QR Code At The Kiosk To Check In`);
+    }
+    return items;
+  }, [highHand, promotions, clubName]);
+
+  const joinQrTarget = origin && venueId ? `${origin}/commander/kiosk?venue=${venueId}` : '';
+  const joinQrSrc = joinQrTarget
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=4&data=${encodeURIComponent(joinQrTarget)}`
+    : '';
 
   return (
     <>
       <SEOHead
-        title="Commander - Player Lobby"
-        description="Club Commander Poker Room Management Tool."
+        title={`${clubName || 'Poker Room'} — Lobby Display | Club Commander`}
+        description="Live Poker Room Lobby Display Showing Running Games, Waitlist, High Hand And Promotions."
         noindex={true}
       />
       <InlineStyle css={`
-        * { cursor: none !important; }
+        ${isPreview ? '' : '* { cursor: none !important; }'}
         body { overflow: hidden; }
         @keyframes scroll-left { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
-        .ticker { animation: scroll-left 30s linear infinite; }
+        .ticker { animation: scroll-left 35s linear infinite; }
       `} />
 
-      <div onClick={goFullscreen}
-        className="h-screen bg-black text-white font-['Inter'] select-none flex flex-col">
+      <div onClick={isPreview ? undefined : goFullscreen}
+        className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
         <div className="bg-[#0C55C0] px-8 py-4 flex items-center justify-between flex-shrink-0">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Now Playing</h1>
-            <p className="text-sm opacity-80">{activeTables.length} Tables Running, {Object.keys(waitlists || {}).length > 0 ? `${Object.values(waitlists || {}).reduce((s, n) => s + n, 0)} On Waitlist` : 'No Waitlist'}</p>
+          <div className="flex items-center gap-4">
+            {logoUrl && (
+              <img src={logoUrl} alt={clubName || 'Club Logo'} className="w-12 h-12 rounded-xl object-contain bg-white/10 p-1" />
+            )}
+            <div>
+              <h1 className="text-3xl font-bold tracking-tight text-white">
+                {clubName && clubName !== 'Poker Room' ? `${clubName} — Now Playing` : 'Now Playing'}
+              </h1>
+              <p className="text-sm text-white/85">
+                {activeTables.length} {activeTables.length === 1 ? 'Table' : 'Tables'} Running · {totalWaiting > 0 ? `${totalWaiting} On Waitlist` : 'No Waitlist'}
+                {totalPages > 1 ? ` · Page ${gamePage + 1}/${totalPages}` : ''}
+              </p>
+            </div>
           </div>
-          <p className="text-4xl font-mono font-bold tabular-nums">
+          <p className="text-4xl font-mono font-bold tabular-nums text-white">
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
           </p>
         </div>
 
-        {/* Main content */}
+        {/* Non-fatal Connection Banner */}
+        {fetchError && (
+          <div className="bg-[#EF4444]/15 border-b border-[#EF4444]/40 px-8 py-2 flex items-center gap-2 text-sm text-[#EF4444] font-semibold">
+            <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+            <span>{fetchError}</span>
+          </div>
+        )}
+
+        {/* Main Content */}
         <div className="flex-1 flex overflow-hidden">
 
-          {/* left: Running Games */}
+          {/* Left: Running Games */}
           <div className="flex-1 p-6 overflow-y-auto">
-            {Object.keys(gameGroups || {}).length === 0 ? (
+            {loading ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">
-                  <p className="text-4xl font-bold text-white/20 mb-2">No Games Running</p>
-                  <p className="text-lg text-white/10">Check Back Soon</p>
+                  <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-3" />
+                  <p className="text-lg text-[#BDD0E2]">Loading Live Games...</p>
+                </div>
+              </div>
+            ) : visibleGameGroups.length === 0 ? (
+              <div className="h-full flex items-center justify-center">
+                <div className="text-center">
+                  <p className="text-4xl font-bold text-white/30 mb-2">No Games Running</p>
+                  <p className="text-lg text-[#BDD0E2]/60">Check Back Soon Or Join The Waitlist At The Kiosk</p>
                 </div>
               </div>
             ) : (
               <div className="space-y-4">
-                {Object.entries(gameGroups || {}).map(([gameName, group]) => {
+                {visibleGameGroups.map(([gameName, group]) => {
                   const color = getGameColor(gameName);
+                  const waitingForGame = waitlists[gameName] || 0;
                   return (
-                    <div key={gameName} className="rounded-xl border border-white/10 overflow-hidden">
-                      {/* Game header */}
+                    <div key={gameName} className="rounded-xl border border-[#445E77]/60 bg-[#0A1829] overflow-hidden">
+                      {/* Game Header */}
                       <div className="px-6 py-3 flex items-center justify-between"
-                        style={{ backgroundColor: `${color}20` }}>
+                        style={{ backgroundColor: `${color}22` }}>
                         <div className="flex items-center gap-3">
                           <div className="w-4 h-4 rounded-full" style={{ backgroundColor: color }} />
                           <h2 className="text-xl font-bold text-white">{gameName}</h2>
+                          {waitingForGame > 0 && (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40">
+                              {waitingForGame} Waiting
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-4">
-                          <span className="text-sm text-white/60">{group.tables.length} Table{group.tables.length > 1 ? 's' : ''}</span>
+                          <span className="text-sm text-[#BDD0E2]">{group.tables.length} {group.tables.length === 1 ? 'Table' : 'Tables'}</span>
                           {group.openSeats > 0 ? (
                             <span className="px-3 py-1 rounded-full text-sm font-bold" style={{ backgroundColor: `${color}30`, color }}>
-                              {group.openSeats} Open Seat{group.openSeats > 1 ? 's' : ''}
+                              {group.openSeats} Open {group.openSeats === 1 ? 'Seat' : 'Seats'}
                             </span>
                           ) : (
-                            <span className="px-3 py-1 rounded-full text-sm font-bold bg-white/5 text-white/40">
+                            <span className="px-3 py-1 rounded-full text-sm font-bold bg-white/10 text-[#BDD0E2]">
                               Full
                             </span>
                           )}
                         </div>
                       </div>
 
-                      {/* Individual tables */}
-                      <div className="divide-y divide-white/5">
+                      {/* Individual Tables */}
+                      <div className="divide-y divide-white/10">
                         {group.tables.map(t => {
                           const tNum = t.table_number || t.number;
-                          // `t.seats` is the occupied-seat array, not a count.
                           const max = t.max_seats || 9;
                           const occupied = tableOccupancy(t);
                           const open = Math.max(0, max - occupied);
                           return (
                             <div key={t.id || tNum} className="px-6 py-3 flex items-center justify-between">
                               <div className="flex items-center gap-4">
-                                <span className="text-lg font-bold text-white/80 w-20">Table {tNum}</span>
-                                {/* Seat dots */}
-                                <div className="flex gap-1">
+                                <span className="text-lg font-bold text-white w-24">Table {tNum}</span>
+                                <div className="flex gap-1.5">
                                   {Array.from({ length: max }).map((_, i) => (
-                                    <div key={i} className={`w-3 h-3 rounded-full ${i < occupied ? 'bg-white/60' : 'bg-white/10'
-                                      }`} />
+                                    <div key={i} className={`w-3.5 h-3.5 rounded-full ${i < occupied ? 'bg-[#86DAFF]' : 'bg-white/15'}`} />
                                   ))}
                                 </div>
                               </div>
-                              <span className={`text-sm font-medium ${open > 0 ? 'text-white/60' : 'text-white/20'}`}>
+                              <span className={`text-sm font-semibold tabular-nums ${open > 0 ? 'text-[#31A24C]' : 'text-[#BDD0E2]/60'}`}>
                                 {occupied}/{max}
                               </span>
                             </div>
@@ -261,71 +384,127 @@ const headers = { };
             )}
           </div>
 
-          {/* Right sidebar: Waitlists + Tournaments */}
-          <div className="w-80 border-l border-white/10 flex flex-col">
-
-            {/* Waitlist */}
-            <div className="p-4 border-b border-white/10">
-              <h3 className="text-sm font-semibold text-white/40 uppercase tracking-wider mb-3">Waitlist</h3>
-              {Object.keys(waitlists || {}).length === 0 ? (
-                <p className="text-sm text-white/20">No One Waiting</p>
-              ) : (
-                <div className="space-y-2">
-                  {Object.entries(waitlists || {}).map(([game, count]) => (
-                    <div key={game} className="flex items-center justify-between px-3 py-2 rounded-lg bg-white/3">
-                      <span className="text-sm text-white">{game}</span>
-                      <span className="text-lg font-bold text-[#22D3EE]">{count}</span>
-                    </div>
-                  ))}
+          {/* Right Sidebar: High Hand + Waitlist + Tournaments + Scan-To-Join QR */}
+          <div className="w-88 border-l border-[#445E77]/60 bg-[#0A1829]/80 flex flex-col justify-between overflow-y-auto" style={{ width: 340 }}>
+            <div>
+              {/* Live High Hand Banner */}
+              <div className="p-4 border-b border-[#445E77]/60 bg-[#0C55C0]/15">
+                <div className="flex items-center gap-2 mb-2">
+                  <Trophy className="w-4 h-4 text-[#22D3EE]" />
+                  <h3 className="text-xs font-bold text-[#22D3EE] uppercase tracking-wider">Current High Hand</h3>
                 </div>
-              )}
-              <p className="text-xs text-white/15 mt-3">Sign Up At The Front Desk Or Kiosk</p>
-            </div>
+                {highHand ? (
+                  <div className="rounded-xl bg-[#040D18] border border-[#22D3EE]/40 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-base font-bold text-white truncate">{highHand.notes || highHand.cards || 'Qualifying Hand'}</p>
+                      {highHand.prize_amount && (
+                        <span className="text-base font-bold text-[#31A24C] flex-shrink-0">
+                          ${Number(highHand.prize_amount).toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-[#BDD0E2] mt-1 truncate">
+                      {highHand.player_name || 'Player'}{highHand.table_number ? ` · Table ${highHand.table_number}` : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#BDD0E2]/70">No High Hand Posted Yet Today</p>
+                )}
+              </div>
 
-            {/* Tournaments */}
-            {tournaments.length > 0 && (
-              <div className="p-4 flex-1">
-                <h3 className="text-sm font-semibold text-white/40 uppercase tracking-wider mb-3">Tournaments</h3>
-                <div className="space-y-2">
-                  {tournaments.map(t => {
-                    const statusColors = {
-                      scheduled: '#BDD0E2', registering: '#1981EC', registration: '#1981EC',
-                      running: '#31A24C', break: '#22D3EE', final_table: '#5AA9FF'
-                    };
-                    const statusLabels = {
-                      scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',
-                      running: 'In Progress', break: 'On Break', final_table: 'Final Table'
-                    };
-                    const color = statusColors[t.status] || '#BDD0E2';
-                    return (
-                      <>
-                        <div key={t.id} className="bg-white/3 rounded-lg p-3">
+              {/* Waitlist Depth (Scoped By Game + Stakes) */}
+              <div className="p-4 border-b border-[#445E77]/60">
+                <div className="flex items-center gap-2 mb-3">
+                  <Users className="w-4 h-4 text-[#86DAFF]" />
+                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider">Waitlist</h3>
+                </div>
+                {Object.keys(waitlists).length === 0 ? (
+                  <p className="text-sm text-[#BDD0E2]/60">No One Waiting</p>
+                ) : (
+                  <div className="space-y-2">
+                    {Object.entries(waitlists).map(([game, count]) => (
+                      <div key={game} className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77]/50">
+                        <span className="text-sm font-semibold text-white">{game}</span>
+                        <span className="text-lg font-bold text-[#22D3EE] tabular-nums">{count}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-xs text-[#BDD0E2]/60 mt-3">Sign Up At The Front Desk Or Kiosk</p>
+              </div>
+
+              {/* Tournaments */}
+              {tournaments.length > 0 && (
+                <div className="p-4 border-b border-[#445E77]/60">
+                  <h3 className="text-xs font-bold text-[#BDD0E2] uppercase tracking-wider mb-3">Tournaments</h3>
+                  <div className="space-y-2">
+                    {tournaments.map(t => {
+                      const statusColors = {
+                        scheduled: '#BDD0E2', registering: '#86DAFF', registration: '#86DAFF',
+                        running: '#31A24C', break: '#22D3EE', final_table: '#5AA9FF'
+                      };
+                      const statusLabels = {
+                        scheduled: 'Upcoming', registering: 'Reg Open', registration: 'Reg Open',
+                        running: 'In Progress', break: 'On Break', final_table: 'Final Table'
+                      };
+                      const color = statusColors[t.status] || '#BDD0E2';
+                      return (
+                        <div key={t.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3">
                           <p className="text-sm font-semibold text-white truncate">{t.name}</p>
                           <div className="flex items-center justify-between mt-1">
-                            <span className="text-xs" style={{ color }}>{statusLabels[t.status] || t.status}</span>
+                            <span className="text-xs font-semibold" style={{ color }}>{statusLabels[t.status] || t.status}</span>
                             {t.buyin_amount && (
-                              <span className="text-xs text-white/40">${t.buyin_amount}+${t.buyin_fee || 0}</span>
+                              <span className="text-xs text-[#BDD0E2]">${t.buyin_amount}+${t.buyin_fee || 0}</span>
                             )}
                           </div>
                           {t.scheduled_start && t.status === 'scheduled' && (
-                            <p className="text-[10px] text-white/30 mt-1">
+                            <p className="text-xs text-[#BDD0E2]/70 mt-1">
                               {new Date(t.scheduled_start).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' })}
                             </p>
                           )}
                         </div>
-                      </>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Scan-To-Join QR Card */}
+            {joinQrSrc && (
+              <div className="p-4 flex items-center gap-3 bg-[#040D18]/80">
+                <div className="bg-white p-1.5 rounded-lg flex-shrink-0">
+                  <img src={joinQrSrc} alt="Scan To Join Waitlist QR Code" className="w-20 h-20 block" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-[#86DAFF] mb-1">
+                    <QrCode className="w-4 h-4 flex-shrink-0" />
+                    <span className="text-xs font-bold uppercase tracking-wider">Scan To Join</span>
+                  </div>
+                  <p className="text-xs text-[#BDD0E2] leading-snug">
+                    Scan With Your Phone Camera To Check In Or Join The Waitlist
+                  </p>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Footer ticker */}
-        <div className="border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0">
-          <p className="text-white/10 text-xs">Ask Staff For Details, Scan Your Member QR Code At The Kiosk To Check In</p>
-          <p className="text-white/10 text-xs tracking-wider">Powered By Smarter.Poker</p>
+        {/* Scrolling Promotions & High Hand Ticker */}
+        <div className="border-t border-[#445E77]/60 bg-[#0A1829] h-11 flex items-center overflow-hidden flex-shrink-0">
+          <div className="px-4 h-full bg-[#0C55C0] flex items-center gap-1.5 flex-shrink-0 z-10">
+            <Sparkles className="w-4 h-4 text-white" />
+            <span className="text-xs font-bold uppercase tracking-wider text-white">Room News</span>
+          </div>
+          <div className="flex-1 overflow-hidden whitespace-nowrap">
+            <div className="inline-flex ticker">
+              {[...tickerItems, ...tickerItems, ...tickerItems, ...tickerItems].map((item, idx) => (
+                <span key={idx} className="inline-block px-8 text-sm font-semibold text-[#F2F7FF]">
+                  {item}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
     </>

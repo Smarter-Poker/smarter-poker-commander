@@ -29,6 +29,7 @@ const CHECKIN_DEDUP_MS = 6 * 60 * 60 * 1000; // 6 hours
 // Auth: PUBLIC - QR code is the credential; IP rate-limited.
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (req.method !== 'POST') {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
@@ -82,7 +83,8 @@ export default async function handler(req, res) {
     // nothing at all. The error was also discarded - now surfaced.
     const now = new Date().toISOString();
     const lastVisitMs = member.last_visit ? new Date(member.last_visit).getTime() : 0;
-    if (!lastVisitMs || (Date.now() - lastVisitMs) > CHECKIN_DEDUP_MS) {
+    const isRestricted = member.membership_status === 'banned' || member.membership_status === 'suspended';
+    if (!isRestricted && (!lastVisitMs || (Date.now() - lastVisitMs) > CHECKIN_DEDUP_MS)) {
       const { error: visitError } = await getSupabase()
         .from('commander_members')
         .update({
@@ -100,23 +102,25 @@ export default async function handler(req, res) {
         throw visitError;
       }
 
-      await getSupabase().from('commander_checkins').insert({
-        member_id: member.id,
-        venue_id: member.venue_id,
-        checked_in_at: now,
-      }).catch(e => console.warn('[App] Handled promise rejection:', e?.message || e)); // Non-fatal if table doesn't exist
+      try {
+        const { error: checkinLogErr } = await getSupabase().from('commander_checkins').insert({
+          member_id: member.id,
+          venue_id: member.venue_id,
+          checked_in_at: now,
+        });
+        if (checkinLogErr) console.warn('[api/checkin/self] check-in log warning:', checkinLogErr.message || checkinLogErr);
+      } catch (e) {
+        console.warn('[App] Handled promise rejection:', e?.message || e);
+      }
     }
 
-    // Already seated? (table/seat only - no PII)
-    // 2026-07-28 audit fix: commander_table_sessions has no time_remaining
-    // column - selecting it errored the query and the error was dropped, so
-    // already_seated was always null. time_remaining is DERIVED, using the same
-    // formula as pages/api/dealer/sessions/index.js (seconds, floored at 0).
+    // Already seated? Include active, paused, and meal_break sessions; return session_id
+    // so client countdown ticks reliably and subtract paused time from elapsed seconds.
     const { data: existingSessions, error: sessionError } = await getSupabase()
       .from('commander_table_sessions')
-      .select('table_number, seat_number, status, started_at, time_allocated_minutes, time_added_minutes')
+      .select('id, table_number, seat_number, status, started_at, time_allocated_minutes, time_added_minutes, paused_at, total_paused_minutes')
       .eq('member_id', member.id)
-      .eq('status', 'active')
+      .in('status', ['active', 'paused', 'meal_break'])
       .limit(1);
 
     if (sessionError) {
@@ -128,16 +132,22 @@ export default async function handler(req, res) {
     }
 
     const seatedRow = existingSessions?.[0] || null;
-    const alreadySeated = seatedRow ? {
-      table_number: seatedRow.table_number,
-      seat_number: seatedRow.seat_number,
-      status: seatedRow.status,
-      time_remaining: Math.max(
-        0,
-        ((seatedRow.time_allocated_minutes || 0) + (seatedRow.time_added_minutes || 0)) * 60
-          - Math.floor((Date.now() - new Date(seatedRow.started_at).getTime()) / 1000)
-      ),
-    } : null;
+    const nowMs = Date.now();
+    const alreadySeated = seatedRow ? (() => {
+      const totalAllocatedSeconds = ((seatedRow.time_allocated_minutes || 0) + (seatedRow.time_added_minutes || 0)) * 60;
+      const pausedSeconds = (seatedRow.total_paused_minutes || 0) * 60
+        + (seatedRow.paused_at ? Math.max(0, Math.floor((nowMs - new Date(seatedRow.paused_at).getTime()) / 1000)) : 0);
+      const elapsedSeconds = Math.max(0, Math.floor((nowMs - new Date(seatedRow.started_at).getTime()) / 1000) - pausedSeconds);
+      return {
+        session_id: seatedRow.id,
+        table_number: seatedRow.table_number,
+        seat_number: seatedRow.seat_number,
+        status: seatedRow.status || 'active',
+        paused_at: seatedRow.paused_at || null,
+        total_paused_minutes: seatedRow.total_paused_minutes || 0,
+        time_remaining: Math.max(0, totalAllocatedSeconds - elapsedSeconds),
+      };
+    })() : null;
 
     // Venue name (public info)
     let venue = null;
@@ -162,6 +172,35 @@ export default async function handler(req, res) {
       activeGames = games || [];
     }
 
+    // Active waitlist entries for this member (match by player_id or exact full name at this venue)
+    let waitlistEntries = [];
+    if (member.venue_id) {
+      try {
+        const { data: venueWl } = await getSupabase()
+          .from('commander_waitlist')
+          .select('id, game_type, stakes, status, player_id, player_name, checked_in_at, estimated_wait_minutes, created_at')
+          .eq('venue_id', member.venue_id)
+          .in('status', ['waiting', 'called'])
+          .order('created_at', { ascending: true })
+          .limit(300);
+        const fullName = `${member.first_name || ''} ${member.last_name || ''}`.trim().toLowerCase();
+        const mine = (venueWl || []).filter(w =>
+          (member.user_id && w.player_id && String(w.player_id) === String(member.user_id))
+          || (fullName && (w.player_name || '').trim().toLowerCase() === fullName)
+        );
+        waitlistEntries = mine.map(w => ({
+          id: w.id,
+          game_type: w.game_type,
+          stakes: w.stakes,
+          status: w.status,
+          checked_in_at: w.checked_in_at || null,
+          estimated_wait_minutes: w.estimated_wait_minutes ?? null,
+        }));
+      } catch (wlErr) {
+        console.warn('[api/checkin/self] waitlist lookup warning:', wlErr?.message || wlErr);
+      }
+    }
+
     // Minimal, PII-free response: first name only, no member id/number/DOB/etc.
     return res.status(200).json({
       success: true,
@@ -169,14 +208,17 @@ export default async function handler(req, res) {
         member: {
           first_name: member.first_name || '',
           membership_tier: member.membership_tier || 'standard',
+          membership_status: member.membership_status || 'active',
           total_visits: member.total_visits || 0,
           last_visit: member.last_visit || null,
         },
         membership_active: membershipActive && !isExpiredByDate,
         time_balance_minutes: member.time_balance_minutes || 0,
+        comp_balance: Number(member.comp_balance || 0),
         already_seated: alreadySeated,
         venue,
         active_games: activeGames,
+        waitlist_entries: waitlistEntries,
       }
     });
   } catch (err) {

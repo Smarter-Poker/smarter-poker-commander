@@ -1,54 +1,33 @@
 /**
- * Player Table Display + Dealer Scan-In + Player Scan-In
- * /commander/player/[tableNumber]
- * 
- * Player-facing screen mounted at the table or on a small tablet.
- * Shows ALL seated players at this table with live timing.
- * 
- * DUAL MODE:
- *   Texas clubs: countdown timers (time remaining from purchased balance)
- *   Charity/Home: count-up timers (elapsed play duration)
- * 
- * DEALER SCAN-IN:
- * - Shows current dealer in a banner below the header
- * - "Change Dealer" button opens camera QR scanner
- * - Dealer scans their QR to assign themselves to this table
- * 
- * PLAYER SCAN-IN:
- * - Tap empty seat → opens QR scanner → scans player card → seats player
- * - Tap occupied seat → shows player info with option to remove
- * - "Scan Player" button for quick-scan without picking a seat first
- * 
- * No authentication required - unauthenticated tablet.
- * Auto-refreshes every 3 seconds, timers tick locally every second.
- * 
- * Color coding (Texas mode):
- *   Green  = plenty of time (> 15 min)
- *   Yellow = running low (< 15 min)
- *   Red    = critical (< 5 min)
- *   Red pulse = expired (0:00)
- * 
- * Color coding (Charity/Home mode):
- *   Cyan for all players (no urgency)
+ * Player Table Display
+ * /commander/player/[tableNumber]?venue=VENUE_ID
+ *
+ * Clean read-only player-facing table tablet display:
+ * - Shows ALL seated players (active, paused, meal_break) with drift-free timers & status badges
+ * - Displays live High Hand banner, Waitlist count, and active dealer
+ * - Allows seated players to submit Food, Drink, or Chip Runner requests via POST /api/commander/services/request
+ * - PIN-gated switch to Dealer Mode (/commander/dealer/[tableNumber]) — never exposes unguarded staff write actions or triggers 401 login redirects
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import Script from 'next/script';
-import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
+import {
+  UtensilsCrossed, Coins, Coffee, Lock, Loader2, Trophy, Users,
+  Pause, AlertTriangle, X, CheckCircle2, Delete
+} from 'lucide-react';
+import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffData } from '../../../src/lib/commander/clientAuth';
-import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import { createClient } from '@supabase/supabase-js';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-/* ─── Supabase client for Realtime (no auth needed for display) ── */
-/* GUARD: createClient must NOT run during SSG - localStorage doesn't exist on server */
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
-const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey) ? createClient(supabaseUrl, supabaseAnonKey) : null;
+const supabase = (typeof window !== 'undefined' && supabaseUrl && supabaseAnonKey)
+  ? createClient(supabaseUrl, supabaseAnonKey)
+  : null;
 
 function formatCountdown(seconds) {
   if (seconds === null || seconds === undefined) return '--:--';
@@ -60,9 +39,9 @@ function formatCountdown(seconds) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-function formatElapsed(startedAt) {
+function formatElapsed(startedAt, nowMs) {
   if (!startedAt) return '--:--';
-  const elapsed = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
+  const elapsed = Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 1000));
   const h = Math.floor(elapsed / 3600);
   const m = Math.floor((elapsed % 3600) / 60);
   const s = elapsed % 60;
@@ -79,7 +58,8 @@ function getSeatPositions(count) {
   return positions;
 }
 
-function getTimeColor(seconds) {
+function getTimeColor(seconds, status) {
+  if (status === 'paused' || status === 'meal_break') return '#22D3EE';
   if (seconds === null || seconds === undefined) return '#2A4560';
   if (seconds <= 0) return '#EF4444';
   if (seconds <= 300) return '#EF4444';
@@ -87,11 +67,9 @@ function getTimeColor(seconds) {
   return '#31A24C';
 }
 
-function formatDealerTime(startedAt) {
+function formatDealerTime(startedAt, nowMs) {
   if (!startedAt) return '';
-  const start = new Date(startedAt);
-  const now = new Date();
-  const diffMs = now - start;
+  const diffMs = Math.max(0, nowMs - new Date(startedAt).getTime());
   const minutes = Math.floor(diffMs / 60000);
   if (minutes < 1) return 'Just Started';
   if (minutes < 60) return `${minutes}m`;
@@ -100,294 +78,135 @@ function formatDealerTime(startedAt) {
   return `${hours}h ${mins}m`;
 }
 
-/* ── QR Scanner Modal ── */
-function QRScannerModal({ onScan, onClose, title, subtitle }) {
-  const videoRef = useRef(null);
-  const canvasRef = useRef(null);
-  const streamRef = useRef(null);
-  const [error, setError] = useState(null);
-  const [scanning, setScanning] = useState(true);
-
-  useEffect(() => {
-    let animFrame;
-    let active = true;
-
-    const startCamera = async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-        });
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-        }
-      } catch (err) {
-        console.warn('Camera error:', err);
-        setError('Camera Access Denied. Please Allow Camera Access To Scan QR Codes.');
-        return;
-      }
-
-      // Scan loop
-      const scan = () => {
-        if (!active || !videoRef.current || !canvasRef.current) return;
-        const video = videoRef.current;
-        const canvas = canvasRef.current;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-
-        if (video.readyState === video.HAVE_ENOUGH_DATA) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-          if (typeof window.jsQR === 'function') {
-            const code = window.jsQR(imageData.data, imageData.width, imageData.height, {
-              inversionAttempts: 'dontInvert'
-            });
-            if (code?.data) {
-              setScanning(false);
-              onScan(code.data);
-              return;
-            }
-          }
-        }
-        animFrame = requestAnimationFrame(scan);
-      };
-
-      if (videoRef.current) {
-        videoRef.current.onloadeddata = () => {
-          if (active) scan();
-        };
-      }
-    };
-
-    startCamera();
-
-    return () => {
-      active = false;
-      if (animFrame) cancelAnimationFrame(animFrame);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach(t => t.stop());
-      }
-    };
-  }, [onScan]);
-
-  return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 9999,
-      background: 'rgba(0,0,0,0.9)', display: 'flex', flexDirection: 'column',
-      alignItems: 'center', justifyContent: 'center', padding: '20px'
-    }}>
-      <h2 style={{ color: '#fff', fontSize: '20px', fontWeight: 700, marginBottom: '16px' }}>
-        {title || 'Scan Card'}
-      </h2>
-      <p style={{ color: '#BDD0E2', fontSize: '14px', marginBottom: '20px', textAlign: 'center' }}>
-        {subtitle || 'Hold The Member Card QR Code In Front Of The Camera'}
-      </p>
-
-      {error ? (
-        <div style={{
-          background: '#3A1010', border: '2px solid #EF4444', borderRadius: '12px',
-          padding: '20px', color: '#EF4444', maxWidth: '400px', textAlign: 'center'
-        }}>
-          <p>{error}</p>
-          <button onClick={onClose} style={{
-            marginTop: '16px', padding: '10px 24px', background: '#EF4444',
-            color: '#fff', border: 'none', borderRadius: '8px', cursor: 'pointer',
-            fontWeight: 600
-          }}>Close</button>
-        </div>
-      ) : (
-        <>
-          <div style={{
-            position: 'relative', width: '100%', maxWidth: '400px',
-            aspectRatio: '4/3', borderRadius: '16px', overflow: 'hidden',
-            border: scanning ? '3px solid #22D3EE' : '3px solid #31A24C'
-          }}>
-            <video
-              ref={videoRef}
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              playsInline
-              muted
-            />
-            {scanning && (
-              <div style={{
-                position: 'absolute', left: '10%', right: '10%', height: '2px',
-                background: '#22D3EE', boxShadow: '0 0 8px #22D3EE',
-                animation: 'scanLine 2s linear infinite'
-              }} />
-            )}
-            <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} viewBox="0 0 100 100">
-              <path d="M20 5 L5 5 L5 20" fill="none" stroke="#22D3EE" strokeWidth="1.5" strokeLinecap="round" />
-              <path d="M80 5 L95 5 L95 20" fill="none" stroke="#22D3EE" strokeWidth="1.5" strokeLinecap="round" />
-              <path d="M20 95 L5 95 L5 80" fill="none" stroke="#22D3EE" strokeWidth="1.5" strokeLinecap="round" />
-              <path d="M80 95 L95 95 L95 80" fill="none" stroke="#22D3EE" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          </div>
-          <canvas ref={canvasRef} style={{ display: 'none' }} />
-        </>
-      )}
-
-      <button onClick={onClose} style={{
-        marginTop: '24px', padding: '12px 32px', background: 'transparent',
-        color: '#BDD0E2', border: '2px solid #2A4560', borderRadius: '10px',
-        cursor: 'pointer', fontWeight: 600, fontSize: '16px'
-      }}>Cancel</button>
-    </div>
-  );
-}
-
-/* ── Player Info Modal (tap occupied seat) ── */
-function PlayerInfoModal({ player, venueType, onRemove, onClose }) {
-  const [confirming, setConfirming] = useState(false);
-  const isTexas = venueType === 'texas';
-  const t = player.time_remaining;
-  const color = isTexas ? getTimeColor(t) : '#22D3EE';
-
-  return (
-    <div style={{
-      position: 'fixed', inset: 0, zIndex: 9998,
-      background: 'rgba(0,0,0,0.85)', display: 'flex',
-      alignItems: 'center', justifyContent: 'center', padding: '20px'
-    }} onClick={onClose}>
-      <div style={{
-        background: '#1C1C1E', borderRadius: '16px', border: `2px solid ${color}40`,
-        padding: '24px', maxWidth: '360px', width: '100%',
-        boxShadow: '0 8px 40px rgba(0,0,0,0.6)'
-      }} onClick={e => e.stopPropagation()}>
-        <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-          <div style={{
-            width: '64px', height: '64px', borderRadius: '50%',
-            background: `${color}15`, border: `3px solid ${color}50`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            margin: '0 auto 12px', fontSize: '24px', fontWeight: 700, color
-          }}>
-            S{player.seat_number}
-          </div>
-          <p style={{ fontSize: '18px', fontWeight: 700, color: '#fff' }}>{player.player_name}</p>
-          {player.membership_tier && (
-            <p style={{ fontSize: '12px', color: '#BDD0E2', marginTop: '4px' }}>
-              {player.membership_tier} Member
-            </p>
-          )}
-        </div>
-
-        <div style={{
-          background: `${color}10`, borderRadius: '12px', border: `1px solid ${color}30`,
-          padding: '16px', textAlign: 'center', marginBottom: '16px'
-        }}>
-          <p style={{ fontSize: '12px', color: '#BDD0E2', marginBottom: '4px' }}>
-            {isTexas ? 'Time Remaining' : 'Playing For'}
-          </p>
-          <p style={{ fontSize: '32px', fontFamily: 'monospace', fontWeight: 700, color }}>
-            {isTexas ? formatCountdown(t) : formatElapsed(player.started_at)}
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <button onClick={onClose} style={{
-            flex: 1, padding: '12px', borderRadius: '10px',
-            background: '#2A4560', color: '#fff', border: 'none',
-            fontWeight: 600, fontSize: '14px', cursor: 'pointer'
-          }}>Close</button>
-
-          {!confirming ? (
-            <button onClick={() => setConfirming(true)} style={{
-              flex: 1, padding: '12px', borderRadius: '10px',
-              background: '#3A1515', color: '#EF4444', border: '2px solid #EF444440',
-              fontWeight: 600, fontSize: '14px', cursor: 'pointer'
-            }}>Remove Player</button>
-          ) : (
-            <button onClick={() => onRemove(player)} style={{
-              flex: 1, padding: '12px', borderRadius: '10px',
-              background: '#EF4444', color: '#fff', border: 'none',
-              fontWeight: 600, fontSize: '14px', cursor: 'pointer',
-              animation: 'fadeIn 0.2s ease'
-            }}>Confirm Remove</button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
+function extractErr(json, fallback) {
+  const e = json?.error;
+  if (!e) return json?.message || fallback;
+  if (typeof e === 'string') return e;
+  return e.message || fallback;
 }
 
 export default function PlayerTableDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-player-tableNumber'); }, []);
   const router = useRouter();
-  const { tableNumber } = router.query;
+  const { tableNumber, venue: queryVenue } = router.query;
   const [players, setPlayers] = useState([]);
   const [table, setTable] = useState(null);
-  const [now, setNow] = useClientNow();
   const [dealer, setDealer] = useState(null);
+  const [venueName, setVenueName] = useState('');
   const [venueType, setVenueType] = useState('texas');
-  const [showScanner, setShowScanner] = useState(false);
-  const [scanMode, setScanMode] = useState('dealer'); // 'dealer' or 'player'
-  const [targetSeat, setTargetSeat] = useState(null); // seat number for player scan
-  const [scanStatus, setScanStatus] = useState(null); // { type: 'success'|'error'|'loading', message }
-  const [selectedPlayer, setSelectedPlayer] = useState(null); // for player info modal
+  const [highHand, setHighHand] = useState(null);
+  const [waitlistCount, setWaitlistCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState(null);
+  const [now, setNow] = useClientNow();
+  const [nowMs, setNowMs] = useState(0);
+  const lastFetchAtRef = useRef(0);
   const wakeLockRef = useRef(null);
+
+  // Read-only Player Info modal (shows timer + quick service request for that seat)
+  const [selectedPlayer, setSelectedPlayer] = useState(null);
+
+  // Player Service Request Drawer (Food / Drink / Chip Runner)
+  const [serviceModalOpen, setServiceModalOpen] = useState(false);
+  const [serviceSeat, setServiceSeat] = useState('');
+  const [serviceType, setServiceType] = useState('food');
+  const [serviceNotes, setServiceNotes] = useState('');
+  const [serviceSending, setServiceSending] = useState(false);
+  const [statusToast, setStatusToast] = useState(null);
+
+  // PIN-Gated Switch To Dealer Mode
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinValue, setPinValue] = useState('');
+  const [pinError, setPinError] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
 
   const isTexas = venueType === 'texas';
 
-  // Fetch all tablet data (table info, sessions, dealer) in one call
-  const fetchData = useCallback(async () => {
-    if (!tableNumber) return;
+  // Resolve venue_id from ?venue= query param or staff storage without triggering duplicate fetch loops
+  const [staffVenueId] = useState(() => {
+    try { return getStaffData()?.venue_id || null; } catch { return null; }
+  });
+  const effectiveVenueId = queryVenue || table?.venue_id || staffVenueId || null;
+  const venueIdRef = useRef(effectiveVenueId);
+  useEffect(() => { venueIdRef.current = effectiveVenueId; }, [effectiveVenueId]);
+
+  useEffect(() => {
+    if (!statusToast) return;
+    const t = setTimeout(() => setStatusToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [statusToast]);
+
+  // Fetch all tablet data via plain public fetch (NEVER commanderFetch on unauthenticated player tablets)
+  const fetchData = useCallback(async (signal) => {
+    if (!router.isReady || !tableNumber) return;
     try {
-      const venueParam = table?.venue_id ? `&venue_id=${table.venue_id}` : '';
-      const json = await commanderFetchJSON(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`);
-      if (json.success) {
-        setPlayers(asArray(apiData(json).players));
-        setTable(apiData(json).table || null);
-        setDealer(apiData(json).dealer || null);
-        if (apiData(json).venue_type) setVenueType(apiData(json).venue_type);
+      const vid = queryVenue || venueIdRef.current || '';
+      const venueParam = vid ? `&venue_id=${encodeURIComponent(vid)}` : '';
+      const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
+      const res = await fetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setFetchError(extractErr(json, 'Connection Issue — Retrying...'));
+        setLoading(false);
+        return;
       }
-    } catch (err) { console.warn(err); }
-  }, [tableNumber, table?.venue_id]);
+      const d = apiData(json);
+      setPlayers(asArray(d.players));
+      setTable(d.table || null);
+      setDealer(d.dealer || null);
+      if (d.venue_name) setVenueName(d.venue_name);
+      if (d.venue_type) setVenueType(d.venue_type);
+      setHighHand(d.high_hand || null);
+      setWaitlistCount(Number(d.waitlist_count) || 0);
+      lastFetchAtRef.current = Date.now();
+      setNowMs(Date.now());
+      setFetchError(null);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[player/[tableNumber]]', err);
+        setFetchError('Connection Lost — Retrying...');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [router.isReady, tableNumber, queryVenue]);
 
   useEffect(() => {
-    if (!tableNumber) return;
-    fetchData();
-    const poll = setInterval(fetchData, 30000); // fallback - Supabase Realtime handles instant updates
-    return () => clearInterval(poll);
-  }, [tableNumber, fetchData]);
+    if (!router.isReady || !tableNumber) return;
+    const ctrl = new AbortController();
+    fetchData(ctrl.signal);
+    const poll = setInterval(() => fetchData(ctrl.signal), 15000);
+    return () => {
+      ctrl.abort();
+      clearInterval(poll);
+    };
+  }, [router.isReady, tableNumber, fetchData]);
 
-  // Local ticker (countdown for Texas, re-render for elapsed display)
+  // Monotonic 1s UI clock (no state mutation of player objects)
   useEffect(() => {
+    setNowMs(Date.now());
     const ticker = setInterval(() => {
-      if (isTexas) {
-        setPlayers(prev => prev.map(p => ({
-          ...p,
-          time_remaining: p.time_remaining !== null && p.time_remaining !== undefined
-            ? Math.max(0, p.time_remaining - 1) : null
-        })));
-      }
       setNow(new Date());
+      setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(ticker);
-  }, [isTexas]);
+  }, [setNow]);
 
-  // Commander Data Bus - instant sync for player and dealer changes
-  const [syncVenueId] = useState(() => {
-    try { return getStaffData().venue_id; } catch { return table?.venue_id || null; }
-  });
-  useCommanderSync(syncVenueId || table?.venue_id || '', fetchData, { entities: ['tables', 'dealers'] });
+  useCommanderSync(effectiveVenueId || '', () => fetchData(), { entities: ['tables', 'dealers', 'high_hands'] });
 
-  /* ─── Supabase Realtime - mirrors tablet/[tableNumber].js ──────── */
-  // Coalesce bursts of change events into a single refetch.
+  // Supabase Realtime with debounced refetch
   const refetchTimer = useRef(null);
   const scheduleRefetch = useCallback(() => {
     if (refetchTimer.current) clearTimeout(refetchTimer.current);
     refetchTimer.current = setTimeout(() => { fetchData(); }, 400);
   }, [fetchData]);
 
-  const realtimeVenueId = table?.venue_id || syncVenueId || null;
-
   useEffect(() => {
-    if (!supabase || !tableNumber) return;
+    if (!supabase || !router.isReady || !tableNumber) return;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
+    let reconnectTimer = null;
 
     function connectChannel() {
       if (currentChannel) {
@@ -398,30 +217,33 @@ export default function PlayerTableDisplay() {
         .on('postgres_changes', {
           event: '*', schema: 'public',
           table: 'commander_table_sessions',
-          filter: `table_number=eq.${tableNumber}` }, () => scheduleRefetch())
+          filter: `table_number=eq.${tableNumber}`
+        }, () => scheduleRefetch())
         .on('postgres_changes', {
           event: '*', schema: 'public',
           table: 'commander_dealer_rotations',
-          filter: `table_number=eq.${tableNumber}` }, () => scheduleRefetch());
-      if (realtimeVenueId) {
+          filter: `table_number=eq.${tableNumber}`
+        }, () => scheduleRefetch());
+      if (effectiveVenueId) {
         channel = channel
           .on('postgres_changes', {
             event: '*', schema: 'public',
             table: 'commander_games',
-            filter: `venue_id=eq.${realtimeVenueId}` }, () => scheduleRefetch())
+            filter: `venue_id=eq.${effectiveVenueId}`
+          }, () => scheduleRefetch())
           .on('postgres_changes', {
             event: '*', schema: 'public',
-            table: 'commander_floor_calls',
-            filter: `venue_id=eq.${realtimeVenueId}` }, () => scheduleRefetch());
+            table: 'commander_high_hands',
+            filter: `venue_id=eq.${effectiveVenueId}`
+          }, () => scheduleRefetch());
       }
       channel.subscribe((status) => {
         if (status === 'SUBSCRIBED') {
           reconnects = 0;
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.warn(`[Player] Realtime channel error: ${status}`);
           if (reconnects < MAX_RECONNECT) {
             reconnects++;
-            setTimeout(connectChannel, 3000 * reconnects);
+            reconnectTimer = setTimeout(connectChannel, 3000 * reconnects);
           }
         }
       });
@@ -430,348 +252,324 @@ export default function PlayerTableDisplay() {
 
     connectChannel();
     return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (refetchTimer.current) clearTimeout(refetchTimer.current);
-      if (currentChannel) supabase.removeChannel(currentChannel);
+      if (currentChannel) {
+        try { supabase.removeChannel(currentChannel); } catch { /* ignore */ }
+      }
     };
-  }, [tableNumber, realtimeVenueId, scheduleRefetch]);
+  }, [router.isReady, tableNumber, effectiveVenueId, scheduleRefetch]);
 
-  // Wake lock
+  // Wake lock with proper visibilitychange cleanup (zero listener leak!)
   useEffect(() => {
     const requestWakeLock = async () => {
       try {
         if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen');
-      } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      } catch { /* unsupported */ }
     };
     requestWakeLock();
-    document.addEventListener('visibilitychange', () => {
+    const handleVisibility = () => {
       if (document.visibilityState === 'visible') requestWakeLock();
-    });
-    return () => { wakeLockRef.current?.release(); };
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      try { wakeLockRef.current?.release(); } catch { /* ignore */ }
+    };
   }, []);
 
-  // Handle dealer QR scan
-  const handleDealerScan = useCallback(async (qrData) => {
-    setShowScanner(false);
-    setScanStatus({ type: 'loading', message: 'Scanning...' });
+  // Monotonic remaining time calculation (freezes when paused or meal_break)
+  const getLiveRemaining = (player) => {
+    if (!player || player.time_remaining === null || player.time_remaining === undefined) return null;
+    const st = player.status || player.session_status || 'active';
+    if (st === 'paused' || st === 'meal_break') return Math.max(0, player.time_remaining);
+    if (!lastFetchAtRef.current || !nowMs) return Math.max(0, player.time_remaining);
+    const elapsed = Math.max(0, Math.floor((nowMs - lastFetchAtRef.current) / 1000));
+    return Math.max(0, player.time_remaining - elapsed);
+  };
 
+  // Submit Player Service Request (Food / Drink / Chip Runner)
+  const submitServiceRequest = async () => {
+    if (!effectiveVenueId || !tableNumber) {
+      setStatusToast({ type: 'error', text: 'Table Venue Not Loaded Yet.' });
+      return;
+    }
+    setServiceSending(true);
     try {
-      const res = await commanderFetch('/api/commander/dealer/scan-in', {
+      const res = await fetch('/api/commander/services/request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          qr_code: qrData,
-          table_number: parseInt(tableNumber),
-          venue_id: table?.venue_id
+          venue_id: effectiveVenueId,
+          table_number: parseInt(tableNumber, 10),
+          seat_number: serviceSeat ? parseInt(serviceSeat, 10) : null,
+          request_type: serviceType,
+          source: 'table_tablet',
+          details: serviceNotes.trim() ? { notes: serviceNotes.trim() } : {}
         })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-
-      if (json.success) {
-        setDealer(apiData(json).dealer);
-        setScanStatus({ type: 'success', message: `${apiData(json).dealer.name} Is Now Dealing` });
-        broadcastChange('dealers');
-        broadcastChange('tables');
-      } else {
-        setScanStatus({ type: 'error', message: json.error || 'Scan Failed' });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setStatusToast({ type: 'error', text: extractErr(json, 'Service Request Failed') });
+        return;
       }
-    } catch (err) {
-      setScanStatus({ type: 'error', message: 'Network Error. Please Try Again.' });
+      const typeLabel = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
+      setStatusToast({ type: 'success', text: `${typeLabel} Requested For Table ${tableNumber}${serviceSeat ? ` Seat ${serviceSeat}` : ''}!` });
+      setServiceModalOpen(false);
+      setServiceNotes('');
+    } catch {
+      setStatusToast({ type: 'error', text: 'Network Error. Please Try Again.' });
+    } finally {
+      setServiceSending(false);
     }
+  };
 
-    setTimeout(() => setScanStatus(null), 4000);
-  }, [tableNumber, table]);
-
-  // Handle player QR scan
-  const handlePlayerScan = useCallback(async (qrData) => {
-    setShowScanner(false);
-    setScanStatus({ type: 'loading', message: 'Scanning Player...' });
-
+  // PIN-Gated Switch To Dealer Mode
+  const handleVerifyDealerPin = async () => {
+    if (!pinValue || pinValue.length !== 4) {
+      setPinError('Enter 4-Digit Staff PIN');
+      return;
+    }
+    setPinBusy(true);
+    setPinError('');
     try {
-      const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
+      const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          qr_code: qrData,
-          table_number: parseInt(tableNumber),
-          seat_number: targetSeat || undefined,
-          venue_id: table?.venue_id
-        })
+        body: JSON.stringify({ pin_code: pinValue, venue_id: effectiveVenueId })
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-
-      if (json.success) {
-        const d = json.data;
-        setScanStatus({
-          type: 'success',
-          message: `${d.player_name} Seated At S${d.seat_number}${d.time_allocated_minutes ? ` (${d.time_allocated_minutes}m)` : ''}`
-        });
-        setTargetSeat(null);
-        broadcastChange('tables');
+      const json = await res.json().catch(() => ({}));
+      const staffObj = apiData(json).staff;
+      if (res.ok && json.success && staffObj) {
+        setPinModalOpen(false);
+        setPinValue('');
+        router.push(`/commander/dealer/${tableNumber}`);
       } else {
-        setScanStatus({ type: 'error', message: json.error || 'Scan Failed' });
+        setPinError(extractErr(json, 'Invalid Staff PIN'));
       }
-    } catch (err) {
-      setScanStatus({ type: 'error', message: 'Network Error. Please Try Again.' });
+    } catch {
+      setPinError('Network Error — Try Again');
+    } finally {
+      setPinBusy(false);
     }
+  };
 
-    setTimeout(() => setScanStatus(null), 4000);
-  }, [tableNumber, table, targetSeat]);
-
-  // Handle player removal
-  const handleRemovePlayer = useCallback(async (player) => {
-    setSelectedPlayer(null);
-    setScanStatus({ type: 'loading', message: 'Removing Player...' });
-
+  const goFullscreen = () => {
     try {
-      const res = await commanderFetch('/api/commander/dealer/player-unseat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: player.session_id, venue_id: table?.venue_id })
-      });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-
-      if (json.success) {
-        const d = json.data;
-        let msg = `${d.player_name} Removed (${d.elapsed_minutes}m Played)`;
-        if (d.unused_minutes_returned > 0) msg += ` · ${d.unused_minutes_returned}m Returned`;
-        if (d.comp_earned > 0) msg += ` · $${d.comp_earned} Comp`;
-        setScanStatus({ type: 'success', message: msg });
-        broadcastChange('tables');
-      } else {
-        setScanStatus({ type: 'error', message: json.error || 'Remove Failed' });
-      }
-    } catch (err) {
-      setScanStatus({ type: 'error', message: 'Network Error. Please Try Again.' });
-    }
-
-    setTimeout(() => setScanStatus(null), 5000);
-  }, [table?.venue_id]);
-
-  // Open scanner
-  const openDealerScanner = (e) => {
-    e.stopPropagation();
-    setScanMode('dealer');
-    setTargetSeat(null);
-    setShowScanner(true);
+      const p = document.documentElement.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
   };
 
-  const openPlayerScanner = (e, seatNum) => {
-    e?.stopPropagation();
-    setScanMode('player');
-    setTargetSeat(seatNum || null);
-    setShowScanner(true);
-  };
-
-  // Tap occupied seat
-  const handleSeatTap = (e, player) => {
-    e.stopPropagation();
-    setSelectedPlayer(player);
-  };
-
-  const goFullscreen = () => document.documentElement.requestFullscreen?.();
   const maxSeats = table?.max_seats || 9;
   const seatPositions = getSeatPositions(maxSeats);
+
+  // Immutable sorted player list for bottom bar (NEVER mutate React state array!)
+  const sortedPlayers = [...players].sort((a, b) => {
+    if (isTexas) return (getLiveRemaining(a) ?? Infinity) - (getLiveRemaining(b) ?? Infinity);
+    return new Date(a.started_at || 0).getTime() - new Date(b.started_at || 0).getTime();
+  });
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#040D18] flex items-center justify-center">
+        <div className="text-center">
+          <Loader2 className="w-10 h-10 text-[#86DAFF] animate-spin mx-auto mb-3" />
+          <p className="text-sm text-[#BDD0E2]">Loading Table {tableNumber || ''}...</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
       <SEOHead
-        title="Commander - Details"
-        description="Club Commander Poker Room Management Tool."
+        title={`Table ${tableNumber || ''} — Player Display | Club Commander`}
+        description="Read-Only Player Table Display With Live Timers, High Hand, And Service Requests."
         noindex={true}
       />
 
-      <Script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js" strategy="beforeInteractive" />
-
       <InlineStyle css={`
         body { overflow: hidden; }
-        @keyframes pulse-expired { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        @keyframes pulse-expired { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
         .expired-pulse { animation: pulse-expired 1s ease-in-out infinite; }
         @keyframes ring-pulse { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(1.4); opacity: 0; } }
-        @keyframes scanLine { 0% { top: 10%; } 100% { top: 90%; } }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
-        @keyframes seat-glow { 0%, 100% { border-color: rgba(34,211,238,0.15); } 50% { border-color: rgba(34,211,238,0.4); } }
-        .empty-seat-pulse { animation: seat-glow 3s ease-in-out infinite; }
       `} />
 
       <div onClick={goFullscreen}
-        className="h-screen bg-[#0A0A0A] text-white font-['Inter'] select-none overflow-hidden flex flex-col">
+        className="h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none overflow-hidden flex flex-col">
 
         {/* Header */}
         <div className="bg-[#0C55C0] px-6 py-3 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-4">
-            <h1 className="text-2xl font-bold">Table {tableNumber}</h1>
-            <span className="text-sm opacity-80">
-              {table?.game_type || 'NLH'} {table?.stakes || ''} - {players.length}/{maxSeats}
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-2xl font-bold text-white">Table {tableNumber}</h1>
+            <span className="text-sm text-white/85 truncate">
+              {venueName ? `${venueName} · ` : ''}{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''} · {players.length}/{maxSeats}
             </span>
             {!isTexas && (
-              <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full uppercase tracking-wider">
+              <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold">
                 {venueType === 'charity' ? 'Charity' : 'Home Game'}
               </span>
             )}
+            {waitlistCount > 0 && (
+              <span className="inline-flex items-center gap-1 text-xs bg-[#040D18]/40 border border-[#86DAFF]/40 text-[#86DAFF] px-2.5 py-0.5 rounded-full font-bold">
+                <Users className="w-3.5 h-3.5" /> {waitlistCount} Waiting
+              </span>
+            )}
           </div>
-          <p className="text-2xl font-mono font-bold tabular-nums">
-            {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-          </p>
-        </div>
-
-        {/* Dealer Banner */}
-        <div style={{
-          background: dealer ? '#1a2a1a' : '#1a1a2a',
-          borderBottom: `2px solid ${dealer ? '#31A24C40' : '#22D3EE30'}`,
-          padding: '8px 16px',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          flexShrink: 0
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{
-              width: '36px', height: '36px', borderRadius: '50%',
-              background: dealer ? '#31A24C20' : '#22D3EE15',
-              border: `2px solid ${dealer ? '#31A24C50' : '#22D3EE30'}`,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              overflow: 'hidden'
-            }}>
-              {dealer?.photo_url ? (
-                <img src={dealer.photo_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={dealer ? '#31A24C' : '#22D3EE'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-                  <circle cx="12" cy="7" r="4" />
-                </svg>
-              )}
-            </div>
-            <div>
-              {dealer ? (
-                <>
-                  <p style={{ fontSize: '14px', fontWeight: 700, color: '#fff', lineHeight: 1.2 }}>
-                    {dealer.name}
-                  </p>
-                  <p style={{ fontSize: '11px', color: '#BDD0E2', lineHeight: 1.2 }}>
-                    Dealer · {formatDealerTime(dealer.started_at)}
-                  </p>
-                </>
-              ) : (
-                <p style={{ fontSize: '14px', color: '#888', fontWeight: 500 }}>No Dealer Assigned</p>
-              )}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: '8px' }}>
-            {/* Scan Player button */}
+          <div className="flex items-center gap-3">
+            <p className="text-2xl font-mono font-bold tabular-nums text-white">
+              {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
+            </p>
             <button
-              onClick={(e) => openPlayerScanner(e)}
-              style={{
-                padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-                fontWeight: 600, fontSize: '13px', border: 'none',
-                background: '#22D3EE', color: '#000',
-                transition: 'all 0.2s'
-              }}
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setPinValue(''); setPinError(''); setPinModalOpen(true); }}
+              aria-label="Dealer Mode"
+              title="Switch To Dealer Mode (PIN Required)"
+              className="px-3 py-1.5 rounded-lg bg-[#040D18]/40 border border-white/25 text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#040D18]/60"
             >
-              Scan Player
-            </button>
-
-            {/* Change Dealer button */}
-            <button
-              onClick={openDealerScanner}
-              style={{
-                padding: '8px 16px', borderRadius: '8px', cursor: 'pointer',
-                fontWeight: 600, fontSize: '13px', border: 'none',
-                background: dealer ? '#2A4560' : '#22D3EE',
-                color: dealer ? '#fff' : '#000',
-                transition: 'all 0.2s'
-              }}
-            >
-              {dealer ? 'Change Dealer' : 'Scan Dealer'}
+              <Lock className="w-3.5 h-3.5" /> Dealer Mode
             </button>
           </div>
         </div>
 
-        {/* Scan Status Toast */}
-        {scanStatus && (
-          <div style={{
-            position: 'absolute', top: '120px', left: '50%', transform: 'translateX(-50%)',
-            padding: '12px 24px', borderRadius: '12px', zIndex: 100,
-            background: scanStatus.type === 'success' ? '#1a3a1a' : scanStatus.type === 'error' ? '#3a1a1a' : '#1a1a3a',
-            border: `2px solid ${scanStatus.type === 'success' ? '#31A24C' : scanStatus.type === 'error' ? '#EF4444' : '#22D3EE'}`,
-            color: '#fff', fontWeight: 600, fontSize: '14px',
-            animation: 'fadeIn 0.3s ease', whiteSpace: 'nowrap',
-            boxShadow: '0 4px 20px rgba(0,0,0,0.5)'
-          }}>
-            {scanStatus.type === 'success' ? '✓ ' : scanStatus.type === 'error' ? '✗ ' : ''}
-            {scanStatus.message}
+        {/* Dealer + High Hand + Player Service Bar */}
+        <div className="bg-[#0A1829] border-b border-[#445E77] px-5 py-2.5 flex items-center justify-between gap-4 flex-shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="flex items-center gap-2.5">
+              <div className={`w-9 h-9 rounded-full flex items-center justify-center border-2 ${dealer ? 'bg-[#31A24C]/20 border-[#31A24C]/60 text-[#31A24C]' : 'bg-[#132A42] border-[#445E77] text-[#BDD0E2]'} font-bold text-sm`}>
+                D
+              </div>
+              <div>
+                <p className="text-sm font-bold text-white leading-tight">{dealer?.name || 'No Dealer Assigned'}</p>
+                {dealer?.started_at && (
+                  <p className="text-xs text-[#BDD0E2] leading-tight">Dealer · {formatDealerTime(dealer.started_at, nowMs || Date.now())}</p>
+                )}
+              </div>
+            </div>
+
+            {highHand && (
+              <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#040D18] border border-[#22D3EE]/40">
+                <Trophy className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
+                <span className="text-xs font-bold text-[#22D3EE] uppercase">High Hand:</span>
+                <span className="text-xs font-semibold text-white truncate max-w-[200px]">
+                  {highHand.notes || highHand.cards || 'Active'}
+                  {highHand.prize_amount ? ` ($${Number(highHand.prize_amount).toLocaleString()})` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setServiceType('food'); setServiceSeat(''); setServiceModalOpen(true); }}
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#F2F7FF] flex items-center gap-1.5 active:bg-[#1B3753]"
+            >
+              <UtensilsCrossed className="w-4 h-4 text-[#86DAFF]" /> Food / Drink
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); setServiceType('chips'); setServiceSeat(''); setServiceModalOpen(true); }}
+              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 active:bg-[#0A4AA8]"
+            >
+              <Coins className="w-4 h-4" /> Chip Runner
+            </button>
+          </div>
+        </div>
+
+        {/* Non-fatal Connection Banner */}
+        {fetchError && (
+          <div className="bg-[#EF4444]/15 border-b border-[#EF4444]/40 px-5 py-1.5 flex items-center justify-center gap-2 text-xs text-[#EF4444] font-semibold">
+            <AlertTriangle className="w-3.5 h-3.5" /> {fetchError}
           </div>
         )}
 
-        {/* Main: Seat Map with Timers */}
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
+        {/* Status Toast */}
+        {statusToast && (
+          <div className="fixed top-28 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-xl border-2 text-sm font-semibold text-white shadow-xl flex items-center gap-2"
+            style={{
+              background: statusToast.type === 'success' ? '#0A1829' : '#2A1015',
+              borderColor: statusToast.type === 'success' ? '#31A24C' : '#EF4444'
+            }}>
+            {statusToast.type === 'success'
+              ? <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
+              : <AlertTriangle className="w-4 h-4 text-[#EF4444]" />}
+            <span>{statusToast.text}</span>
+          </div>
+        )}
 
+        {/* Main: Read-Only Seat Map */}
+        <div className="flex-1 flex items-center justify-center p-6 overflow-hidden">
+          <div className="relative w-full max-w-2xl" style={{ aspectRatio: '16/10' }}>
             {/* Table felt */}
-            <div className="absolute inset-[10%] rounded-[50%] bg-[#1a3a1a]/30 border-2 border-[#2a5a2a]/40" />
+            <div className="absolute inset-[10%] rounded-[50%] bg-[#1a3a1a]/30 border-2 border-[#31A24C]/40" />
 
             {/* Center label */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
-              <p className="text-sm text-white/20 uppercase tracking-[0.3em]">T{tableNumber}</p>
-              {!isTexas && (
-                <p className="text-xs text-[#22D3EE]/30 mt-1">
-                  {venueType === 'charity' ? 'Charity Game' : 'Home Game'}
-                </p>
-              )}
+              <p className="text-base font-bold text-white/40 uppercase tracking-[0.25em]">Table {tableNumber}</p>
+              <p className="text-xs text-[#86DAFF]/70 font-semibold mt-1">
+                {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
+              </p>
             </div>
 
-            {/* Seat positions */}
+            {/* Seats */}
             {seatPositions.map(pos => {
               const player = players.find(p => p.seat_number === pos.seat);
-              const t = player?.time_remaining;
-              const color = isTexas ? getTimeColor(t) : '#22D3EE';
-              const isExpired = isTexas && t !== null && t !== undefined && t <= 0;
-              const isCritical = isTexas && t !== null && t !== undefined && t <= 300 && t > 0;
+              const t = getLiveRemaining(player);
+              const pStatus = player?.status || player?.session_status || 'active';
+              const isPaused = pStatus === 'paused';
+              const isMealBreak = pStatus === 'meal_break';
+              const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+              const isExpired = isTexas && !isPaused && !isMealBreak && t !== null && t <= 0;
+              const isCritical = isTexas && !isPaused && !isMealBreak && t !== null && t <= 300 && t > 0;
+              const missedBlinds = Number(player?.missed_blinds) || 0;
 
               return (
                 <div key={pos.seat} className="absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
-
                   {!player ? (
-                    /* Empty seat - tappable to scan player */
-                    <div
-                      className="w-16 h-16 rounded-full bg-white/3 border border-white/8 flex items-center justify-center cursor-pointer empty-seat-pulse"
-                      style={{ borderColor: 'rgba(34,211,238,0.15)' }}
-                      onClick={(e) => openPlayerScanner(e, pos.seat)}
-                    >
-                      <div className="flex flex-col items-center">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22D3EE" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" opacity="0.3">
-                          <path d="M12 5v14M5 12h14" />
-                        </svg>
-                        <span className="text-[10px] text-white/15 mt-0.5">{pos.seat}</span>
-                      </div>
+                    <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center">
+                      <span className="text-xs font-bold text-[#BDD0E2]/60">S{pos.seat}</span>
+                      <span className="text-[10px] text-[#BDD0E2]/40">Open</span>
                     </div>
                   ) : (
-                    /* Occupied seat - tappable for player info */
                     <>
                       <div
                         className={`relative w-16 h-16 rounded-full flex items-center justify-center border-2 cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
-                        style={{ backgroundColor: `${color}15`, borderColor: `${color}60` }}
-                        onClick={(e) => handleSeatTap(e, player)}
+                        style={{ backgroundColor: `${color}18`, borderColor: `${color}80` }}
+                        onClick={(e) => { e.stopPropagation(); setSelectedPlayer(player); }}
                       >
-                        <span className="text-base font-mono font-bold" style={{ color }}>
+                        <span className="text-sm font-mono font-bold tabular-nums" style={{ color }}>
                           {isTexas
                             ? (isExpired ? 'OUT' : formatCountdown(t))
-                            : formatElapsed(player.started_at)
-                          }
+                            : formatElapsed(player.started_at, nowMs || Date.now())}
                         </span>
 
                         {isCritical && (
                           <div className="absolute inset-0 rounded-full border-2 opacity-0"
                             style={{ borderColor: color, animation: 'ring-pulse 1.5s ease-out infinite' }} />
                         )}
+
+                        {missedBlinds > 0 && (
+                          <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.5 rounded-full bg-[#EF4444] text-white text-[10px] font-extrabold border border-[#040D18]">
+                            MB {missedBlinds}
+                          </span>
+                        )}
                       </div>
 
-                      <span className="text-xs text-white/70 mt-1 max-w-[80px] truncate text-center font-medium">
+                      <span className="text-xs text-white mt-1 max-w-[88px] truncate text-center font-semibold">
                         {player.player_name}
                       </span>
-                      <span className="text-[9px] text-white/30">S{pos.seat}</span>
+                      <div className="flex items-center gap-1 mt-0.5">
+                        <span className="text-[10px] text-[#BDD0E2]/70">S{pos.seat}</span>
+                        {isPaused && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#22D3EE]/20 text-[#22D3EE] text-[10px] font-bold">Paused</span>
+                        )}
+                        {isMealBreak && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#5AA9FF]/20 text-[#5AA9FF] text-[10px] font-bold">Meal</span>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>
@@ -780,68 +578,253 @@ export default function PlayerTableDisplay() {
           </div>
         </div>
 
-        {/* Player List at bottom */}
-        {players.length > 0 && (
-          <div className="bg-[#111] border-t border-white/10 px-6 py-3">
-            <div className="flex flex-wrap gap-4 justify-center">
-              {players
-                .sort((a, b) => {
-                  if (isTexas) return (a.time_remaining ?? Infinity) - (b.time_remaining ?? Infinity);
-                  // Charity: sort by longest playing first
-                  return new Date(a.started_at) - new Date(b.started_at);
-                })
-                .map(p => {
-                  const t = p.time_remaining;
-                  const color = isTexas ? getTimeColor(t) : '#22D3EE';
-                  const isExpired = isTexas && t !== null && t !== undefined && t <= 0;
-                  return (
-                    <div key={p.session_id || p.seat_number}
-                      className={`flex items-center gap-2 px-4 py-2 rounded-xl cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
-                      style={{ backgroundColor: `${color}10`, border: `2px solid ${color}30` }}
-                      onClick={(e) => handleSeatTap(e, p)}
-                    >
-                      <span className="text-xs text-white/50">S{p.seat_number}</span>
-                      <span className="text-sm font-medium text-white">{p.player_name?.split(' ')[0]}</span>
-                      <span className="text-lg font-mono font-bold" style={{ color }}>
-                        {isTexas
-                          ? (isExpired ? 'EXPIRED' : formatCountdown(t))
-                          : formatElapsed(p.started_at)
-                        }
-                      </span>
-                    </div>
-                  );
-                })}
+        {/* Bottom Player Roster Strip */}
+        {sortedPlayers.length > 0 && (
+          <div className="bg-[#0A1829] border-t border-[#445E77] px-5 py-2.5 flex-shrink-0">
+            <div className="flex flex-wrap gap-2.5 justify-center">
+              {sortedPlayers.map(p => {
+                const t = getLiveRemaining(p);
+                const pStatus = p.status || p.session_status || 'active';
+                const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
+                const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+                const isExpired = isTexas && !isPaused && t !== null && t <= 0;
+                return (
+                  <button
+                    key={p.session_id || p.seat_number}
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setSelectedPlayer(p); }}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
+                    style={{ backgroundColor: `${color}15`, border: `1px solid ${color}50` }}
+                  >
+                    <span className="text-xs text-[#BDD0E2]">S{p.seat_number}</span>
+                    <span className="text-sm font-semibold text-white">{p.player_name?.split(' ')[0]}</span>
+                    {pStatus === 'paused' && <Pause className="w-3.5 h-3.5 text-[#22D3EE]" />}
+                    {pStatus === 'meal_break' && <UtensilsCrossed className="w-3.5 h-3.5 text-[#5AA9FF]" />}
+                    <span className="text-base font-mono font-bold tabular-nums" style={{ color }}>
+                      {isTexas
+                        ? (isExpired ? 'EXPIRED' : formatCountdown(t))
+                        : formatElapsed(p.started_at, nowMs || Date.now())}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
-
-        {/* Branding */}
-        <div className="flex-shrink-0 py-1 text-center">
-          <p className="text-white/10 text-[10px] tracking-wider">Powered By Smarter.Poker</p>
-        </div>
       </div>
 
-      {/* QR Scanner Modal */}
-      {showScanner && (
-        <QRScannerModal
-          onScan={scanMode === 'dealer' ? handleDealerScan : handlePlayerScan}
-          onClose={() => { setShowScanner(false); setTargetSeat(null); }}
-          title={scanMode === 'dealer' ? 'Scan Dealer Card' : `Scan Player Card${targetSeat ? `, Seat ${targetSeat}` : ''}`}
-          subtitle={scanMode === 'dealer'
-            ? 'Hold The Employee Card QR Code In Front Of The Camera'
-            : 'Hold The Player Member Card QR Code In Front Of The Camera'
-          }
-        />
+      {/* Read-Only Player Info Modal (with Quick Seat Service Request, NO unguarded Remove Player!) */}
+      {selectedPlayer && (() => {
+        const t = getLiveRemaining(selectedPlayer);
+        const pStatus = selectedPlayer.status || selectedPlayer.session_status || 'active';
+        const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
+        return (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
+            onClick={() => setSelectedPlayer(null)}>
+            <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-sm w-full space-y-4"
+              onClick={e => e.stopPropagation()}>
+              <div className="text-center">
+                <div className="w-14 h-14 rounded-full mx-auto mb-2 flex items-center justify-center text-xl font-bold border-2"
+                  style={{ background: `${color}20`, borderColor: color, color }}>
+                  S{selectedPlayer.seat_number}
+                </div>
+                <h3 className="text-lg font-bold text-white">{selectedPlayer.player_name}</h3>
+                {pStatus !== 'active' && (
+                  <span className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#22D3EE]/15 text-[#22D3EE] text-xs font-bold">
+                    {pStatus === 'meal_break' ? 'On Meal Break' : 'Timer Paused'}
+                  </span>
+                )}
+              </div>
+
+              <div className="rounded-xl p-4 text-center border" style={{ background: `${color}10`, borderColor: `${color}40` }}>
+                <p className="text-xs text-[#BDD0E2] mb-1">{isTexas ? 'Time Remaining' : 'Playing For'}</p>
+                <p className="text-3xl font-mono font-bold tabular-nums" style={{ color }}>
+                  {isTexas ? formatCountdown(t) : formatElapsed(selectedPlayer.started_at, nowMs || Date.now())}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setServiceSeat(String(selectedPlayer.seat_number));
+                    setServiceType('food');
+                    setSelectedPlayer(null);
+                    setServiceModalOpen(true);
+                  }}
+                  className="py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-semibold flex items-center justify-center gap-1.5"
+                >
+                  <UtensilsCrossed className="w-4 h-4" /> Order Service
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPlayer(null)}
+                  className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-sm font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Player Service Request Modal */}
+      {serviceModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
+          onClick={() => setServiceModalOpen(false)}>
+          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-md w-full space-y-4"
+            onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-white">Table {tableNumber} Service Request</h3>
+              <button type="button" onClick={() => setServiceModalOpen(false)} aria-label="Close" className="p-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2]">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                { key: 'food', label: 'Food', Icon: UtensilsCrossed },
+                { key: 'drink', label: 'Drink', Icon: Coffee },
+                { key: 'chips', label: 'Chip Runner', Icon: Coins }
+              ].map(({ key, label, Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setServiceType(key)}
+                  className={`py-3.5 rounded-xl border-2 flex flex-col items-center gap-1.5 text-sm font-semibold ${serviceType === key
+                    ? 'bg-[#0C55C0]/25 border-[#86DAFF] text-white'
+                    : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                    }`}
+                >
+                  <Icon className="w-5 h-5 text-[#86DAFF]" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#BDD0E2] block mb-1.5">Seat Number (Optional)</label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {Array.from({ length: maxSeats }, (_, i) => String(i + 1)).map(s => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setServiceSeat(serviceSeat === s ? '' : s)}
+                    className={`py-2 rounded-lg text-sm font-bold border ${serviceSeat === s
+                      ? 'bg-[#0C55C0] border-[#86DAFF] text-white'
+                      : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                      }`}
+                  >
+                    S{s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-[#BDD0E2] block mb-1">Details (Optional)</label>
+              <input
+                type="text"
+                value={serviceNotes}
+                onChange={e => setServiceNotes(e.target.value)}
+                placeholder="Water, Coffee, Or Chip Amount..."
+                className="w-full px-4 py-3 rounded-xl bg-[#040D18] border border-[#445E77] text-white text-sm placeholder-[#BDD0E2]/50 focus:outline-none focus:border-[#86DAFF]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={submitServiceRequest}
+              disabled={serviceSending}
+              className="w-full py-3.5 rounded-xl bg-[#31A24C] text-white text-base font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {serviceSending ? <Loader2 className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+              Send Request
+            </button>
+          </div>
+        </div>
       )}
 
-      {/* Player Info Modal */}
-      {selectedPlayer && (
-        <PlayerInfoModal
-          player={selectedPlayer}
-          venueType={venueType}
-          onRemove={handleRemovePlayer}
-          onClose={() => setSelectedPlayer(null)}
-        />
+      {/* PIN-Gated Dealer Mode Switch Modal */}
+      {pinModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5"
+          onClick={() => setPinModalOpen(false)}>
+          <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
+            onClick={e => e.stopPropagation()}>
+            <div className="text-center">
+              <Lock className="w-8 h-8 text-[#86DAFF] mx-auto mb-2" />
+              <h3 className="text-lg font-bold text-white">Switch To Dealer Mode</h3>
+              <p className="text-xs text-[#BDD0E2] mt-1">Enter Staff 4-Digit PIN</p>
+            </div>
+
+            <div className="flex justify-center gap-2.5">
+              {[0, 1, 2, 3].map(i => (
+                <div key={i} className={`w-10 h-12 rounded-xl border-2 flex items-center justify-center ${pinValue.length > i ? 'bg-[#0C55C0] border-[#86DAFF]' : 'bg-[#040D18] border-[#445E77]'}`}>
+                  {pinValue.length > i && <div className="w-3 h-3 rounded-full bg-white" />}
+                </div>
+              ))}
+            </div>
+
+            {pinError && (
+              <p className="text-xs font-semibold text-[#EF4444] text-center">{pinError}</p>
+            )}
+
+            <div className="grid grid-cols-3 gap-2">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(d => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + d); setPinError(''); } }}
+                  className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold"
+                >
+                  {d}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => { setPinValue(''); setPinError(''); }}
+                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#EF4444] text-xs font-bold"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => { if (pinValue.length < 4) { setPinValue(v => v + '0'); setPinError(''); } }}
+                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-white text-xl font-bold"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                aria-label="Backspace"
+                onClick={() => { setPinValue(v => v.slice(0, -1)); setPinError(''); }}
+                className="py-3 rounded-xl bg-[#132A42] border border-[#445E77] text-[#86DAFF] flex items-center justify-center"
+              >
+                <Delete className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPinModalOpen(false)}
+                className="flex-1 py-3 rounded-xl bg-[#132A42] text-[#BDD0E2] text-sm font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleVerifyDealerPin}
+                disabled={pinBusy || pinValue.length !== 4}
+                className="flex-1 py-3 rounded-xl bg-[#0C55C0] text-white text-sm font-bold disabled:opacity-50 flex items-center justify-center gap-1.5"
+              >
+                {pinBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                Unlock
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

@@ -1,22 +1,28 @@
 /**
  * High Hands Tracker
  * /commander/high-hands
- * Record new high hands, verify, view current leader, history
+ * Live interval countdown clock, rollover engine, visual 52-card picker with
+ * automatic poker hand evaluator, verification, payout logging & history.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
-import { Plus, Trophy, CheckCircle2, Loader2, RefreshCw, Trash2, Star, X, Crown } from 'lucide-react';
+import {
+  Plus, Trophy, CheckCircle2, Loader2, RefreshCw, Trash2, Star, X, Crown,
+  Clock, DollarSign, Tv, Download, Search, Calendar, AlertTriangle, RotateCcw,
+  Spade, Heart, Diamond, Club, ShieldCheck
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
-import { getStaffData } from '../../src/lib/commander/clientAuth';
+import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
-import { useConfirmAction } from "../../src/components/commander/shared/ConfirmModal";
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
-import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import { businessDateKey } from '../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../src/hooks/useVenueTimeZone';
+import useClientNow from '../../src/hooks/useClientNow';
+import { apiData, asArray, readJson } from '../../src/lib/commander/apiShape';
 
 const HAND_RANKS = [
   'Royal Flush', 'Straight Flush', 'Four of a Kind', 'Full House',
@@ -29,288 +35,1383 @@ const RANK_SCORES = {
   'Three of a Kind': 4, 'Two Pair': 3, 'One Pair': 2
 };
 
+const CARD_RANKS = [
+  { code: 'A', val: 14, name: 'Ace', plural: 'Aces' },
+  { code: 'K', val: 13, name: 'King', plural: 'Kings' },
+  { code: 'Q', val: 12, name: 'Queen', plural: 'Queens' },
+  { code: 'J', val: 11, name: 'Jack', plural: 'Jacks' },
+  { code: 'T', val: 10, name: 'Ten', plural: 'Tens' },
+  { code: '9', val: 9, name: 'Nine', plural: 'Nines' },
+  { code: '8', val: 8, name: 'Eight', plural: 'Eights' },
+  { code: '7', val: 7, name: 'Seven', plural: 'Sevens' },
+  { code: '6', val: 6, name: 'Six', plural: 'Sixes' },
+  { code: '5', val: 5, name: 'Five', plural: 'Fives' },
+  { code: '4', val: 4, name: 'Four', plural: 'Fours' },
+  { code: '3', val: 3, name: 'Three', plural: 'Threes' },
+  { code: '2', val: 2, name: 'Two', plural: 'Twos' },
+];
+
+const CARD_SUITS = [
+  { code: 's', label: 'Spades', Icon: Spade },
+  { code: 'h', label: 'Hearts', Icon: Heart },
+  { code: 'd', label: 'Diamonds', Icon: Diamond },
+  { code: 'c', label: 'Clubs', Icon: Club },
+];
+
+const VAL_TO_PLURAL = Object.fromEntries(CARD_RANKS.map(r => [r.val, r.plural]));
+const VAL_TO_NAME = Object.fromEntries(CARD_RANKS.map(r => [r.val, r.name]));
+const CODE_TO_VAL = Object.fromEntries(CARD_RANKS.map(r => [r.code, r.val]));
+
+function extractError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error;
+  if (json.error && typeof json.error.message === 'string' && json.error.message.trim()) return json.error.message;
+  if (typeof json.message === 'string' && json.message.trim()) return json.message;
+  return fallback;
+}
+
+function parseCard(code) {
+  if (!code || typeof code !== 'string') return null;
+  const trimmed = code.trim();
+  if (trimmed.length < 2) return null;
+  const suit = trimmed.slice(-1).toLowerCase();
+  const rankStr = trimmed.slice(0, -1).toUpperCase().replace('10', 'T');
+  const val = CODE_TO_VAL[rankStr];
+  if (!val || !['s', 'h', 'd', 'c'].includes(suit)) return null;
+  return { code: `${rankStr}${suit}`, rank: rankStr, val, suit };
+}
+
+function evaluateFiveCards(cards) {
+  const vals = cards.map(c => c.val).sort((a, b) => b - a);
+  const suits = cards.map(c => c.suit);
+  const isFlush = suits.every(s => s === suits[0]);
+
+  const counts = {};
+  vals.forEach(v => { counts[v] = (counts[v] || 0) + 1; });
+  const groups = Object.entries(counts)
+    .map(([v, cnt]) => ({ val: Number(v), cnt }))
+    .sort((a, b) => (b.cnt - a.cnt) || (b.val - a.val));
+
+  const uniqueVals = [...new Set(vals)].sort((a, b) => b - a);
+  let straightHigh = 0;
+  if (uniqueVals.length === 5) {
+    if (uniqueVals[0] - uniqueVals[4] === 4) {
+      straightHigh = uniqueVals[0];
+    } else if (uniqueVals[0] === 14 && uniqueVals[1] === 5 && uniqueVals[4] === 2) {
+      straightHigh = 5;
+    }
+  }
+  const isStraight = straightHigh > 0;
+
+  let category = 1;
+  let tiebreakers = vals;
+  let rankName = 'High Card';
+  let detail = `${VAL_TO_NAME[vals[0]]} High`;
+
+  if (isFlush && isStraight && straightHigh === 14) {
+    category = 10;
+    tiebreakers = [14];
+    rankName = 'Royal Flush';
+    detail = 'Royal Flush';
+  } else if (isFlush && isStraight) {
+    category = 9;
+    tiebreakers = [straightHigh];
+    rankName = 'Straight Flush';
+    detail = `Straight Flush, ${VAL_TO_NAME[straightHigh]} High`;
+  } else if (groups[0].cnt === 4) {
+    category = 8;
+    tiebreakers = [groups[0].val, groups[1].val];
+    rankName = 'Four of a Kind';
+    detail = `Quad ${VAL_TO_PLURAL[groups[0].val]}, ${VAL_TO_NAME[groups[1].val]} Kicker`;
+  } else if (groups[0].cnt === 3 && groups[1].cnt === 2) {
+    category = 7;
+    tiebreakers = [groups[0].val, groups[1].val];
+    rankName = 'Full House';
+    detail = `${VAL_TO_PLURAL[groups[0].val]} Full Of ${VAL_TO_PLURAL[groups[1].val]}`;
+  } else if (isFlush) {
+    category = 6;
+    tiebreakers = vals;
+    rankName = 'Flush';
+    detail = `${VAL_TO_NAME[vals[0]]}-High Flush`;
+  } else if (isStraight) {
+    category = 5;
+    tiebreakers = [straightHigh];
+    rankName = 'Straight';
+    detail = `${VAL_TO_NAME[straightHigh]}-High Straight`;
+  } else if (groups[0].cnt === 3) {
+    category = 4;
+    tiebreakers = [groups[0].val, groups[1].val, groups[2].val];
+    rankName = 'Three of a Kind';
+    detail = `Trip ${VAL_TO_PLURAL[groups[0].val]}`;
+  } else if (groups[0].cnt === 2 && groups[1].cnt === 2) {
+    category = 3;
+    tiebreakers = [groups[0].val, groups[1].val, groups[2].val];
+    rankName = 'Two Pair';
+    detail = `${VAL_TO_PLURAL[groups[0].val]} And ${VAL_TO_PLURAL[groups[1].val]}`;
+  } else if (groups[0].cnt === 2) {
+    category = 2;
+    tiebreakers = [groups[0].val, groups[1].val, groups[2].val, groups[3].val];
+    rankName = 'One Pair';
+    detail = `Pair Of ${VAL_TO_PLURAL[groups[0].val]}`;
+  }
+
+  // Exact 7-digit comparable score: category * 1_000_000 + base-15 tiebreakers
+  // Guarantees exact within-category comparison (e.g. Aces Full of Kings > Tens Full of Twos).
+  let tie = 0;
+  for (let i = 0; i < 5; i++) {
+    tie = tie * 15 + (tiebreakers[i] || 0);
+  }
+  const exactScore = category * 1000000 + tie;
+
+  return {
+    categoryScore: category,
+    exactScore,
+    rankName,
+    description: detail,
+    bestFive: cards.map(c => c.code),
+  };
+}
+
+function getCombinations(arr, k) {
+  const result = [];
+  function backtrack(start, combo) {
+    if (combo.length === k) {
+      result.push([...combo]);
+      return;
+    }
+    for (let i = start; i < arr.length; i++) {
+      combo.push(arr[i]);
+      backtrack(i + 1, combo);
+      combo.pop();
+    }
+  }
+  backtrack(0, []);
+  return result;
+}
+
+/**
+ * Pure-JS 5-card / 7-card poker hand evaluator.
+ * Supports Hold'em standard "both hole cards play" rule when 2 hole + >=3 board
+ * cards are provided, or evaluates any 5+ combined cards otherwise.
+ */
+export function evaluatePokerHand(holeCardCodes = [], boardCardCodes = [], requireBothHoleCards = true) {
+  const hole = (holeCardCodes || []).map(parseCard).filter(Boolean);
+  const board = (boardCardCodes || []).map(parseCard).filter(Boolean);
+  const all = [...hole, ...board];
+  if (all.length < 5) return null;
+
+  let candidates = [];
+  if (requireBothHoleCards && hole.length >= 2 && board.length >= 3) {
+    const holePairs = getCombinations(hole, 2);
+    const boardTriples = getCombinations(board, 3);
+    for (const hp of holePairs) {
+      for (const bt of boardTriples) {
+        candidates.push([...hp, ...bt]);
+      }
+    }
+  } else {
+    candidates = getCombinations(all, 5);
+  }
+
+  let best = null;
+  for (const combo of candidates) {
+    const evaluated = evaluateFiveCards(combo);
+    if (!best || evaluated.exactScore > best.exactScore) {
+      best = evaluated;
+    }
+  }
+  return best;
+}
+
+/**
+ * Safely parse HH:MM (or HH:MM:SS) interval schedule against current wall time
+ * without ever calling new Date("22:00") -> Invalid Date / NaNh NaNm.
+ */
+export function computeIntervalCountdown(promo, nowDate) {
+  if (!nowDate) return null;
+  const settings = promo?.settings && typeof promo.settings === 'object' ? promo.settings : {};
+  const intervalMinutes = Math.max(5, Number(settings.interval_minutes || 60));
+
+  const parseHHMM = (raw) => {
+    if (!raw || typeof raw !== 'string') return null;
+    const m = raw.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+    if (!m) return null;
+    const hh = Number(m[1]);
+    const mm = Number(m[2]);
+    if (!Number.isFinite(hh) || !Number.isFinite(mm) || hh > 23 || mm > 59) return null;
+    return hh * 60 + mm;
+  };
+
+  const nowMinutesOfDay = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const nowSeconds = nowDate.getSeconds();
+  const startMin = parseHHMM(promo?.start_time);
+  const endMin = parseHHMM(promo?.end_time);
+
+  if (endMin !== null && startMin !== null) {
+    const overnight = endMin <= startMin;
+    const inWindow = overnight
+      ? (nowMinutesOfDay >= startMin || nowMinutesOfDay < endMin)
+      : (nowMinutesOfDay >= startMin && nowMinutesOfDay < endMin);
+    if (!inWindow) {
+      return {
+        status: 'inactive_window',
+        display: 'Off Schedule',
+        minutesLeft: 0,
+        secondsLeft: 0,
+        intervalMinutes,
+      };
+    }
+  } else if (endMin !== null && nowMinutesOfDay >= endMin) {
+    return {
+      status: 'ended',
+      display: 'Window Ended',
+      minutesLeft: 0,
+      secondsLeft: 0,
+      intervalMinutes,
+    };
+  }
+
+  const anchorMin = startMin !== null ? startMin : 0;
+  let elapsedFromAnchor = nowMinutesOfDay - anchorMin;
+  if (elapsedFromAnchor < 0) elapsedFromAnchor += 24 * 60;
+
+  const posInIntervalMin = elapsedFromAnchor % intervalMinutes;
+  const totalSecondsRemaining = (intervalMinutes - posInIntervalMin) * 60 - nowSeconds;
+  const clamped = Math.max(0, totalSecondsRemaining);
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+
+  return {
+    status: 'running',
+    display: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
+    minutesLeft: mins,
+    secondsLeft: secs,
+    urgent: clamped <= 300,
+    intervalMinutes,
+  };
+}
+
+function getSuitColor(suit, fourColor) {
+  if (suit === 'h') return '#EF4444';
+  if (suit === 'd') return fourColor ? '#38BDF8' : '#EF4444';
+  if (suit === 'c') return fourColor ? '#10B981' : '#F2F7FF';
+  return '#F2F7FF';
+}
+
+function CardPill({ code, fourColor = true, onRemove }) {
+  const parsed = parseCard(code);
+  if (!parsed) return null;
+  const suitMeta = CARD_SUITS.find(s => s.code === parsed.suit);
+  const SuitIcon = suitMeta?.Icon || Spade;
+  const color = getSuitColor(parsed.suit, fourColor);
+  const displayRank = parsed.rank === 'T' ? '10' : parsed.rank;
+
+  return (
+    <span
+      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-[#040D18] border border-[#445E77] text-xs font-bold font-mono"
+      style={{ color }}
+    >
+      <span>{displayRank}</span>
+      <SuitIcon className="w-3 h-3" style={{ color }} />
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="ml-0.5 text-[#9FB3C8] hover:text-white"
+          aria-label={`Remove ${displayRank} ${suitMeta?.label || ''}`}
+        >
+          <X className="w-3 h-3" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+function normalizeCardsList(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.filter(Boolean).map(String);
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed.filter(Boolean).map(String) : [];
+      } catch { /* fall through */ }
+    }
+    return trimmed.split(/[\s,]+/).filter(Boolean);
+  }
+  return [];
+}
+
+function formatRankBadge(handRank) {
+  const n = Number(handRank);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  const cat = n > 10 ? Math.floor(n / 1000000) : n;
+  const entry = Object.entries(RANK_SCORES).find(([, score]) => score === cat);
+  return entry ? entry[0] : '';
+}
+
+const W2G_THRESHOLD = 600;
+
 export default function HighHands() {
   const router = useRouter();
-  // Null until mounted (hydration law), then the venue's zone and date.
   const { timeZone: venueTimeZone, today } = useBusinessDate();
+  const [now] = useClientNow({ intervalMs: 1000 });
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
 
   useEffect(() => { busEmit.sessionStart('commander-high-hands'); }, []);
+
   const [highHands, setHighHands] = useState([]);
   const [currentHigh, setCurrentHigh] = useState(null);
+  const [activePromo, setActivePromo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState(null);
+  const [periodBusy, setPeriodBusy] = useState(false);
   const [venueId, setVenueId] = useState(null);
+  const [staffRole, setStaffRole] = useState('');
   const [message, setMessage] = useState(null);
 
-  // Form state
+  // Filters & reconciliation
+  const [selectedDate, setSelectedDate] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Visual 52-Card Picker + Form state
+  const [fourColorDeck, setFourColorDeck] = useState(true);
+  const [requireBothHole, setRequireBothHole] = useState(true);
+  const [pickTarget, setPickTarget] = useState('hole');
+  const [holeCards, setHoleCards] = useState([]);
+  const [boardCards, setBoardCards] = useState([]);
   const [form, setForm] = useState({
-    player_name: '', hand_description: '', hand_rank: '', table_number: '', prize_amount: ''
+    player_name: '',
+    hand_description: '',
+    hand_rank: '',
+    table_number: '',
+    prize_amount: '',
+    auto_verify: false,
   });
 
+  // Auth guard: redirect if no staff session or venue_id
   useEffect(() => {
-    try { const s = getStaffData(); if (s.venue_id) setVenueId(s.venue_id); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
-  }, []);
-
-  const fetchData = useCallback(async () => {
-    if (!venueId) return;
-    setLoading(true);
+    const rawSession = getStaffSession();
+    if (!rawSession) {
+      setLoading(false);
+      router.push('/commander/login').catch(e => console.warn('[HighHands] Redirect failed:', e?.message || e));
+      return;
+    }
     try {
-const json = await commanderFetchJSON(`/api/commander/high-hands?venue_id=${venueId}&limit=50`, {});
-      setHighHands(json.high_hands || []);
-      setCurrentHigh(json.current_high || null);
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, [venueId]);
+      const s = getStaffData();
+      if (!s || !s.venue_id) {
+        setLoading(false);
+        router.push('/commander/login').catch(e => console.warn('[HighHands] Redirect failed:', e?.message || e));
+        return;
+      }
+      setVenueId(s.venue_id);
+      const role = String(s.role || '').toLowerCase();
+      setStaffRole(role);
+      setForm(prev => ({ ...prev, auto_verify: ['owner', 'manager'].includes(role) }));
+    } catch (e) {
+      console.warn('[HighHands] Session read failed:', e?.message || e);
+      setLoading(false);
+      router.push('/commander/login').catch(() => {});
+    }
+  }, [router]);
 
-  useEffect(() => { const _c = new AbortController(); fetchData(_c.signal); return () => _c.abort(); }, [fetchData]);
+  const fetchData = useCallback(async (signal) => {
+    if (!venueId) return;
+    const validSignal = signal instanceof AbortSignal ? signal : undefined;
+    const opts = validSignal ? { signal: validSignal } : {};
+    try {
+      const dateParam = selectedDate ? `&date=${encodeURIComponent(selectedDate)}` : '';
+      const [hhJson, promoJson] = await Promise.all([
+        commanderFetchJSON(`/api/commander/high-hands?venue_id=${encodeURIComponent(venueId)}&limit=100${dateParam}`, opts),
+        commanderFetchJSON(`/api/commander/promotions?venue_id=${encodeURIComponent(venueId)}&promotion_type=high_hand&status=active`, opts).catch(() => null),
+      ]);
 
-  // Commander Data Bus - sync high hands across tabs
-  useCommanderSync(venueId, fetchData, { entities: ['settings'] });
+      if (hhJson) {
+        const hhData = apiData(hhJson);
+        const list = asArray(hhJson.high_hands).length > 0 ? asArray(hhJson.high_hands) : asArray(hhData.high_hands);
+        const cur = hhJson.current_high || hhData.current_high || null;
+        setHighHands(list);
+        setCurrentHigh(cur);
+      }
+
+      if (promoJson) {
+        const pData = apiData(promoJson);
+        const promos = asArray(pData.promotions).length > 0 ? asArray(pData.promotions) : asArray(promoJson.promotions);
+        const active = promos.find(p => p.status === 'active' || p.is_active) || promos[0] || null;
+        setActivePromo(active);
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        console.warn('[HighHands] Fetch error:', err?.message || err);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId, selectedDate]);
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const c = new AbortController();
+    fetchData(c.signal);
+    return () => c.abort();
+  }, [venueId, fetchData]);
+
+  // Cross-device realtime sync + 15s fallback poll
+  useCommanderSync(venueId, () => fetchData(), {
+    tables: ['commander_high_hands', 'commander_promotions'],
+    poll: { fastMs: 15000 },
+  });
+
+  // Escape key closes modal
+  useEffect(() => {
+    if (!showForm) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') closeForm();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showForm]);
+
+  useEffect(() => {
+    if (!message) return undefined;
+    const t = setTimeout(() => setMessage(null), 4000);
+    return () => clearTimeout(t);
+  }, [message]);
+
+  // Evaluated hand from selected cards
+  const evaluatedHand = useMemo(
+    () => evaluatePokerHand(holeCards, boardCards, requireBothHole),
+    [holeCards, boardCards, requireBothHole]
+  );
+
+  // Sync evaluated hand into form fields automatically when cards produce a valid 5-card hand
+  useEffect(() => {
+    if (!evaluatedHand) return;
+    setForm(prev => ({
+      ...prev,
+      hand_rank: evaluatedHand.rankName,
+      hand_description: evaluatedHand.description,
+    }));
+  }, [evaluatedHand]);
+
+  // Active High Hand promotion prize pool (base + accumulated rollover)
+  const promoSettings = useMemo(
+    () => (activePromo?.settings && typeof activePromo.settings === 'object' ? activePromo.settings : {}),
+    [activePromo]
+  );
+  const basePrize = Number(activePromo?.prize_value || 0);
+  const currentRollover = Number(promoSettings.current_rollover || 0);
+  const activePrizePool = basePrize + currentRollover;
+  const rolloverStep = Number(promoSettings.rollover_amount || basePrize || 100);
+
+  const countdown = useMemo(
+    () => (activePromo && now ? computeIntervalCountdown(activePromo, now) : null),
+    [activePromo, now]
+  );
+
+  const openForm = () => {
+    setHoleCards([]);
+    setBoardCards([]);
+    setPickTarget('hole');
+    setForm({
+      player_name: '',
+      hand_description: '',
+      hand_rank: '',
+      table_number: '',
+      prize_amount: activePrizePool > 0 ? String(activePrizePool) : '',
+      auto_verify: ['owner', 'manager'].includes(staffRole),
+    });
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setHoleCards([]);
+    setBoardCards([]);
+    setForm({
+      player_name: '',
+      hand_description: '',
+      hand_rank: '',
+      table_number: '',
+      prize_amount: '',
+      auto_verify: ['owner', 'manager'].includes(staffRole),
+    });
+  };
+
+  const handlePickCard = (cardCode) => {
+    if (holeCards.includes(cardCode) || boardCards.includes(cardCode)) return;
+    if (pickTarget === 'hole') {
+      if (holeCards.length >= 2) return;
+      const next = [...holeCards, cardCode];
+      setHoleCards(next);
+      if (next.length >= 2) setPickTarget('board');
+    } else {
+      if (boardCards.length >= 5) return;
+      setBoardCards([...boardCards, cardCode]);
+    }
+  };
 
   const handleSubmit = async () => {
-    if (!form.player_name || !form.hand_rank) return;
+    if (!form.player_name.trim() || (!form.hand_rank && !evaluatedHand)) return;
     setSubmitting(true);
     try {
-const res = await commanderFetch('/api/commander/high-hands', {
+      const rankScore = evaluatedHand
+        ? evaluatedHand.exactScore
+        : (RANK_SCORES[form.hand_rank] || 0);
+      const descriptionText = evaluatedHand
+        ? `${evaluatedHand.rankName} - ${evaluatedHand.description}`
+        : `${form.hand_rank}${form.hand_description.trim() ? `, ${form.hand_description.trim()}` : ''}`;
+
+      const res = await commanderFetch('/api/commander/high-hands', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           venue_id: venueId,
-          player_name: form.player_name,
-          hand_description: `${form.hand_rank}${form.hand_description ? ', ' + form.hand_description : ''}`,
-          hand_rank: RANK_SCORES[form.hand_rank] || 0,
-          table_number: form.table_number ? parseInt(form.table_number) : null,
-          prize_amount: form.prize_amount ? parseFloat(form.prize_amount) : null,
-          auto_verify: true
-        })
+          promotion_id: activePromo?.id || null,
+          player_name: form.player_name.trim(),
+          hand_description: descriptionText,
+          hand_rank: rankScore,
+          hand_cards: holeCards.length > 0 ? holeCards : null,
+          board_cards: boardCards.length > 0 ? boardCards : null,
+          table_number: form.table_number ? parseInt(form.table_number, 10) : null,
+          prize_amount: form.prize_amount !== '' ? parseFloat(form.prize_amount) : null,
+          auto_verify: Boolean(form.auto_verify),
+        }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (res.ok && json.high_hand) {
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Request Failed (${res.status})`) });
+        return;
+      }
+      const created = json?.high_hand || apiData(json).high_hand;
+      if (created) {
         setMessage({ type: 'success', text: 'High Hand Recorded!' });
         busEmit.celebration('confetti');
-        setShowForm(false);
-        setForm({ player_name: '', hand_description: '', hand_rank: '', table_number: '', prize_amount: '' });
+        closeForm();
         broadcastChange('settings');
         fetchData();
       } else {
-        setMessage({ type: 'error', text: json.error || 'Failed To Record' });
+        setMessage({ type: 'error', text: extractError(json, 'Failed To Record High Hand') });
       }
-    } catch (err) { setMessage({ type: 'error', text: 'Network Error' }); }
-    finally { setSubmitting(false); }
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Network Error' });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleVerify = async (id) => {
+    setBusyId(id);
     try {
-const res = await commanderFetch(`/api/commander/high-hands/${id}`, {
+      const res = await commanderFetch(`/api/commander/high-hands/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'verify' })
+        body: JSON.stringify({ action: 'verify' }),
       });
-      if (res.ok) {
-        broadcastChange('settings');
-        fetchData();
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Verify Failed (${res.status})`) });
+        return;
       }
-    } catch (err) { console.warn(err); setMessage({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
+      setMessage({ type: 'success', text: 'High Hand Verified!' });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Action Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePay = async (hand) => {
+    const payoutAmt = Number(hand.prize_amount || activePrizePool || 0);
+    const ok = await requestConfirm({
+      title: 'Mark High Hand Paid',
+      message: `Mark ${hand.player_name || 'Winner'} As Paid${payoutAmt > 0 ? ` ($${payoutAmt.toLocaleString()})` : ''}?${payoutAmt >= W2G_THRESHOLD ? ' W-2G Tax Form Required ($600+).' : ''}`,
+      confirmLabel: 'Mark Paid',
+    });
+    if (!ok) return;
+
+    setBusyId(hand.id);
+    try {
+      const res = await commanderFetch(`/api/commander/high-hands/${hand.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'pay',
+          prize_amount: payoutAmt > 0 ? payoutAmt : undefined,
+          promotion_id: hand.promotion_id || activePromo?.id || null,
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Payout Failed (${res.status})`) });
+        return;
+      }
+      setMessage({ type: 'success', text: 'Payout Logged Successfully!' });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Payout Failed. Please Try Again.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleDelete = async (id) => {
-    if (!confirm('Delete This High Hand?')) return;
+    const ok = await requestConfirm({
+      title: 'Delete High Hand',
+      message: 'Delete This Unverified High Hand Entry?',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    setBusyId(id);
     try {
-const res = await commanderFetch(`/api/commander/high-hands/${id}`, {
-        method: 'DELETE'});
-      if (res.ok) {
-        broadcastChange('settings');
-        fetchData();
+      const res = await commanderFetch(`/api/commander/high-hands/${id}`, { method: 'DELETE' });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Delete Failed (${res.status})`) });
+        return;
       }
-    } catch (err) { console.warn(err); setMessage({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
+      setMessage({ type: 'success', text: 'High Hand Deleted' });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Action Failed. Please Check Your Connection And Try Again.' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  useEffect(() => {
-    if (message) { const t = setTimeout(() => setMessage(null), 3000); return () => clearTimeout(t); }
-  }, [message]);
+  // P1 Rollover Engine: Close Period & Award Winner OR Rollover Prize
+  const handleClosePeriodAward = async () => {
+    if (!activePromo || !currentHigh) return;
+    const awardAmount = activePrizePool > 0 ? activePrizePool : Number(currentHigh.prize_amount || 0);
+    const ok = await requestConfirm({
+      title: 'Close Period And Award Winner',
+      message: `Award $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Current Leader'} And Reset Rollover Pool?`,
+      confirmLabel: 'Award Winner',
+    });
+    if (!ok) return;
 
-  // A hand is today's when it was recorded on the venue's business day. The
-  // UTC prefix of created_at moved every evening hand to "tomorrow".
-  const todayHands = today
-    ? highHands.filter(h => h.created_at && businessDateKey(new Date(h.created_at), venueTimeZone) === today)
-    : [];
+    setPeriodBusy(true);
+    try {
+      const awardRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}/awards`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          player_id: currentHigh.player_id || null,
+          player_name: currentHigh.player_name || currentHigh.profiles?.display_name || 'High Hand Winner',
+          prize_value: awardAmount,
+          prize_description: currentHigh.hand_description || currentHigh.notes || 'High Hand Period Winner',
+          auto_approve: true,
+          notes: `High Hand Period Award (Hand ID ${currentHigh.id})`,
+        }),
+      });
+      const awardJson = await readJson(awardRes);
+      if (!awardRes.ok) {
+        setMessage({ type: 'error', text: extractError(awardJson, `Award Failed (${awardRes.status})`) });
+        return;
+      }
 
-  return (
-    <CommanderLayout title="High Hands" backHref="/commander/dashboard?card=displays">
-      <>
-        <SEOHead
-          title="Commander - High Hands"
-          description="Club Commander Poker Room Management Tool."
-          noindex={true}
-        />
-        <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
-          <PageBar
-            title="High Hands"
-            summary="Today's High Hands. The Current Leader Is Shown At The Top. Record A High Hand As It Happens, Verify It, And See The History Below."
-            status={`${todayHands.length} Today`}
-            className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
-          >
-            <button onClick={fetchData} className="w-11 h-11 rounded-lg flex items-center justify-center active:bg-[#132A42] ml-auto" aria-label="Refresh"><RefreshCw className="w-5 h-5 text-[#BDD0E2]" /></button>
-            <button onClick={() => setShowForm(true)} className="px-3 min-h-[44px] rounded-lg bg-[#0C55C0] text-white text-sm font-medium flex items-center gap-1.5 active:bg-[#0A4AA8]">
-              <Plus className="w-4 h-4" /> Record
-            </button>
-          </PageBar>
+      // Reset rollover to 0 on active promotion
+      if (currentRollover > 0) {
+        await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: new Date().toISOString() },
+          }),
+        });
+      }
 
-          {message && (
-            <div className={`mx-4 mt-3 px-4 py-2.5 rounded-xl text-sm font-medium ${message.type === 'success' ? 'bg-[#31A24C]/15 text-[#31A24C]' : 'bg-[#EF4444]/15 text-[#EF4444]'
-              }`}>{message.text}</div>
-          )}
+      setMessage({ type: 'success', text: `Period Closed! Awarded $${awardAmount.toLocaleString()} To ${currentHigh.player_name || 'Winner'}.` });
+      busEmit.celebration('confetti');
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Failed To Close Period' });
+    } finally {
+      setPeriodBusy(false);
+    }
+  };
 
-          {loading ? (
-            <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" /></div>
-          ) : (
-            <div className="px-4 py-4 space-y-4">
-              {/* Current Leader */}
-              <div className="bg-gradient-to-br from-[#22D3EE]/20 to-[#22D3EE]/5 border border-[#22D3EE]/30 rounded-2xl p-5 text-center">
-                <Crown className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
-                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider mb-1">Current High Hand</p>
-                {currentHigh ? (
-                  <>
-                    <p className="text-2xl font-bold text-white">{currentHigh.hand_description || currentHigh.notes || currentHigh.hand_rank}</p>
-                    <p className="text-sm text-[#22D3EE] mt-1">
-                      {currentHigh.player_name || currentHigh.profiles?.display_name || 'Unknown'}
-                      {currentHigh.prize_amount > 0 && ` - $${currentHigh.prize_amount}`}
-                    </p>
-                  </>
-                ) : (
-                  <p className="text-lg text-[#93A9C0]">No Qualifying Hands Today</p>
-                )}
-              </div>
+  const handleRolloverPeriod = async () => {
+    if (!activePromo) return;
+    const nextRollover = currentRollover + rolloverStep;
+    const ok = await requestConfirm({
+      title: 'Rollover High Hand Prize',
+      message: `No Qualifying Hand This Interval? Add $${rolloverStep.toLocaleString()} To Next Period (New Pool: $${(basePrize + nextRollover).toLocaleString()}).`,
+      confirmLabel: 'Rollover Prize',
+    });
+    if (!ok) return;
 
-              {/* Today's hands */}
-              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-white">Today&apos;s Hands</h3>
-                  <span className="text-xs text-[#BDD0E2]">{todayHands.length} Recorded</span>
-                </div>
-                {todayHands.length > 0 ? (
-                  <div className="divide-y divide-[#445E77]">
-                    {todayHands.map(h => (
-                      <div key={h.id} className="px-4 py-3 flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-full bg-[#22D3EE]/15 flex items-center justify-center shrink-0">
-                          <Star className="w-5 h-5 text-[#22D3EE]" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-white truncate">{h.hand_description || h.notes || h.hand_rank}</p>
-                          <p className="text-xs text-[#BDD0E2]">
-                            {h.player_name || h.profiles?.display_name || 'Unknown'}
-                            {h.table_number && ` • T${h.table_number}`}
-                            {h.prize_amount > 0 && ` • $${h.prize_amount}`}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {!h.verified_at && (
-                            <button onClick={() => handleVerify(h.id)} className="w-8 h-8 rounded-lg bg-[#31A24C]/10 flex items-center justify-center active:bg-[#31A24C]/20" title="Verify">
-                              <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
-                            </button>
-                          )}
-                          {h.verified_at && <span className="text-[10px] text-[#31A24C] font-bold">✓</span>}
-                          {!h.verified_at && (
-                            <button onClick={() => handleDelete(h.id)} className="w-8 h-8 rounded-lg bg-[#EF4444]/10 flex items-center justify-center active:bg-[#EF4444]/20" title="Delete">
-                              <Trash2 className="w-4 h-4 text-[#EF4444]" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="py-8 text-center text-[#93A9C0] text-sm">No Hands Recorded Today</div>
-                )}
-              </div>
+    setPeriodBusy(true);
+    try {
+      const res = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          settings: {
+            ...promoSettings,
+            current_rollover: nextRollover,
+            last_rollover_at: new Date().toISOString(),
+          },
+        }),
+      });
+      const json = await readJson(res);
+      if (!res.ok) {
+        setMessage({ type: 'error', text: extractError(json, `Rollover Failed (${res.status})`) });
+        return;
+      }
+      setMessage({ type: 'success', text: `Prize Rolled Over! New Pool: $${(basePrize + nextRollover).toLocaleString()}` });
+      broadcastChange('settings');
+      fetchData();
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Failed To Rollover Prize' });
+    } finally {
+      setPeriodBusy(false);
+    }
+  };
 
-              {/* History */}
-              {highHands.filter(h => !h.created_at?.startsWith(today)).length > 0 && (
-                <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
-                  <div className="px-4 py-3 border-b border-[#445E77]">
-                    <h3 className="text-sm font-bold text-white">Previous Hands</h3>
-                  </div>
-                  <div className="divide-y divide-[#445E77]">
-                    {highHands.filter(h => !h.created_at?.startsWith(today)).slice(0, 20).map(h => (
-                      <div key={h.id} className="px-4 py-2.5 flex items-center gap-3">
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm text-[#F2F7FF] truncate">{h.hand_description || h.notes || h.hand_rank}</p>
-                          <p className="text-xs text-[#93A9C0]">
-                            {h.player_name || h.profiles?.display_name || 'Unknown'} •{' '}
-                            {h.created_at ? new Date(h.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''}
-                          </p>
-                        </div>
-                        {h.verified_at && <span className="text-[10px] text-[#31A24C] font-bold px-2 py-0.5 bg-[#31A24C]/10 rounded-full">Verified</span>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
+  // Search filtering
+  const filteredHands = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return highHands;
+    return highHands.filter(h => {
+      const player = String(h.player_name || h.profiles?.display_name || '').toLowerCase();
+      const desc = String(h.hand_description || h.notes || '').toLowerCase();
+      const table = h.table_number ? `t${h.table_number} table ${h.table_number}` : '';
+      return player.includes(q) || desc.includes(q) || table.includes(q);
+    });
+  }, [highHands, searchQuery]);
+
+  // HH-P0-1: Consistent venue-timezone businessDateKey partitioning (zero duplication!)
+  const activeDateKey = selectedDate || today;
+  const todayHands = useMemo(() => {
+    if (!activeDateKey) return [];
+    return filteredHands.filter(
+      h => h.created_at && businessDateKey(new Date(h.created_at), venueTimeZone) === activeDateKey
+    );
+  }, [filteredHands, activeDateKey, venueTimeZone]);
+
+  const previousHands = useMemo(() => {
+    if (!activeDateKey || selectedDate) return [];
+    return filteredHands.filter(
+      h => h.created_at && businessDateKey(new Date(h.created_at), venueTimeZone) !== activeDateKey
+    );
+  }, [filteredHands, activeDateKey, selectedDate, venueTimeZone]);
+
+  // CSV Export for payout reconciliation
+  const exportCsv = () => {
+    const rows = [
+      ['Date', 'Player', 'Hand', 'Rank', 'Hole Cards', 'Board Cards', 'Table', 'Prize', 'Verified', 'Paid', 'W-2G'],
+      ...filteredHands.map(h => [
+        h.created_at ? businessDateKey(new Date(h.created_at), venueTimeZone) : '',
+        h.player_name || h.profiles?.display_name || 'Unknown',
+        h.hand_description || h.notes || '',
+        formatRankBadge(h.hand_rank) || String(h.hand_rank || ''),
+        normalizeCardsList(h.hand_cards || h.cards).join(' '),
+        normalizeCardsList(h.board_cards).join(' '),
+        h.table_number || '',
+        h.prize_amount || 0,
+        h.verified_at ? 'Yes' : 'No',
+        h.is_paid ? 'Yes' : 'No',
+        Number(h.prize_amount || 0) >= W2G_THRESHOLD ? 'Required' : 'No',
+      ]),
+    ];
+    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `high-hands-${activeDateKey || 'all'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const renderHandRow = (h, showDate = false) => {
+    const hole = normalizeCardsList(h.hand_cards || h.cards);
+    const board = normalizeCardsList(h.board_cards);
+    const prize = Number(h.prize_amount || 0);
+    const needsW2G = prize >= W2G_THRESHOLD;
+    const isBusy = busyId === h.id;
+
+    return (
+      <div key={h.id} className="px-4 py-3 flex flex-wrap sm:flex-nowrap items-center gap-3">
+        <div className="w-10 h-10 rounded-full bg-[#22D3EE]/15 flex items-center justify-center shrink-0">
+          <Star className="w-5 h-5 text-[#22D3EE]" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-sm font-semibold text-white truncate">
+              {h.hand_description || h.notes || formatRankBadge(h.hand_rank) || 'High Hand'}
+            </p>
+            {needsW2G && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold">
+                <AlertTriangle className="w-3 h-3" />
+                W-2G
+              </span>
+            )}
+            {h.is_paid && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#10B981]/15 border border-[#10B981]/40 text-[#10B981] text-xs font-bold">
+                Paid
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#BDD0E2] mt-0.5">
+            {h.player_name || h.profiles?.display_name || 'Unknown'}
+            {h.table_number ? ` · Table ${h.table_number}` : ''}
+            {prize > 0 ? ` · $${prize.toLocaleString()}` : ''}
+            {showDate && h.created_at ? ` · ${businessDateKey(new Date(h.created_at), venueTimeZone)}` : ''}
+          </p>
+          {(hole.length > 0 || board.length > 0) && (
+            <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+              {hole.map(c => <CardPill key={`h-${c}`} code={c} fourColor={fourColorDeck} />)}
+              {hole.length > 0 && board.length > 0 && (
+                <span className="text-xs text-[#93A9C0] mx-0.5">|</span>
               )}
-            </div>
-          )}
-
-          {/* Record Form Modal */}
-          {showForm && (
-            <div className="fixed inset-0 bg-black/70 z-50 flex items-end">
-              <div className="bg-[#0A1829] w-full rounded-t-3xl max-h-[85vh] overflow-y-auto">
-                <div className="px-4 py-4 border-b border-[#445E77] flex items-center justify-between">
-                  <h2 className="text-lg font-bold text-white">Record High Hand</h2>
-                  <button onClick={() => setShowForm(false)} className="p-2 rounded-lg active:bg-[#132A42]"><X className="w-5 h-5 text-[#BDD0E2]" /></button>
-                </div>
-                <div className="p-4 space-y-4">
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1.5 block">Player Name *</label>
-                    <input type="text" value={form.player_name} onChange={e => setForm({ ...form, player_name: e.target.value })}
-                      className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white focus:border-[#1981EC] focus:outline-none"
-                      placeholder="Player Name" />
-                  </div>
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1.5 block">Hand Rank *</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {HAND_RANKS.map(rank => (
-                        <button key={rank} onClick={() => setForm({ ...form, hand_rank: rank })}
-                          className={`py-2.5 rounded-xl text-xs font-semibold ${form.hand_rank === rank ? 'bg-[#22D3EE] text-black' : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
-                            }`}>{rank}</button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-xs text-[#BDD0E2] mb-1.5 block">Description (Cards)</label>
-                    <input type="text" value={form.hand_description} onChange={e => setForm({ ...form, hand_description: e.target.value })}
-                      className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white focus:border-[#1981EC] focus:outline-none"
-                      placeholder="E.g., Aces Full Of Kings, Quad Jacks" />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs text-[#BDD0E2] mb-1.5 block">Table #</label>
-                      <input type="number" value={form.table_number} onChange={e => setForm({ ...form, table_number: e.target.value })}
-                        className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white focus:border-[#1981EC] focus:outline-none"
-                        placeholder="Table" />
-                    </div>
-                    <div>
-                      <label className="text-xs text-[#BDD0E2] mb-1.5 block">Prize $</label>
-                      <input type="number" step="0.01" value={form.prize_amount} onChange={e => setForm({ ...form, prize_amount: e.target.value })}
-                        className="w-full px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-white focus:border-[#1981EC] focus:outline-none"
-                        placeholder="0.00" />
-                    </div>
-                  </div>
-                  <button onClick={handleSubmit} disabled={submitting || !form.player_name || !form.hand_rank}
-                    className="w-full py-4 rounded-xl bg-[#22D3EE] text-black font-bold text-base flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50">
-                    {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
-                    Record High Hand
-                  </button>
-                </div>
-              </div>
+              {board.map(c => <CardPill key={`b-${c}`} code={c} fourColor={fourColorDeck} />)}
             </div>
           )}
         </div>
-        <InlineStyle css={`
-`} />
-      </>
-    
+        <div className="flex items-center gap-2 shrink-0">
+          {!h.verified_at && (
+            <button
+              type="button"
+              onClick={() => handleVerify(h.id)}
+              disabled={isBusy}
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#31A24C]/15 border border-[#31A24C]/30 text-[#31A24C] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#31A24C]/25 disabled:opacity-50"
+              aria-label="Verify High Hand"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Verify</span>
+            </button>
+          )}
+          {h.verified_at && !h.is_paid && (
+            <button
+              type="button"
+              onClick={() => handlePay(h)}
+              disabled={isBusy}
+              className="min-w-[44px] min-h-[44px] px-3 rounded-lg bg-[#0C55C0]/20 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1 active:bg-[#0C55C0]/30 disabled:opacity-50"
+              aria-label="Mark Paid"
+            >
+              <DollarSign className="w-4 h-4" />
+              <span>Mark Paid</span>
+            </button>
+          )}
+          {h.verified_at && h.is_paid && (
+            <span className="inline-flex items-center gap-1 text-xs text-[#10B981] font-semibold px-2.5 py-1 bg-[#10B981]/10 rounded-full">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              Verified
+            </span>
+          )}
+          {!h.verified_at && (
+            <button
+              type="button"
+              onClick={() => handleDelete(h.id)}
+              disabled={isBusy}
+              className="min-w-[44px] min-h-[44px] rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/30 flex items-center justify-center active:bg-[#EF4444]/25 disabled:opacity-50"
+              aria-label="Delete High Hand"
+            >
+              <Trash2 className="w-4 h-4 text-[#EF4444]" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const pickedSet = useMemo(() => new Set([...holeCards, ...boardCards]), [holeCards, boardCards]);
+  const currentHole = normalizeCardsList(currentHigh?.hand_cards || currentHigh?.cards);
+  const currentBoard = normalizeCardsList(currentHigh?.board_cards);
+
+  return (
+    <CommanderLayout title="High Hands" backHref="/commander/dashboard?card=displays">
+      <SEOHead
+        title="Commander - High Hands"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
+      <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
+        <PageBar
+          title="High Hands"
+          summary="Track Live High-Hand Intervals, Verify Qualifying Hands With The 52-Card Evaluator, Log Payouts, And Trigger Rollovers."
+          status={`${todayHands.length} Today`}
+          className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
+        >
+          <a
+            href="/commander/displays/promotions"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white ml-auto"
+          >
+            <Tv className="w-4 h-4 text-[#22D3EE]" />
+            <span className="hidden sm:inline">TV Display</span>
+          </a>
+          <button
+            type="button"
+            onClick={exportCsv}
+            className="px-3 min-h-[44px] rounded-lg bg-[#132A42] border border-[#445E77] text-[#BDD0E2] text-sm font-medium flex items-center gap-1.5 hover:text-white"
+            aria-label="Export CSV"
+          >
+            <Download className="w-4 h-4 text-[#38BDF8]" />
+            <span className="hidden sm:inline">Export CSV</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fetchData()}
+            className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center active:bg-[#132A42]"
+            aria-label="Refresh High Hands"
+          >
+            <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
+          </button>
+          <button
+            type="button"
+            onClick={openForm}
+            className="px-3.5 min-h-[44px] rounded-lg bg-[#0C55C0] text-white text-sm font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+          >
+            <Plus className="w-4 h-4" />
+            Record
+          </button>
+        </PageBar>
+
+        {message && (
+          <div className={`mx-4 mt-3 px-4 py-2.5 rounded-xl text-sm font-medium border ${
+            message.type === 'success'
+              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+          }`}>
+            {message.text}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex items-center justify-center py-20">
+            <Loader2 className="w-8 h-8 text-[#86DAFF] animate-spin" />
+          </div>
+        ) : (
+          <div className="px-4 py-4 space-y-4 max-w-5xl mx-auto">
+            {/* P1-1: Live High-Hand Interval Countdown Clock & Rollover Engine */}
+            {activePromo && (
+              <div className="bg-[#0A1829] border border-[#2A4560] rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center border ${
+                      countdown?.urgent
+                        ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+                        : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
+                    }`}>
+                      <Clock className="w-6 h-6" />
+                    </div>
+                    <div>
+                      <p className="text-xs text-[#9FB3C8] uppercase tracking-wider font-semibold">
+                        {activePromo.name || 'Active High-Hand Interval'}
+                      </p>
+                      <div className="flex items-center gap-3 flex-wrap mt-0.5">
+                        <span className={`text-2xl font-extrabold font-mono ${
+                          countdown?.urgent ? 'text-[#EF4444]' : 'text-[#22D3EE]'
+                        }`}>
+                          {countdown ? countdown.display : '--:--'}
+                        </span>
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/30 text-[#10B981] font-bold">
+                          Pool: ${activePrizePool.toLocaleString()}
+                          {currentRollover > 0 ? ` (+$${currentRollover.toLocaleString()} Rollover)` : ''}
+                        </span>
+                        {activePromo.qualifying_hands && (
+                          <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#BDD0E2] font-semibold">
+                            Min: {Array.isArray(activePromo.qualifying_hands) ? activePromo.qualifying_hands.join(', ') : activePromo.qualifying_hands}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {currentHigh && (
+                      <button
+                        type="button"
+                        onClick={handleClosePeriodAward}
+                        disabled={periodBusy}
+                        className="min-h-[44px] px-3.5 rounded-xl bg-[#10B981] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Trophy className="w-4 h-4" />
+                        Close Period And Award Winner
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleRolloverPeriod}
+                      disabled={periodBusy}
+                      className="min-h-[44px] px-3.5 rounded-xl bg-[#132A42] border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      No Qualifier - Rollover Prize
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Current Leader Hero Card */}
+            <div className="bg-gradient-to-br from-[#22D3EE]/20 to-[#0C55C0]/10 border border-[#22D3EE]/40 rounded-2xl p-5 text-center">
+              <Crown className="w-8 h-8 text-[#22D3EE] mx-auto mb-2" />
+              <p className="text-xs text-[#BDD0E2] uppercase tracking-wider font-semibold mb-1">
+                Current High Hand
+              </p>
+              {currentHigh ? (
+                <>
+                  <p className="text-2xl font-bold text-white">
+                    {currentHigh.hand_description || currentHigh.notes || formatRankBadge(currentHigh.hand_rank)}
+                  </p>
+                  <p className="text-sm text-[#86DAFF] font-semibold mt-1">
+                    {currentHigh.player_name || currentHigh.profiles?.display_name || 'Unknown'}
+                    {currentHigh.table_number ? ` · Table ${currentHigh.table_number}` : ''}
+                    {Number(currentHigh.prize_amount || 0) > 0 ? ` · $${Number(currentHigh.prize_amount).toLocaleString()}` : ''}
+                  </p>
+                  {(currentHole.length > 0 || currentBoard.length > 0) && (
+                    <div className="flex items-center justify-center gap-1.5 flex-wrap mt-3">
+                      {currentHole.map(c => <CardPill key={`ch-${c}`} code={c} fourColor={fourColorDeck} />)}
+                      {currentHole.length > 0 && currentBoard.length > 0 && (
+                        <span className="text-xs text-[#9FB3C8] mx-1">|</span>
+                      )}
+                      {currentBoard.map(c => <CardPill key={`cb-${c}`} code={c} fourColor={fourColorDeck} />)}
+                    </div>
+                  )}
+                  {Number(currentHigh.prize_amount || 0) >= W2G_THRESHOLD && (
+                    <div className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-xs font-bold">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      W-2G Tax Reporting Required ($600+)
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-lg text-[#93A9C0]">No Qualifying Hands Today</p>
+              )}
+            </div>
+
+            {/* Search & Date Filter Bar */}
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-[#9FB3C8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  placeholder="Search Player, Hand, Or Table..."
+                  className="w-full min-h-[44px] pl-9 pr-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white placeholder-[#93A9C0] focus:border-[#22D3EE] focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#9FB3C8]" />
+                <input
+                  type="date"
+                  value={selectedDate}
+                  onChange={e => setSelectedDate(e.target.value)}
+                  aria-label="Filter By Date"
+                  className="min-h-[44px] px-3 rounded-xl bg-[#0A1829] border border-[#445E77] text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                />
+                {selectedDate && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate('')}
+                    className="min-h-[44px] px-3 rounded-xl bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#BDD0E2]"
+                  >
+                    Today
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Today's / Selected Date Hands */}
+            <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
+                <h3 className="text-sm font-bold text-white">
+                  {selectedDate ? `Hands On ${selectedDate}` : "Today's Hands"}
+                </h3>
+                <span className="text-xs text-[#BDD0E2]">{todayHands.length} Recorded</span>
+              </div>
+              {todayHands.length > 0 ? (
+                <div className="divide-y divide-[#445E77]">
+                  {todayHands.map(h => renderHandRow(h, false))}
+                </div>
+              ) : (
+                <div className="py-8 text-center text-[#93A9C0] text-sm">
+                  {selectedDate ? 'No Hands Recorded On Selected Date' : 'No Hands Recorded Today'}
+                </div>
+              )}
+            </div>
+
+            {/* Previous Hands (strictly disjoint venue business day filter) */}
+            {previousHands.length > 0 && (
+              <div className="bg-[#0A1829] border border-[#445E77] rounded-2xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#445E77] flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white">Previous Hands</h3>
+                  <span className="text-xs text-[#BDD0E2]">{previousHands.length} Total</span>
+                </div>
+                <div className="divide-y divide-[#445E77]">
+                  {previousHands.slice(0, 30).map(h => renderHandRow(h, true))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Record High Hand Modal with Visual 52-Card Picker & Evaluator */}
+        {showForm && (
+          <div
+            className="fixed inset-0 bg-black/75 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={(e) => { if (e.target === e.currentTarget) closeForm(); }}
+          >
+            <div className="bg-[#0A1829] border border-[#445E77] w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl max-h-[92vh] overflow-y-auto">
+              <div className="px-5 py-4 border-b border-[#445E77] flex items-center justify-between sticky top-0 bg-[#0A1829] z-10">
+                <h2 className="text-lg font-bold text-white">Record High Hand</h2>
+                <button
+                  type="button"
+                  onClick={closeForm}
+                  className="min-w-[44px] min-h-[44px] rounded-lg flex items-center justify-center active:bg-[#132A42]"
+                  aria-label="Close Modal"
+                >
+                  <X className="w-5 h-5 text-[#BDD0E2]" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                {/* Player & Table/Prize */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-1">
+                    <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Player Name *</label>
+                    <input
+                      type="text"
+                      value={form.player_name}
+                      onChange={e => setForm({ ...form, player_name: e.target.value })}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      placeholder="Player Name"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Table #</label>
+                    <input
+                      type="number"
+                      value={form.table_number}
+                      onChange={e => setForm({ ...form, table_number: e.target.value })}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      placeholder="Table"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Prize $</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={form.prize_amount}
+                      onChange={e => setForm({ ...form, prize_amount: e.target.value })}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                      placeholder="0.00"
+                    />
+                  </div>
+                </div>
+
+                {/* P1-2: Visual 52-Card Picker + Automatic Poker Hand Evaluator */}
+                <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPickTarget('hole')}
+                        className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
+                          pickTarget === 'hole'
+                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                            : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
+                        }`}
+                      >
+                        Hole Cards ({holeCards.length}/2)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPickTarget('board')}
+                        className={`min-h-[38px] px-3 rounded-lg text-xs font-bold border ${
+                          pickTarget === 'board'
+                            ? 'bg-[#22D3EE] text-[#040D18] border-[#22D3EE]'
+                            : 'bg-[#132A42] text-[#BDD0E2] border-[#445E77]'
+                        }`}
+                      >
+                        Board Cards ({boardCards.length}/5)
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-[#BDD0E2]">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={requireBothHole}
+                          onChange={e => setRequireBothHole(e.target.checked)}
+                          className="w-4 h-4 rounded"
+                        />
+                        Both Hole Play
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={fourColorDeck}
+                          onChange={e => setFourColorDeck(e.target.checked)}
+                          className="w-4 h-4 rounded"
+                        />
+                        4-Color
+                      </label>
+                      {(holeCards.length > 0 || boardCards.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => { setHoleCards([]); setBoardCards([]); setPickTarget('hole'); }}
+                          className="text-xs text-[#EF4444] font-semibold"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Selected Cards Preview */}
+                  <div className="flex flex-wrap items-center gap-2 min-h-[32px] p-2 rounded-lg bg-[#0A1829] border border-[#2A4560]">
+                    <span className="text-xs text-[#9FB3C8] font-semibold">Hole:</span>
+                    {holeCards.length > 0 ? holeCards.map(c => (
+                      <CardPill
+                        key={c}
+                        code={c}
+                        fourColor={fourColorDeck}
+                        onRemove={() => setHoleCards(prev => prev.filter(x => x !== c))}
+                      />
+                    )) : <span className="text-xs text-[#93A9C0]">Pick 2</span>}
+                    <span className="text-xs text-[#445E77] mx-1">|</span>
+                    <span className="text-xs text-[#9FB3C8] font-semibold">Board:</span>
+                    {boardCards.length > 0 ? boardCards.map(c => (
+                      <CardPill
+                        key={c}
+                        code={c}
+                        fourColor={fourColorDeck}
+                        onRemove={() => setBoardCards(prev => prev.filter(x => x !== c))}
+                      />
+                    )) : <span className="text-xs text-[#93A9C0]">Pick 3-5</span>}
+                  </div>
+
+                  {/* Auto-Evaluated Result Banner */}
+                  {evaluatedHand && (
+                    <div className="px-3 py-2 rounded-lg bg-[#10B981]/15 border border-[#10B981]/40 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs text-[#10B981] font-bold uppercase tracking-wider">
+                          Auto-Evaluated Hand
+                        </p>
+                        <p className="text-sm font-bold text-white">
+                          {evaluatedHand.rankName} - {evaluatedHand.description}
+                        </p>
+                      </div>
+                      <span className="text-xs font-mono text-[#86DAFF] font-bold">
+                        Score {evaluatedHand.exactScore}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Compact 4x13 Deck Matrix */}
+                  <div className="space-y-1.5 overflow-x-auto">
+                    {CARD_SUITS.map(({ code: suitCode, label: suitLabel, Icon: SuitIcon }) => {
+                      const suitColor = getSuitColor(suitCode, fourColorDeck);
+                      return (
+                        <div key={suitCode} className="min-w-[460px]" style={{ display: 'grid', gridTemplateColumns: 'repeat(13, minmax(0, 1fr))', gap: 4 }}>
+                          {CARD_RANKS.map(rankObj => {
+                            const cardCode = `${rankObj.code}${suitCode}`;
+                            const isPicked = pickedSet.has(cardCode);
+                            const displayRank = rankObj.code === 'T' ? '10' : rankObj.code;
+                            return (
+                              <button
+                                key={cardCode}
+                                type="button"
+                                disabled={isPicked}
+                                onClick={() => handlePickCard(cardCode)}
+                                aria-label={`${rankObj.name} Of ${suitLabel}`}
+                                className={`h-9 rounded-md border text-xs font-bold font-mono flex flex-col items-center justify-center leading-none transition-colors ${
+                                  isPicked
+                                    ? 'bg-[#0A1829] border-[#2A4560] opacity-25 cursor-not-allowed'
+                                    : 'bg-[#132A42] border-[#445E77] hover:border-[#22D3EE] active:bg-[#1B3753]'
+                                }`}
+                                style={{ color: suitColor }}
+                              >
+                                <span>{displayRank}</span>
+                                <SuitIcon className="w-2.5 h-2.5 mt-0.5" style={{ color: suitColor }} />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Manual Hand Rank Selector (Preserves DB Allowlist Strings) */}
+                <div>
+                  <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Hand Rank *</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {HAND_RANKS.map(rank => (
+                      <button
+                        key={rank}
+                        type="button"
+                        onClick={() => setForm({ ...form, hand_rank: rank })}
+                        className={`min-h-[44px] py-2 rounded-xl text-xs font-semibold ${
+                          form.hand_rank === rank
+                            ? 'bg-[#22D3EE] text-[#040D18]'
+                            : 'bg-[#132A42] text-[#BDD0E2] active:bg-[#1B3753]'
+                        }`}
+                      >
+                        {rank}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[#BDD0E2] mb-1.5 block">Description (Cards)</label>
+                  <input
+                    type="text"
+                    value={form.hand_description}
+                    onChange={e => setForm({ ...form, hand_description: e.target.value })}
+                    className="w-full min-h-[44px] px-4 py-3 bg-[#132A42] border border-[#5A7590] rounded-xl text-sm text-white focus:border-[#22D3EE] focus:outline-none"
+                    placeholder="E.g., Aces Full Of Kings, Quad Jacks"
+                  />
+                </div>
+
+                {/* P1-3: Verification Toggle */}
+                <label className="flex items-center gap-3 p-3 rounded-xl bg-[#132A42] border border-[#445E77] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.auto_verify}
+                    onChange={e => setForm({ ...form, auto_verify: e.target.checked })}
+                    className="w-5 h-5 rounded"
+                  />
+                  <div>
+                    <p className="text-sm font-semibold text-white">Auto-Verify This Hand</p>
+                    <p className="text-xs text-[#BDD0E2]">
+                      Immediately Qualify For Current Leader Board And TV Display
+                    </p>
+                  </div>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleSubmit}
+                  disabled={submitting || !form.player_name.trim() || (!form.hand_rank && !evaluatedHand)}
+                  className="w-full min-h-[48px] py-3.5 rounded-xl bg-[#22D3EE] text-[#040D18] font-bold text-base flex items-center justify-center gap-2 active:bg-[#0EA5C6] disabled:opacity-50"
+                >
+                  {submitting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Trophy className="w-5 h-5" />}
+                  Record High Hand
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
       <ConfirmDialog />
     </CommanderLayout>
   );

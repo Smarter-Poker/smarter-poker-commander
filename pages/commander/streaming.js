@@ -1,113 +1,326 @@
 /**
  * Staff Streaming Management Page
- * Configure and control table streams
- * Dark industrial sci-fi gaming theme
- * Per API_REFERENCE.md: /streaming endpoints
+ * Configure and control feature table streams, OBS overlays, and RFID delay locks
+ * #SMARTERDESIGN theme
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
-import { Video, Play, Square, Settings, Loader2, Clock, Wifi, Youtube, Twitch, Facebook, X } from 'lucide-react';
+import SEOHead from '../../src/components/seo/SEOHead';
+import {
+  Video,
+  Play,
+  Square,
+  Settings,
+  Loader2,
+  Clock,
+  Wifi,
+  Youtube,
+  Twitch,
+  Facebook,
+  X,
+  Copy,
+  Check,
+  ExternalLink,
+  Shield,
+  ShieldAlert,
+  Users,
+  RefreshCw,
+  Radio,
+  Tv,
+  ChevronDown,
+  ChevronUp,
+  History
+} from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageBar from '../../src/components/commander/shared/PageBar';
+import LoadError from '../../src/components/commander/shared/LoadError';
+import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import { busEmit } from '../../src/engine/EventBus';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { apiData, asArray, asObject, asNumber, readJson } from '../../src/lib/commander/apiShape';
+import useClientNow, { formatClientDateTime } from '../../src/hooks/useClientNow';
 
 const PLATFORMS = [
-  { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#FF0000' },
-  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#5AA9FF' },
+  { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#EF4444' },
+  { id: 'twitch', label: 'Twitch', icon: Twitch, color: '#38BDF8' },
   { id: 'facebook', label: 'Facebook', icon: Facebook, color: '#1981EC' }
 ];
 
-function StreamCard({ stream, onStart, onStop, onConfigure }) {
+const DEFAULT_OVERLAY_CONFIG = {
+  showPotSize: true,
+  showPlayerNames: true,
+  showChipCounts: true,
+  showBlinds: true,
+  showClubLogo: true,
+  showHighHandTicker: false,
+  showHoleCards: false,
+  rfidEnabled: false,
+  holeCardSecurityLock: true,
+  streamTitle: '',
+  watchUrl: '',
+  rtmpIngestUrl: ''
+};
+
+const DELAY_PRESETS = [
+  { minutes: 0, label: '0m (Live)' },
+  { minutes: 5, label: '5m' },
+  { minutes: 10, label: '10m' },
+  { minutes: 15, label: '15m' },
+  { minutes: 30, label: '30m' }
+];
+
+const HELP_STEPS = [
+  {
+    title: 'Configure Feature Table',
+    body: 'Tap Settings On Any Table To Choose Streaming Platforms, OBS Overlay Elements, And RFID Security Delay.'
+  },
+  {
+    title: 'Copy OBS Browser-Source URL',
+    body: 'Use Copy Overlay URL To Paste A Live Transparent Table Graphic Directly Into OBS Studio Or vMix.'
+  },
+  {
+    title: 'RFID Security Delay Lock',
+    body: 'Enable Hole-Card Security Lock To Guarantee At Least 15 Minutes Of Broadcast Delay Whenever RFID Cards Are Shown.'
+  }
+];
+
+function extractApiError(json, fallback) {
+  if (!json) return fallback;
+  if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  if (typeof json.error?.message === 'string' && json.error.message.trim()) return json.error.message.trim();
+  if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+  return fallback;
+}
+
+function mergeOverlayConfig(raw) {
+  const obj = asObject(raw);
+  return {
+    ...DEFAULT_OVERLAY_CONFIG,
+    ...obj,
+    showPotSize: obj.showPotSize !== undefined ? Boolean(obj.showPotSize) : true,
+    showPlayerNames: obj.showPlayerNames !== undefined ? Boolean(obj.showPlayerNames) : true,
+    showChipCounts: obj.showChipCounts !== undefined ? Boolean(obj.showChipCounts) : true,
+    showBlinds: obj.showBlinds !== undefined ? Boolean(obj.showBlinds) : true,
+    showClubLogo: obj.showClubLogo !== undefined ? Boolean(obj.showClubLogo) : true,
+    showHighHandTicker: Boolean(obj.showHighHandTicker),
+    showHoleCards: Boolean(obj.showHoleCards),
+    rfidEnabled: Boolean(obj.rfidEnabled),
+    holeCardSecurityLock: obj.holeCardSecurityLock !== undefined ? Boolean(obj.holeCardSecurityLock) : true,
+    streamTitle: typeof obj.streamTitle === 'string' ? obj.streamTitle : '',
+    watchUrl: typeof obj.watchUrl === 'string' ? obj.watchUrl : '',
+    rtmpIngestUrl: typeof obj.rtmpIngestUrl === 'string' ? obj.rtmpIngestUrl : ''
+  };
+}
+
+function formatDurationClock(startedAt, nowMs) {
+  if (!startedAt || nowMs == null) return '00:00:00';
+  const startedMs = new Date(startedAt).getTime();
+  if (!Number.isFinite(startedMs)) return '00:00:00';
+  const elapsedSec = Math.max(0, Math.floor((nowMs - startedMs) / 1000));
+  const hrs = Math.floor(elapsedSec / 3600);
+  const mins = Math.floor((elapsedSec % 3600) / 60);
+  const secs = elapsedSec % 60;
+  return [hrs, mins, secs].map(v => String(v).padStart(2, '0')).join(':');
+}
+
+function formatEndedDuration(startedAt, endedAt) {
+  if (!startedAt || !endedAt) return 'Unknown';
+  const diffMs = Math.max(0, new Date(endedAt).getTime() - new Date(startedAt).getTime());
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return `${hrs}h ${rem}m`;
+}
+
+function buildObsOverlayUrl(origin, venueId, stream, overrideConfig) {
+  const base = origin || 'https://commander.smarter.poker';
+  const overlay = overrideConfig ? mergeOverlayConfig(overrideConfig.overlay_config) : mergeOverlayConfig(stream?.overlay_config);
+  const delay = overrideConfig ? (overrideConfig.delay_minutes ?? 15) : (stream?.delay_minutes ?? 15);
+  const params = new URLSearchParams({
+    venue_id: String(venueId || ''),
+    table: String(stream?.table_number || ''),
+    overlay: '1',
+    pot: overlay.showPotSize ? '1' : '0',
+    names: overlay.showPlayerNames ? '1' : '0',
+    chips: overlay.showChipCounts ? '1' : '0',
+    blinds: overlay.showBlinds ? '1' : '0',
+    logo: overlay.showClubLogo ? '1' : '0',
+    ticker: overlay.showHighHandTicker ? '1' : '0',
+    rfid: overlay.showHoleCards || overlay.rfidEnabled ? '1' : '0',
+    delay: String(delay)
+  });
+  return `${base}/commander/displays/tables?${params.toString()}`;
+}
+
+function StreamCard({
+  stream,
+  venueId,
+  origin,
+  nowMs,
+  isBusy,
+  isSelected,
+  onSelect,
+  onStart,
+  onStop,
+  onConfigure,
+  onCopyUrl
+}) {
   const isLive = stream.status === 'live';
+  const overlay = mergeOverlayConfig(stream.overlay_config);
+  const roster = asArray(stream.seated_players);
+  const delayMinutes = stream.delay_minutes ?? 15;
+  const securityLocked = (overlay.showHoleCards || overlay.rfidEnabled) && overlay.holeCardSecurityLock;
+  const obsUrl = buildObsOverlayUrl(origin, venueId, stream);
 
   return (
-    <div className="cmd-panel overflow-hidden">
-      {/* Preview Area */}
-      <div className={`h-40 flex items-center justify-center ${isLive ? 'bg-[#1F2937]' : 'bg-[#132A42]'}`}>
-        {isLive ? (
-          <div className="text-center">
-            <div className="flex items-center justify-center gap-2 text-[#EF4444] mb-2">
-              <span className="w-3 h-3 bg-[#EF4444] rounded-full animate-pulse" />
-              LIVE
-            </div>
-            <p className="text-white text-sm">{stream.viewer_count || 0} Viewers</p>
-          </div>
-        ) : (
-          <Video className="w-12 h-12 text-[#7F97B0]" />
-        )}
-      </div>
-
-      <div className="p-4">
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h3 className="font-semibold text-white">Table {stream.table_number}</h3>
-            <p className="text-sm text-[#BDD0E2]">{stream.game_info || 'No Game'}</p>
-          </div>
-          {isLive && (
-            <span className="px-2 py-1 bg-[#EF4444]/10 text-[#EF4444] text-xs font-medium rounded flex items-center gap-1">
-              <Wifi className="w-3 h-3" />
-              Live
+    <div
+      className={`cmd-panel overflow-hidden border transition-colors ${
+        isSelected ? 'border-[#00D4FF]' : 'border-[#2A4560]'
+      }`}
+    >
+      {/* Preview Header */}
+      <div
+        onClick={() => onSelect(stream.table_id)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(stream.table_id); } }}
+        className={`h-36 px-4 flex flex-col items-center justify-center relative cursor-pointer ${
+          isLive ? 'bg-[#0A1829]' : 'bg-[#0D1E31]'
+        }`}
+      >
+        {/* Top badges */}
+        <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+          <span className="px-2.5 py-1 rounded-md bg-[#040D18]/90 border border-[#2A4560] text-xs font-semibold text-[#86DAFF]">
+            {roster.length}/{stream.max_seats || 9} Seated
+          </span>
+          {securityLocked && (
+            <span className="px-2.5 py-1 rounded-md bg-[#10B981]/15 border border-[#10B981]/40 text-xs font-semibold text-[#10B981] flex items-center gap-1">
+              <Shield className="w-3.5 h-3.5" />
+              RFID {delayMinutes}m Lock
             </span>
           )}
         </div>
 
-        {/* Active Platforms */}
-        {stream.platforms?.length > 0 && (
-          <div className="flex items-center gap-2 mb-3">
-            {stream.platforms.map(platformId => {
-              const platform = PLATFORMS.find(p => p.id === platformId);
-              if (!platform) return null;
-              const Icon = platform.icon;
-              return (
-                <span
-                  key={platformId}
-                  className="p-1.5 rounded"
-                  style={{ backgroundColor: `${platform.color}15` }}
-                >
-                  <Icon className="w-4 h-4" style={{ color: platform.color }} />
+        {isLive ? (
+          <div className="text-center mt-3">
+            <div className="flex items-center justify-center gap-2 text-[#EF4444] font-bold text-sm mb-1">
+              <span className="w-2.5 h-2.5 bg-[#EF4444] rounded-full animate-pulse" />
+              LIVE
+              {stream.started_at && (
+                <span className="font-mono text-xs px-2 py-0.5 rounded bg-[#EF4444]/15 text-[#F2F7FF]">
+                  {formatDurationClock(stream.started_at, nowMs)}
                 </span>
-              );
-            })}
-            {stream.delay_minutes > 0 && (
-              <span className="text-xs text-[#BDD0E2] flex items-center gap-1">
-                <Clock className="w-3 h-3" />
-                {stream.delay_minutes}m delay
-              </span>
+              )}
+            </div>
+            <p className="text-white text-sm font-medium">{asNumber(stream.viewer_count, 0)} Viewers</p>
+            {overlay.streamTitle && (
+              <p className="text-xs text-[#BDD0E2] mt-0.5 truncate max-w-[260px]">{overlay.streamTitle}</p>
             )}
           </div>
+        ) : (
+          <div className="text-center mt-3">
+            <Video className="w-10 h-10 text-[#7F97B0] mx-auto mb-1" />
+            <p className="text-xs text-[#93A9C0]">
+              {overlay.streamTitle || 'Offline Feature Table'}
+            </p>
+          </div>
         )}
+      </div>
 
-        {/* Duration */}
-        {isLive && stream.started_at && (
-          <p className="text-sm text-[#BDD0E2] mb-3">
-            Streaming For {Math.round((Date.now() - new Date(stream.started_at).getTime()) / 60000)} Minutes
-          </p>
-        )}
+      <div className="p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="font-semibold text-white text-base">Table {stream.table_number}</h3>
+            <p className="text-sm text-[#BDD0E2] truncate">{stream.game_info || 'No Active Game'}</p>
+          </div>
+          {isLive ? (
+            <span className="px-2.5 py-1 bg-[#EF4444]/15 text-[#EF4444] text-xs font-semibold rounded-md flex items-center gap-1 shrink-0">
+              <Wifi className="w-3.5 h-3.5" />
+              Live
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 bg-[#132A42] text-[#93A9C0] text-xs font-semibold rounded-md shrink-0">
+              Standby
+            </span>
+          )}
+        </div>
 
-        {/* Actions */}
+        {/* Platforms & Delay */}
+        <div className="flex flex-wrap items-center gap-2">
+          {asArray(stream.platforms).map(platformId => {
+            const platform = PLATFORMS.find(p => p.id === platformId);
+            if (!platform) return null;
+            const Icon = platform.icon;
+            return (
+              <span
+                key={platformId}
+                className="px-2 py-1 rounded-md text-xs font-medium flex items-center gap-1.5"
+                style={{ backgroundColor: `${platform.color}18`, color: platform.color }}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {platform.label}
+              </span>
+            );
+          })}
+          <span className="px-2 py-1 rounded-md bg-[#040D18] border border-[#2A4560] text-xs text-[#BDD0E2] flex items-center gap-1">
+            <Clock className="w-3.5 h-3.5 text-[#38BDF8]" />
+            {delayMinutes === 0 ? 'No Delay' : `${delayMinutes}m Delay`}
+          </span>
+        </div>
+
+        {/* Quick OBS Overlay Copy Row */}
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => onCopyUrl(obsUrl, stream.table_number)}
+            className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#00D4FF] text-[#86DAFF] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copy OBS Overlay URL
+          </button>
+          <a
+            href={obsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Preview Overlay For Table ${stream.table_number}`}
+            className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#040D18] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white flex items-center justify-center transition-colors"
+          >
+            <ExternalLink className="w-4 h-4" />
+          </a>
+        </div>
+
+        {/* Primary Controls */}
         <div className="flex gap-2">
           {isLive ? (
             <button
-              onClick={() => onStop(stream.table_id)}
-              className="flex-1 py-2 bg-[#EF4444] text-white text-sm font-medium rounded-lg hover:bg-[#DC2626] transition-colors flex items-center justify-center gap-1"
+              type="button"
+              disabled={isBusy}
+              onClick={() => onStop(stream)}
+              className="flex-1 min-h-[44px] py-2 bg-[#EF4444] text-white text-sm font-semibold rounded-lg hover:bg-[#DC2626] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
-              <Square className="w-4 h-4" />
+              {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-4 h-4" />}
               Stop Stream
             </button>
           ) : (
             <button
-              onClick={() => onStart(stream.table_id)}
-              className="flex-1 py-2 bg-[#31A24C] text-white text-sm font-medium rounded-lg hover:bg-[#059669] transition-colors flex items-center justify-center gap-1"
+              type="button"
+              disabled={isBusy}
+              onClick={() => onStart(stream)}
+              className="flex-1 min-h-[44px] py-2 bg-[#31A24C] text-white text-sm font-semibold rounded-lg hover:bg-[#10B981] transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
             >
-              <Play className="w-4 h-4" />
+              {isBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               Start Stream
             </button>
           )}
           <button
+            type="button"
+            disabled={isBusy}
             onClick={() => onConfigure(stream)}
-            className="cmd-btn cmd-btn-secondary px-4 py-2"
+            aria-label={`Configure Stream Settings For Table ${stream.table_number}`}
+            className="cmd-btn cmd-btn-secondary min-h-[44px] min-w-[44px] px-4 flex items-center justify-center"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -117,17 +330,30 @@ function StreamCard({ stream, onStart, onStop, onConfigure }) {
   );
 }
 
-function ConfigureModal({ stream, onSave, onClose }) {
+function ConfigureModal({ stream, venueId, origin, onSave, onClose, onCopyUrl }) {
+  const initialOverlay = mergeOverlayConfig(stream.overlay_config);
   const [config, setConfig] = useState({
-    platforms: stream.platforms || [],
-    delay_minutes: stream.delay_minutes || 15,
-    overlay_config: stream.overlay_config || {
-      showPotSize: true,
-      showPlayerNames: true,
-      showChipCounts: true
-    }
+    platforms: asArray(stream.platforms),
+    delay_minutes: stream.delay_minutes ?? 15,
+    overlay_config: initialOverlay
   });
-  const [loading, setLoading] = useState(false);
+  const [customDelayInput, setCustomDelayInput] = useState(String(stream.delay_minutes ?? 15));
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  // Escape key to close modal
+  useEffect(() => {
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
+  const rfidActive = config.overlay_config.showHoleCards || config.overlay_config.rfidEnabled;
+  const securityViolation = rfidActive && config.overlay_config.holeCardSecurityLock && Number(config.delay_minutes) < 15;
+  const obsUrl = buildObsOverlayUrl(origin, venueId, stream, config);
 
   function togglePlatform(platformId) {
     setConfig(prev => ({
@@ -138,30 +364,130 @@ function ConfigureModal({ stream, onSave, onClose }) {
     }));
   }
 
+  function setDelay(mins) {
+    const safeMins = Math.max(0, Math.min(120, Number(mins) || 0));
+    setFormError(null);
+    setConfig(prev => ({ ...prev, delay_minutes: safeMins }));
+    setCustomDelayInput(String(safeMins));
+  }
+
+  function updateOverlayField(key, value) {
+    setFormError(null);
+    setConfig(prev => {
+      const nextOverlay = { ...prev.overlay_config, [key]: value };
+      let nextDelay = prev.delay_minutes;
+      // Auto-bump delay to 15m when enabling RFID / Hole Cards with Security Lock on
+      if ((key === 'showHoleCards' || key === 'rfidEnabled' || key === 'holeCardSecurityLock') && value === true) {
+        const willBeRfid = nextOverlay.showHoleCards || nextOverlay.rfidEnabled;
+        if (willBeRfid && nextOverlay.holeCardSecurityLock && Number(nextDelay) < 15) {
+          nextDelay = 15;
+          setCustomDelayInput('15');
+        }
+      }
+      return { ...prev, delay_minutes: nextDelay, overlay_config: nextOverlay };
+    });
+  }
+
   async function handleSave() {
-    setLoading(true);
-    await onSave(stream.table_id, config);
-    setLoading(false);
+    if (securityViolation) {
+      setFormError('Hole-Card Security Lock Requires At Least 15 Minutes Delay.');
+      return;
+    }
+    setSaving(true);
+    setFormError(null);
+    const errMsg = await onSave(stream.table_id, config);
+    if (errMsg) {
+      setFormError(errMsg);
+    }
+    setSaving(false);
+  }
+
+  function handleCopyObsInline() {
+    onCopyUrl(obsUrl, stream.table_number);
+    setCopiedKey(true);
+    setTimeout(() => setCopiedKey(false), 2000);
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="w-full max-w-md cmd-panel cmd-corner-lights p-6">
-        <div className="flex items-center justify-between mb-6">
-          <h2 className="text-xl font-bold text-white">Stream Settings</h2>
+    <div
+      className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Stream Settings For Table ${stream.table_number}`}
+    >
+      <div
+        className="w-full max-w-lg cmd-panel cmd-corner-lights p-6 max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-5">
+          <div>
+            <h2 className="text-xl font-bold text-white">Table {stream.table_number} Stream Settings</h2>
+            <p className="text-xs text-[#93A9C0] mt-0.5">{stream.game_info || 'Feature Table Configuration'}</p>
+          </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 hover:bg-[#132A42] rounded-lg transition-colors"
+            aria-label="Close Stream Settings"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center hover:bg-[#132A42] rounded-lg transition-colors"
           >
             <X className="w-5 h-5 text-[#BDD0E2]" />
           </button>
         </div>
 
-        <div className="space-y-6">
+        {formError && (
+          <div className="mb-4 p-3 rounded-lg bg-[#EF4444]/15 border border-[#EF4444]/40 text-sm text-[#EF4444] font-medium">
+            {formError}
+          </div>
+        )}
+
+        <div className="space-y-5">
+          {/* Stream Title & Destination URL */}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                Broadcast Title
+              </label>
+              <input
+                type="text"
+                value={config.overlay_config.streamTitle}
+                onChange={(e) => updateOverlayField('streamTitle', e.target.value)}
+                placeholder="Friday High-Stakes Feature Table"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+                Public Watch URL
+              </label>
+              <input
+                type="url"
+                value={config.overlay_config.watchUrl}
+                onChange={(e) => updateOverlayField('watchUrl', e.target.value)}
+                placeholder="https://youtube.com/@club"
+                className="cmd-input w-full text-sm"
+              />
+            </div>
+          </div>
+
+          {/* RTMP Ingest URL */}
+          <div>
+            <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-1.5">
+              RTMP Ingest Endpoint (Optional)
+            </label>
+            <input
+              type="text"
+              value={config.overlay_config.rtmpIngestUrl}
+              onChange={(e) => updateOverlayField('rtmpIngestUrl', e.target.value)}
+              placeholder="rtmp://a.rtmp.youtube.com/live2"
+              className="cmd-input w-full text-sm font-mono"
+            />
+          </div>
+
           {/* Platforms */}
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Stream To
+            <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
+              Broadcast Platforms
             </label>
             <div className="flex gap-2">
               {PLATFORMS.map(platform => {
@@ -170,18 +496,19 @@ function ConfigureModal({ stream, onSave, onClose }) {
                 return (
                   <button
                     key={platform.id}
+                    type="button"
+                    aria-pressed={isSelected}
                     onClick={() => togglePlatform(platform.id)}
-                    className={`flex-1 py-3 rounded-lg border flex flex-col items-center gap-1 transition-colors ${isSelected
-                      ? 'border-2'
-                      : 'border-[#445E77]'
-                      }`}
+                    className={`flex-1 min-h-[56px] py-2.5 rounded-lg border flex flex-col items-center justify-center gap-1 transition-colors ${
+                      isSelected ? 'border-2' : 'border-[#445E77]'
+                    }`}
                     style={{
                       borderColor: isSelected ? platform.color : undefined,
-                      backgroundColor: isSelected ? `${platform.color}10` : undefined
+                      backgroundColor: isSelected ? `${platform.color}18` : undefined
                     }}
                   >
                     <Icon className="w-5 h-5" style={{ color: isSelected ? platform.color : '#BDD0E2' }} />
-                    <span className="text-xs" style={{ color: isSelected ? platform.color : '#BDD0E2' }}>
+                    <span className="text-xs font-semibold" style={{ color: isSelected ? platform.color : '#BDD0E2' }}>
                       {platform.label}
                     </span>
                   </button>
@@ -190,70 +517,153 @@ function ConfigureModal({ stream, onSave, onClose }) {
             </div>
           </div>
 
-          {/* Delay */}
-          <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Stream Delay (Minutes)
-            </label>
-            <div className="flex gap-2">
-              {[5, 10, 15, 30].map(mins => (
-                <button
-                  key={mins}
-                  onClick={() => setConfig(prev => ({ ...prev, delay_minutes: mins }))}
-                  className={`flex-1 py-2 rounded-lg border text-sm font-medium transition-colors ${config.delay_minutes === mins
-                    ? 'border-[#1981EC] bg-[#0C55C0]/5 text-[#86DAFF]'
-                    : 'border-[#445E77] text-[#BDD0E2]'
-                    }`}
-                >
-                  {mins}m
-                </button>
-              ))}
+          {/* RFID & Hole-Card Security Delay Lock */}
+          <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {securityViolation ? (
+                  <ShieldAlert className="w-5 h-5 text-[#EF4444]" />
+                ) : (
+                  <Shield className="w-5 h-5 text-[#10B981]" />
+                )}
+                <span className="text-sm font-semibold text-white">RFID / Hole-Card Security Lock</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={config.overlay_config.holeCardSecurityLock}
+                onChange={(e) => updateOverlayField('holeCardSecurityLock', e.target.checked)}
+                aria-label="Enable Hole-Card Security Lock"
+                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+              />
             </div>
+
+            <label className="flex items-center justify-between text-sm text-[#BDD0E2]">
+              <span>RFID Reader / Show Hole Cards</span>
+              <input
+                type="checkbox"
+                checked={config.overlay_config.showHoleCards}
+                onChange={(e) => {
+                  updateOverlayField('showHoleCards', e.target.checked);
+                  updateOverlayField('rfidEnabled', e.target.checked);
+                }}
+                className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
+              />
+            </label>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
+                Stream Delay (Minutes)
+              </label>
+              <div className="grid grid-cols-5 gap-1.5 mb-2">
+                {DELAY_PRESETS.map(preset => {
+                  const blocked = rfidActive && config.overlay_config.holeCardSecurityLock && preset.minutes < 15;
+                  return (
+                    <button
+                      key={preset.minutes}
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => setDelay(preset.minutes)}
+                      className={`min-h-[44px] rounded-lg border text-xs font-semibold transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                        Number(config.delay_minutes) === preset.minutes
+                          ? 'border-[#00D4FF] bg-[#0C55C0]/30 text-[#86DAFF]'
+                          : 'border-[#445E77] text-[#BDD0E2] hover:border-[#86DAFF]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-[#93A9C0]">Custom Minutes:</span>
+                <input
+                  type="number"
+                  min={rfidActive && config.overlay_config.holeCardSecurityLock ? 15 : 0}
+                  max={120}
+                  value={customDelayInput}
+                  onChange={(e) => {
+                    setCustomDelayInput(e.target.value);
+                    const n = parseInt(e.target.value, 10);
+                    if (Number.isFinite(n)) setConfig(prev => ({ ...prev, delay_minutes: n }));
+                  }}
+                  className="cmd-input w-24 text-sm text-center"
+                />
+                <span className="text-xs text-[#93A9C0]">(0 - 120m)</span>
+              </div>
+            </div>
+
+            {rfidActive && config.overlay_config.holeCardSecurityLock && (
+              <p className="text-xs text-[#10B981]">
+                Security Lock Active: Minimum 15-Minute Delay Enforced While Hole Cards Are Broadcast.
+              </p>
+            )}
+          </div>
+
+          {/* OBS Browser-Source Overlay URL */}
+          <div className="p-3.5 rounded-xl bg-[#040D18] border border-[#2A4560] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#86DAFF] uppercase tracking-wide">
+                OBS / vMix Browser-Source Overlay URL
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyObsInline}
+                className="px-3 min-h-[36px] rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                {copiedKey ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey ? 'Copied' : 'Copy URL'}
+              </button>
+            </div>
+            <p className="text-xs font-mono text-[#BDD0E2] break-all bg-[#0A1829] p-2 rounded border border-[#2A4560]">
+              {obsUrl}
+            </p>
           </div>
 
           {/* Overlay Options */}
           <div>
-            <label className="block text-sm font-medium text-white mb-2">
-              Overlay Options
+            <label className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
+              Overlay Graphics Layers
             </label>
-            <div className="space-y-2">
+            <div className="grid sm:grid-cols-2 gap-2">
               {[
                 { key: 'showPotSize', label: 'Show Pot Size' },
                 { key: 'showPlayerNames', label: 'Show Player Names' },
-                { key: 'showChipCounts', label: 'Show Chip Counts' }
+                { key: 'showChipCounts', label: 'Show Chip Counts' },
+                { key: 'showBlinds', label: 'Show Blinds & Stakes' },
+                { key: 'showClubLogo', label: 'Show Club Logo' },
+                { key: 'showHighHandTicker', label: 'Show High-Hand Ticker' }
               ].map(option => (
-                <label key={option.key} className="flex items-center justify-between p-3 bg-[#040D18] rounded-lg">
-                  <span className="text-white">{option.label}</span>
+                <label
+                  key={option.key}
+                  className="flex items-center justify-between p-3 min-h-[44px] bg-[#040D18] border border-[#2A4560] rounded-lg cursor-pointer"
+                >
+                  <span className="text-sm text-white">{option.label}</span>
                   <input
                     type="checkbox"
-                    checked={config.overlay_config[option.key]}
-                    onChange={(e) => setConfig(prev => ({
-                      ...prev,
-                      overlay_config: {
-                        ...prev.overlay_config,
-                        [option.key]: e.target.checked
-                      }
-                    }))}
-                    className="w-5 h-5 rounded border-[#445E77] text-[#86DAFF] focus:ring-[#1981EC]"
+                    checked={Boolean(config.overlay_config[option.key])}
+                    onChange={(e) => updateOverlayField(option.key, e.target.checked)}
+                    className="w-5 h-5 rounded border-[#445E77] text-[#00D4FF]"
                   />
                 </label>
               ))}
             </div>
           </div>
 
-          <div className="flex gap-3">
+          <div className="flex gap-3 pt-1">
             <button
+              type="button"
               onClick={onClose}
-              className="cmd-btn cmd-btn-secondary flex-1 h-12"
+              className="cmd-btn cmd-btn-secondary flex-1 min-h-[48px]"
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleSave}
-              disabled={loading}
-              className="cmd-btn cmd-btn-primary flex-1 h-12 flex items-center justify-center gap-2"
+              disabled={saving || securityViolation}
+              className="cmd-btn cmd-btn-primary flex-1 min-h-[48px] flex items-center justify-center gap-2 disabled:opacity-50"
             >
-              {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Save Settings'}
+              {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Save Settings'}
             </button>
           </div>
         </div>
@@ -263,25 +673,40 @@ function ConfigureModal({ stream, onSave, onClose }) {
 }
 
 export default function StreamingPage() {
-
   useEffect(() => { busEmit.sessionStart('commander-streaming'); }, []);
   const router = useRouter();
+  const { requestConfirm, ConfirmDialog } = useConfirmAction();
+
+  // Hydration-safe ticking clock for live stream HH:MM:SS duration badges
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
 
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [origin, setOrigin] = useState('');
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [streams, setStreams] = useState([]);
+  const [recentBroadcasts, setRecentBroadcasts] = useState([]);
+  const [summary, setSummary] = useState({ total_tables: 0, live_count: 0, total_viewers: 0, configured_count: 0 });
   const [configuring, setConfiguring] = useState(null);
+  const [selectedTableId, setSelectedTableId] = useState(null);
+  const [busyTableId, setBusyTableId] = useState(null);
+  const [showHistory, setShowHistory] = useState(false);
 
-  // ── Toast notification state ──
+  // Toast notification state
   const [toast, setToast] = useState(null);
-
-  // ── Toast auto-dismiss ──
   useEffect(() => {
-    if (!toast) return;
+    if (!toast) return undefined;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setOrigin(window.location.origin);
+    }
+  }, []);
 
   useEffect(() => {
     const storedStaff = getStaffSession();
@@ -303,90 +728,164 @@ export default function StreamingPage() {
     }
   }, [router]);
 
-  // fetchStreams declared first - must precede useEffect/useCommanderSync that reference it
-  const fetchStreams = useCallback(async (signal) => {
-    setLoading(true);
+  const fetchStreams = useCallback(async (signal = null, silent = false) => {
+    if (!venueId) return;
+    if (!silent) {
+      setRefreshing(true);
+    }
+    setLoadError(null);
     try {
-const res = await commanderFetch(`/api/commander/streaming?venue_id=${venueId}`, { ...(signal ? { signal } : {}) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const data = await res.json();
-      if (data.success) {
-        setStreams(data.data?.streams || []);
+      const safeSignal = signal instanceof AbortSignal ? signal : undefined;
+      const res = await commanderFetch(`/api/commander/streaming?venue_id=${venueId}`, {
+        ...(safeSignal ? { signal: safeSignal } : {})
+      });
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        const msg = extractApiError(json, `Failed To Load Streams (${res.status})`);
+        setLoadError(msg);
+        return;
       }
+      const payload = apiData(json);
+      const list = asArray(payload.streams);
+      setStreams(list);
+      setRecentBroadcasts(asArray(payload.recent_broadcasts));
+      const sum = asObject(payload.summary);
+      setSummary({
+        total_tables: asNumber(sum.total_tables, list.length),
+        live_count: asNumber(sum.live_count, list.filter(s => s.status === 'live').length),
+        total_viewers: asNumber(sum.total_viewers, 0),
+        configured_count: asNumber(sum.configured_count, 0)
+      });
+      setSelectedTableId(prev => {
+        if (prev && list.some(s => s.table_id === prev)) return prev;
+        const firstLive = list.find(s => s.status === 'live');
+        return firstLive?.table_id || list[0]?.table_id || null;
+      });
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       console.warn('Fetch streams failed:', err);
-      setStreams([]);
+      setLoadError('Could Not Load Streaming Tables. Please Try Again.');
     } finally {
-      setLoading(false);
+      setInitialLoading(false);
+      setRefreshing(false);
     }
   }, [venueId]);
 
   useEffect(() => {
-    if (venueId) {
-      const ctrl = new AbortController();
-      fetchStreams(ctrl.signal);
-      return () => ctrl.abort();
-    }
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    fetchStreams(ctrl.signal, false);
+    return () => ctrl.abort();
   }, [venueId, fetchStreams]);
 
-  // Commander Data Bus - both BroadcastChannel (instant) + Supabase Realtime (cross-device)
-  useCommanderSync(venueId || '', fetchStreams, { entities: ['streaming'] });
+  // Commander Data Bus + 15s polling fallback (commander_streams has no Realtime publication)
+  useCommanderSync(venueId || '', () => fetchStreams(null, true), {
+    entities: ['streaming'],
+    poll: { fastMs: 15000 }
+  });
 
-  async function handleStartStream(tableId) {
+  async function handleStartStream(stream) {
+    if (busyTableId) return;
+    setBusyTableId(stream.table_id);
     try {
-const res = await commanderFetch(`/api/commander/streaming/${tableId}/start`, {
+      const res = await commanderFetch(`/api/commander/streaming/${stream.table_id}/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ venue_id: venueId })
       });
-      if (res.ok) {
-        fetchStreams();
-        broadcastChange('streaming');
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: extractApiError(json, `Failed To Start Stream (${res.status})`) });
+        return;
       }
+      setToast({ type: 'success', text: `Table ${stream.table_number} Stream Started` });
+      await fetchStreams(null, true);
+      broadcastChange('streaming');
     } catch (err) {
-      setLoading(false);
       console.warn('Start stream failed:', err);
       setToast({ type: 'error', text: 'Failed To Start Stream. Please Try Again.' });
+    } finally {
+      setBusyTableId(null);
     }
   }
 
-  async function handleStopStream(tableId) {
+  async function executeStopStream(stream) {
+    setBusyTableId(stream.table_id);
     try {
-const res = await commanderFetch(`/api/commander/streaming/${tableId}/stop`, {
+      const res = await commanderFetch(`/api/commander/streaming/${stream.table_id}/stop`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ venue_id: venueId })
       });
-      if (res.ok) {
-        fetchStreams();
-        broadcastChange('streaming');
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        setToast({ type: 'error', text: extractApiError(json, `Failed To Stop Stream (${res.status})`) });
+        return;
       }
+      setToast({ type: 'success', text: `Table ${stream.table_number} Stream Stopped` });
+      await fetchStreams(null, true);
+      broadcastChange('streaming');
     } catch (err) {
       console.warn('Stop stream failed:', err);
       setToast({ type: 'error', text: 'Failed To Stop Stream. Please Try Again.' });
+    } finally {
+      setBusyTableId(null);
     }
+  }
+
+  function handleStopStream(stream) {
+    if (busyTableId) return;
+    requestConfirm({
+      title: `Stop Table ${stream.table_number} Stream?`,
+      message: 'This Will Immediately End The Live Broadcast Feed For All Viewers.',
+      confirmLabel: 'Stop Stream',
+      variant: 'danger',
+      onConfirm: () => executeStopStream(stream)
+    });
   }
 
   async function handleSaveConfig(tableId, config) {
     try {
-const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
+      const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ venue_id: venueId, ...config })
       });
-      if (res.ok) {
-        setConfiguring(null);
-        fetchStreams();
-        broadcastChange('streaming');
+      const json = await readJson(res);
+      if (!res.ok || json?.success === false) {
+        const msg = extractApiError(json, `Failed To Save Stream Settings (${res.status})`);
+        setToast({ type: 'error', text: msg });
+        return msg;
       }
+      setConfiguring(null);
+      setToast({ type: 'success', text: 'Stream Settings Saved' });
+      await fetchStreams(null, true);
+      broadcastChange('streaming');
+      return null;
     } catch (err) {
       console.warn('Save config failed:', err);
-      setToast({ type: 'error', text: 'Failed To Save Streaming Config. Please Try Again.' });
+      const msg = 'Failed To Save Streaming Config. Please Try Again.';
+      setToast({ type: 'error', text: msg });
+      return msg;
     }
   }
 
-  const liveStreams = streams.filter(s => s.status === 'live');
-  const offlineStreams = streams.filter(s => s.status !== 'live');
+  function handleCopyObsUrl(url, tableNumber) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(url)
+        .then(() => setToast({ type: 'success', text: `Table ${tableNumber} OBS Overlay URL Copied` }))
+        .catch(() => setToast({ type: 'error', text: 'Could Not Copy URL To Clipboard' }));
+    } else {
+      setToast({ type: 'error', text: 'Clipboard Unavailable In This Browser' });
+    }
+  }
+
+  const liveStreams = useMemo(() => streams.filter(s => s.status === 'live'), [streams]);
+  const offlineStreams = useMemo(() => streams.filter(s => s.status !== 'live'), [streams]);
+  const selectedStream = useMemo(
+    () => streams.find(s => s.table_id === selectedTableId) || streams[0] || null,
+    [streams, selectedTableId]
+  );
 
   if (!staff) {
     return (
@@ -397,31 +896,157 @@ const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
   }
 
   return (
-    <CommanderLayout title="Streaming" backHref="/commander/dashboard">
-      <div className="cmd-page">
+    <CommanderLayout title="Streaming" backHref="/commander/dashboard?card=displays">
+      <SEOHead
+        title="Commander - Streaming"
+        description="Club Commander Live Feature Table Streaming And OBS Overlay Controls."
+        noindex={true}
+      />
 
-        <main className="max-w-4xl mx-auto px-4 py-6 space-y-6">
-          {loading ? (
+      <div className="cmd-page">
+        <PageBar
+          title="Feature Table Streaming"
+          summary="Control Live Broadcasts, OBS Browser-Source Overlays, And RFID Hole-Card Security Delay Locks."
+          steps={HELP_STEPS}
+          status={`${summary.live_count} Live | ${summary.total_viewers} Viewers | ${summary.total_tables} Tables`}
+        >
+          <button
+            type="button"
+            onClick={() => fetchStreams(null, false)}
+            disabled={refreshing}
+            className="min-h-[44px] px-3.5 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5 transition-colors"
+          >
+            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </PageBar>
+
+        <main className="max-w-6xl mx-auto px-4 py-6 space-y-6">
+          {/* Telemetry Summary Bar */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="cmd-panel p-4 border border-[#2A4560]">
+              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
+                <Radio className="w-4 h-4 text-[#EF4444]" />
+                Live Tables
+              </div>
+              <p className="text-2xl font-bold text-white mt-1">{summary.live_count}</p>
+            </div>
+            <div className="cmd-panel p-4 border border-[#2A4560]">
+              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
+                <Users className="w-4 h-4 text-[#00D4FF]" />
+                Total Viewers
+              </div>
+              <p className="text-2xl font-bold text-white mt-1">{summary.total_viewers}</p>
+            </div>
+            <div className="cmd-panel p-4 border border-[#2A4560]">
+              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
+                <Tv className="w-4 h-4 text-[#38BDF8]" />
+                Configured Tables
+              </div>
+              <p className="text-2xl font-bold text-white mt-1">{summary.configured_count}</p>
+            </div>
+            <div className="cmd-panel p-4 border border-[#2A4560]">
+              <div className="flex items-center gap-2 text-xs text-[#93A9C0] uppercase font-semibold">
+                <Video className="w-4 h-4 text-[#10B981]" />
+                Total Tables
+              </div>
+              <p className="text-2xl font-bold text-white mt-1">{summary.total_tables}</p>
+            </div>
+          </div>
+
+          {initialLoading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />
             </div>
+          ) : loadError ? (
+            <LoadError message={loadError} onRetry={() => fetchStreams(null, false)} />
           ) : (
             <>
+              {/* Selected Feature Table: OBS Overlay & Seated-Player Roster Preview */}
+              {selectedStream && (
+                <section className="cmd-panel p-5 border border-[#2A4560] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-bold text-white flex items-center gap-2">
+                        <Tv className="w-5 h-5 text-[#00D4FF]" />
+                        Feature Table {selectedStream.table_number} — OBS Overlay & Live Roster
+                      </h2>
+                      <p className="text-xs text-[#93A9C0] mt-0.5">
+                        {selectedStream.game_info || 'No Active Game'} • Delay: {selectedStream.delay_minutes ?? 15}m
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyObsUrl(buildObsOverlayUrl(origin, venueId, selectedStream), selectedStream.table_number)}
+                        className="min-h-[44px] px-4 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Copy className="w-4 h-4" />
+                        Copy Overlay URL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfiguring(selectedStream)}
+                        className="min-h-[44px] px-4 rounded-lg bg-[#132A42] border border-[#2A4560] hover:border-[#38BDF8] text-[#BDD0E2] hover:text-white text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <Settings className="w-4 h-4" />
+                        Configure RFID & Overlay
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Seated Player Roster Grid */}
+                  <div>
+                    <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wide mb-2">
+                      Seated Players ({asArray(selectedStream.seated_players).length}/{selectedStream.max_seats || 9})
+                    </p>
+                    {asArray(selectedStream.seated_players).length === 0 ? (
+                      <div className="p-4 rounded-lg bg-[#040D18] border border-[#2A4560] text-sm text-[#93A9C0]">
+                        No Seated Players Reported For Table {selectedStream.table_number} Yet.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                        {asArray(selectedStream.seated_players).map(seat => (
+                          <div
+                            key={`${selectedStream.table_id}-seat-${seat.seat_number}`}
+                            className="p-2.5 rounded-lg bg-[#040D18] border border-[#2A4560] flex items-center gap-2"
+                          >
+                            <span className="w-7 h-7 rounded-full bg-[#0C55C0]/30 border border-[#38BDF8]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center shrink-0">
+                              S{seat.seat_number}
+                            </span>
+                            <span className="text-xs font-medium text-white truncate">
+                              {seat.player_name}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
               {/* Live Streams */}
               {liveStreams.length > 0 && (
                 <section>
                   <h2 className="font-semibold text-white mb-3 flex items-center gap-2">
-                    <span className="w-2 h-2 bg-[#EF4444] rounded-full animate-pulse" />
-                    Live Now
+                    <span className="w-2.5 h-2.5 bg-[#EF4444] rounded-full animate-pulse" />
+                    Live Now ({liveStreams.length})
                   </h2>
                   <div className="grid md:grid-cols-2 gap-4">
                     {liveStreams.map(stream => (
                       <StreamCard
                         key={stream.table_id}
                         stream={stream}
+                        venueId={venueId}
+                        origin={origin}
+                        nowMs={nowMs}
+                        isBusy={busyTableId === stream.table_id}
+                        isSelected={selectedStream?.table_id === stream.table_id}
+                        onSelect={setSelectedTableId}
                         onStart={handleStartStream}
                         onStop={handleStopStream}
                         onConfigure={setConfiguring}
+                        onCopyUrl={handleCopyObsUrl}
                       />
                     ))}
                   </div>
@@ -431,15 +1056,22 @@ const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
               {/* Available Tables */}
               {offlineStreams.length > 0 && (
                 <section>
-                  <h2 className="font-semibold text-white mb-3">Available Tables</h2>
+                  <h2 className="font-semibold text-white mb-3">Available Tables ({offlineStreams.length})</h2>
                   <div className="grid md:grid-cols-2 gap-4">
                     {offlineStreams.map(stream => (
                       <StreamCard
                         key={stream.table_id}
                         stream={stream}
+                        venueId={venueId}
+                        origin={origin}
+                        nowMs={nowMs}
+                        isBusy={busyTableId === stream.table_id}
+                        isSelected={selectedStream?.table_id === stream.table_id}
+                        onSelect={setSelectedTableId}
                         onStart={handleStartStream}
                         onStop={handleStopStream}
                         onConfigure={setConfiguring}
+                        onCopyUrl={handleCopyObsUrl}
                       />
                     ))}
                   </div>
@@ -447,11 +1079,59 @@ const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
               )}
 
               {streams.length === 0 && (
-                <div className="cmd-panel p-8 text-center">
+                <div className="cmd-panel p-8 text-center border border-[#2A4560]">
                   <Video className="w-12 h-12 text-[#7F97B0] mx-auto mb-3" />
-                  <p className="text-[#BDD0E2]">No Tables Configured For Streaming</p>
+                  <p className="text-[#BDD0E2] font-medium">No Tables Configured For Streaming</p>
+                  <p className="text-xs text-[#93A9C0] mt-1">Add Tables In Floor Management To Enable Feature Table Streaming.</p>
                 </div>
               )}
+
+              {/* Collapsible Recent Broadcasts History */}
+              <section className="cmd-panel border border-[#2A4560] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory(prev => !prev)}
+                  className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between text-left hover:bg-[#132A42]/40 transition-colors"
+                >
+                  <span className="text-sm font-semibold text-white flex items-center gap-2">
+                    <History className="w-4 h-4 text-[#38BDF8]" />
+                    Recent Broadcasts ({recentBroadcasts.length})
+                  </span>
+                  {showHistory ? (
+                    <ChevronUp className="w-4 h-4 text-[#BDD0E2]" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />
+                  )}
+                </button>
+                {showHistory && (
+                  <div className="border-t border-[#2A4560] divide-y divide-[#2A4560]">
+                    {recentBroadcasts.length === 0 ? (
+                      <p className="p-4 text-sm text-[#93A9C0]">No Completed Broadcasts Recorded Yet.</p>
+                    ) : (
+                      recentBroadcasts.map(item => (
+                        <div key={`${item.table_id}-${item.ended_at}`} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
+                          <div>
+                            <p className="font-semibold text-white">
+                              Table {item.table_number}{item.stream_title ? ` — ${item.stream_title}` : ''}
+                            </p>
+                            <p className="text-xs text-[#93A9C0]">
+                              Started: {formatClientDateTime(item.started_at)} • Ended: {formatClientDateTime(item.ended_at)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-[#86DAFF] font-semibold">
+                            <span className="px-2 py-1 rounded bg-[#040D18] border border-[#2A4560]">
+                              Duration: {formatEndedDuration(item.started_at, item.ended_at)}
+                            </span>
+                            <span className="px-2 py-1 rounded bg-[#040D18] border border-[#2A4560]">
+                              {item.delay_minutes ?? 15}m Delay
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </section>
             </>
           )}
         </main>
@@ -460,31 +1140,36 @@ const res = await commanderFetch(`/api/commander/streaming/${tableId}/config`, {
         {configuring && (
           <ConfigureModal
             stream={configuring}
+            venueId={venueId}
+            origin={origin}
             onSave={handleSaveConfig}
             onClose={() => setConfiguring(null)}
+            onCopyUrl={handleCopyObsUrl}
           />
         )}
       </div>
-    
+
       {/* TOAST */}
       {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
-          color: '#fff', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
-        }}>
+        <div
+          role="status"
+          className={`fixed bottom-6 right-6 z-50 px-5 py-3 rounded-xl text-white text-sm font-semibold shadow-xl flex items-center gap-2 max-w-sm ${
+            toast.type === 'success' ? 'bg-[#10B981]' : 'bg-[#EF4444]'
+          }`}
+        >
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss Notification"
+            className="ml-2 p-1 text-white/90 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
+
+      <ConfirmDialog />
     </CommanderLayout>
   );
 }

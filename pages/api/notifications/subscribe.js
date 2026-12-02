@@ -21,6 +21,8 @@ function getSupabase() {
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }

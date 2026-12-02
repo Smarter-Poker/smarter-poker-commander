@@ -1,382 +1,649 @@
 /**
- * ═══════════════════════════════════════════════════════════════════════════════
- * Leaderboard TV Display - PRODUCTION v3
+ * Leaderboard TV Display
  * /commander/displays/leaderboard
- * ═══════════════════════════════════════════════════════════════════════════════
- * 
- * Self-generating + staff-managed leaderboard display.
- * 
- * AUTO-GENERATED BOARDS (from commander_members + sessions):
- *   Most Visits         - commander_members.total_visits ranked
- *   Hours Played        - from commander_player_sessions or estimate
- *   Today's Check-Ins   - who's here today
- *   VIP Hall of Fame    - tier + lifetime visits
- * 
- * LEAGUE BOARDS (from commander_leagues):
- *   [League Name]       - live standings with points, events, wins
- * 
- * CUSTOM BOARDS (from commander_leaderboards):
- *   [Custom Name]       - staff-created via leaderboard builder
- * 
- * Priority: Custom boards first → League boards → Auto boards
- * Auto-rotates 12s. Wake lock. Real-time via Commander Data Bus.
- * ═══════════════════════════════════════════════════════════════════════════════
+ *
+ * Full-field Top-N ranking (server-aggregated Hours Played + paginated full member roster),
+ * Custom Leaderboards with Prize-Pool Payout Ladder right rail, League Standings,
+ * Time-Period Selector, and crisp 10ft TV typography.
  */
 import { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/router';
+import { Trophy, Crown, Award, Loader2, DollarSign } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import useWakeLock from '../../../src/hooks/useWakeLock';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
-import { getToken, getStaffSession, getStaffData } from '../../../src/lib/commander/clientAuth';
+import { getStaffData, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-const MEDAL = ['#22D3EE', '#C0C0C0', '#CD7F32'];
-const MEDAL_E = ['1st', '2nd', '3rd'];
+const MEDAL = ['#22D3EE', '#BDD0E2', '#5AA9FF'];
+const MEDAL_LABEL = ['1st', '2nd', '3rd'];
+
+const PERIOD_OPTIONS = [
+  { value: 'all', label: 'All Time' },
+  { value: 'month', label: 'This Month' },
+  { value: 'week', label: 'This Week' },
+];
+
+const TIERS = {
+  platinum: { l: 'Platinum', c: '#F2F7FF' },
+  gold: { l: 'Gold', c: '#22D3EE' },
+  vip: { l: 'VIP', c: '#22D3EE' },
+  silver: { l: 'Silver', c: '#BDD0E2' },
+  annual: { l: 'Annual', c: '#5AA9FF' },
+  monthly: { l: 'Monthly', c: '#3B82F6' },
+  weekly: { l: 'Weekly', c: '#10B981' },
+  daily: { l: 'Daily', c: '#7F97B0' },
+};
+
+function ti(t) {
+  return TIERS[(t || '').toLowerCase()] || { l: t || 'Member', c: '#7F97B0' };
+}
+
+function mName(m) {
+  const f = m.first_name || '';
+  const l = m.last_name || '';
+  if (f && l) return `${f} ${l.charAt(0)}.`;
+  return f || m.member_number || 'Member';
+}
+
+function mSince(d) {
+  return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '-';
+}
+
+function fmtHours(h) {
+  if (!h || h === 0) return '0h';
+  if (h < 1) return `${Math.round(h * 60)}m`;
+  return h >= 100 ? `${Math.round(h)}h` : `${Number(h).toFixed(1)}h`;
+}
+
+function normalizePrizes(prizes) {
+  if (!Array.isArray(prizes)) return [];
+  return prizes
+    .map((p, idx) => {
+      if (typeof p === 'number' || typeof p === 'string') {
+        return { place: idx + 1, label: `${idx + 1}`, amount: Number(p) || 0, text: typeof p === 'string' && !Number(p) ? p : '' };
+      }
+      if (p && typeof p === 'object') {
+        const amt = Number(p.amount ?? p.prize_amount ?? p.value ?? 0) || 0;
+        return {
+          place: p.place ?? p.rank ?? p.position ?? idx + 1,
+          label: p.label || (p.place ? `#${p.place}` : `#${idx + 1}`),
+          amount: amt,
+          text: p.description || p.prize || '',
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
 
 export default function LeaderboardDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-displays-leaderboard'); }, []);
+  const router = useRouter();
+  const isPreview = router.query.preview === '1';
+
   const [boards, setBoards] = useState([]);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [period, setPeriod] = useState('all');
   const [now, setNow] = useClientNow();
   const [venueName, setVenueName] = useState('');
+  const [venueId, setVenueId] = useState(null);
   const [totalMembers, setTotalMembers] = useState(0);
   useWakeLock();
 
-  const [venueId] = useState(() => {
-    try { const s = getStaffData(); return s.venue_id || null; } catch { return null; }
-  });
-
-  // ═══════════════════════════════════════════════════════════════
-  // HELPERS
-  // ═══════════════════════════════════════════════════════════════
-  function mName(m) {
-    const f = m.first_name || ''; const l = m.last_name || '';
-    if (f && l) return `${f} ${l.charAt(0)}.`;
-    return f || m.member_number || 'Member';
-  }
-  function tAgo(d) {
-    if (!d) return '-';
-    const m = Math.floor((Date.now() - new Date(d).getTime()) / 60000);
-    if (m < 1) return 'Just Now'; if (m < 60) return `${m}m ago`;
-    const h = Math.floor(m / 60); if (h < 24) return `${h}h ago`;
-    return `${Math.floor(h / 24)}d ago`;
-  }
-  function mSince(d) { return d ? new Date(d).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '-'; }
-  function fmtHours(h) {
-    if (!h || h === 0) return '0h';
-    if (h < 1) return `${Math.round(h * 60)}m`;
-    return h >= 100 ? `${Math.round(h)}h` : `${h.toFixed(1)}h`;
-  }
-  const TIERS = {
-    platinum: { l: 'Platinum', i: '', c: '#E5E4E2' }, gold: { l: 'Gold', i: '', c: '#22D3EE' },
-    vip: { l: 'VIP', i: '', c: '#22D3EE' }, silver: { l: 'Silver', i: '', c: '#C0C0C0' },
-    annual: { l: 'Annual', i: '', c: '#5AA9FF' }, monthly: { l: 'Monthly', i: '', c: '#3B82F6' },
-    weekly: { l: 'Weekly', i: '', c: '#10B981' }, daily: { l: 'Daily', i: '', c: '#6B7280' } };
-  function ti(t) { return TIERS[(t || '').toLowerCase()] || { l: t || 'Member', i: '', c: '#6B7280' }; }
-
-  // ═══════════════════════════════════════════════════════════════
-  // FETCH & BUILD ALL BOARDS
-  // ═══════════════════════════════════════════════════════════════
-  const fetchData = useCallback(async (signal) => {
-    if (!venueId) return;
-    const staffSession = typeof window !== 'undefined' ? getStaffSession() || '' : '';
-    const token = typeof window !== 'undefined' ? (getToken()) : '';
-    const headers = { };
-    const fetchOpts = signal ? { headers, signal } : { headers };
+  useEffect(() => {
     try {
-      // ── Fetch members ──
-      const mRes = await commanderFetch(`/api/commander/members?venue_id=${venueId}&limit=200`, fetchOpts);
-      if (!mRes.ok) throw new Error(`Request Failed (${mRes.status})`);
-      const mJson = await mRes.json();
-      const members = (mJson?.data?.members || mJson?.members || []).filter(m => m.membership_status === 'active');
-      setTotalMembers(members.length);
-      if (!venueName) { try { setVenueName(getStaffData().venue_name || ''); } catch (e) { console.warn("[leaderboard.js]", e); } }
+      const s = getStaffData();
+      const resolvedVid = router.query.venue_id || router.query.venue || s?.venue_id || getVenueId() || null;
+      if (resolvedVid) setVenueId(resolvedVid);
+      if (s?.venue_name) setVenueName(s.venue_name);
+    } catch { /* ignore */ }
+    if (router.query.period && ['all', 'month', 'week'].includes(String(router.query.period))) {
+      setPeriod(String(router.query.period));
+    }
+  }, [router.query.venue_id, router.query.venue, router.query.period]);
+
+  const tAgo = useCallback((d) => {
+    if (!d || !now) return '-';
+    const m = Math.floor((now.getTime() - new Date(d).getTime()) / 60000);
+    if (m < 1) return 'Just Now';
+    if (m < 60) return `${m}m Ago`;
+    const h = Math.floor(m / 60);
+    if (h < 24) return `${h}h Ago`;
+    return `${Math.floor(h / 24)}d Ago`;
+  }, [now]);
+
+  // Fetch full-field member roster (paginated beyond 200 so veteran regulars/VIPs are never dropped)
+  const fetchFullRoster = async (vid, fetchOpts) => {
+    const PAGE_SIZE = 500;
+    const all = [];
+    let offset = 0;
+    let total = 0;
+    for (let page = 0; page < 4; page++) {
+      const mRes = await commanderFetch(`/api/commander/members?venue_id=${vid}&limit=${PAGE_SIZE}&offset=${offset}`, fetchOpts);
+      if (!mRes.ok) break;
+      const mJson = await mRes.json().catch(() => null);
+      const d = apiData(mJson);
+      const batch = asArray(d.members).length > 0 ? asArray(d.members) : asArray(mJson?.members);
+      total = Number(d.total ?? mJson?.total ?? batch.length) || batch.length;
+      all.push(...batch);
+      if (batch.length < PAGE_SIZE || all.length >= total) break;
+      offset += PAGE_SIZE;
+    }
+    return { members: all.filter(m => m.membership_status === 'active'), total: total || all.length };
+  };
+
+  const fetchData = useCallback(async (signal) => {
+    if (!venueId) {
+      setLoading(false);
+      return;
+    }
+    const fetchOpts = signal ? { signal } : {};
+    try {
+      const { members, total } = await fetchFullRoster(venueId, fetchOpts);
+      setTotalMembers(total || members.length);
 
       const built = [];
 
-      // ════════════════════════════════════════════════════════════
       // SECTION A: CUSTOM LEADERBOARDS (staff-created, first priority)
-      // ════════════════════════════════════════════════════════════
       try {
         const lbRes = await commanderFetch(`/api/commander/leaderboards?venue_id=${venueId}&status=active`, fetchOpts);
-        if (!lbRes.ok) throw new Error(`Request Failed (${lbRes.status})`);
-        const lbJson = await lbRes.json();
-        const customs = lbJson?.leaderboards || lbJson?.data || [];
-        if (Array.isArray(customs)) {
+        if (lbRes.ok) {
+          const lbJson = await lbRes.json().catch(() => null);
+          const customs = asArray(lbJson?.leaderboards).length > 0
+            ? asArray(lbJson.leaderboards)
+            : asArray(apiData(lbJson).leaderboards).length > 0
+              ? asArray(apiData(lbJson).leaderboards)
+              : asArray(lbJson?.data);
           const activeBoards = customs.slice(0, 4);
           const entryResults = await Promise.all(
-            activeBoards.map(lb => commanderFetch(`/api/commander/leaderboards/${lb.id}/entries`, fetchOpts).then(r => r.json()).catch(() => ({})))
+            activeBoards.map(async (lb) => {
+              try {
+                const r = await commanderFetch(`/api/commander/leaderboards/${lb.id}/entries`, fetchOpts);
+                if (!r.ok) return {};
+                return await r.json().catch(() => ({}));
+              } catch {
+                return {};
+              }
+            })
           );
           activeBoards.forEach((lb, idx) => {
-            const entries = (entryResults[idx]?.entries || entryResults[idx]?.data || [])
-              .sort((a, b) => (b.score || b.points || 0) - (a.score || a.points || 0));
+            const raw = asArray(entryResults[idx]?.entries).length > 0
+              ? asArray(entryResults[idx].entries)
+              : asArray(entryResults[idx]?.data);
+            const entries = [...raw].sort((a, b) => (Number(b.score ?? b.points_earned ?? 0) - Number(a.score ?? a.points_earned ?? 0)));
             if (entries.length > 0) {
-              const maxScore = Math.max(...entries.map(e => e.score || e.points || 0), 1);
-              const typeLabel = lb.leaderboard_type === 'hours_played' ? 'HOURS' :
-                lb.leaderboard_type === 'sessions' ? 'SESSIONS' :
-                  lb.leaderboard_type === 'high_hand' ? 'HIGH HAND' :
-                    lb.leaderboard_type === 'referrals' ? 'REFERRALS' : 'POINTS';
+              const maxScore = Math.max(...entries.map(e => Number(e.score ?? e.points_earned ?? 0)), 1);
+              const typeLabel = lb.leaderboard_type === 'hours_played' ? 'HOURS'
+                : lb.leaderboard_type === 'sessions' ? 'SESSIONS'
+                  : lb.leaderboard_type === 'high_hand' ? 'HIGH HAND'
+                    : lb.leaderboard_type === 'referrals' ? 'REFERRALS' : 'POINTS';
+              const prizeLadder = normalizePrizes(lb.prizes);
               built.push({
-                id: `custom-${lb.id}`, icon: '', title: lb.name,
-                subtitle: lb.description || `${entries.length} Players • Staff-Managed Board`,
-                scoreHeader: typeLabel, source: 'custom',
-                entries: entries.slice(0, 15).map((e, i) => ({
-                  rank: i + 1, name: e.player_name || e.profiles?.display_name || 'Player',
-                  avatar: e.profiles?.avatar_url, score: e.score || e.points || 0,
-                  scoreDisplay: lb.leaderboard_type === 'hours_played' ? fmtHours(e.hours_played || e.score || 0) : String(e.score || e.points || 0),
-                  detail: [e.hours_played ? `${fmtHours(e.hours_played)} played` : null, e.sessions_count ? `${e.sessions_count} sessions` : null].filter(Boolean).join(' • ') || '',
-                  barPct: Math.round(((e.score || e.points || 0) / maxScore) * 100) })) });
+                id: `custom-${lb.id}`,
+                title: lb.name,
+                subtitle: lb.description || `${entries.length} Players · Staff-Managed Board`,
+                scoreHeader: typeLabel,
+                source: 'custom',
+                prizes: prizeLadder,
+                entries: entries.slice(0, 12).map((e, i) => {
+                  const scoreVal = Number(e.score ?? e.points_earned ?? 0) || 0;
+                  return {
+                    rank: e.rank || i + 1,
+                    name: e.player_name || e.profiles?.display_name || 'Player',
+                    avatar: e.photo_url || e.profiles?.avatar_url,
+                    score: scoreVal,
+                    scoreDisplay: lb.leaderboard_type === 'hours_played' ? fmtHours(e.hours_played || scoreVal) : scoreVal.toLocaleString(),
+                    detail: [e.hours_played ? `${fmtHours(e.hours_played)} Played` : null, e.sessions_count ? `${e.sessions_count} Sessions` : null].filter(Boolean).join(' · '),
+                    barPct: Math.round((scoreVal / maxScore) * 100),
+                  };
+                }),
+              });
             }
           });
         }
-      } catch (e) { console.warn("[leaderboard.js]", e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
-      // ════════════════════════════════════════════════════════════
       // SECTION B: LEAGUE STANDINGS
-      // ════════════════════════════════════════════════════════════
       try {
         const lgRes = await commanderFetch(`/api/commander/leagues?venue_id=${venueId}&status=active`, fetchOpts);
-        if (!lgRes.ok) throw new Error(`Request Failed (${lgRes.status})`);
-        const lgJson = await lgRes.json();
-        const leagues = lgJson?.data?.leagues || lgJson?.leagues || [];
-        if (Array.isArray(leagues)) {
+        if (lgRes.ok) {
+          const lgJson = await lgRes.json().catch(() => null);
+          const leagues = asArray(apiData(lgJson).leagues).length > 0
+            ? asArray(apiData(lgJson).leagues)
+            : asArray(lgJson?.leagues);
           for (const lg of leagues.slice(0, 3)) {
             try {
               const stRes = await commanderFetch(`/api/commander/leagues/${lg.id}/standings?venue_id=${venueId}`, fetchOpts);
-              if (!stRes.ok) throw new Error(`Request Failed (${stRes.status})`);
-              const stJson = await stRes.json();
-              const standings = stJson?.data?.standings || stJson?.standings || [];
+              if (!stRes.ok) continue;
+              const stJson = await stRes.json().catch(() => null);
+              const standings = asArray(apiData(stJson).standings).length > 0
+                ? asArray(apiData(stJson).standings)
+                : asArray(stJson?.standings);
               if (standings.length > 0) {
-                const maxPts = Math.max(...standings.map(s => s.points || 0), 1);
+                const maxPts = Math.max(...standings.map(s => Number(s.points || 0)), 1);
                 built.push({
-                  id: `league-${lg.id}`, icon: '', title: lg.name,
-                  subtitle: `${standings.length} Players • ${typeof lg.scoring_system === 'string' && !lg.scoring_system.startsWith('{') ? lg.scoring_system : 'Custom Points'} System${lg.prize_pool ? ` • $${Number(lg.prize_pool).toLocaleString()} prize pool` : ''}`,
-                  scoreHeader: 'POINTS', source: 'league',
-                  entries: standings.slice(0, 15).map((s, i) => ({
-                    rank: i + 1, name: s.player_name || 'Player', avatar: s.avatar_url,
-                    score: s.points || 0, scoreDisplay: String(s.points || 0),
-                    detail: [s.events_played ? `${s.events_played} events` : null, s.wins ? `${s.wins} wins` : null, s.cashes ? `${s.cashes} cashes` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' • '),
-                    barPct: Math.round(((s.points || 0) / maxPts) * 100) })) });
+                  id: `league-${lg.id}`,
+                  title: lg.name,
+                  subtitle: `${standings.length} Players · ${typeof lg.scoring_system === 'string' && !lg.scoring_system.startsWith('{') ? lg.scoring_system : 'Custom Points'} System${lg.prize_pool ? ` · $${Number(lg.prize_pool).toLocaleString()} Prize Pool` : ''}`,
+                  scoreHeader: 'POINTS',
+                  source: 'league',
+                  prizePoolTotal: Number(lg.prize_pool || 0) || null,
+                  prizes: normalizePrizes(lg.prizes),
+                  entries: standings.slice(0, 12).map((s, i) => ({
+                    rank: i + 1,
+                    name: s.player_name || 'Player',
+                    avatar: s.avatar_url,
+                    score: Number(s.points || 0),
+                    scoreDisplay: Number(s.points || 0).toLocaleString(),
+                    detail: [s.events_played ? `${s.events_played} Events` : null, s.wins ? `${s.wins} Wins` : null, s.cashes ? `${s.cashes} Cashes` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' · '),
+                    barPct: Math.round((Number(s.points || 0) / maxPts) * 100),
+                  })),
+                });
               }
-            } catch (e) { console.warn("[leaderboard.js]", e); }
+            } catch (e) { console.warn('[leaderboard.js]', e); }
           }
         }
-      } catch (e) { console.warn("[leaderboard.js]", e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
-      // ════════════════════════════════════════════════════════════
-      // SECTION C: AUTO-GENERATED BOARDS
-      // ════════════════════════════════════════════════════════════
-
-      // ── C1: Hours Played ──
+      // SECTION C1: Server-Aggregated Full-Field Hours Played
       try {
-        const hRes = await commanderFetch(`/api/commander/members/hours?venue_id=${venueId}&period=all&limit=15`, fetchOpts);
-        if (!hRes.ok) throw new Error(`Request Failed (${hRes.status})`);
-        const hJson = await hRes.json();
-        const players = hJson?.data?.players || [];
-        if (players.length > 0 && players.some(p => p.total_hours > 0)) {
-          const maxH = Math.max(...players.map(p => p.total_hours), 1);
-          built.push({
-            id: 'hours', icon: '', title: 'Hours Played - All Time',
-            subtitle: `${players.length} Players Ranked By Total Play Time${!hJson?.data?.has_session_data ? ' (estimated from visits)' : ''}`,
-            scoreHeader: 'HOURS', source: 'auto',
-            entries: players.slice(0, 15).map((p, i) => ({
-              rank: p.rank || i + 1, name: mName(p),
-              avatar: p.photo_url, score: p.total_hours,
-              scoreDisplay: fmtHours(p.total_hours),
-              detail: `${p.session_count} Sessions • ${p.visit_count} Visits • ${ti(p.membership_tier).i} ${ti(p.membership_tier).l}`,
-              barPct: Math.round((p.total_hours / maxH) * 100),
-              tier: p.membership_tier })) });
+        const hRes = await commanderFetch(`/api/commander/members/hours?venue_id=${venueId}&period=${period}&limit=15`, fetchOpts);
+        if (hRes.ok) {
+          const hJson = await hRes.json().catch(() => null);
+          const hd = apiData(hJson);
+          const players = asArray(hd.players);
+          if (players.length > 0 && players.some(p => Number(p.total_hours || 0) > 0)) {
+            const maxH = Math.max(...players.map(p => Number(p.total_hours || 0)), 1);
+            const periodLabel = PERIOD_OPTIONS.find(o => o.value === period)?.label || 'All Time';
+            built.push({
+              id: 'hours',
+              title: `Hours Played - ${periodLabel}`,
+              subtitle: `Full-Field Top ${players.length} By Play Time${!hd.has_session_data ? ' (Estimated From Visits)' : ''}`,
+              scoreHeader: 'HOURS',
+              source: 'auto',
+              entries: players.slice(0, 12).map((p, i) => ({
+                rank: p.rank || i + 1,
+                name: mName(p),
+                avatar: p.photo_url,
+                score: Number(p.total_hours || 0),
+                scoreDisplay: fmtHours(p.total_hours),
+                detail: `${p.session_count || 0} Sessions · ${p.visit_count || 0} Visits · ${ti(p.membership_tier).l}`,
+                barPct: Math.round((Number(p.total_hours || 0) / maxH) * 100),
+                tier: p.membership_tier,
+              })),
+            });
+          }
         }
-      } catch (e) { console.warn("[leaderboard.js]", e); }
+      } catch (e) { console.warn('[leaderboard.js]', e); }
 
-      // ── C2: Most Visits (All Time) ──
-      const byVisits = [...members].filter(m => (m.total_visits || 0) > 0).sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0)).slice(0, 15);
+      // SECTION C2: Full-Field Most Visits
+      const byVisits = [...members]
+        .filter(m => (m.total_visits || 0) > 0)
+        .sort((a, b) => (b.total_visits || 0) - (a.total_visits || 0))
+        .slice(0, 12);
       if (byVisits.length > 0) {
         const topV = byVisits[0].total_visits || 1;
         built.push({
-          id: 'visits', icon: '', title: 'Most Visits - All Time',
-          subtitle: `Top ${byVisits.length} By Total Check-Ins | ${members.length} Total Members`,
-          scoreHeader: 'VISITS', source: 'auto',
+          id: 'visits',
+          title: 'Most Visits - All Time',
+          subtitle: `Top ${byVisits.length} By Total Check-Ins · ${members.length} Active Members`,
+          scoreHeader: 'VISITS',
+          source: 'auto',
           entries: byVisits.map((m, i) => ({
-            rank: i + 1, name: mName(m), avatar: m.photo_url, score: m.total_visits || 0,
-            scoreDisplay: String(m.total_visits), detail: m.last_visit ? `Last Seen ${tAgo(m.last_visit)}` : 'Never Checked In',
-            barPct: Math.round(((m.total_visits || 0) / topV) * 100), tier: m.membership_tier })) });
+            rank: i + 1,
+            name: mName(m),
+            avatar: m.photo_url,
+            score: m.total_visits || 0,
+            scoreDisplay: String(m.total_visits),
+            detail: m.last_visit ? `Last Seen ${tAgo(m.last_visit)}` : 'Never Checked In',
+            barPct: Math.round(((m.total_visits || 0) / topV) * 100),
+            tier: m.membership_tier,
+          })),
+        });
       }
 
-      // ── C3: Today's Check-Ins ──
-      const tStart = new Date(); tStart.setHours(0, 0, 0, 0);
-      const todayIn = [...members].filter(m => m.last_visit && new Date(m.last_visit) >= tStart).sort((a, b) => new Date(b.last_visit) - new Date(a.last_visit)).slice(0, 15);
+      // SECTION C3: Today's Check-Ins
+      const tStart = new Date();
+      tStart.setHours(0, 0, 0, 0);
+      const todayIn = [...members]
+        .filter(m => m.last_visit && new Date(m.last_visit) >= tStart)
+        .sort((a, b) => new Date(b.last_visit) - new Date(a.last_visit))
+        .slice(0, 12);
       if (todayIn.length > 0) {
         built.push({
-          id: 'today', icon: '', title: "Today's Check-Ins",
-          subtitle: `${todayIn.length} Player${todayIn.length !== 1 ? 's' : ''} Today | ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}`,
-          scoreHeader: 'CHECKED IN', source: 'auto',
+          id: 'today',
+          title: "Today's Check-Ins",
+          subtitle: `${todayIn.length} ${todayIn.length === 1 ? 'Player' : 'Players'} Today`,
+          scoreHeader: 'CHECKED IN',
+          source: 'auto',
           entries: todayIn.map((m, i) => ({
-            rank: i + 1, name: mName(m), avatar: m.photo_url, score: m.total_visits || 0,
-            scoreDisplay: tAgo(m.last_visit), detail: `${m.total_visits || 0} Lifetime Visits • ${ti(m.membership_tier).l}`,
-            barPct: 0, tier: m.membership_tier })) });
+            rank: i + 1,
+            name: mName(m),
+            avatar: m.photo_url,
+            score: m.total_visits || 0,
+            scoreDisplay: tAgo(m.last_visit),
+            detail: `${m.total_visits || 0} Lifetime Visits · ${ti(m.membership_tier).l}`,
+            barPct: 0,
+            tier: m.membership_tier,
+          })),
+        });
       }
 
-      // ── C4: VIP Hall of Fame ──
-      const vips = [...members].filter(m => m.membership_tier && m.membership_tier !== 'daily')
-        .sort((a, b) => { const o = { platinum: 0, gold: 1, vip: 2, silver: 3, annual: 4, monthly: 5, weekly: 6 }; return (o[(a.membership_tier || '').toLowerCase()] ?? 99) - (o[(b.membership_tier || '').toLowerCase()] ?? 99) || (b.total_visits || 0) - (a.total_visits || 0); })
-        .slice(0, 15);
+      // SECTION C4: VIP Hall Of Fame
+      const tierOrder = { platinum: 0, gold: 1, vip: 2, silver: 3, annual: 4, monthly: 5, weekly: 6 };
+      const vips = [...members]
+        .filter(m => m.membership_tier && m.membership_tier !== 'daily')
+        .sort((a, b) => (tierOrder[(a.membership_tier || '').toLowerCase()] ?? 99) - (tierOrder[(b.membership_tier || '').toLowerCase()] ?? 99) || (b.total_visits || 0) - (a.total_visits || 0))
+        .slice(0, 12);
       if (vips.length > 0 && vips.some(m => (m.total_visits || 0) > 0)) {
         built.push({
-          id: 'vip', icon: '', title: 'VIP Hall of Fame',
-          subtitle: `${vips.length} Premium Members | Ranked By Tier And Activity`,
-          scoreHeader: 'VISITS', source: 'auto',
+          id: 'vip',
+          title: 'VIP Hall Of Fame',
+          subtitle: `${vips.length} Premium Members · Ranked By Tier And Activity`,
+          scoreHeader: 'VISITS',
+          source: 'auto',
           entries: vips.map((m, i) => ({
-            rank: i + 1, name: mName(m), avatar: m.photo_url, score: m.total_visits || 0,
-            scoreDisplay: String(m.total_visits || 0), detail: `${ti(m.membership_tier).i} ${ti(m.membership_tier).l} • Member Since ${mSince(m.created_at)}`,
-            barPct: 0, tier: m.membership_tier, tierBadge: true })) });
+            rank: i + 1,
+            name: mName(m),
+            avatar: m.photo_url,
+            score: m.total_visits || 0,
+            scoreDisplay: String(m.total_visits || 0),
+            detail: `${ti(m.membership_tier).l} · Member Since ${mSince(m.created_at)}`,
+            barPct: 0,
+            tier: m.membership_tier,
+            tierBadge: true,
+          })),
+        });
       }
 
-      // ── FALLBACK ──
       if (built.length === 0) {
-        built.push({ id: 'setup', icon: '', title: 'Leaderboard Setup', subtitle: 'Check In Members Or Create Custom Boards', scoreHeader: '', source: 'none', entries: [] });
+        built.push({
+          id: 'setup',
+          title: 'Leaderboard Setup',
+          subtitle: 'Check In Members Or Create Custom Boards',
+          scoreHeader: '',
+          source: 'none',
+          entries: [],
+        });
       }
 
       setBoards(built);
-    } catch (err) { if (err.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err); }
-  }, [venueId]);
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('[LeaderboardDisplay]', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId, period, tAgo]);
 
-  // ── TIMERS ──
-  useEffect(() => { const controller = new AbortController(); fetchData(controller.signal); const p = setInterval(() => fetchData(controller.signal), 30000); const c = setInterval(() => setNow(new Date()), 1000); return () => { controller.abort(); clearInterval(p); clearInterval(c); }; }, [fetchData]);
-  useEffect(() => { if (boards.length <= 1) return; const r = setInterval(() => setActiveIdx(p => (p + 1) % boards.length), 12000); return () => clearInterval(r); }, [boards.length]);
-  useCommanderSync(venueId, fetchData, { entities: ['members'] });
+  useEffect(() => {
+    if (!venueId) return;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const p = setInterval(() => fetchData(controller.signal), 30000);
+    const c = setInterval(() => setNow(new Date()), 1000);
+    return () => { controller.abort(); clearInterval(p); clearInterval(c); };
+  }, [venueId, fetchData, setNow]);
 
-  const goFS = () => document.documentElement.requestFullscreen?.();
+  useEffect(() => {
+    if (boards.length <= 1) {
+      setActiveIdx(0);
+      return;
+    }
+    const r = setInterval(() => setActiveIdx(p => (p + 1) % boards.length), 12000);
+    return () => clearInterval(r);
+  }, [boards.length]);
+
+  useCommanderSync(venueId, () => fetchData(), { entities: ['members', 'leaderboards', 'leagues'] });
+
+  const goFS = () => {
+    try {
+      const p = document.documentElement?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  };
+
   const board = boards[activeIdx] || boards[0];
+  const hasPrizeLadder = Boolean(board && ((board.prizes && board.prizes.length > 0) || board.prizePoolTotal));
 
-  // ═══════════════════════════════════════════════════════════════
-  // RENDER
-  // ═══════════════════════════════════════════════════════════════
-  return (
-    <CommanderLayout title="Leaderboard Display" backHref="/commander/dashboard?card=displays">
+  const content = (
+    <>
       <SEOHead
-              title="Commander - Leaderboard Display"
-              description="Club Commander Poker Room Management Tool."
-              noindex={true}
-            />
+        title="Commander - Leaderboard Display"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
       <InlineStyle css={`
-        @keyframes slideIn { from { opacity: 0; transform: translateX(-30px); } to { opacity: 1; transform: translateX(0); } }
-        @keyframes crownPulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.2); } }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: translateX(0); } }
         @keyframes barGrow { from { width: 0; } }
         .lb-row { animation: slideIn 0.35s ease-out forwards; opacity: 0; }
-        .crown { animation: crownPulse 2.5s ease-in-out infinite; display: inline-block; }
         .bar-fill { animation: barGrow 0.6s ease-out forwards; }
       `} />
 
-      <div onClick={goFS} className="bg-black text-white font-['Inter'] select-none flex flex-col" style={{ height: 'calc(100vh - 56px)' }}>
+      <div
+        onClick={goFS}
+        className="bg-black text-white font-['Inter'] select-none flex flex-col"
+        style={{ height: isPreview ? 'calc(100vh - 56px)' : '100vh' }}
+      >
         {/* HEADER */}
-        <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-8 py-4 flex items-center justify-between flex-shrink-0">
+        <div className="bg-gradient-to-r from-[#0C55C0] to-[#3B82F6] px-8 py-4 flex items-center justify-between flex-shrink-0 gap-4">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h1 className="text-3xl font-bold truncate">{board?.icon} {board?.title || 'Leaderboard'}</h1>
-              {board?.source === 'custom' && <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-bold">CUSTOM</span>}
-              {board?.source === 'league' && <span className="text-[10px] bg-cyan-500/30 text-cyan-300 px-2 py-0.5 rounded-full font-bold">LEAGUE</span>}
+            <div className="flex items-center gap-3">
+              <Trophy className="w-8 h-8 text-[#86DAFF] shrink-0" />
+              <h1 className="text-3xl font-extrabold truncate">{board?.title || 'Leaderboard'}</h1>
+              {board?.source === 'custom' && <span className="text-xs bg-white/20 px-2.5 py-0.5 rounded-full font-bold">CUSTOM</span>}
+              {board?.source === 'league' && <span className="text-xs bg-cyan-500/30 text-cyan-200 px-2.5 py-0.5 rounded-full font-bold">LEAGUE</span>}
             </div>
-            <p className="text-sm text-white/70 mt-0.5 truncate">{board?.subtitle}</p>
+            <p className="text-base text-white/80 mt-0.5 truncate">
+              {venueName ? `${venueName} · ` : ''}{board?.subtitle}
+            </p>
           </div>
-          <div className="text-right flex-shrink-0 ml-4">
-            <p className="text-3xl font-mono font-bold tabular-nums">{formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}</p>
-            {boards.length > 1 && (
-              <div className="flex gap-2 justify-end mt-1.5">
-                {boards.map((b, i) => (
-                  <button key={i} onClick={e => { e.stopPropagation(); setActiveIdx(i); }}
-                    className={`h-2 rounded-full transition-all duration-500 cursor-pointer ${i === activeIdx ? 'w-6 bg-white' : 'w-2 bg-white/30 hover:bg-white/50'}`}
-                    title={b.title} />
+
+          <div className="flex items-center gap-4 flex-shrink-0">
+            {isPreview && (
+              <div className="flex items-center gap-1 bg-black/25 p-1 rounded-lg" onClick={e => e.stopPropagation()}>
+                {PERIOD_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    onClick={() => setPeriod(opt.value)}
+                    className={`px-3 py-1 rounded-md text-xs font-bold ${period === opt.value ? 'bg-white text-[#0C55C0]' : 'text-white/80 hover:text-white'}`}
+                  >
+                    {opt.label}
+                  </button>
                 ))}
               </div>
             )}
+            <div className="text-right">
+              <p className="text-3xl font-mono font-bold tabular-nums">
+                {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
+              </p>
+              {boards.length > 1 && (
+                <div className="flex gap-2 justify-end mt-1.5">
+                  {boards.map((b, i) => (
+                    <button
+                      key={b.id || i}
+                      onClick={e => { e.stopPropagation(); setActiveIdx(i); }}
+                      aria-label={b.title}
+                      className={`h-2.5 rounded-full transition-all duration-300 cursor-pointer border-0 ${i === activeIdx ? 'w-7 bg-white' : 'w-2.5 bg-white/35 hover:bg-white/60'}`}
+                      title={b.title}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
         {/* CONTENT */}
-        <div className="flex-1 overflow-y-auto min-h-0">
-          {!board || board.entries.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center gap-6 px-8">
-              <div className="text-7xl"></div>
+        <div className="flex-1 overflow-hidden min-h-0 flex">
+          {loading ? (
+            <div className="flex-1 flex items-center justify-center">
+              <Loader2 className="w-12 h-12 text-[#86DAFF] animate-spin" />
+            </div>
+          ) : !board || board.entries.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-6 px-8">
+              <Trophy className="w-20 h-20 text-white/20" />
               <div className="text-center max-w-lg">
-                <p className="text-2xl font-bold text-white/40 mb-3">No Leaderboard Data Yet</p>
+                <p className="text-3xl font-bold text-white/50 mb-4">No Leaderboard Data Yet</p>
                 <div className="text-left bg-white/5 rounded-xl p-6 border border-white/10 space-y-3">
-                  <p className="text-sm text-white/50 font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
-                  <div className="flex items-start gap-3 text-sm text-white/40"><span className="text-lg">1.</span><p><strong className="text-white/60">Add Members</strong> - Register Players In Commander → Members</p></div>
-                  <div className="flex items-start gap-3 text-sm text-white/40"><span className="text-lg">2.</span><p><strong className="text-white/60">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
-                  <div className="flex items-start gap-3 text-sm text-white/40"><span className="text-lg">3.</span><p><strong className="text-white/60">Create Custom Boards</strong> - Go To Commander → Leaderboard Builder To Add Custom Boards</p></div>
-                  <div className="flex items-start gap-3 text-sm text-white/40"><span className="text-lg">4.</span><p><strong className="text-white/60">Create A League</strong> - Go to Commander → Leagues to set up a poker league with custom points</p></div>
+                  <p className="text-sm text-white/60 font-semibold uppercase tracking-wider mb-3">How To Get Started:</p>
+                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">1.</span><p><strong className="text-white">Add Members</strong> - Register Players In Members</p></div>
+                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">2.</span><p><strong className="text-white">Check In Players</strong> - Track Visits Via Kiosk Or Manual Check-In</p></div>
+                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">3.</span><p><strong className="text-white">Create Custom Boards</strong> - Use Leaderboard Builder For Custom Boards</p></div>
+                  <div className="flex items-start gap-3 text-base text-white/60"><span className="font-bold text-[#86DAFF]">4.</span><p><strong className="text-white">Create A League</strong> - Set Up A Poker League With Custom Points</p></div>
                 </div>
               </div>
             </div>
           ) : (
-            <div className="px-6 py-3">
-              {/* Column header */}
-              <div className="flex items-center px-4 py-2 text-[11px] text-white/25 uppercase tracking-widest font-semibold border-b border-white/5 mb-1">
-                <span className="w-14 text-center">#</span>
-                <span className="flex-1 pl-2">Player</span>
-                <span className="w-36 text-right">{board.scoreHeader}</span>
-              </div>
+            <>
+              {/* Rankings Column — 10ft Readable TV Typography */}
+              <div className="flex-1 overflow-y-auto px-8 py-4">
+                <div className="flex items-center px-4 py-2 text-sm text-white/40 uppercase tracking-widest font-bold border-b border-white/10 mb-2">
+                  <span className="w-20 text-center">Rank</span>
+                  <span className="flex-1 pl-3">Player</span>
+                  <span className="w-44 text-right">{board.scoreHeader}</span>
+                </div>
 
-              {board.entries.map((entry, i) => {
-                const rank = entry.rank || i + 1;
-                const isTop3 = rank <= 3;
-                const mc = isTop3 ? MEDAL[rank - 1] : null;
-                const t = ti(entry.tier);
+                {board.entries.map((entry, i) => {
+                  const rank = entry.rank || i + 1;
+                  const isTop3 = rank <= 3;
+                  const mc = isTop3 ? MEDAL[rank - 1] : null;
+                  const t = ti(entry.tier);
 
-                return (
-                  <div key={`${board.id}-${i}`} className="lb-row flex items-center px-4 py-2.5 rounded-lg mb-0.5"
-                    style={{ animationDelay: `${i * 50}ms`, background: isTop3 ? `linear-gradient(90deg, ${mc}0D 0%, transparent 60%)` : i % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'transparent' }}>
-
-                    {/* Rank */}
-                    <div className="w-14 flex items-center justify-center flex-shrink-0">
-                      {isTop3 ? <span className={`text-2xl ${rank === 1 ? 'crown' : ''}`}>{MEDAL_E[rank - 1]}</span> : <span className="text-base font-bold text-white/20 font-mono">{rank}</span>}
-                    </div>
-
-                    {/* Player */}
-                    <div className="flex-1 flex items-center gap-3 min-w-0 pl-1">
-                      <div className="w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center overflow-hidden"
-                        style={{ background: mc ? `${mc}20` : 'rgba(255,255,255,0.06)', border: mc ? `2px solid ${mc}50` : '2px solid rgba(255,255,255,0.05)' }}>
-                        {entry.avatar ? <img src={entry.avatar} alt="" className="w-full h-full object-cover"  loading="lazy" /> : <span className="text-sm font-bold" style={{ color: mc || 'rgba(255,255,255,0.25)' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className={`font-semibold truncate ${isTop3 ? 'text-white text-base' : 'text-white/70 text-sm'}`}>{entry.name}</span>
-                          {entry.tierBadge && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}20`, color: t.c, border: `1px solid ${t.c}30` }}>{t.i} {t.l}</span>}
-                        </div>
-                        {entry.detail && <p className="text-[11px] text-white/25 truncate mt-0.5">{entry.detail}</p>}
-                        {entry.barPct > 0 && (
-                          <div className="h-1 bg-white/5 rounded-full mt-1.5 overflow-hidden" style={{ maxWidth: '200px' }}>
-                            <div className="bar-fill h-full rounded-full" style={{ width: `${entry.barPct}%`, animationDelay: `${i * 50 + 200}ms`, background: mc ? `linear-gradient(90deg, ${mc}, ${mc}80)` : 'linear-gradient(90deg, #3B82F6, #3B82F6)' }} />
-                          </div>
+                  return (
+                    <div
+                      key={`${board.id}-${i}`}
+                      className="lb-row flex items-center px-4 py-3 rounded-xl mb-1"
+                      style={{
+                        animationDelay: `${i * 45}ms`,
+                        background: isTop3 ? `linear-gradient(90deg, ${mc}18 0%, transparent 65%)` : i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'transparent',
+                      }}
+                    >
+                      {/* Rank */}
+                      <div className="w-20 flex items-center justify-center flex-shrink-0 gap-1">
+                        {rank === 1 ? (
+                          <span className="inline-flex items-center gap-1 text-2xl font-black text-[#22D3EE]">
+                            <Crown className="w-6 h-6" /> 1st
+                          </span>
+                        ) : isTop3 ? (
+                          <span className="text-2xl font-extrabold" style={{ color: mc }}>{MEDAL_LABEL[rank - 1]}</span>
+                        ) : (
+                          <span className="text-xl font-bold text-white/40 font-mono">{rank}</span>
                         )}
                       </div>
-                    </div>
 
-                    {/* Score */}
-                    <div className="w-36 text-right flex-shrink-0 pl-2">
-                      <div className={`font-mono font-bold ${isTop3 ? 'text-xl' : 'text-base text-white/40'}`} style={mc ? { color: mc } : {}}>{entry.scoreDisplay}</div>
+                      {/* Player */}
+                      <div className="flex-1 flex items-center gap-4 min-w-0 pl-2">
+                        <div
+                          className="w-12 h-12 rounded-full flex-shrink-0 flex items-center justify-center overflow-hidden"
+                          style={{ background: mc ? `${mc}24` : 'rgba(255,255,255,0.08)', border: mc ? `2px solid ${mc}70` : '2px solid rgba(255,255,255,0.1)' }}
+                        >
+                          {entry.avatar
+                            ? <img src={entry.avatar} alt={entry.name} className="w-full h-full object-cover" loading="lazy" />
+                            : <span className="text-lg font-extrabold" style={{ color: mc || 'rgba(255,255,255,0.5)' }}>{entry.name?.charAt(0)?.toUpperCase()}</span>}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-3">
+                            <span className={`font-bold truncate ${isTop3 ? 'text-white text-3xl' : 'text-white/90 text-2xl'}`}>
+                              {entry.name}
+                            </span>
+                            {entry.tierBadge && (
+                              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full flex-shrink-0" style={{ background: `${t.c}22`, color: t.c, border: `1px solid ${t.c}44` }}>
+                                {t.l}
+                              </span>
+                            )}
+                          </div>
+                          {entry.detail && <p className="text-sm text-white/45 truncate mt-0.5">{entry.detail}</p>}
+                          {entry.barPct > 0 && (
+                            <div className="h-1.5 bg-white/10 rounded-full mt-1.5 overflow-hidden" style={{ maxWidth: '280px' }}>
+                              <div
+                                className="bar-fill h-full rounded-full"
+                                style={{
+                                  width: `${entry.barPct}%`,
+                                  animationDelay: `${i * 45 + 150}ms`,
+                                  background: mc ? `linear-gradient(90deg, ${mc}, ${mc}88)` : 'linear-gradient(90deg, #1981EC, #38BDF8)',
+                                }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Score */}
+                      <div className="w-44 text-right flex-shrink-0 pl-3">
+                        <div className={`font-mono font-extrabold ${isTop3 ? 'text-3xl' : 'text-2xl text-white/75'}`} style={mc ? { color: mc } : {}}>
+                          {entry.scoreDisplay}
+                        </div>
+                      </div>
                     </div>
+                  );
+                })}
+              </div>
+
+              {/* Right-Rail Prize Pool Payout Ladder */}
+              {hasPrizeLadder && (
+                <div className="w-80 border-l border-white/10 bg-[#040D18] p-6 flex flex-col flex-shrink-0">
+                  <div className="flex items-center gap-2 mb-4">
+                    <Award className="w-6 h-6 text-[#22D3EE]" />
+                    <h2 className="text-xl font-extrabold uppercase tracking-wider text-[#22D3EE]">
+                      Prize Ladder
+                    </h2>
                   </div>
-                );
-              })}
-            </div>
+
+                  {board.prizePoolTotal > 0 && (
+                    <div className="bg-[#0A1829] border border-[#22D3EE]/40 rounded-xl p-4 mb-4 text-center">
+                      <p className="text-xs uppercase tracking-widest text-[#BDD0E2] font-bold">Total Prize Pool</p>
+                      <p className="text-4xl font-black text-[#22D3EE] mt-1">
+                        ${Number(board.prizePoolTotal).toLocaleString()}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2 overflow-y-auto flex-1">
+                    {asArray(board.prizes).map((p, idx) => (
+                      <div key={idx} className="bg-[#0A1829] border border-[#445E77]/60 rounded-xl px-4 py-3 flex items-center justify-between">
+                        <span className="text-lg font-bold text-[#BDD0E2]">Place {p.label}</span>
+                        <span className="text-xl font-black text-[#31A24C] font-mono inline-flex items-center gap-0.5">
+                          {p.amount > 0 ? <><DollarSign className="w-4 h-4" />{p.amount.toLocaleString()}</> : (p.text || 'Prize')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
         {/* TICKER */}
-        <div className="flex-shrink-0"><DealerTicker accentColor="#3B82F6" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} /></div>
+        <div className="flex-shrink-0">
+          <DealerTicker accentColor="#3B82F6" bgColor="#000" fontSize={18} borderColor="rgba(255,255,255,0.1)" speed={50} showBorder={true} />
+        </div>
 
         {/* FOOTER */}
-        <div className="border-t border-white/10 px-6 py-1.5 flex items-center justify-between flex-shrink-0">
-          <p className="text-white/15 text-xs">{boards.length > 1 && `Board ${activeIdx + 1}/${boards.length} • `}{totalMembers > 0 && `${totalMembers} Members • `}Auto-refreshes</p>
-          <p className="text-white/15 text-xs tracking-wider">Powered By Smarter.Poker</p>
+        <div className="border-t border-white/10 px-6 py-2 flex items-center justify-between flex-shrink-0">
+          <p className="text-white/35 text-xs">
+            {boards.length > 1 ? `Board ${activeIdx + 1}/${boards.length} · ` : ''}
+            {totalMembers > 0 ? `${totalMembers} Members · ` : ''}
+            Auto-Refreshes
+          </p>
+          <p className="text-white/30 text-xs tracking-wider">Powered By Smarter.Poker</p>
         </div>
       </div>
+    </>
+  );
+
+  if (!isPreview) return content;
+  return (
+    <CommanderLayout title="Leaderboard Display" backHref="/commander/dashboard?card=displays">
+      {content}
     </CommanderLayout>
   );
 }

@@ -23,6 +23,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+      res.setHeader('Cache-Control', 'private, no-store');
       if (!applyRateLimit(req, res, LIMITS.read)) return;
 
       if (req.method !== 'GET') {
@@ -31,24 +32,24 @@ export default async function handler(req, res) {
 
       const { table, venue_id } = req.query;
 
-      if (!table) {
-          return res.status(400).json({ success: false, error: 'table is required' });
+      if (!table || !venue_id) {
+          return res.status(400).json({ success: false, error: 'Table And Venue ID Parameters Are Required' });
+      }
+
+      const tableNum = parseInt(table, 10);
+      if (!Number.isInteger(tableNum) || tableNum < 1) {
+          return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
       }
 
       try {
-          let query = getSupabase()
+          const { data, error } = await getSupabase()
               .from('commander_dealer_rotations')
               .select('id, dealer_id, dealer_name, table_number, started_at')
-              .eq('table_number', parseInt(table))
+              .eq('venue_id', venue_id)
+              .eq('table_number', tableNum)
               .is('ended_at', null)
               .order('started_at', { ascending: false })
               .limit(1);
-
-          if (venue_id) {
-              query = query.eq('venue_id', venue_id);
-          }
-
-          const { data, error } = await query;
 
           if (error) throw error;
 
@@ -61,13 +62,14 @@ export default async function handler(req, res) {
               });
           }
 
-          // Get dealer member details if available
+          // Get dealer member details scoped to venue if available
           let dealerDetails = null;
           if (rotation.dealer_id) {
               const { data: dealerRow } = await getSupabase()
                   .from('commander_dealers')
                   .select('id, name, employee_id, skill_level')
                   .eq('id', rotation.dealer_id)
+                  .eq('venue_id', venue_id)
                   .maybeSingle();
               dealerDetails = dealerRow;
           }

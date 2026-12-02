@@ -2,38 +2,49 @@
  * High Hand Detail API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
  * GET /api/commander/high-hands/:id - Get high hand details
- * PUT /api/commander/high-hands/:id - Update/verify high hand
+ * PUT /api/commander/high-hands/:id - Update/verify/pay high hand
  * DELETE /api/commander/high-hands/:id - Delete high hand
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { normalizeHandRank } from './index';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+function enrichHighHandRow(row) {
+  if (!row) return null;
+  const notesText = row.notes || '';
+  const isPaid = Boolean(row.paid_at || (typeof notesText === 'string' && notesText.includes('[PAID')));
+  return {
+    ...row,
+    hand_description: row.hand_description || notesText || '',
+    hand_cards: row.hand_cards || row.cards || null,
+    is_paid: isPaid,
+  };
+}
+
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - any high hand id returned the player name,
-    // hole cards, board and prize amount.
     const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id } = req.query;
-
     if (!id) {
       return res.status(400).json({ success: false, error: 'High Hand ID Required' });
     }
@@ -42,8 +53,7 @@ export default async function handler(req, res) {
       return getHighHand(req, res, id, _g);
     }
 
-    if (req.method === 'PUT') {
-      // 2026-07-25 audit fix: _g is the verified staff session (guardWriteStaff)
+    if (req.method === 'PUT' || req.method === 'PATCH') {
       return updateHighHand(req, res, id, _g);
     }
 
@@ -51,12 +61,13 @@ export default async function handler(req, res) {
       return deleteHighHand(req, res, id, _g);
     }
 
-    res.setHeader('Allow', ['GET', 'PUT', 'DELETE']);
+    res.setHeader('Allow', ['GET', 'PUT', 'PATCH', 'DELETE']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-
   } catch (err) {
     console.warn('[high-hands/id API Error]', err?.message || err, err?.code || '', err?.details || '');
-    if (!res.headersSent) return res.status(500).json({ success: false, error: err?.message || 'Internal Server Error' });
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: err?.message || 'Internal Server Error' });
+    }
   }
 }
 
@@ -79,7 +90,12 @@ async function getHighHand(req, res, id, staff) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
-    return res.status(200).json({ high_hand: highHand });
+    const enriched = enrichHighHandRow(highHand);
+    return res.status(200).json({
+      success: true,
+      high_hand: enriched,
+      data: { high_hand: enriched },
+    });
   } catch (error) {
     console.warn('Get high hand error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
@@ -88,11 +104,6 @@ async function getHighHand(req, res, id, staff) {
 
 async function updateHighHand(req, res, id, staff) {
   try {
-    // 2026-07-25 audit fix: identity comes from the verified x-staff-session
-    // (guardWriteStaff) - the Bearer-JWT + user_id lookup blocked PIN-terminal
-    // staff. Venue scoping is preserved against the record being written.
-
-    // Get existing high hand
     const { data: existing, error: getError } = await getSupabase()
       .from('commander_high_hands')
       .select('*')
@@ -103,10 +114,14 @@ async function updateHighHand(req, res, id, staff) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (!staff || String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Update High Hands For This Venue' });
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'You Are Not Authorized To Update High Hands For This Venue',
+      });
     }
 
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const {
       action,
       player_id,
@@ -115,31 +130,133 @@ async function updateHighHand(req, res, id, staff) {
       hand_cards,
       board_cards,
       hand_rank,
-      prize_amount
-    } = req.body;
+      table_number,
+      prize_amount,
+      promotion_id,
+    } = body;
 
     let updates = {};
+    let createdAward = null;
+    const nowIso = new Date().toISOString();
 
     if (action === 'verify') {
       if (existing.verified_at) {
         return res.status(400).json({ success: false, error: 'High Hand Already Verified' });
       }
       updates = {
-        verified_by: staff.id,
-        verified_at: new Date().toISOString()
+        verified_by: staff.id || null,
+        verified_at: nowIso,
       };
-      if (prize_amount !== undefined) {
-        updates.prize_amount = prize_amount;
+      if (prize_amount !== undefined && prize_amount !== null && prize_amount !== '') {
+        const parsedPrize = Number(prize_amount);
+        if (Number.isFinite(parsedPrize) && parsedPrize >= 0) {
+          updates.prize_amount = parsedPrize;
+        }
       }
+    } else if (action === 'pay') {
+      const existingNotes = existing.notes || '';
+      const alreadyPaid = Boolean(existing.paid_at || existingNotes.includes('[PAID'));
+      if (alreadyPaid) {
+        return res.status(400).json({ success: false, error: 'High Hand Already Marked Paid' });
+      }
+
+      const finalPrize = prize_amount !== undefined && prize_amount !== null && prize_amount !== ''
+        ? Number(prize_amount)
+        : Number(existing.prize_amount || 0);
+
+      const baseUpdates = {
+        verified_by: existing.verified_by || staff.id || null,
+        verified_at: existing.verified_at || nowIso,
+      };
+      if (Number.isFinite(finalPrize) && finalPrize >= 0) {
+        baseUpdates.prize_amount = finalPrize;
+      }
+
+      // Try setting paid_at if the column exists; gracefully fall back to tagging notes
+      const { data: paidRow, error: paidErr } = await getSupabase()
+        .from('commander_high_hands')
+        .update({ ...baseUpdates, paid_at: nowIso })
+        .eq('id', id)
+        .select('*')
+        .maybeSingle();
+
+      let finalRow = paidRow;
+      if (paidErr) {
+        const msg = String(paidErr.message || paidErr.details || '');
+        if (paidErr.code === 'PGRST204' || paidErr.code === '42703' || msg.includes('paid_at')) {
+          const paidTag = finalPrize > 0 ? `[PAID $${finalPrize}]` : '[PAID]';
+          const taggedNotes = existingNotes ? `${existingNotes} ${paidTag}` : paidTag;
+          const { data: fallbackRow, error: fallbackErr } = await getSupabase()
+            .from('commander_high_hands')
+            .update({ ...baseUpdates, notes: taggedNotes })
+            .eq('id', id)
+            .select('*')
+            .maybeSingle();
+          if (fallbackErr) throw fallbackErr;
+          finalRow = fallbackRow;
+        } else {
+          throw paidErr;
+        }
+      }
+
+      // Log linked payout in commander_promotion_awards if a promotion_id is known
+      const targetPromoId = promotion_id || existing.promotion_id || null;
+      if (targetPromoId) {
+        const { data: awardRow } = await getSupabase()
+          .from('commander_promotion_awards')
+          .insert({
+            promotion_id: targetPromoId,
+            venue_id: existing.venue_id,
+            player_id: existing.player_id || null,
+            player_name: existing.player_name || 'Walk-In Player',
+            award_type: 'high_hand',
+            prize_value: Number.isFinite(finalPrize) && finalPrize > 0 ? finalPrize : 0,
+            prize_description: existingNotes || 'High Hand Winner',
+            status: 'paid',
+            approved_by: staff.id || null,
+            approved_at: nowIso,
+            paid_at: nowIso,
+            notes: `High Hand ID ${existing.id}`,
+          })
+          .select('*')
+          .maybeSingle();
+        if (awardRow) createdAward = awardRow;
+      }
+
+      const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
+      return res.status(200).json({
+        success: true,
+        high_hand: enriched,
+        award: createdAward,
+        data: { high_hand: enriched, award: createdAward },
+        message: 'High Hand Marked Paid',
+      });
     } else {
-      // Regular update
       if (player_id !== undefined) updates.player_id = player_id;
       if (player_name !== undefined) updates.player_name = player_name;
       if (hand_description !== undefined) updates.notes = hand_description;
       if (hand_cards !== undefined) updates.cards = hand_cards;
       if (board_cards !== undefined) updates.board_cards = board_cards;
-      if (hand_rank !== undefined) updates.hand_rank = hand_rank;
-      if (prize_amount !== undefined) updates.prize_amount = prize_amount;
+      if (hand_rank !== undefined) {
+        const normalizedRank = normalizeHandRank(hand_rank);
+        updates.hand_rank = normalizedRank !== null ? String(normalizedRank) : null;
+      }
+      if (table_number !== undefined) {
+        const parsedTable = table_number !== null && String(table_number).trim() !== ''
+          ? parseInt(table_number, 10)
+          : null;
+        updates.table_number = Number.isFinite(parsedTable) && parsedTable > 0 ? parsedTable : null;
+      }
+      if (prize_amount !== undefined) {
+        const parsedPrize = prize_amount !== null && String(prize_amount).trim() !== ''
+          ? Number(prize_amount)
+          : null;
+        updates.prize_amount = Number.isFinite(parsedPrize) && parsedPrize >= 0 ? parsedPrize : null;
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ success: false, error: 'No Updates Provided' });
     }
 
     const { data: highHand, error } = await getSupabase()
@@ -151,14 +268,14 @@ async function updateHighHand(req, res, id, staff) {
 
     if (error) throw error;
 
-    // Award XP if this was a verification and player has ID
-    if (action === 'verify' && (highHand.player_id || existing.player_id)) {
-      const playerId = highHand.player_id || existing.player_id;
-      // XP system removed
-    }
-
-    return res.status(200).json({ high_hand: highHand });
+    const enriched = enrichHighHandRow(highHand);
+    return res.status(200).json({
+      success: true,
+      high_hand: enriched,
+      data: { high_hand: enriched },
+    });
   } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update high hand error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
@@ -166,11 +283,6 @@ async function updateHighHand(req, res, id, staff) {
 
 async function deleteHighHand(req, res, id, staff) {
   try {
-    // 2026-07-25 audit fix: identity comes from the verified x-staff-session
-    // (guardWriteStaff) - the Bearer-JWT + user_id lookup blocked PIN-terminal
-    // staff. Venue scoping and the manager/owner role check are preserved.
-
-    // Get existing high hand
     const { data: existing, error: getError } = await getSupabase()
       .from('commander_high_hands')
       .select('venue_id, verified_at')
@@ -181,15 +293,17 @@ async function deleteHighHand(req, res, id, staff) {
       return res.status(404).json({ success: false, error: 'High Hand Not Found' });
     }
 
-    if (!staff || String(staff.venue_id) !== String(existing.venue_id)) {
-      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Delete High Hands For This Venue' });
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'You Are Not Authorized To Delete High Hands For This Venue',
+      });
     }
 
     if (!['owner', 'manager'].includes(staff.role)) {
       return res.status(403).json({ success: false, error: 'Only Managers Can Delete High Hands' });
     }
 
-    // Prevent deleting verified high hands
     if (existing.verified_at) {
       return res.status(400).json({ success: false, error: 'Cannot Delete Verified High Hands' });
     }
@@ -203,7 +317,7 @@ async function deleteHighHand(req, res, id, staff) {
 
     return res.status(200).json({ success: true, message: 'High Hand Deleted' });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Delete high hand error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

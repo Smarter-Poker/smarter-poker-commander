@@ -23,6 +23,7 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -38,21 +39,29 @@ export default async function handler(req, res) {
     const { id } = req.query;
 
     try {
-      // Get session
+      // Get session (include paused and meal_break sessions so dealers can end them cleanly!)
       const { data: session, error: fetchError } = await getSupabase()
         .from('commander_table_sessions')
         .select('*')
         .eq('id', id)
-        .eq('status', 'active')
+        .in('status', ['active', 'paused', 'meal_break'])
         .maybeSingle();
 
       if (fetchError || !session) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
+      if (_staff.venue_id && session.venue_id && String(session.venue_id) !== String(_staff.venue_id)) {
+        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
+      }
+
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;
-      const elapsedSeconds = Math.floor((now - new Date(session.started_at)) / 1000);
+      // Billing freezes while paused / on meal break: subtract accumulated paused
+      // minutes plus any open paused_at span so players are never overcharged.
+      const pausedSeconds = (session.total_paused_minutes || 0) * 60
+        + (session.paused_at ? Math.max(0, Math.floor((now - new Date(session.paused_at)) / 1000)) : 0);
+      const elapsedSeconds = Math.max(0, Math.floor((now - new Date(session.started_at)) / 1000) - pausedSeconds);
       const unusedSeconds = Math.max(0, totalAllocatedSeconds - elapsedSeconds);
       const unusedMinutes = Math.floor(unusedSeconds / 60);
 

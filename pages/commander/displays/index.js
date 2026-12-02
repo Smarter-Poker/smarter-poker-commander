@@ -1,38 +1,33 @@
 /**
- * Display Management
- * /commander/displays (enhanced from existing placeholder)
- * Configure and launch TV displays for wireless HDMI transmitters
- * Each display gets a URL that runs fullscreen on the HDMI source device
- * 
- * Display types:
- * - Tournament Clock: /commander/tournaments/[id]/clock-display
- * - Waitlist Board: /commander/displays/waitlist
- * - Promotions: /commander/displays/promotions (future)
- * - Combined: /commander/displays/combined (future)
+ * Display Management Hub
+ * /commander/displays
+ * Configure, pair, and launch TV displays for wireless HDMI transmitters
+ * Table Captain 1:1+ TV Device Pairing, Live Heartbeat Monitor & Remote Rotation Manager
  */
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/router';
-
-import { Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy, Megaphone, Loader2, Timer } from 'lucide-react';
+import {
+  Monitor, Tv, ExternalLink, Copy, CheckCircle2, Clock, Users, Trophy,
+  Megaphone, Loader2, Timer, Wifi, WifiOff, Plus, Trash2, RefreshCw,
+  LayoutGrid, Sparkles, Sliders
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
-import { commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
+import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
-/* Page Help tour (Dan, 2026-10-17): the setup instructions that used to sit
-   at the top of the page, one step each. */
 const DISPLAY_STEPS = [
   {
     title: 'Pick A Display',
-    body: 'Each Card Is A Screen: Waitlist, Tournament Clocks, Room Boards, Leaderboards And More. Copy Its URL, Or Use Open Display And Preview.',
+    body: 'Each Card Is A Screen: Waitlist, Tournament Clocks, Room Boards, Leaderboards And More. Copy Its Clean TV URL, Or Use Open Display And Preview.',
     target: '[data-tour="dsp-first"]',
   },
   {
-    title: 'Wireless HDMI Setup',
-    body: 'Connect The HDMI Transmitter To A Laptop, Tablet Or Chromecast, And The HDMI Receiver To The TV.',
+    title: 'Pair Room TVs',
+    body: 'Register Each HDMI Stick Or Tablet Under Connected TVs & Devices To Monitor Live Heartbeats And Assign Rotation Playlists Remotely.',
   },
   {
     title: 'Open The Display',
@@ -44,76 +39,519 @@ const DISPLAY_STEPS = [
   },
 ];
 
+const DISPLAY_MODES = [
+  { value: 'rotation', label: 'Auto-Rotate Playlist' },
+  { value: 'waitlist', label: 'Waitlist Board' },
+  { value: 'high_hand', label: 'High Hand Board' },
+  { value: 'promotions', label: 'Promotions Board' },
+  { value: 'clock', label: 'Tournament Clock' },
+  { value: 'leaderboard', label: 'Leaderboard' },
+];
+
+const ROTATION_SCREEN_OPTIONS = [
+  { value: 'waitlist', label: 'Waitlist' },
+  { value: 'high_hand', label: 'High Hand' },
+  { value: 'promotions', label: 'Promotions' },
+  { value: 'clock', label: 'Clock' },
+  { value: 'leaderboard', label: 'Leaderboard' },
+];
+
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error;
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
+  return fallback;
+}
+
+export function buildPreviewPath(path) {
+  return `${path}${path.includes('?') ? '&' : '?'}preview=1`;
+}
+
 export default function DisplayManagement() {
   useEffect(() => { busEmit.sessionStart('commander-displays-index'); }, []);
-  const router = useRouter();
+
+  const [venueId, setVenueId] = useState(null);
   const [tournaments, setTournaments] = useState([]);
+  const [tables, setTables] = useState([]);
+  const [devices, setDevices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [selectedTournamentId, setSelectedTournamentId] = useState('');
 
-  const fetchData = useCallback(async(signal) => {
-    try {
-const json = await commanderFetchJSON('/api/commander/tournaments', {
-        
-      });
-      if (json.success) {
-        const list = json.data?.tournaments || (Array.isArray(json.data) ? json.data : []);
-        setTournaments(list);
-      }
-    } catch (err) { console.warn(err); }
-    finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => {    const _c = new AbortController();
-
-    fetchData();
-    return () => _c.abort();
-  }, [fetchData]);
-
-  // Extract venueId for cross-device Supabase sync
-  const [venueId] = useState(() => {
-    return getVenueId();
+  // Pair new TV device state
+  const [showPairForm, setShowPairForm] = useState(false);
+  const [pairSubmitting, setPairSubmitting] = useState(false);
+  const [updatingDeviceId, setUpdatingDeviceId] = useState(null);
+  const [pairDraft, setPairDraft] = useState({
+    device_name: '',
+    device_id: '',
+    device_type: 'tv',
+    display_mode: 'rotation',
+    rotation_screens: ['waitlist', 'high_hand', 'promotions'],
+    rotation_interval: 30,
   });
 
-  // Commander Data Bus - sync tournament list
-  useCommanderSync(venueId, fetchData, { entities: ['tournaments'] });
+  useEffect(() => {
+    try {
+      setVenueId(getVenueId());
+    } catch {
+      setVenueId(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const fetchData = useCallback(async (signal) => {
+    const vid = venueId || getVenueId();
+    if (!vid) {
+      setLoading(false);
+      return;
+    }
+    const opts = signal ? { signal } : {};
+    try {
+      const [tournJson, tablesJson, displaysJson, statusJson] = await Promise.all([
+        commanderFetchJSON(`/api/commander/tournaments?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/tables?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/displays?venue_id=${vid}`, opts).catch(() => null),
+        commanderFetchJSON(`/api/commander/displays/status?venue_id=${vid}`, opts).catch(() => null),
+      ]);
+
+      if (tournJson?.success) {
+        const d = apiData(tournJson);
+        const list = asArray(d.tournaments).length > 0 ? asArray(d.tournaments) : asArray(tournJson.data);
+        setTournaments(list);
+      }
+
+      if (tablesJson?.success) {
+        const d = apiData(tablesJson);
+        const list = asArray(d.tables).length > 0 ? asArray(d.tables) : asArray(tablesJson.data);
+        const sorted = [...list].sort((a, b) => (Number(a.table_number || a.number || 0) - Number(b.table_number || b.number || 0)));
+        setTables(sorted);
+      }
+
+      const statusList = statusJson?.success ? asArray(statusJson.data) : [];
+      const statusMap = new Map(statusList.map(s => [s.device_id, s]));
+
+      if (displaysJson?.success) {
+        const d = apiData(displaysJson);
+        const rawDevices = asArray(d.displays).length > 0 ? asArray(d.displays) : asArray(displaysJson.data);
+        const merged = rawDevices.map(dev => {
+          const st = statusMap.get(dev.device_id);
+          return {
+            ...dev,
+            is_online: st ? Boolean(st.is_online) : Boolean(dev.is_online),
+            last_heartbeat: st?.last_heartbeat || dev.last_heartbeat || null,
+          };
+        });
+        setDevices(merged);
+      } else if (statusList.length > 0) {
+        setDevices(statusList);
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('[displays/index]', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!venueId) return;
+    const _c = new AbortController();
+    fetchData(_c.signal);
+    const poll = setInterval(() => fetchData(_c.signal), 30000);
+    return () => { _c.abort(); clearInterval(poll); };
+  }, [venueId, fetchData]);
+
+  useCommanderSync(venueId, () => fetchData(), { entities: ['tournaments', 'tables', 'settings'] });
+
+  const activeTournaments = tournaments.filter(t =>
+    ['running', 'paused', 'break', 'final_table', 'registration', 'registering'].includes(t.status)
+  );
+
+  useEffect(() => {
+    if (activeTournaments.length > 0 && !activeTournaments.some(t => String(t.id) === String(selectedTournamentId))) {
+      setSelectedTournamentId(String(activeTournaments[0].id));
+    }
+  }, [activeTournaments, selectedTournamentId]);
 
   const getBaseUrl = () => {
     if (typeof window !== 'undefined') return window.location.origin;
     return '';
   };
 
-  const copyUrl = (url) => {
-    navigator.clipboard?.writeText(url);
-    setCopied(url);
-    setTimeout(() => setCopied(null), 2000);
+  const copyUrl = async (url) => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        setCopied(url);
+        setToast({ type: 'success', text: 'Clean TV URL Copied To Clipboard' });
+        setTimeout(() => setCopied(null), 2000);
+        return;
+      }
+      throw new Error('Clipboard Unavailable');
+    } catch {
+      setToast({ type: 'error', text: 'Clipboard Blocked On Non-HTTPS Origin - Copy URL Manually' });
+    }
   };
 
   const openDisplay = (path) => {
     window.open(path, '_blank', 'noopener');
   };
 
-  const activeTournaments = tournaments.filter(t =>
-    ['running', 'paused', 'break', 'final_table', 'registration', 'registering'].includes(t.status)
-  );
+  const handlePairDevice = async (e) => {
+    e.preventDefault();
+    if (!venueId) return;
+    const cleanId = pairDraft.device_id.trim() || `tv-${venueId}-${Date.now().toString(36).slice(-4)}`;
+    const cleanName = pairDraft.device_name.trim() || `Room TV ${devices.length + 1}`;
+    setPairSubmitting(true);
+    try {
+      const res = await commanderFetch('/api/commander/displays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          venue_id: venueId,
+          device_id: cleanId,
+          device_name: cleanName,
+          device_type: pairDraft.device_type,
+          display_mode: pairDraft.display_mode,
+          rotation_screens: pairDraft.rotation_screens.length > 0 ? pairDraft.rotation_screens : ['waitlist', 'high_hand', 'promotions'],
+          rotation_interval: Number(pairDraft.rotation_interval) || 30,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Pair TV Device') });
+      } else {
+        setToast({ type: 'success', text: `${cleanName} Paired Successfully` });
+        setShowPairForm(false);
+        setPairDraft({
+          device_name: '',
+          device_id: '',
+          device_type: 'tv',
+          display_mode: 'rotation',
+          rotation_screens: ['waitlist', 'high_hand', 'promotions'],
+          rotation_interval: 30,
+        });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Pairing TV Device' });
+    } finally {
+      setPairSubmitting(false);
+    }
+  };
+
+  const handleUpdateDeviceConfig = async (deviceId, updates) => {
+    setUpdatingDeviceId(deviceId);
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Update TV Assignment') });
+      } else {
+        setToast({ type: 'success', text: 'TV Display Configuration Updated' });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Updating TV Device' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
+
+  const handleRemoveDevice = async (deviceId, deviceName) => {
+    setUpdatingDeviceId(deviceId);
+    try {
+      const res = await commanderFetch(`/api/commander/displays/${encodeURIComponent(deviceId)}/config`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setToast({ type: 'error', text: extractError(json, 'Failed To Remove TV Device') });
+      } else {
+        setToast({ type: 'success', text: `${deviceName || 'Display'} Removed` });
+        await fetchData();
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Network Error Removing TV Device' });
+    } finally {
+      setUpdatingDeviceId(null);
+    }
+  };
+
+  const togglePairScreen = (screenVal) => {
+    setPairDraft(prev => {
+      const exists = prev.rotation_screens.includes(screenVal);
+      const next = exists
+        ? prev.rotation_screens.filter(s => s !== screenVal)
+        : [...prev.rotation_screens, screenVal];
+      return { ...prev, rotation_screens: next };
+    });
+  };
+
+  const toggleDeviceScreen = (dev, screenVal) => {
+    const current = asArray(dev.rotation_screens);
+    const next = current.includes(screenVal)
+      ? current.filter(s => s !== screenVal)
+      : [...current, screenVal];
+    if (next.length === 0) return;
+    handleUpdateDeviceConfig(dev.device_id, { rotation_screens: next });
+  };
+
+  const combinedTournamentId = selectedTournamentId || activeTournaments[0]?.id || '';
+  const onlineCount = devices.filter(d => d.is_online).length;
 
   return (
     <CommanderLayout title="Display Management" backHref="/commander/dashboard?card=displays">
       <SEOHead
-              title="Commander - Displays Hub"
-              description="Club Commander Poker Room Management Tool."
-              noindex={true}
-            />
+        title="Commander - Displays Hub"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter']">
 
-        {/* The subtitle and the Wireless HDMI setup list moved behind the "?"
-            (Dan, 2026-10-17). */}
         <PageBar
           title="Display Management"
-          summary="Configure TV Displays For Wireless HDMI. Every Card Below Is A Screen You Can Put On A TV."
+          summary="Configure TV Displays For Wireless HDMI. Copy URL Copies The Clean Fullscreen TV URL; Preview Opens With Staff Controls."
           steps={DISPLAY_STEPS}
           className="px-4 pt-2 pb-1"
         />
+
+        {toast && (
+          <div className="px-4 pb-3">
+            <div className={`rounded-xl px-4 py-3 text-sm font-semibold border ${
+              toast.type === 'success'
+                ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+                : 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#EF4444]'
+            }`}>
+              {toast.text}
+            </div>
+          </div>
+        )}
+
+        {/* Connected TVs & Devices — Table Captain Device Pairing & Remote Playlist Manager */}
+        <div className="px-4 pb-4">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
+                Connected TVs &amp; Devices
+              </h2>
+              <span className="text-xs px-2 py-0.5 rounded-full bg-[#132A42] text-[#86DAFF] font-semibold">
+                {onlineCount}/{devices.length} Online
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => fetchData()}
+                className="px-2.5 py-1.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold flex items-center gap-1.5 active:bg-[#1B3753]"
+                aria-label="Refresh Devices"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+              <button
+                onClick={() => setShowPairForm(v => !v)}
+                className="px-3 py-1.5 rounded-lg bg-[#0C55C0] text-white text-xs font-semibold flex items-center gap-1.5 active:bg-[#0A4AA8]"
+              >
+                <Plus className="w-3.5 h-3.5" /> Pair TV Device
+              </button>
+            </div>
+          </div>
+
+          {showPairForm && (
+            <form onSubmit={handlePairDevice} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 mb-3 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Device Name</label>
+                  <input
+                    type="text"
+                    value={pairDraft.device_name}
+                    onChange={e => setPairDraft(p => ({ ...p, device_name: e.target.value }))}
+                    placeholder="Lobby Main TV"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Device ID (Optional)</label>
+                  <input
+                    type="text"
+                    value={pairDraft.device_id}
+                    onChange={e => setPairDraft(p => ({ ...p, device_id: e.target.value }))}
+                    placeholder="Auto-Generated If Blank"
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Assigned Display Mode</label>
+                  <select
+                    value={pairDraft.display_mode}
+                    onChange={e => setPairDraft(p => ({ ...p, display_mode: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+                  >
+                    {DISPLAY_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#BDD0E2] mb-1">Rotation Interval (Seconds)</label>
+                  <select
+                    value={pairDraft.rotation_interval}
+                    onChange={e => setPairDraft(p => ({ ...p, rotation_interval: Number(e.target.value) }))}
+                    className="w-full px-3 py-2 rounded-lg bg-[#040D18] border border-[#445E77] text-sm text-white"
+                  >
+                    <option value={15}>15 Seconds</option>
+                    <option value={30}>30 Seconds</option>
+                    <option value={45}>45 Seconds</option>
+                    <option value={60}>60 Seconds</option>
+                  </select>
+                </div>
+              </div>
+
+              {pairDraft.display_mode === 'rotation' && (
+                <div>
+                  <p className="text-xs font-semibold text-[#BDD0E2] mb-1.5">Auto-Rotate Playlist Screens</p>
+                  <div className="flex flex-wrap gap-2">
+                    {ROTATION_SCREEN_OPTIONS.map(opt => {
+                      const active = pairDraft.rotation_screens.includes(opt.value);
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => togglePairScreen(opt.value)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                            active
+                              ? 'bg-[#0C55C0] border-[#1981EC] text-white'
+                              : 'bg-[#040D18] border-[#445E77] text-[#BDD0E2]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPairForm(false)}
+                  className="px-4 py-2 rounded-lg bg-[#132A42] text-[#BDD0E2] text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={pairSubmitting}
+                  className="px-4 py-2 rounded-lg bg-[#31A24C] text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {pairSubmitting ? 'Pairing...' : 'Save And Pair TV'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {devices.length === 0 ? (
+            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Sliders className="w-5 h-5 text-[#86DAFF] shrink-0" />
+                <div>
+                  <p className="text-sm font-semibold text-white">No Paired TV Devices Yet</p>
+                  <p className="text-xs text-[#BDD0E2]">Pair HDMI Sticks Or Room TVs To Track Online Heartbeats And Push Playlist Changes Remotely.</p>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {devices.map(dev => {
+                const isBusy = updatingDeviceId === dev.device_id;
+                const screens = asArray(dev.rotation_screens);
+                return (
+                  <div key={dev.device_id} className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-3 h-3 rounded-full shrink-0 ${dev.is_online ? 'bg-[#31A24C]' : 'bg-[#7F97B0]'}`}
+                          aria-label={dev.is_online ? 'Online' : 'Offline'}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white truncate">{dev.device_name || dev.device_id}</p>
+                          <p className="text-xs text-[#BDD0E2] flex items-center gap-1.5">
+                            {dev.is_online
+                              ? <><Wifi className="w-3.5 h-3.5 text-[#31A24C]" /> Online</>
+                              : <><WifiOff className="w-3.5 h-3.5 text-[#7F97B0]" /> Offline</>}
+                            <span>&middot;</span>
+                            <span className="font-mono">{dev.device_id}</span>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <select
+                          aria-label={`Assign Display Mode For ${dev.device_name || dev.device_id}`}
+                          value={dev.display_mode || 'rotation'}
+                          disabled={isBusy}
+                          onChange={e => handleUpdateDeviceConfig(dev.device_id, { display_mode: e.target.value })}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-white"
+                        >
+                          {DISPLAY_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                        </select>
+                        <select
+                          aria-label={`Rotation Interval For ${dev.device_name || dev.device_id}`}
+                          value={dev.rotation_interval || 30}
+                          disabled={isBusy}
+                          onChange={e => handleUpdateDeviceConfig(dev.device_id, { rotation_interval: Number(e.target.value) })}
+                          className="px-2 py-1.5 rounded-lg bg-[#040D18] border border-[#445E77] text-xs font-semibold text-[#86DAFF]"
+                        >
+                          <option value={15}>15s</option>
+                          <option value={30}>30s</option>
+                          <option value={45}>45s</option>
+                          <option value={60}>60s</option>
+                        </select>
+                        <button
+                          onClick={() => handleRemoveDevice(dev.device_id, dev.device_name)}
+                          disabled={isBusy}
+                          className="p-2 rounded-lg bg-[#EF4444]/15 text-[#EF4444] active:bg-[#EF4444]/25"
+                          aria-label={`Remove ${dev.device_name || dev.device_id}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {dev.display_mode === 'rotation' && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#445E77]/40">
+                        <span className="text-xs text-[#BDD0E2] mr-1">Playlist:</span>
+                        {ROTATION_SCREEN_OPTIONS.map(opt => {
+                          const on = screens.includes(opt.value);
+                          return (
+                            <button
+                              key={opt.value}
+                              disabled={isBusy}
+                              onClick={() => toggleDeviceScreen(dev, opt.value)}
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                                on
+                                  ? 'bg-[#0C55C0]/30 border-[#1981EC] text-[#86DAFF]'
+                                  : 'bg-[#040D18] border-[#445E77]/60 text-[#7F97B0]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Waitlist Display */}
         <div className="px-4 pb-3" data-tour="dsp-first">
@@ -123,7 +561,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
           <DisplayCard
             icon={Users}
             title="Waitlist Board"
-            description="Shows Active Games, Open Seats, Waiting Players With Positions"
+            description="Shows Active Games, Estimated Wait Times, Live High Hand, Scan-To-Join QR, And Waiting Players"
             url={`${getBaseUrl()}/commander/displays/waitlist`}
             path="/commander/displays/waitlist"
             copied={copied}
@@ -162,7 +600,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
             <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-6 text-center">
               <Clock className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" />
               <p className="text-sm text-[#BDD0E2]">No Active Tournaments</p>
-              <p className="text-xs text-[#BDD0E2]/60 mt-1">Start A Tournament To Enable Clock Display</p>
+              <p className="text-xs text-[#BDD0E2]/70 mt-1">Start A Tournament To Enable Clock Display</p>
             </div>
           )}
         </div>
@@ -174,9 +612,20 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
           </h2>
           <div className="space-y-2">
             <DisplayCard
+              icon={LayoutGrid}
+              title="Live Table Status & Kiosk"
+              description="All Room Tables, Open Seats, Waitlist Counts, Tap-To-Lock Single Table Kiosk Mode"
+              url={`${getBaseUrl()}/commander/displays/tables`}
+              path="/commander/displays/tables"
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#1981EC"
+            />
+            <DisplayCard
               icon={Megaphone}
-              title="Promotions Board"
-              description="Active Promotions, High Hand Leaderboard, Jackpot Amounts - Auto-Rotates"
+              title="Promotions & High Hand Board"
+              description="Active Promotions, Live High Hand Hero Slide, Bad Beat Jackpot Ticker - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/promotions`}
               path="/commander/displays/promotions"
               copied={copied}
@@ -187,7 +636,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
             <DisplayCard
               icon={Monitor}
               title="Announcements"
-              description="Room-Wide Messages, Priority Alerts, Room Open/Closed Status"
+              description="Room-Wide Messages, Urgent Alerts, Room Open/Closed Status"
               url={`${getBaseUrl()}/commander/displays/announcements`}
               path="/commander/displays/announcements"
               copied={copied}
@@ -195,34 +644,47 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
               onOpen={openDisplay}
               color="#31A24C"
             />
-
           </div>
         </div>
 
-        {/* Player / Table Displays */}
+        {/* Player / Table Displays (Dynamic Venue Tables) */}
         <div className="px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-            Player Table Displays
+            Player Table Displays ({tables.length})
           </h2>
           <p className="text-xs text-[#BDD0E2] mb-2">
-            Mount at each table - players see their time counting down. URL per table.
+            Mount At Each Table - Players See Live Countdown Timers. Clean URL Per Configured Table.
           </p>
-          <div className="space-y-2">
-            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(t => (
-              <DisplayCard
-                key={t}
-                icon={Timer}
-                title={`Table ${t} - Player View`}
-                description={`Live Countdown Timers For All Seated Players At Table ${t}`}
-                url={`${getBaseUrl()}/commander/player/${t}`}
-                path={`/commander/player/${t}`}
-                copied={copied}
-                onCopy={copyUrl}
-                onOpen={openDisplay}
-                color="#31A24C"
-              />
-            ))}
-          </div>
+          {tables.length === 0 ? (
+            <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-6 text-center">
+              <Timer className="w-8 h-8 text-[#7F97B0] mx-auto mb-2" />
+              <p className="text-sm text-[#BDD0E2]">No Tables Configured For This Venue</p>
+              <p className="text-xs text-[#BDD0E2]/70 mt-1">Add Tables In Floor Settings To Generate Player Display URLs</p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {tables.map(tbl => {
+                const tNum = tbl.table_number || tbl.number;
+                const tablePath = venueId
+                  ? `/commander/player/${tNum}?venue=${venueId}`
+                  : `/commander/player/${tNum}`;
+                return (
+                  <DisplayCard
+                    key={tbl.id || tNum}
+                    icon={Timer}
+                    title={`Table ${tNum}${tbl.table_name ? ` - ${tbl.table_name}` : ''} - Player View`}
+                    description={`Live Countdown Timers For Seated Players At Table ${tNum}`}
+                    url={`${getBaseUrl()}${tablePath}`}
+                    path={tablePath}
+                    copied={copied}
+                    onCopy={copyUrl}
+                    onOpen={openDisplay}
+                    color="#31A24C"
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Staff Displays */}
@@ -234,7 +696,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
             <DisplayCard
               icon={Users}
               title="Dealer Rotation"
-              description="Current Table Assignments, Break Schedule, Next Rotation Time"
+              description="Live Table Assignments, 30-Min Down Countdown, Push Queue, And Break Timers"
               url={`${getBaseUrl()}/commander/displays/dealers`}
               path="/commander/displays/dealers"
               copied={copied}
@@ -248,7 +710,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
         {/* Lobby & Leaderboard */}
         <div className="px-4 pb-3">
           <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-            Lobby & Leaderboard
+            Lobby &amp; Leaderboard
           </h2>
           <div className="space-y-2">
             <DisplayCard
@@ -265,7 +727,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
             <DisplayCard
               icon={Trophy}
               title="Leaderboard"
-              description="Player Rankings, Points Leaders, Tournament Wins - Auto-Rotates Between Boards"
+              description="Full-Field Player Rankings, Prize Pool Ladder, Tournament Leagues - Auto-Rotates"
               url={`${getBaseUrl()}/commander/displays/leaderboard`}
               path="/commander/displays/leaderboard"
               copied={copied}
@@ -315,19 +777,49 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
         )}
 
         {/* Combined Displays */}
-        <div className="px-4 pb-4">
-          <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">
-            Combined Displays
-          </h2>
+        <div className="px-4 pb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h2 className="text-sm font-semibold text-[#BDD0E2] uppercase tracking-wider">
+              Combined Split-Screen Displays
+            </h2>
+            {activeTournaments.length > 1 && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="combined-tournament-select" className="text-xs text-[#BDD0E2] font-semibold">
+                  Tournament:
+                </label>
+                <select
+                  id="combined-tournament-select"
+                  value={combinedTournamentId}
+                  onChange={e => setSelectedTournamentId(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs font-semibold text-white"
+                >
+                  {activeTournaments.map(t => (
+                    <option key={t.id} value={t.id}>{t.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
           <div className="space-y-2">
             {activeTournaments.length > 0 && (
               <>
                 <DisplayCard
+                  icon={Sparkles}
+                  title="3-Panel: Waitlist + High Hand + Clock"
+                  description="Flagship Table Captain Split: Live Waitlist, High Hand Winner, And Tournament Clock"
+                  url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
+                  path={`/commander/displays/combined?layout=waitlist+high_hand+clock&tournament=${combinedTournamentId}`}
+                  copied={copied}
+                  onCopy={copyUrl}
+                  onOpen={openDisplay}
+                  color="#22D3EE"
+                />
+                <DisplayCard
                   icon={Tv}
                   title="Clock + Waitlist"
                   description="Split-Screen: Tournament Clock Left, Waitlist Right"
-                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist&tournament=${activeTournaments[0]?.id}`}
-                  path={`/commander/displays/combined?layout=clock+waitlist&tournament=${activeTournaments[0]?.id}`}
+                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
+                  path={`/commander/displays/combined?layout=clock+waitlist&tournament=${combinedTournamentId}`}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -337,8 +829,8 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
                   icon={Tv}
                   title="Clock + Promotions"
                   description="Split-Screen: Tournament Clock Left, Promotions Right"
-                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+promotions&tournament=${activeTournaments[0]?.id}`}
-                  path={`/commander/displays/combined?layout=clock+promotions&tournament=${activeTournaments[0]?.id}`}
+                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
+                  path={`/commander/displays/combined?layout=clock+promotions&tournament=${combinedTournamentId}`}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -346,10 +838,10 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
                 />
                 <DisplayCard
                   icon={Tv}
-                  title="3-Panel: Everything"
+                  title="3-Panel: Clock + Waitlist + Promotions"
                   description="Clock + Waitlist + Promotions On One Screen"
-                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${activeTournaments[0]?.id}`}
-                  path={`/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${activeTournaments[0]?.id}`}
+                  url={`${getBaseUrl()}/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
+                  path={`/commander/displays/combined?layout=clock+waitlist+promotions&tournament=${combinedTournamentId}`}
                   copied={copied}
                   onCopy={copyUrl}
                   onOpen={openDisplay}
@@ -357,6 +849,17 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
                 />
               </>
             )}
+            <DisplayCard
+              icon={Sparkles}
+              title="Waitlist + High Hand"
+              description="Split-Screen: Waitlist Board Left, Live High Hand Right"
+              url={`${getBaseUrl()}/commander/displays/combined?layout=waitlist+high_hand`}
+              path="/commander/displays/combined?layout=waitlist+high_hand"
+              copied={copied}
+              onCopy={copyUrl}
+              onOpen={openDisplay}
+              color="#22D3EE"
+            />
             <DisplayCard
               icon={Tv}
               title="Waitlist + Promotions"
@@ -366,7 +869,7 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
               copied={copied}
               onCopy={copyUrl}
               onOpen={openDisplay}
-              color="#BDD0E2"
+              color="#1981EC"
             />
           </div>
         </div>
@@ -376,11 +879,14 @@ const json = await commanderFetchJSON('/api/commander/tournaments', {
 }
 
 function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy, onOpen, color }) {
+  const previewPath = buildPreviewPath(path);
   return (
     <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4">
       <div className="flex items-start gap-3 mb-3">
-        <div className="w-10 h-10 rounded-xl flex items-center justify-center"
-          style={{ backgroundColor: `${color}15` }}>
+        <div
+          className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+          style={{ backgroundColor: `${color}15` }}
+        >
           <Icon className="w-5 h-5" style={{ color }} />
         </div>
         <div className="flex-1 min-w-0">
@@ -389,27 +895,36 @@ function DisplayCard({ icon: Icon, title, description, url, path, copied, onCopy
         </div>
       </div>
 
-      {/* URL display */}
+      {/* Clean TV URL display */}
       <div className="bg-[#132A42]/50 rounded-lg px-3 py-2 mb-3 flex items-center gap-2">
         <code className="text-xs text-[#BDD0E2] flex-1 truncate">{url}</code>
-        <button onClick={() => onCopy(url)}
-          className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]">
+        <button
+          onClick={() => onCopy(url)}
+          title="Copy Clean Fullscreen TV URL"
+          aria-label={`Copy Clean TV URL For ${title}`}
+          className="flex-shrink-0 w-8 h-8 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
+        >
           {copied === url
             ? <CheckCircle2 className="w-4 h-4 text-[#31A24C]" />
-            : <Copy className="w-4 h-4 text-[#BDD0E2]" />
-          }
+            : <Copy className="w-4 h-4 text-[#BDD0E2]" />}
         </button>
       </div>
 
       {/* Actions */}
       <div className="flex gap-2">
-        <button onClick={() => onOpen(path)}
-          className="flex-1 py-2.5 rounded-lg text-sm font-medium flex items-center justify-center gap-2 active:bg-[#0A4AA8]"
-          style={{ backgroundColor: color, color: 'white' }}>
+        <button
+          onClick={() => onOpen(path)}
+          title="Launch Clean Fullscreen TV Display"
+          className="flex-1 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 active:opacity-90"
+          style={{ backgroundColor: color, color: color === '#22D3EE' ? '#040D18' : '#FFFFFF' }}
+        >
           <ExternalLink className="w-4 h-4" /> Open Display
         </button>
-        <button onClick={() => onOpen(`${path}?preview=1`)}
-          className="px-4 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-medium active:bg-[#1B3753]">
+        <button
+          onClick={() => onOpen(previewPath)}
+          title="Open With Staff Preview Controls"
+          className="px-4 py-2.5 rounded-lg bg-[#132A42] text-[#BDD0E2] text-sm font-semibold active:bg-[#1B3753]"
+        >
           Preview
         </button>
       </div>

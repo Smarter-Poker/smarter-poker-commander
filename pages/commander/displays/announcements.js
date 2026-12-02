@@ -1,13 +1,17 @@
 /**
  * Announcements Display & Management
  * /commander/displays/announcements
- * Dual-purpose: TV display mode + staff management panel
- * SmarterPoker Dark theme • Supabase Realtime • Templates • Scheduling
+ * Dual-purpose: clean 100vh TV display mode (sidebar CLOSED by default) + staff management panel.
+ * Explicit priority sorting (urgent > high > normal > low), Web Audio urgent chime,
+ * expiry countdown badge, and non-blocking ConfirmModal.
  */
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useRouter } from 'next/router';
 import { supabase } from '../../../src/lib/supabase';
-import { Plus, Edit3, Trash2, X, Send, Loader2, ChevronDown, Settings, Megaphone, RefreshCw } from 'lucide-react';
-
+import {
+  Plus, Edit3, Trash2, X, Send, Loader2, ChevronDown, Settings, Megaphone,
+  RefreshCw, AlertTriangle, Sparkles, Calendar, Bell, Wrench, Info, Volume2, VolumeX, Clock
+} from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
@@ -15,18 +19,61 @@ import { busEmit } from '../../../src/engine/EventBus';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
-import { useConfirmAction } from "../../../src/components/commander/shared/ConfirmModal";
+import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime, formatClientDate } from '../../../src/hooks/useClientNow';
 import { toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
+import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 
+const PRIORITY_RANK = {
+  urgent: 0,
+  high: 1,
+  normal: 2,
+  low: 3,
+};
 
+export function sortAnnouncementsByPriority(list) {
+  return [...asArray(list)].sort((a, b) => {
+    const rA = PRIORITY_RANK[String(a?.priority || 'normal').toLowerCase()] ?? 2;
+    const rB = PRIORITY_RANK[String(b?.priority || 'normal').toLowerCase()] ?? 2;
+    if (rA !== rB) return rA - rB;
+    const tA = a?.created_at ? new Date(a.created_at).getTime() : 0;
+    const tB = b?.created_at ? new Date(b.created_at).getTime() : 0;
+    return tB - tA;
+  });
+}
+
+function extractError(json, fallback) {
+  if (typeof json?.error === 'string' && json.error.trim()) return json.error;
+  if (typeof json?.error?.message === 'string' && json.error.message.trim()) return json.error.message;
+  return fallback;
+}
+
+function playUrgentChime() {
+  try {
+    const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    osc.frequency.setValueAtTime(1174.66, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.45);
+  } catch { /* ignore autoplay restrictions */ }
+}
 
 const PRIORITY_CONFIG = {
-  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', bgAlpha: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#EF4444', pulse: true },
-  high: { color: '#22D3EE', label: 'Important', bg: 'rgba(34, 211, 238,0.12)', bgAlpha: 'rgba(34, 211, 238,0.12)', border: 'rgba(34, 211, 238,0.4)', text: '#22D3EE', pulse: false },
-  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236,0.08)', bgAlpha: 'rgba(25, 129, 236,0.08)', border: 'rgba(25, 129, 236,0.25)', text: '#1981EC', pulse: false },
-  low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', bgAlpha: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false } };
+  urgent: { color: '#EF4444', label: 'Urgent', bg: 'rgba(239,68,68,0.15)', border: 'rgba(239,68,68,0.5)', text: '#EF4444', pulse: true },
+  high: { color: '#22D3EE', label: 'Important', bg: 'rgba(34, 211, 238,0.12)', border: 'rgba(34, 211, 238,0.4)', text: '#22D3EE', pulse: false },
+  normal: { color: '#1981EC', label: 'Normal', bg: 'rgba(25, 129, 236,0.08)', border: 'rgba(25, 129, 236,0.25)', text: '#1981EC', pulse: false },
+  low: { color: '#93A9C0', label: 'Low', bg: 'rgba(255,255,255,0.04)', border: 'rgba(255,255,255,0.08)', text: '#93A9C0', pulse: false },
+};
 
 const ANNOUNCEMENT_TYPES = [
   { value: 'general', label: 'General' },
@@ -39,101 +86,155 @@ const ANNOUNCEMENT_TYPES = [
 ];
 
 const TEMPLATES = [
-  { emoji: '', name: 'Happy Hour', title: 'Happy Hour', message: 'Happy Hour Is Now In Effect! Enjoy Drink Specials At The Bar.', priority: 'high', type: 'promotion' },
-  { emoji: '', name: 'High Hand Bonus', title: 'High Hand Bonus', message: 'High hand bonus is active! Check the board for the current qualifying hand and prize amount.', priority: 'high', type: 'promotion' },
-  { emoji: '', name: 'Dealer Push', title: 'Dealer Push', message: 'Dealer Push In Progress. Please Have Your Dealer Locks And Tips Ready.', priority: 'normal', type: 'update' },
-  { emoji: '', name: 'Tournament Starting', title: 'Tournament Starting Soon', message: 'Tournament Registration Is Closing Soon! Head To The Front Desk To Register.', priority: 'urgent', type: 'event' },
-  { emoji: '', name: 'Food Service', title: 'Food Service Available', message: 'Kitchen is now open! Menus available at your table. Flag down your dealer to place an order.', priority: 'normal', type: 'general' },
-  { emoji: '', name: 'New Game Opening', title: 'New Game Opening', message: 'A new game is opening! Check with the floor for available seats.', priority: 'high', type: 'announcement' },
-  { emoji: '', name: 'Last Call', title: 'Last Call', message: 'Last Call For Drinks And Food. Kitchen Closes In 30 Minutes.', priority: 'normal', type: 'general' },
-  { emoji: '', name: 'Table Maintenance', title: 'Table Maintenance', message: 'A table is temporarily closed for maintenance. Players will be moved to available seats.', priority: 'low', type: 'maintenance' },
-  { emoji: '', name: 'Special Promotion', title: 'Special Promotion', message: 'Special Promotion Running Today! Ask The Front Desk For Details.', priority: 'high', type: 'promotion' },
-  { emoji: '', name: 'Waitlist Update', title: 'Waitlist Update', message: 'Seats are opening up! If you are on the waitlist, please check in with the front desk.', priority: 'normal', type: 'announcement' },
+  { name: 'Happy Hour', title: 'Happy Hour', message: 'Happy Hour Is Now In Effect! Enjoy Drink Specials At The Bar.', priority: 'high', type: 'promotion' },
+  { name: 'High Hand Bonus', title: 'High Hand Bonus', message: 'High Hand Bonus Is Active! Check The Board For The Current Qualifying Hand And Prize Amount.', priority: 'high', type: 'promotion' },
+  { name: 'Dealer Push', title: 'Dealer Push', message: 'Dealer Push In Progress. Please Have Your Dealer Locks And Tips Ready.', priority: 'normal', type: 'update' },
+  { name: 'Tournament Starting', title: 'Tournament Starting Soon', message: 'Tournament Registration Is Closing Soon! Head To The Front Desk To Register.', priority: 'urgent', type: 'event' },
+  { name: 'Food Service', title: 'Food Service Available', message: 'Kitchen Is Now Open! Menus Available At Your Table. Flag Down Your Dealer To Place An Order.', priority: 'normal', type: 'general' },
+  { name: 'New Game Opening', title: 'New Game Opening', message: 'A New Game Is Opening! Check With The Floor For Available Seats.', priority: 'high', type: 'announcement' },
+  { name: 'Last Call', title: 'Last Call', message: 'Last Call For Drinks And Food. Kitchen Closes In 30 Minutes.', priority: 'normal', type: 'general' },
+  { name: 'Table Maintenance', title: 'Table Maintenance', message: 'A Table Is Temporarily Closed For Maintenance. Players Will Be Moved To Available Seats.', priority: 'low', type: 'maintenance' },
+  { name: 'Special Promotion', title: 'Special Promotion', message: 'Special Promotion Running Today! Ask The Front Desk For Details.', priority: 'high', type: 'promotion' },
+  { name: 'Waitlist Update', title: 'Waitlist Update', message: 'Seats Are Opening Up! If You Are On The Waitlist, Please Check In With The Front Desk.', priority: 'normal', type: 'announcement' },
 ];
 
-const TYPE_ICONS = {
-  general: '', announcement: '', game_reminder: '', event: '',
-  update: '', urgent: '', promotion: '', maintenance: '' };
+function renderTypeIcon(type, color, size = 24) {
+  switch (type) {
+    case 'urgent': return <AlertTriangle size={size} color={color} aria-hidden="true" />;
+    case 'promotion': return <Sparkles size={size} color={color} aria-hidden="true" />;
+    case 'event': return <Calendar size={size} color={color} aria-hidden="true" />;
+    case 'maintenance': return <Wrench size={size} color={color} aria-hidden="true" />;
+    case 'update': return <Bell size={size} color={color} aria-hidden="true" />;
+    case 'general': return <Info size={size} color={color} aria-hidden="true" />;
+    default: return <Megaphone size={size} color={color} aria-hidden="true" />;
+  }
+}
 
 export default function AnnouncementsDisplay() {
-
-  // ── Toast auto-dismiss ──
   const { requestConfirm, ConfirmDialog } = useConfirmAction();
+  const router = useRouter();
+  const isTvOnly = router.query.tv === '1';
+  const isPreview = router.query.preview === '1';
+  const isManageQuery = router.query.manage === '1';
 
   useEffect(() => { busEmit.sessionStart('commander-displays-announcements'); }, []);
-  // ─── Display state ───
+
+  // Display state
   const [announcements, setAnnouncements] = useState([]);
   const [allAnnouncements, setAllAnnouncements] = useState([]);
   const [roomOpen, setRoomOpen] = useState(true);
   const [now, setNow] = useClientNow();
   const [currentPage, setCurrentPage] = useState(0);
+  const [chimeEnabled, setChimeEnabled] = useState(false);
   const wakeLockRef = useRef(null);
+  const seenUrgentIdsRef = useRef(new Set());
+  const seededUrgentRef = useRef(false);
 
-  // ─── Management state ───
-  const [showPanel, setShowPanel] = useState(true);
+  // Management state — ALWAYS defaults CLOSED for TV launch!
+  const [showPanel, setShowPanel] = useState(false);
+  const showPanelRef = useRef(false);
   const [showForm, setShowForm] = useState(false);
   const [editingAnnouncement, setEditingAnnouncement] = useState(null);
   const [saving, setSaving] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [formData, setFormData] = useState({
-    title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '' });
-
-  const [venueId] = useState(() => {
-    return getVenueId();
+    title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '',
   });
-
-  // ── Toast notification state ──
+  const [venueId, setVenueId] = useState(null);
   const [toast, setToast] = useState(null);
 
-  // ── Toast auto-dismiss ──
+  useEffect(() => {
+    showPanelRef.current = showPanel;
+  }, [showPanel]);
+
+  useEffect(() => {
+    if (isManageQuery && !isTvOnly) setShowPanel(true);
+  }, [isManageQuery, isTvOnly]);
+
+  useEffect(() => {
+    try {
+      const vid = router.query.venue_id || router.query.venue || getVenueId();
+      if (vid) setVenueId(vid);
+    } catch { /* ignore */ }
+  }, [router.query.venue_id, router.query.venue]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
 
-  // ─── Fetch active announcements (for display) ───
-  const fetchData = useCallback(async () => {
+  // Fetch active announcements (for display)
+  const fetchData = useCallback(async (signal) => {
     if (!venueId) return;
+    const opts = signal ? { signal } : {};
     try {
-      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}`, { });
-      if (json.success) setAnnouncements(json.data || []);
-    } catch (err) { console.warn(err); }
+      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}`, opts);
+      if (json?.success) {
+        const raw = asArray(json.data).length > 0 ? asArray(json.data) : asArray(apiData(json).announcements);
+        const sorted = sortAnnouncementsByPriority(raw);
+        setAnnouncements(sorted);
+
+        // Trigger urgent chime for genuinely new urgent announcements
+        const urgentIds = sorted.filter(a => a.priority === 'urgent' && a.id).map(a => a.id);
+        if (!seededUrgentRef.current) {
+          urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
+          seededUrgentRef.current = true;
+        } else {
+          const hasNewUrgent = urgentIds.some(id => !seenUrgentIdsRef.current.has(id));
+          urgentIds.forEach(id => seenUrgentIdsRef.current.add(id));
+          if (hasNewUrgent && chimeEnabled) playUrgentChime();
+        }
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('[displays/announcements]', err);
+    }
 
     try {
-      const settingsRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, { });
-      if (!settingsRes.ok) throw new Error(`Request Failed (${settingsRes.status})`);
-      const sj = await settingsRes.json();
-      if (sj.success) setRoomOpen(sj.data?.room_open ?? true);
-    } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      const settingsRes = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, opts);
+      if (settingsRes.ok) {
+        const sj = await settingsRes.json().catch(() => null);
+        if (sj?.success) {
+          const sd = apiData(sj);
+          setRoomOpen(sd.room_open ?? true);
+        }
+      }
+    } catch { /* non-fatal */ }
 
     setNow(new Date());
-  }, [venueId]);
+  }, [venueId, chimeEnabled, setNow]);
 
-  // ─── Fetch ALL announcements (for management panel, includes scheduled) ───
-  const fetchAllAnnouncements = useCallback(async () => {
+  // Fetch ALL announcements (for management panel)
+  const fetchAllAnnouncements = useCallback(async (signal) => {
     if (!venueId) return;
+    const opts = signal ? { signal } : {};
     try {
-      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}&include_scheduled=1`, { });
-      if (json.success) setAllAnnouncements(json.data || []);
-    } catch (err) { console.warn(err); }
+      const json = await commanderFetchJSON(`/api/commander/announcements?venue_id=${venueId}&include_scheduled=1`, opts);
+      if (json?.success) {
+        const raw = asArray(json.data).length > 0 ? asArray(json.data) : asArray(apiData(json).announcements);
+        setAllAnnouncements(sortAnnouncementsByPriority(raw));
+      }
+    } catch (err) {
+      if (err?.name !== 'AbortError') console.warn('[displays/announcements]', err);
+    }
   }, [venueId]);
 
   useEffect(() => {
-    fetchData();
-    const poll = setInterval(fetchData, 60000);
-    const clock = setInterval(() => setNow(new Date()), 1000);
-    return () => { clearInterval(poll); clearInterval(clock); };
-  }, [fetchData]);
-
-  useEffect(() => {
-    if (showPanel) fetchAllAnnouncements();
-  }, [showPanel, fetchAllAnnouncements]);
-
-  // ─── Supabase Realtime ───
-  useEffect(() => {
     if (!venueId) return;
-    if (!supabase) return;
+    const controller = new AbortController();
+    fetchData(controller.signal);
+    const poll = setInterval(() => fetchData(controller.signal), 60000);
+    const clock = setInterval(() => setNow(new Date()), 1000);
+    return () => { controller.abort(); clearInterval(poll); clearInterval(clock); };
+  }, [venueId, fetchData, setNow]);
+
+  useEffect(() => {
+    if (showPanel && venueId) fetchAllAnnouncements();
+  }, [showPanel, venueId, fetchAllAnnouncements]);
+
+  // Supabase Realtime — does NOT depend on showPanel (no channel teardown on panel toggle)
+  useEffect(() => {
+    if (!venueId || !supabase) return;
     let reconnects = 0;
     const MAX_RECONNECT = 3;
     let currentChannel = null;
@@ -144,13 +245,18 @@ export default function AnnouncementsDisplay() {
       }
       const channel = supabase.channel(`announcements-display-${venueId}-${Date.now()}`)
         .on('postgres_changes', {
-          event: '*', schema: 'public', table: 'commander_club_announcements',
-          filter: `venue_id=eq.${venueId}` }, () => { fetchData(); if (showPanel) fetchAllAnnouncements(); })
+          event: '*',
+          schema: 'public',
+          table: 'commander_club_announcements',
+          filter: `venue_id=eq.${venueId}`,
+        }, () => {
+          fetchData();
+          if (showPanelRef.current) fetchAllAnnouncements();
+        })
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             reconnects = 0;
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn(`[Announcements] Realtime channel error: ${status}`);
             if (reconnects < MAX_RECONNECT) {
               reconnects++;
               setTimeout(connectChannel, 3000 * reconnects);
@@ -162,31 +268,37 @@ export default function AnnouncementsDisplay() {
 
     connectChannel();
     return () => { if (currentChannel) supabase.removeChannel(currentChannel); };
-  }, [venueId, fetchData, showPanel, fetchAllAnnouncements]);
+  }, [venueId, fetchData, fetchAllAnnouncements]);
 
-  useCommanderSync(venueId, fetchData, { entities: ['settings'] });
+  useCommanderSync(venueId, () => fetchData(), { entities: ['settings'] });
 
-  // ─── Auto-rotate display ───
+  // Auto-rotate display pages
   const perPage = 4;
   const totalPages = Math.max(1, Math.ceil(announcements.length / perPage));
   useEffect(() => {
-    if (totalPages <= 1) return;
+    if (totalPages <= 1) {
+      setCurrentPage(0);
+      return;
+    }
     const t = setInterval(() => setCurrentPage(p => (p + 1) % totalPages), 10000);
     return () => clearInterval(t);
   }, [totalPages]);
 
-  // ─── Wake lock ───
+  // Wake lock
   useEffect(() => {
     const req = async () => {
-      try { if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen'); } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
+      try { if ('wakeLock' in navigator) wakeLockRef.current = await navigator.wakeLock.request('screen'); } catch { /* ignore */ }
     };
     req();
     const handleVis = () => { if (document.visibilityState === 'visible') req(); };
     document.addEventListener('visibilitychange', handleVis);
-    return () => { wakeLockRef.current?.release(); document.removeEventListener('visibilitychange', handleVis); };
+    return () => {
+      wakeLockRef.current?.release?.().catch?.(() => {});
+      document.removeEventListener('visibilitychange', handleVis);
+    };
   }, []);
 
-  // ─── CRUD operations ───
+  // CRUD operations
   const openCreate = () => {
     setFormData({ title: '', message: '', priority: 'normal', type: 'general', expires_at: '', starts_at: '' });
     setEditingAnnouncement(null);
@@ -196,13 +308,13 @@ export default function AnnouncementsDisplay() {
 
   const openEdit = (a) => {
     setFormData({
-      title: a.title || '', message: a.message || '', priority: a.priority || 'normal',
+      title: a.title || '',
+      message: a.message || '',
+      priority: a.priority || 'normal',
       type: a.type || a.message_type || 'general',
-      // datetime-local shows device-local time (the save path parses it back as
-      // local); slicing the UTC ISO string shifted every edited time by the
-      // zone offset, six hours in Central, on each save.
       expires_at: toDateTimeLocalValue(a.expires_at),
-      starts_at: toDateTimeLocalValue(a.starts_at) });
+      starts_at: toDateTimeLocalValue(a.starts_at),
+    });
     setEditingAnnouncement(a);
     setShowTemplates(false);
     setShowForm(true);
@@ -214,63 +326,93 @@ export default function AnnouncementsDisplay() {
   };
 
   const saveAnnouncement = async () => {
-    if (!formData.message.trim()) return setToast({ type: 'error', text: 'Message Is Required' });
+    if (!formData.message.trim()) {
+      setToast({ type: 'error', text: 'Message Is Required' });
+      return;
+    }
     setSaving(true);
     try {
-      const hdrs = { 'Content-Type': 'application/json' };
-      // 2026-07-25 audit fix: datetime-local values are local wall-clock
-      // strings; convert to ISO (UTC) before sending
       const body = {
         ...(editingAnnouncement ? { id: editingAnnouncement.id } : { venue_id: venueId }),
-        title: formData.title, message: formData.message, priority: formData.priority, type: formData.type,
+        title: formData.title,
+        message: formData.message,
+        priority: formData.priority,
+        type: formData.type,
         expires_at: formData.expires_at ? new Date(formData.expires_at).toISOString() : null,
-        starts_at: formData.starts_at ? new Date(formData.starts_at).toISOString() : null };
+        starts_at: formData.starts_at ? new Date(formData.starts_at).toISOString() : null,
+      };
       const res = await commanderFetch('/api/commander/announcements', {
-        method: editingAnnouncement ? 'PATCH' : 'POST', headers: hdrs, body: JSON.stringify(body) });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const json = await res.json();
-      if (!json.success) throw new Error(json.error);
+        method: editingAnnouncement ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(extractError(json, `Request Failed (${res.status})`));
+      }
       setShowForm(false);
       setEditingAnnouncement(null);
-      fetchData(); fetchAllAnnouncements();
+      setToast({ type: 'success', text: editingAnnouncement ? 'Announcement Updated' : 'Announcement Published' });
+      fetchData();
+      fetchAllAnnouncements();
       broadcastChange('settings');
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: err.message || 'Failed To Save' }); }
-    finally { setSaving(false); }
+    } catch (err) {
+      setToast({ type: 'error', text: err?.message || 'Failed To Save Announcement' });
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const deleteAnnouncement = async (id) => {
-    if (!confirm('Delete This Announcement?')) return;
-    try {
-      const res = await commanderFetch(`/api/commander/announcements?id=${id}`, {
-        method: 'DELETE' });
-      if (res.ok) {
-        fetchData(); fetchAllAnnouncements();
+  const deleteAnnouncement = (id) => {
+    requestConfirm('Delete This Announcement?', async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/announcements?id=${id}`, { method: 'DELETE' });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || json?.success === false) {
+          setToast({ type: 'error', text: extractError(json, `Delete Failed (${res.status})`) });
+          return;
+        }
+        setToast({ type: 'success', text: 'Announcement Deleted' });
+        fetchData();
+        fetchAllAnnouncements();
         broadcastChange('settings');
+      } catch {
+        setToast({ type: 'error', text: 'Action Failed. Check Your Connection And Try Again.' });
       }
-    } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Action Failed. Please Check Your Connection And Try Again.' }); }
+    }, { confirmLabel: 'Delete', variant: 'danger' });
   };
 
-  const formatTime = (ts) => {
-    if (!ts) return '';
-    const d = new Date(ts);
-    const diff = Math.floor((new Date() - d) / 60000);
-    if (diff < 1) return 'Just Now';
-    if (diff < 60) return `${diff}m ago`;
-    if (diff < 1440) return `${Math.floor(diff / 60)}h ago`;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const formatExpiryCountdown = (expiresAt) => {
+    if (!expiresAt || !now) return null;
+    const diffMs = new Date(expiresAt).getTime() - now.getTime();
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return null;
+    const mins = Math.ceil(diffMs / 60000);
+    if (mins < 60) return `Expires In ${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    const remM = mins % 60;
+    if (hrs < 24) return `Expires In ${hrs}h ${remM}m`;
+    const days = Math.floor(hrs / 24);
+    return `Expires In ${days}d`;
   };
 
-  const goFullscreen = () => { if (!showPanel && !showForm) document.documentElement.requestFullscreen?.(); };
+  const goFullscreen = () => {
+    if (showPanel || showForm) return;
+    try {
+      const p = document.documentElement?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch { /* ignore */ }
+  };
 
   const pageAnnouncements = announcements.slice(currentPage * perPage, (currentPage + 1) * perPage);
+  const useChrome = isPreview || isManageQuery;
 
-  return (
-    <CommanderLayout title="Announcements Display" backHref="/commander/dashboard?card=displays">
+  const content = (
+    <>
       <SEOHead
-              title="Commander - Announcement Display"
-              description="Club Commander Poker Room Management Tool."
-              noindex={true}
-            />
+        title="Commander - Announcement Display"
+        description="Club Commander Poker Room Management Tool."
+        noindex={true}
+      />
       <InlineStyle css={`
         @keyframes pulse-urgent { 0%, 100% { opacity: 1; box-shadow: 0 0 20px rgba(239,68,68,0.3); } 50% { opacity: 0.85; box-shadow: 0 0 40px rgba(239,68,68,0.5); } }
         .urgent-pulse { animation: pulse-urgent 2s ease-in-out infinite; }
@@ -280,35 +422,45 @@ export default function AnnouncementsDisplay() {
         .mgmt-panel { animation: slideIn 0.3s ease-out; }
       `} />
 
-      <div onClick={goFullscreen}
+      <div
+        onClick={goFullscreen}
         style={{
-          height: '100vh', background: '#040D18', color: '#F2F7FF',
-          fontFamily: "var(--font-inter), sans-serif", userSelect: 'none',
-          overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-
-        {/* ─── HEADER BAR ─── SmarterPoker Dark */}
+          height: useChrome ? 'calc(100vh - 56px)' : '100vh',
+          background: '#040D18',
+          color: '#F2F7FF',
+          fontFamily: "var(--font-inter), sans-serif",
+          userSelect: 'none',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {/* HEADER BAR */}
         <div style={{
           padding: '16px 32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          background: '#0A1829', borderBottom: '1px solid #2A4560' }}>
+          background: '#0A1829', borderBottom: '1px solid #2A4560', flexShrink: 0,
+        }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <Megaphone size={24} style={{ color: '#1981EC' }} />
-            <h1 style={{ fontSize: 24, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
+            <Megaphone size={26} style={{ color: '#1981EC' }} />
+            <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: 2, textTransform: 'uppercase', margin: 0, color: '#F2F7FF' }}>
               Announcements
             </h1>
             <span style={{
               padding: '4px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, letterSpacing: 1,
               background: roomOpen ? 'rgba(49,162,76,0.2)' : 'rgba(239,68,68,0.2)',
               color: roomOpen ? '#31A24C' : '#EF4444',
-              border: `1px solid ${roomOpen ? 'rgba(49,162,76,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
+              border: `1px solid ${roomOpen ? 'rgba(49,162,76,0.35)' : 'rgba(239,68,68,0.35)'}`,
+            }}>
               {roomOpen ? 'ROOM OPEN' : 'ROOM CLOSED'}
             </span>
             {announcements.length > 0 && (
-              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#2A4560', fontSize: 12, fontWeight: 600, color: '#BDD0E2' }}>
+              <span style={{ padding: '4px 12px', borderRadius: 20, background: '#132A42', fontSize: 12, fontWeight: 700, color: '#86DAFF' }}>
                 {announcements.length} Active
               </span>
             )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
             <div style={{ textAlign: 'right' }}>
               <p style={{ fontSize: 28, fontWeight: 700, fontFamily: 'monospace', margin: 0, fontVariantNumeric: 'tabular-nums', color: '#F2F7FF' }}>
                 {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
@@ -317,40 +469,64 @@ export default function AnnouncementsDisplay() {
                 {formatClientDate(now, { weekday: 'long', month: 'long', day: 'numeric' })}
               </p>
             </div>
-            {/* ─── MANAGE BUTTON ─── */}
-            <button onClick={(e) => { e.stopPropagation(); setShowPanel(!showPanel); }}
-              style={{
-                padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
-                background: showPanel ? '#1981EC' : '#2A4560', color: showPanel ? '#fff' : '#BDD0E2',
-                display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
-                transition: 'all 0.2s' }}>
-              <Settings size={16} /> Manage
-            </button>
+
+            {!isTvOnly && (
+              <>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setChimeEnabled(v => !v); }}
+                  aria-label={chimeEnabled ? 'Mute Urgent Chime' : 'Enable Urgent Chime'}
+                  title={chimeEnabled ? 'Urgent Audio Chime On' : 'Urgent Audio Chime Off'}
+                  style={{
+                    padding: '10px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
+                    background: chimeEnabled ? '#0C55C0' : '#132A42', color: chimeEnabled ? '#fff' : '#BDD0E2',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  }}
+                >
+                  {chimeEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); setShowPanel(v => !v); }}
+                  style={{
+                    padding: '10px 18px', borderRadius: 10, border: '1px solid #2A4560', cursor: 'pointer',
+                    background: showPanel ? '#1981EC' : '#132A42', color: showPanel ? '#fff' : '#BDD0E2',
+                    display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600,
+                  }}
+                >
+                  <Settings size={16} /> Manage
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* ─── MAIN CONTENT ─── */}
-        <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
-
-          {/* ─── DISPLAY AREA ─── */}
+        {/* MAIN CONTENT */}
+        <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minHeight: 0 }}>
+          {/* DISPLAY AREA */}
           <div style={{ flex: 1, padding: 32, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 16 }}>
             {announcements.length === 0 ? (
               <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <div style={{ textAlign: 'center' }}>
                   <Megaphone size={64} style={{ color: '#2A4560', marginBottom: 16 }} />
-                  <p style={{ fontSize: 28, fontWeight: 800, color: '#2A4560', margin: '0 0 8px' }}>
-                    No Announcements
+                  <p style={{ fontSize: 30, fontWeight: 800, color: '#BDD0E2', margin: '0 0 8px' }}>
+                    No Active Announcements
                   </p>
-                  <p style={{ fontSize: 16, color: '#3A5873', margin: '0 0 24px' }}>
-                    Click Manage To Create Your First Announcement
-                  </p>
-                  <button onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
-                    style={{
-                      padding: '12px 24px', borderRadius: 10, background: '#1981EC', border: 'none',
-                      color: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 600,
-                      display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    <Plus size={16} /> Create Announcement
-                  </button>
+                  {!isTvOnly && (
+                    <>
+                      <p style={{ fontSize: 16, color: '#7F97B0', margin: '0 0 24px' }}>
+                        Click Manage To Create Your First Announcement
+                      </p>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); setShowPanel(true); }}
+                        style={{
+                          padding: '12px 24px', borderRadius: 10, background: '#1981EC', border: 'none',
+                          color: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 600,
+                          display: 'inline-flex', alignItems: 'center', gap: 8,
+                        }}
+                      >
+                        <Plus size={16} /> Create Announcement
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ) : (
@@ -359,38 +535,62 @@ export default function AnnouncementsDisplay() {
                   {pageAnnouncements.map((a, i) => {
                     const pr = a.priority || 'normal';
                     const cfg = PRIORITY_CONFIG[pr] || PRIORITY_CONFIG.normal;
-                    const icon = TYPE_ICONS[a.type || a.message_type] || '';
+                    const expiryLabel = formatExpiryCountdown(a.expires_at);
                     return (
-                      <div key={a.id || i}
+                      <div
+                        key={a.id || i}
                         className={`announcement-card ${cfg.pulse ? 'urgent-pulse' : ''}`}
                         style={{
-                          background: '#0A1829', border: `1px solid #2A4560`,
-                          borderLeft: `4px solid ${cfg.color}`,
-                          borderRadius: 14, padding: '24px 28px',
-                          animationDelay: `${i * 0.1}s`,
-                          flex: 1, display: 'flex', alignItems: 'center', gap: 20 }}>
-                        <span style={{ fontSize: 36, lineHeight: 1, flexShrink: 0 }}>{icon}</span>
+                          background: '#0A1829',
+                          border: '1px solid #2A4560',
+                          borderLeft: `5px solid ${cfg.color}`,
+                          borderRadius: 14,
+                          padding: '24px 28px',
+                          animationDelay: `${i * 0.08}s`,
+                          flex: 1,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 20,
+                        }}
+                      >
+                        <div style={{
+                          width: 52, height: 52, borderRadius: 14, flexShrink: 0,
+                          background: cfg.bg, border: `1px solid ${cfg.border}`,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          {renderTypeIcon(a.type || a.message_type || pr, cfg.color, 26)}
+                        </div>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>
                             {cfg.label && cfg.label !== 'Normal' && cfg.label !== 'Low' && (
                               <span style={{
-                                color: cfg.text, fontSize: 10, fontWeight: 800, letterSpacing: 1.5,
+                                color: cfg.text, fontSize: 12, fontWeight: 800, letterSpacing: 1.2,
                                 textTransform: 'uppercase', padding: '3px 10px', borderRadius: 8,
-                                background: cfg.bg }}>
+                                background: cfg.bg, border: `1px solid ${cfg.border}`,
+                              }}>
                                 {cfg.label}
                               </span>
                             )}
                             {a.title && (
-                              <span style={{ fontSize: 16, fontWeight: 700, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.5 }}>
+                              <span style={{ fontSize: 18, fontWeight: 800, color: '#F2F7FF', textTransform: 'uppercase', letterSpacing: 0.5 }}>
                                 {a.title}
                               </span>
                             )}
+                            {expiryLabel && (
+                              <span style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 4,
+                                fontSize: 12, fontWeight: 700, color: '#86DAFF',
+                                background: 'rgba(134, 218, 255, 0.12)', padding: '2px 10px', borderRadius: 8,
+                              }}>
+                                <Clock size={12} /> {expiryLabel}
+                              </span>
+                            )}
                           </div>
-                          <p style={{ fontSize: 20, fontWeight: 500, margin: 0, lineHeight: 1.4, color: '#BDD0E2' }}>
+                          <p style={{ fontSize: 22, fontWeight: 500, margin: 0, lineHeight: 1.4, color: '#BDD0E2' }}>
                             {a.message || a.content}
                           </p>
                         </div>
-                        <span style={{ fontSize: 12, color: '#93A9C0', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                        <span style={{ fontSize: 13, color: '#93A9C0', flexShrink: 0, whiteSpace: 'nowrap' }}>
                           {a.created_at ? new Date(a.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''}
                         </span>
                       </div>
@@ -400,9 +600,13 @@ export default function AnnouncementsDisplay() {
                 {totalPages > 1 && (
                   <div style={{ display: 'flex', justifyContent: 'center', gap: 8, paddingTop: 8 }}>
                     {Array.from({ length: totalPages }).map((_, i) => (
-                      <div key={i} style={{
-                        width: currentPage === i ? 24 : 8, height: 8, borderRadius: 4, transition: 'all 0.3s',
-                        background: currentPage === i ? '#1981EC' : '#2A4560' }} />
+                      <div
+                        key={i}
+                        style={{
+                          width: currentPage === i ? 24 : 8, height: 8, borderRadius: 4, transition: 'all 0.3s',
+                          background: currentPage === i ? '#1981EC' : '#2A4560',
+                        }}
+                      />
                     ))}
                   </div>
                 )}
@@ -410,128 +614,113 @@ export default function AnnouncementsDisplay() {
             )}
           </div>
 
-          {/* ─── MANAGEMENT PANEL (Slide-in sidebar) ─── */}
-          {showPanel && (
-            <div className="mgmt-panel" onClick={(e) => e.stopPropagation()}
+          {/* MANAGEMENT PANEL (closed by default on TV launch) */}
+          {showPanel && !isTvOnly && (
+            <div
+              className="mgmt-panel"
+              onClick={(e) => e.stopPropagation()}
               style={{
                 width: 400, background: '#0A1829', borderLeft: '1px solid #2A4560',
-                display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-              {/* Panel Header */}
-              <div style={{
-                padding: '16px 20px', borderBottom: '1px solid #2A4560',
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                display: 'flex', flexDirection: 'column', overflow: 'hidden',
+              }}
+            >
+              <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <h3 style={{ fontSize: 15, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
                   Manage Announcements
                 </h3>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <button onClick={() => { fetchAllAnnouncements(); fetchData(); }}
-                    style={{ padding: 6, borderRadius: 8, background: '#2A4560', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}>
+                  <button
+                    onClick={() => { fetchAllAnnouncements(); fetchData(); }}
+                    aria-label="Refresh Announcements"
+                    style={{ padding: 6, borderRadius: 8, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                  >
                     <RefreshCw size={14} />
                   </button>
-                  <button onClick={openCreate}
-                    style={{
-                      padding: '6px 14px', borderRadius: 8, background: '#1981EC', border: 'none',
-                      color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5,
-                      fontSize: 12, fontWeight: 600 }}>
+                  <button
+                    onClick={openCreate}
+                    style={{ padding: '6px 14px', borderRadius: 8, background: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600 }}
+                  >
                     <Plus size={13} /> New
                   </button>
-                  <button onClick={() => setShowPanel(false)}
-                    style={{ padding: 6, borderRadius: 8, background: '#2A4560', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}>
+                  <button
+                    onClick={() => setShowPanel(false)}
+                    aria-label="Close Panel"
+                    style={{ padding: 6, borderRadius: 8, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer' }}
+                  >
                     <X size={14} />
                   </button>
                 </div>
               </div>
 
-              {/* ─── QUICK TEMPLATES ─── */}
+              {/* QUICK TEMPLATES */}
               <div style={{ padding: '12px 16px', borderBottom: '1px solid #2A4560' }}>
-                <p style={{ fontSize: 11, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
+                <p style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, margin: '0 0 8px' }}>
                   Quick Templates
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
                   {TEMPLATES.map((tpl, i) => (
-                    <button key={i} onClick={() => { applyTemplate(tpl); setShowForm(true); setEditingAnnouncement(null); }}
+                    <button
+                      key={i}
+                      onClick={() => { applyTemplate(tpl); setShowForm(true); setEditingAnnouncement(null); }}
                       style={{
                         padding: '8px 10px', borderRadius: 8, background: '#040D18', border: '1px solid #2A4560',
                         color: '#F2F7FF', cursor: 'pointer', textAlign: 'left',
-                        display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 500,
-                        transition: 'border-color 0.2s' }}
-                      onMouseEnter={e => e.currentTarget.style.borderColor = '#1981EC'}
-                      onMouseLeave={e => e.currentTarget.style.borderColor = '#2A4560'}>
-                      <span style={{ fontSize: 16 }}>{tpl.emoji}</span>
-                      <span>{tpl.name}</span>
+                        display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600,
+                      }}
+                    >
+                      {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 14)}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tpl.name}</span>
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Panel Content - List of all announcements */}
+              {/* LIST OF ALL ANNOUNCEMENTS */}
               <div style={{ flex: 1, overflow: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {allAnnouncements.length === 0 ? (
                   <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
                     <Megaphone size={36} style={{ color: '#2A4560' }} />
                     <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>No Announcements Yet</p>
-                    <button onClick={openCreate}
-                      style={{
-                        padding: '10px 20px', borderRadius: 10, background: '#1981EC', border: 'none',
-                        color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600,
-                        display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      onClick={openCreate}
+                      style={{ padding: '10px 20px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}
+                    >
                       <Plus size={14} /> Create First Announcement
                     </button>
                   </div>
                 ) : (
                   allAnnouncements.map(a => {
                     const pcfg = PRIORITY_CONFIG[a.priority] || PRIORITY_CONFIG.normal;
-                    const isScheduled = a.starts_at && new Date(a.starts_at) > new Date();
+                    const isScheduled = a.starts_at && now && new Date(a.starts_at) > now;
                     return (
-                      <div key={a.id} style={{
-                        background: '#040D18', border: '1px solid #2A4560', borderRadius: 12,
-                        padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
-                        {/* Badge row */}
+                      <div key={a.id} style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12, borderLeft: `3px solid ${pcfg.color}` }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                          <span style={{
-                            fontSize: 9, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase',
-                            letterSpacing: 0.8, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
-                          <span style={{
-                            fontSize: 9, fontWeight: 600, color: '#93A9C0', textTransform: 'uppercase',
-                            letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: 'rgba(255,255,255,0.05)' }}>{a.type || 'general'}</span>
+                          <span style={{ fontSize: 12, fontWeight: 700, color: pcfg.color, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: pcfg.bg }}>{pcfg.label}</span>
                           {isScheduled && (
-                            <span style={{
-                              fontSize: 9, fontWeight: 700, color: '#5AA9FF', textTransform: 'uppercase',
-                              letterSpacing: 0.5, padding: '2px 6px', borderRadius: 4, background: 'rgba(90, 169, 255,0.15)' }}>Scheduled</span>
+                            <span style={{ fontSize: 12, fontWeight: 700, color: '#5AA9FF', textTransform: 'uppercase', padding: '2px 6px', borderRadius: 4, background: 'rgba(90, 169, 255,0.15)' }}>Scheduled</span>
                           )}
-                          <span style={{ fontSize: 9, color: '#93A9C0', marginLeft: 'auto' }}>
-                            {isScheduled
-                              ? `Starts ${new Date(a.starts_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-                              : formatTime(a.created_at)}
-                          </span>
                         </div>
-                        {/* Title */}
                         {a.title && <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{a.title}</p>}
-                        {/* Message */}
                         <p style={{ fontSize: 12, color: '#BDD0E2', margin: '0 0 8px', lineHeight: 1.4 }}>
-                          {a.message?.length > 100 ? a.message.slice(0, 100) + '...' : a.message}
+                          {a.message?.length > 100 ? `${a.message.slice(0, 100)}...` : a.message}
                         </p>
-                        {/* Expires */}
                         {a.expires_at && (
-                          <p style={{ fontSize: 10, color: '#93A9C0', margin: '0 0 8px' }}>
+                          <p style={{ fontSize: 12, color: '#93A9C0', margin: '0 0 8px' }}>
                             Expires: {new Date(a.expires_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
                           </p>
                         )}
-                        {/* Actions */}
                         <div style={{ display: 'flex', gap: 6 }}>
-                          <button onClick={() => openEdit(a)}
-                            style={{
-                              flex: 1, padding: '6px', borderRadius: 6, background: '#2A4560', border: 'none',
-                              color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                              fontSize: 11, fontWeight: 600 }}>
-                            <Edit3 size={11} /> Edit
+                          <button
+                            onClick={() => openEdit(a)}
+                            style={{ flex: 1, padding: '8px', borderRadius: 6, background: '#132A42', border: 'none', color: '#BDD0E2', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                          >
+                            <Edit3 size={12} /> Edit
                           </button>
-                          <button onClick={() => deleteAnnouncement(a.id)}
-                            style={{
-                              flex: 1, padding: '6px', borderRadius: 6, background: 'rgba(239,68,68,0.1)', border: 'none',
-                              color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
-                              fontSize: 11, fontWeight: 600 }}>
-                            <Trash2 size={11} /> Delete
+                          <button
+                            onClick={() => deleteAnnouncement(a.id)}
+                            style={{ flex: 1, padding: '8px', borderRadius: 6, background: 'rgba(239,68,68,0.12)', border: 'none', color: '#EF4444', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, fontSize: 12, fontWeight: 600 }}
+                          >
+                            <Trash2 size={12} /> Delete
                           </button>
                         </div>
                       </div>
@@ -547,60 +736,44 @@ export default function AnnouncementsDisplay() {
         <DealerTicker accentColor="#1981EC" bgColor="#0A1829" fontSize={16} borderColor="#2A4560" speed={60} showBorder={true} />
 
         {/* Bottom bar */}
-        <div style={{
-          borderTop: '1px solid #2A4560', padding: '10px 32px', background: '#0A1829',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ borderTop: '1px solid #2A4560', padding: '10px 32px', background: '#0A1829', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
           <p style={{ fontSize: 13, color: '#93A9C0', margin: 0 }}>See The Front Desk For Assistance</p>
-          <p style={{ fontSize: 11, color: '#3A5873', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
+          <p style={{ fontSize: 12, color: '#445E77', letterSpacing: 1.5, margin: 0 }}>Powered By Smarter.Poker</p>
         </div>
       </div>
 
-      {/* ─── CREATE / EDIT MODAL ─── */}
+      {/* CREATE / EDIT MODAL */}
       {showForm && (
-        <div onClick={(e) => e.stopPropagation()}
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000,
-            display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-          <div style={{
-            background: '#0A1829', borderRadius: 16, width: '100%', maxWidth: 480,
-            border: '1px solid #2A4560', maxHeight: '90vh', overflow: 'auto' }}>
-            {/* Modal Header */}
-            <div style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              padding: '16px 20px', borderBottom: '1px solid #2A4560' }}>
+        <div onClick={(e) => e.stopPropagation()} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+          <div style={{ background: '#0A1829', borderRadius: 16, width: '100%', maxWidth: 480, border: '1px solid #2A4560', maxHeight: '90vh', overflow: 'auto' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #2A4560' }}>
               <h2 style={{ fontSize: 16, fontWeight: 700, color: '#F2F7FF', margin: 0 }}>
                 {editingAnnouncement ? 'Edit Announcement' : 'New Announcement'}
               </h2>
-              <button onClick={() => { setShowForm(false); setEditingAnnouncement(null); }}
-                style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', padding: 4 }}>
+              <button onClick={() => { setShowForm(false); setEditingAnnouncement(null); }} aria-label="Close Modal" style={{ background: 'none', border: 'none', color: '#BDD0E2', cursor: 'pointer', padding: 4 }}>
                 <X size={20} />
               </button>
             </div>
 
-            {/* Modal Body */}
             <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {/* Template Picker */}
               {!editingAnnouncement && (
                 <div>
-                  <button onClick={() => setShowTemplates(!showTemplates)}
-                    style={{
-                      width: '100%', padding: '10px 14px', borderRadius: 10,
-                      background: showTemplates ? '#1981EC' : '#2A4560',
-                      border: 'none', color: showTemplates ? '#fff' : '#BDD0E2',
-                      fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <button
+                    onClick={() => setShowTemplates(!showTemplates)}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, background: showTemplates ? '#1981EC' : '#132A42', border: 'none', color: showTemplates ? '#fff' : '#BDD0E2', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                  >
                     {showTemplates ? 'Hide Templates' : 'Use A Template'}
                     <ChevronDown size={14} style={{ transform: showTemplates ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
                   </button>
                   {showTemplates && (
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 10, maxHeight: 200, overflow: 'auto', padding: 2 }}>
                       {TEMPLATES.map((tpl, i) => (
-                        <button key={i} onClick={() => applyTemplate(tpl)}
-                          style={{
-                            padding: '10px 12px', borderRadius: 10, background: '#040D18', border: '1px solid #2A4560',
-                            color: '#F2F7FF', cursor: 'pointer', textAlign: 'left',
-                            display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 500 }}>
-                          <span style={{ fontSize: 18 }}>{tpl.emoji}</span>
+                        <button
+                          key={i}
+                          onClick={() => applyTemplate(tpl)}
+                          style={{ padding: '10px 12px', borderRadius: 10, background: '#040D18', border: '1px solid #2A4560', color: '#F2F7FF', cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 600 }}
+                        >
+                          {renderTypeIcon(tpl.type, (PRIORITY_CONFIG[tpl.priority] || PRIORITY_CONFIG.normal).color, 15)}
                           <span>{tpl.name}</span>
                         </button>
                       ))}
@@ -609,48 +782,52 @@ export default function AnnouncementsDisplay() {
                 </div>
               )}
 
-              {/* Title */}
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
                   Title (Optional)
                 </label>
-                <input type="text" placeholder="e.g. Happy Hour Starting Now" value={formData.title}
+                <input
+                  type="text"
+                  placeholder="Happy Hour Starting Now"
+                  value={formData.title}
                   onChange={e => setFormData(p => ({ ...p, title: e.target.value }))}
-                  style={{
-                    width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560',
-                    background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
                 />
               </div>
 
-              {/* Message */}
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>
                   Message *
                 </label>
-                <textarea placeholder="Type Your Announcement Message..." value={formData.message}
-                  onChange={e => setFormData(p => ({ ...p, message: e.target.value }))} rows={3}
-                  style={{
-                    width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560',
-                    background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none',
-                    resize: 'vertical', fontFamily: 'Inter, sans-serif', boxSizing: 'border-box' }}
+                <textarea
+                  placeholder="Type Your Announcement Message..."
+                  value={formData.message}
+                  onChange={e => setFormData(p => ({ ...p, message: e.target.value }))}
+                  rows={3}
+                  style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', resize: 'vertical', fontFamily: 'Inter, sans-serif', boxSizing: 'border-box' }}
                 />
               </div>
 
-              {/* Priority + Type */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Priority</label>
-                  <select value={formData.priority} onChange={e => setFormData(p => ({ ...p, priority: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}>
-                    {Object.entries(PRIORITY_CONFIG || {}).map(([val, cfg]) => (
+                  <select
+                    value={formData.priority}
+                    onChange={e => setFormData(p => ({ ...p, priority: e.target.value }))}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}
+                  >
+                    {Object.entries(PRIORITY_CONFIG).map(([val, cfg]) => (
                       <option key={val} value={val}>{cfg.label}</option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Type</label>
-                  <select value={formData.type} onChange={e => setFormData(p => ({ ...p, type: e.target.value }))}
-                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}>
+                  <select
+                    value={formData.type}
+                    onChange={e => setFormData(p => ({ ...p, type: e.target.value }))}
+                    style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', cursor: 'pointer' }}
+                  >
                     {ANNOUNCEMENT_TYPES.map(t => (
                       <option key={t.value} value={t.value}>{t.label}</option>
                     ))}
@@ -658,51 +835,50 @@ export default function AnnouncementsDisplay() {
                 </div>
               </div>
 
-              {/* Scheduling */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Starts At</label>
-                  <input type="datetime-local" value={formData.starts_at}
+                  <input
+                    type="datetime-local"
+                    value={formData.starts_at}
                     onChange={e => setFormData(p => ({ ...p, starts_at: e.target.value }))}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
                   />
-                  <p style={{ fontSize: 10, color: '#93A9C0', marginTop: 4 }}>Blank = Publish Now</p>
+                  <p style={{ fontSize: 12, color: '#93A9C0', marginTop: 4 }}>Blank = Publish Now</p>
                 </div>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#BDD0E2', marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 }}>Expires At</label>
-                  <input type="datetime-local" value={formData.expires_at}
+                  <input
+                    type="datetime-local"
+                    value={formData.expires_at}
                     onChange={e => setFormData(p => ({ ...p, expires_at: e.target.value }))}
                     style={{ width: '100%', padding: '10px 14px', borderRadius: 10, border: '1px solid #2A4560', background: '#040D18', color: '#F2F7FF', fontSize: 14, outline: 'none', boxSizing: 'border-box' }}
                   />
-                  <p style={{ fontSize: 10, color: '#93A9C0', marginTop: 4 }}>Blank = No Expiration</p>
+                  <p style={{ fontSize: 12, color: '#93A9C0', marginTop: 4 }}>Blank = No Expiration</p>
                 </div>
               </div>
 
-              {/* Preview */}
               {formData.message && (
-                <div style={{
-                  background: (PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).bg,
-                  border: `1px solid ${(PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).color}30`,
-                  borderRadius: 10, padding: 12 }}>
-                  <p style={{ fontSize: 10, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Preview</p>
-                  {formData.title && <p style={{ fontSize: 13, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{formData.title}</p>}
+                <div style={{ background: (PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).bg, border: `1px solid ${(PRIORITY_CONFIG[formData.priority] || PRIORITY_CONFIG.normal).color}40`, borderRadius: 10, padding: 12 }}>
+                  <p style={{ fontSize: 12, fontWeight: 700, color: '#93A9C0', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>Preview</p>
+                  {formData.title && <p style={{ fontSize: 14, fontWeight: 700, color: '#F2F7FF', margin: '0 0 2px' }}>{formData.title}</p>}
                   <p style={{ fontSize: 13, color: '#BDD0E2', margin: 0 }}>{formData.message}</p>
                 </div>
               )}
             </div>
 
-            {/* Modal Footer */}
             <div style={{ display: 'flex', gap: 10, padding: '16px 20px', borderTop: '1px solid #2A4560' }}>
-              <button onClick={() => { setShowForm(false); setEditingAnnouncement(null); }}
-                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#2A4560', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
+              <button
+                onClick={() => { setShowForm(false); setEditingAnnouncement(null); }}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#132A42', border: 'none', color: '#BDD0E2', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}
+              >
                 Cancel
               </button>
-              <button onClick={saveAnnouncement} disabled={saving}
-                style={{
-                  flex: 1, padding: '12px', borderRadius: 10, background: '#1981EC', border: 'none',
-                  color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                  opacity: saving ? 0.6 : 1 }}>
+              <button
+                onClick={saveAnnouncement}
+                disabled={saving}
+                style={{ flex: 1, padding: '12px', borderRadius: 10, background: '#1981EC', border: 'none', color: '#fff', fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: saving ? 0.6 : 1 }}
+              >
                 {saving ? <Loader2 size={16} className="animate-spin" /> : <Send size={15} />}
                 {editingAnnouncement ? 'Save Changes' : (formData.starts_at ? 'Schedule' : 'Publish')}
               </button>
@@ -710,28 +886,32 @@ export default function AnnouncementsDisplay() {
           </div>
         </div>
       )}
-    
+
       {/* TOAST */}
       {toast && (
         <div style={{
           position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
           padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#22C55E' : '#EF4444',
+          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
           color: '#fff', fontSize: 13, fontWeight: 600,
           boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-          display: 'flex', alignItems: 'center', gap: 8,
-          animation: 'slideUp 0.3s ease',
-          maxWidth: 360,
+          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360,
         }}>
           <span>{toast.text}</span>
-          <button onClick={() => setToast(null)} style={{
-            background: 'none', border: 'none', color: '#fff',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8,
-          }}>×</button>
+          <button onClick={() => setToast(null)} aria-label="Dismiss Notification" style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer', padding: 0, marginLeft: 8, display: 'flex' }}>
+            <X size={16} />
+          </button>
         </div>
       )}
-    
+
       <ConfirmDialog />
+    </>
+  );
+
+  if (!useChrome) return content;
+  return (
+    <CommanderLayout title="Announcements Display" backHref="/commander/dashboard?card=displays">
+      {content}
     </CommanderLayout>
   );
 }

@@ -21,6 +21,8 @@ function getSupabase() {
 // Auth: STAFF - requires valid staff session
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
+
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -30,9 +32,9 @@ export default async function handler(req, res) {
     if (!_staff) return;
 
     if (req.method === 'GET') {
-      return handleGet(req, res);
+      return handleGet(req, res, _staff);
     } else if (req.method === 'POST') {
-      return handlePost(req, res);
+      return handlePost(req, res, _staff);
     }
 
     return res.status(405).json({
@@ -47,36 +49,27 @@ export default async function handler(req, res) {
   }
 }
 
-async function handleGet(req, res) {
-  const { venue_id } = req.query;
+async function handleGet(req, res, staff) {
+  const requestedVenueId = req.query.venue_id;
+  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+
+  if (requestedVenueId && staffVenueId != null && String(staffVenueId) !== String(requestedVenueId)) {
+    return res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
+    });
+  }
+
+  const venue_id = staffVenueId != null ? staffVenueId : requestedVenueId;
 
   if (!venue_id) {
     return res.status(400).json({
       success: false,
-      error: { code: 'MISSING_VENUE', message: 'venue_id required' }
+      error: { code: 'MISSING_VENUE', message: 'Venue ID Is Required' }
     });
   }
 
   try {
-    // Verify staff auth - even GET operations should be authenticated
-    const staffSession = req.headers['x-staff-session'];
-    if (!staffSession) {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' }
-      });
-    }
-
-    let sessionData;
-    try {
-      sessionData = JSON.parse(staffSession);
-    } catch {
-      return res.status(401).json({
-        success: false,
-        error: { code: 'INVALID_SESSION', message: 'Invalid Session' }
-      });
-    }
-
     const { data: displays, error } = await getSupabase()
       .from('commander_table_displays')
       .select(`
@@ -89,13 +82,21 @@ async function handleGet(req, res) {
       `)
       .eq('venue_id', venue_id)
       .order('created_at', { ascending: false })
-          .limit(100);
+      .limit(100);
 
     if (error) throw error;
 
+    const TWO_MINUTES = 2 * 60 * 1000;
+    const enriched = (displays || []).map(d => ({
+      ...d,
+      is_online: Boolean(
+        d.is_online && d.last_heartbeat && (Date.now() - new Date(d.last_heartbeat).getTime()) < TWO_MINUTES
+      )
+    }));
+
     return res.status(200).json({
       success: true,
-      data: { displays }
+      data: { displays: enriched }
     });
   } catch (error) {
     console.warn('Get displays error:', error);
@@ -106,66 +107,70 @@ async function handleGet(req, res) {
   }
 }
 
-async function handlePost(req, res) {
-  const staffSession = req.headers['x-staff-session'];
-  if (!staffSession) {
-    return res.status(401).json({
-      success: false,
-      error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' }
-    });
-  }
-
-  let sessionData;
-  try {
-    sessionData = JSON.parse(staffSession);
-  } catch {
-    return res.status(401).json({
-      success: false,
-      error: { code: 'INVALID_SESSION', message: 'Invalid Session' }
-    });
-  }
-
+async function handlePost(req, res, staff) {
   const {
-    venue_id,
-    table_id,
+    venue_id: requestedVenueId,
+    table_id = null,
     device_id,
     device_name,
-    device_type = 'tablet',
+    device_type = 'tv',
     display_mode = 'rotation',
-    rotation_screens = ['waitlist', 'promotions', 'high_hand'],
+    rotation_screens = ['waitlist', 'high_hand', 'promotions'],
     rotation_interval = 30
-  } = req.body;
+  } = req.body || {};
 
-  if (!venue_id || !device_id) {
-    return res.status(400).json({
+  const staffVenueId = staff && staff !== true ? staff.venue_id : null;
+  if (requestedVenueId && staffVenueId != null && String(staffVenueId) !== String(requestedVenueId)) {
+    return res.status(403).json({
       success: false,
-      error: { code: 'MISSING_FIELDS', message: 'venue_id and device_id required' }
+      error: { code: 'FORBIDDEN', message: 'Not Authorized For This Venue' }
     });
   }
+
+  const venue_id = staffVenueId != null ? staffVenueId : requestedVenueId;
+  const cleanDeviceId = typeof device_id === 'string' ? device_id.trim().slice(0, 128) : '';
+
+  if (!venue_id || !cleanDeviceId) {
+    return res.status(400).json({
+      success: false,
+      error: { code: 'MISSING_FIELDS', message: 'Venue ID And Device ID Are Required' }
+    });
+  }
+
+  const safeInterval = Math.min(300, Math.max(5, Number(rotation_interval) || 30));
+  const safeScreens = Array.isArray(rotation_screens) && rotation_screens.length > 0
+    ? rotation_screens.map(s => String(s)).slice(0, 10)
+    : ['waitlist', 'high_hand', 'promotions'];
 
   try {
     // Check if device already registered
     const { data: existing } = await getSupabase()
       .from('commander_table_displays')
-      .select('id')
-      .eq('device_id', device_id)
+      .select('id, venue_id')
+      .eq('device_id', cleanDeviceId)
       .maybeSingle();
 
     if (existing) {
-      // Update existing
+      if (String(existing.venue_id) !== String(venue_id)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Device Belongs To Another Venue' }
+        });
+      }
+
+      // Update existing (no updated_at column on commander_table_displays)
       const { data: display, error } = await getSupabase()
         .from('commander_table_displays')
         .update({
           venue_id,
           table_id,
-          device_name,
+          device_name: device_name || `Display ${cleanDeviceId.slice(-4)}`,
           device_type,
           display_mode,
-          rotation_screens,
-          rotation_interval,
+          rotation_screens: safeScreens,
+          rotation_interval: safeInterval,
           is_online: true,
-          last_heartbeat: new Date().toISOString(),
-          updated_at: new Date().toISOString()
+          last_heartbeat: new Date().toISOString()
         })
         .eq('id', existing.id)
         .select()
@@ -187,12 +192,12 @@ async function handlePost(req, res) {
       .insert({
         venue_id,
         table_id,
-        device_id,
-        device_name: device_name || `Display ${device_id.slice(-4)}`,
+        device_id: cleanDeviceId,
+        device_name: device_name || `Display ${cleanDeviceId.slice(-4)}`,
         device_type,
         display_mode,
-        rotation_screens,
-        rotation_interval,
+        rotation_screens: safeScreens,
+        rotation_interval: safeInterval,
         is_online: true,
         last_heartbeat: new Date().toISOString()
       })
@@ -208,7 +213,7 @@ async function handlePost(req, res) {
       data: { display, created: true }
     });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Register display error:', error);
     return res.status(500).json({
       success: false,

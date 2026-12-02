@@ -2,7 +2,7 @@
  * Single Promotion API
  * Reference: IMPLEMENTATION_PHASES.md - Phase 5
  * GET /api/commander/promotions/[id] - Get promotion details
- * PUT /api/commander/promotions/[id] - Update promotion
+ * PUT / PATCH /api/commander/promotions/[id] - Update promotion
  * DELETE /api/commander/promotions/[id] - Delete promotion
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
@@ -12,28 +12,26 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: STAFF - works for PIN staff and venue owners
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    // 2026-08-20 audit fix: was guardWriteStaff, which returns `true` for GET
-    // without verifying anything - the detail payload includes the internal
-    // settings blob and the last ten awards with player names.
     const _g = await guardStaff(req, res); if (!_g) return;
 
     const { id } = req.query;
-
     if (!id) {
       return res.status(400).json({ success: false, error: 'Promotion ID Required' });
     }
@@ -43,16 +41,15 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PUT' || req.method === 'PATCH') {
-      return updatePromotion(req, res, id);
+      return updatePromotion(req, res, id, _g);
     }
 
     if (req.method === 'DELETE') {
-      return deletePromotion(req, res, id);
+      return deletePromotion(req, res, id, _g);
     }
 
     res.setHeader('Allow', ['GET', 'PUT', 'PATCH', 'DELETE']);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
-
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
@@ -80,7 +77,6 @@ async function getPromotion(req, res, id, staff) {
       return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
     }
 
-    // Get recent awards
     const { data: recentAwards } = await getSupabase()
       .from('commander_promotion_awards')
       .select(`
@@ -96,10 +92,14 @@ async function getPromotion(req, res, id, staff) {
       .order('created_at', { ascending: false })
       .limit(10);
 
-    res.setHeader('Cache-Control', 'private, max-age=30');
     return res.status(200).json({
+      success: true,
       promotion,
-      recent_awards: recentAwards || []
+      recent_awards: recentAwards || [],
+      data: {
+        promotion,
+        recent_awards: recentAwards || [],
+      },
     });
   } catch (error) {
     console.warn('Get promotion error:', error);
@@ -107,25 +107,11 @@ async function getPromotion(req, res, id, staff) {
   }
 }
 
-async function updatePromotion(req, res, id) {
+async function updatePromotion(req, res, id, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ success: false, error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ success: false, error: 'Invalid Token' });
-    }
-
-    // Get promotion to check venue
     const { data: existing } = await getSupabase()
       .from('commander_promotions')
-      .select('venue_id')
+      .select('id, venue_id, status, is_active')
       .eq('id', id)
       .maybeSingle();
 
@@ -133,19 +119,15 @@ async function updatePromotion(req, res, id) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // Check if user is staff at this venue
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', existing.venue_id)
-      .eq('user_id', user.id)
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (!staff) {
-      return res.status(403).json({ success: false, error: 'You Are Not Authorized To Update This Promotion' });
+    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'You Are Not Authorized To Update This Promotion',
+      });
     }
 
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
     const updates = {};
     const allowedFields = [
       'name', 'description', 'promotion_type', 'promo_type', 'prize_type', 'prize_value',
@@ -153,17 +135,24 @@ async function updatePromotion(req, res, id) {
       'days_active', 'start_time', 'end_time', 'frequency', 'is_recurring',
       'min_stakes', 'min_hours_played', 'min_buyin', 'game_types', 'qualifying_hands',
       'status', 'is_active', 'is_featured', 'image_url', 'terms_conditions',
-      'settings', 'requirements'
+      'settings', 'requirements',
     ];
 
     allowedFields.forEach(field => {
-      if (req.body[field] !== undefined) {
-        updates[field] = req.body[field];
+      if (body[field] !== undefined) {
+        updates[field] = body[field];
       }
     });
 
-    if (Object.keys(updates || {}).length === 0) {
+    if (Object.keys(updates).length === 0) {
       return res.status(400).json({ success: false, error: 'No Updates Provided' });
+    }
+
+    // PR-P0-4: Keep status and is_active strictly synchronized
+    if (updates.status !== undefined && updates.is_active === undefined) {
+      updates.is_active = updates.status === 'active';
+    } else if (updates.is_active !== undefined && updates.status === undefined) {
+      updates.status = updates.is_active ? 'active' : 'paused';
     }
 
     updates.updated_at = new Date().toISOString();
@@ -180,32 +169,23 @@ async function updatePromotion(req, res, id) {
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { promotion } });
+    return res.status(200).json({
+      success: true,
+      promotion,
+      data: { promotion },
+    });
   } catch (error) {
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Update promotion error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
 }
 
-async function deletePromotion(req, res, id) {
+async function deletePromotion(req, res, id, staff) {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader) {
-      return res.status(401).json({ success: false, error: 'Authorization Required' });
-    }
-
-    const token = authHeader.replace('Bearer ', '');
-    const { data: authData, error: authError } = await getSupabase().auth.getUser(token);
-    const user = authData?.user;
-
-    if (authError || !user) {
-      return res.status(401).json({ success: false, error: 'Invalid Token' });
-    }
-
-    // Get promotion to check venue
     const { data: existing } = await getSupabase()
       .from('commander_promotions')
-      .select('venue_id')
+      .select('id, venue_id')
       .eq('id', id)
       .maybeSingle();
 
@@ -213,18 +193,19 @@ async function deletePromotion(req, res, id) {
       return res.status(404).json({ success: false, error: 'Promotion Not Found' });
     }
 
-    // Check if user is owner/manager at this venue
-    const { data: staff } = await getSupabase()
-      .from('commander_staff')
-      .select('id, role')
-      .eq('venue_id', existing.venue_id)
-      .eq('user_id', user.id)
-      .in('role', ['owner', 'manager'])
-      .eq('is_active', true)
-      .maybeSingle();
+    // PR-P0-2: Authorize directly from verified _g staff session (supports PIN staff + owners)
+    if (!staff || staff === true || String(staff.venue_id) !== String(existing.venue_id)) {
+      return res.status(403).json({
+        success: false,
+        error: 'You Are Not Authorized To Delete Promotions For This Venue',
+      });
+    }
 
-    if (!staff) {
-      return res.status(403).json({ success: false, error: 'Only Owners And Managers Can Delete Promotions' });
+    if (!['owner', 'manager'].includes(staff.role)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only Owners And Managers Can Delete Promotions',
+      });
     }
 
     const { error } = await getSupabase()
@@ -236,7 +217,7 @@ async function deletePromotion(req, res, id) {
 
     return res.status(200).json({ success: true, message: 'Promotion Deleted' });
   } catch (error) {
-      try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Delete promotion error:', error);
     return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }

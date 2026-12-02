@@ -25,6 +25,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -60,7 +61,7 @@ export default async function handler(req, res) {
       // Get current member
       const { data: member, error: fetchError } = await getSupabase()
         .from('commander_members')
-        .select('id, venue_id, time_balance_minutes, first_name, last_name')
+        .select('id, venue_id, time_balance_minutes, first_name, last_name, membership_status')
         .eq('id', member_id)
         .maybeSingle();
 
@@ -73,16 +74,24 @@ export default async function handler(req, res) {
         return res.status(403).json({ success: false, error: 'Cannot Buy Time For A Member At Another Venue' });
       }
 
+      const memberStatus = String(member.membership_status || '').toLowerCase();
+      if (memberStatus === 'banned' || memberStatus === 'suspended') {
+        return res.status(403).json({
+          success: false,
+          error: memberStatus === 'banned' ? 'Member Is Banned From This Venue' : 'Member Account Is Suspended'
+        });
+      }
+
       const purchasedMinutes = parseInt(minutes);
       const currentBalance = member.time_balance_minutes || 0;
 
-      // Is the buyer currently seated? Decide before writing anything, because a
-      // seated purchase is a transfer onto the table clock, not a standing credit.
+      // Is the buyer currently seated (including paused/meal_break)? Decide before writing
+      // anything, because a seated purchase is a transfer onto the table clock.
       const { data: activeSession } = await getSupabase()
         .from('commander_table_sessions')
         .select('id, time_added_minutes')
         .eq('member_id', member_id)
-        .eq('status', 'active')
+        .in('status', ['active', 'paused', 'meal_break'])
         .limit(1);
 
       const isSeated = activeSession?.length > 0;

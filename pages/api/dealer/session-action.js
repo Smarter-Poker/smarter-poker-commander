@@ -22,6 +22,7 @@ function getSupabase() {
 
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'private, no-store');
     if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
@@ -39,7 +40,8 @@ export default async function handler(req, res) {
       const staff = await guardStaff(req, res);
       if (!staff) return;
 
-      const { table_number, seat_number, action, target_seat, venue_id } = req.body;
+      const { table_number, seat_number, action: rawAction, target_seat, target_table, venue_id } = req.body;
+      const action = rawAction === 'missed_blind' ? 'missed_blinds' : rawAction === 'move_seat' ? 'move' : rawAction;
 
       if (!table_number && action !== 'tournament_chip_update') {
           return res.status(400).json({ success: false, error: 'table_number required' });
@@ -272,26 +274,29 @@ export default async function handler(req, res) {
                   });
               }
 
-              /* ─── MOVE PLAYER ──────────────────────────── */
+              /* ─── MOVE PLAYER (same-table OR cross-table) ─────────────── */
               case 'move': {
                   if (!target_seat) {
-                      return res.status(400).json({ success: false, error: 'target_seat required for move action' });
+                      return res.status(400).json({ success: false, error: 'Target Seat Is Required For Move Action' });
                   }
 
-                  const targetSeatNum = parseInt(target_seat);
+                  const targetSeatNum = parseInt(target_seat, 10);
+                  const fromTableNum = parseInt(table_number, 10);
+                  const targetTableNum = target_table ? parseInt(target_table, 10) : fromTableNum;
 
-                  // Check target seat is empty.
-                  // Follow-up A: scoped to the venue of the session we actually found.
-                  // Unscoped, an unrelated club's table N seat M could make this seat
-                  // look occupied - and worse, the error below interpolates that other
-                  // venue's player_name into a string returned to an unauthenticated
-                  // caller, leaking a name across venues. session.venue_id is always
-                  // known here, so this needs no conditional.
+                  if (!Number.isInteger(targetSeatNum) || targetSeatNum < 1) {
+                      return res.status(400).json({ success: false, error: 'Valid Target Seat Is Required' });
+                  }
+                  if (!Number.isInteger(targetTableNum) || targetTableNum < 1) {
+                      return res.status(400).json({ success: false, error: 'Valid Target Table Is Required' });
+                  }
+
+                  // Check target seat is empty at targetTableNum scoped to session.venue_id.
                   const { data: occupied } = await getSupabase()
                       .from('commander_table_sessions')
                       .select('id, player_name')
                       .eq('venue_id', session.venue_id)
-                      .eq('table_number', parseInt(table_number))
+                      .eq('table_number', targetTableNum)
                       .eq('seat_number', targetSeatNum)
                       .in('status', ['active', 'paused', 'meal_break'])
                       .limit(1);
@@ -299,14 +304,15 @@ export default async function handler(req, res) {
                   if (occupied?.length > 0) {
                       return res.status(400).json({
                           success: false,
-                          error: `Seat ${targetSeatNum} Is Occupied By ${occupied[0].player_name}`
+                          error: `Table ${targetTableNum} Seat ${targetSeatNum} Is Occupied By ${occupied[0].player_name}`
                       });
                   }
 
-                  // Move: update session seat_number
+                  // Move: update session table_number + seat_number
                   const { error: moveError } = await getSupabase()
                       .from('commander_table_sessions')
                       .update({
+                          table_number: targetTableNum,
                           seat_number: targetSeatNum,
                           updated_at: new Date().toISOString(),
                       })
@@ -314,25 +320,21 @@ export default async function handler(req, res) {
 
                   if (moveError) throw moveError;
 
-                  // Update seat records
-                  // 2026-07-28 audit fix: was `venue_id || session.venue_id`, which
-                  // let the request body decide WHERE the seat writes landed. The body
-                  // value may only narrow the lookup - never redirect a write.
                   const venueIdVal = session.venue_id;
                   // Clear old seat
                   await getSupabase()
                       .from('commander_table_seats')
                       .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
                       .eq('venue_id', venueIdVal)
-                      .eq('table_number', parseInt(table_number))
-                      .eq('seat_number', parseInt(seat_number));
+                      .eq('table_number', fromTableNum)
+                      .eq('seat_number', parseInt(seat_number, 10));
 
                   // Occupy new seat
                   await getSupabase()
                       .from('commander_table_seats')
                       .upsert({
                           venue_id: venueIdVal,
-                          table_number: parseInt(table_number),
+                          table_number: targetTableNum,
                           seat_number: targetSeatNum,
                           status: 'occupied',
                           player_name: session.player_name,
@@ -345,7 +347,9 @@ export default async function handler(req, res) {
                       data: {
                           action: 'move',
                           player_name: session.player_name,
-                          from_seat: parseInt(seat_number),
+                          from_table: fromTableNum,
+                          to_table: targetTableNum,
+                          from_seat: parseInt(seat_number, 10),
                           to_seat: targetSeatNum,
                           session_id: session.id
                       }

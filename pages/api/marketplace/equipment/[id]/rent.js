@@ -4,27 +4,32 @@
  */
 import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
+import { diffDaysKeys, isDateKey } from '../../../../../src/lib/commander/businessDate';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
 function getSupabase() {
-    if (!_supabase) {
-        const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        _supabase = createClient(url, key);
-    }
-    return _supabase;
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
 }
 
 // Auth: STAFF_WRITE - requires a signed staff session (owner/manager/floor)
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const staff = await guardWriteStaff(req, res); if (!staff) return;
+    const staff = await guardWriteStaff(req, res);
+    if (!staff) return;
 
     if (req.method !== 'POST') {
       return res.status(405).json({
@@ -36,13 +41,16 @@ export default async function handler(req, res) {
     const { id } = req.query;
 
     try {
-      // Support both field naming conventions
       const {
         rental_start, rental_end,
         start_date, end_date,
         message, notes,
         venue_id
-      } = req.body;
+      } = req.body || {};
+
+      if (venue_id !== undefined && venue_id !== null && venue_id !== '') {
+        if (denyCrossVenue(res, staff, { venue_id }, 'Equipment Rental')) return;
+      }
 
       const startDate = rental_start || start_date;
       const endDate = rental_end || end_date;
@@ -51,9 +59,28 @@ export default async function handler(req, res) {
       if (!startDate || !endDate) {
         return res.status(400).json({
           success: false,
-          error: { code: 'MISSING_FIELDS', message: 'Start And End Dates Required' }
+          error: { code: 'MISSING_FIELDS', message: 'Start And End Dates Are Required' }
         });
       }
+
+      // MK-P0-2: Reject endDate < startDate instead of silently clamping to 1 day
+      let dayDiff;
+      if (isDateKey(startDate) && isDateKey(endDate)) {
+        dayDiff = diffDaysKeys(startDate, endDate);
+      } else {
+        const start = new Date(startDate);
+        const end = new Date(endDate);
+        dayDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+      }
+
+      if (!Number.isFinite(dayDiff) || dayDiff < 0) {
+        return res.status(400).json({
+          success: false,
+          error: { code: 'INVALID_DATES', message: 'End Date Must Be On Or After Start Date' }
+        });
+      }
+
+      const days = dayDiff + 1;
 
       // Get equipment listing
       const { data: equipment, error: equipError } = await getSupabase()
@@ -76,11 +103,6 @@ export default async function handler(req, res) {
         });
       }
 
-      // Calculate rental duration and cost
-      const start = new Date(startDate);
-      const end = new Date(endDate);
-      const days = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
-
       const dailyRate = equipment.daily_rate != null ? Number(equipment.daily_rate) : null;
       const weeklyRate = equipment.weekly_rate != null ? Number(equipment.weekly_rate) : null;
 
@@ -97,7 +119,7 @@ export default async function handler(req, res) {
 
       const deposit = equipment.deposit_required != null ? Number(equipment.deposit_required) : 0;
       const requestedBy = staff.user_id || staff.linked_user_id || staff.id || null;
-      const orderVenueId = staff.venue_id ?? venue_id ?? null;
+      const orderVenueId = staff.venue_id;
 
       // Create the venue rental order
       const { data: order, error: orderError } = await getSupabase()
@@ -133,6 +155,7 @@ export default async function handler(req, res) {
         const { error: notifError } = await getSupabase()
           .from('commander_notifications')
           .insert({
+            venue_id: orderVenueId,
             player_id: equipment.vendor_id,
             notification_type: 'equipment_rental_request',
             channel: 'in_app',
@@ -174,9 +197,8 @@ export default async function handler(req, res) {
         error: { code: 'SERVER_ERROR', message: 'Failed To Send Rental Request' }
       });
     }
-
   } catch (err) {
-      try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
