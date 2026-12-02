@@ -90,12 +90,17 @@ async function getEvent(req, res, id) {
     }
 
     // Check if user is a member
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role, status')
       .eq('group_id', event.group_id)
       .eq('user_id', user.id)
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
+    }
 
     if (!membership || membership.status !== 'approved') {
       return res.status(403).json({ success: false, error: 'You Are Not A Member Of This Group' });
@@ -164,11 +169,16 @@ async function updateEvent(req, res, id) {
     }
 
     // Get event
-    const { data: event } = await getSupabase()
+    const { data: event, error: eventErr } = await getSupabase()
       .from('commander_home_games')
       .select('host_id, group_id, status')
       .eq('id', id)
       .maybeSingle();
+
+    if (eventErr) {
+      console.error('[home-games/events/[id]] event lookup error:', eventErr.message || eventErr);
+      return res.status(500).json({ success: false, error: 'Failed To Load Event' });
+    }
 
     if (!event) {
       return res.status(404).json({ success: false, error: 'Event Not Found' });
@@ -177,13 +187,18 @@ async function updateEvent(req, res, id) {
     // Check permissions
     const isHost = event.host_id === user.id;
 
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role')
       .eq('group_id', event.group_id)
       .eq('user_id', user.id)
       .eq('status', 'approved')
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/events/[id]] membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
+    }
 
     const isAdmin = membership?.role === 'owner' || membership?.role === 'admin';
 
@@ -220,12 +235,15 @@ async function updateEvent(req, res, id) {
       // XP system removed
 
       // Award XP to attendees
-      const { data: attendees } = await getSupabase()
+      const { data: attendees, error: attendeesErr } = await getSupabase()
         .from('commander_home_rsvps')
         .select('user_id')
         .eq('game_id', id)
         .eq('response', 'yes')
         .eq('is_confirmed', true);
+      if (attendeesErr) {
+        console.error('[home-games/events/[id]] attendees lookup error:', attendeesErr.message || attendeesErr);
+      }
 
       for (const attendee of attendees || []) {
         if (attendee.user_id !== event.host_id) {
@@ -338,11 +356,16 @@ async function cancelEvent(req, res, id) {
     }
 
     // Get event
-    const { data: event } = await getSupabase()
+    const { data: event, error: eventErr } = await getSupabase()
       .from('commander_home_games')
       .select('host_id, group_id')
       .eq('id', id)
       .maybeSingle();
+
+    if (eventErr) {
+      console.error('[home-games/events/[id]] cancel event lookup error:', eventErr.message || eventErr);
+      return res.status(500).json({ success: false, error: 'Failed To Load Event' });
+    }
 
     if (!event) {
       return res.status(404).json({ success: false, error: 'Event Not Found' });
@@ -351,13 +374,18 @@ async function cancelEvent(req, res, id) {
     // Check permissions
     const isHost = event.host_id === user.id;
 
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('role')
       .eq('group_id', event.group_id)
       .eq('user_id', user.id)
       .eq('status', 'approved')
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/events/[id]] cancel membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
+    }
 
     const isAdmin = membership?.role === 'owner' || membership?.role === 'admin';
 

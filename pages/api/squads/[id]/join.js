@@ -59,10 +59,17 @@ export default async function handler(req, res) {
         });
       }
 
-      const { data: memberRows } = await getSupabase()
+      const { data: memberRows, error: membersErr } = await getSupabase()
         .from('commander_waitlist_group_members')
         .select('id, player_id, member_status')
         .eq('group_id', id);
+      if (membersErr) {
+        console.error('[squads/[id]/join] members lookup error:', membersErr.message || membersErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Verify Squad Membership' }
+        });
+      }
       const members = memberRows || [];
       const existing = members.find(m => String(m.player_id) === String(player_id));
 

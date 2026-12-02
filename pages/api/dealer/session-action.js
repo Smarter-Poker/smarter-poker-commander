@@ -348,7 +348,7 @@ export default async function handler(req, res) {
                   }
 
                   // Check target seat is empty at targetTableNum scoped to session.venue_id.
-                  const { data: occupied } = await getSupabase()
+                  const { data: occupied, error: occErr } = await getSupabase()
                       .from('commander_table_sessions')
                       .select('id, player_name')
                       .eq('venue_id', session.venue_id)
@@ -356,6 +356,7 @@ export default async function handler(req, res) {
                       .eq('seat_number', targetSeatNum)
                       .in('status', ['active', 'paused', 'meal_break'])
                       .limit(1);
+                  if (occErr) throw occErr;
 
                   if (occupied?.length > 0) {
                       return res.status(400).json({

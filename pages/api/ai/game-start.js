@@ -55,13 +55,17 @@ export default async function handler(req, res) {
       const hour = now.getHours();
 
       // 1. Current waitlist by game type
-      const { data: waitlistEntries } = await getSupabase()
+      const { data: waitlistEntries, error: waitlistErr } = await getSupabase()
         .from('commander_waitlist')
         .select('game_type, player_name, created_at')
         .eq('venue_id', venue_id)
         .eq('status', 'waiting')
         .order('created_at', { ascending: true })
-            .limit(100)
+        .limit(100);
+      if (waitlistErr) {
+        console.error('[ai/game-start] waitlist query error:', waitlistErr.message || waitlistErr);
+        return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Waitlist Data' } });
+      }
 
       const waitlistByGame = {};
       (waitlistEntries || []).forEach(w => {
@@ -71,11 +75,15 @@ export default async function handler(req, res) {
       });
 
       // 2. Current open tables
-      const { data: tables } = await getSupabase()
+      const { data: tables, error: tablesErr } = await getSupabase()
         .from('commander_tables')
         .select('id, table_number, game_type, status')
         .eq('venue_id', venue_id)
-            .limit(100)
+        .limit(100);
+      if (tablesErr) {
+        console.error('[ai/game-start] tables query error:', tablesErr.message || tablesErr);
+        return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Load Table Data' } });
+      }
 
       const openTables = (tables || []).filter(t => t.status === 'available' || t.status === 'inactive');
       const activeTables = (tables || []).filter(t => t.status === 'active' || t.status === 'in_use');

@@ -50,16 +50,31 @@ export async function runLoginBridgeProbe(opts = {}) {
   const SUPABASE_ANON = opts.supabaseAnon || DEFAULTS.supabaseAnon;
   const TIMEOUT_MS = Number(opts.timeoutMs || DEFAULTS.timeoutMs);
   const LOCAL = opts.local === true;
+  const REQUEST_ID = opts.requestId ? String(opts.requestId).slice(0, 128) : '';
   const log = typeof opts.log === 'function' ? opts.log : (line) => console.log(line);
 
   const results = [];
-  function record(leg, name, ok, detail = '', { warnOnly = false } = {}) {
+  const checkLatenciesMs = {};
+  function record(leg, name, ok, detail = '', { warnOnly = false, code = null, durationMs = null } = {}) {
     // warnOnly: reported in the table, never counted as a failure. Reserved for
     // configuration the platform CAN run without (it just runs blind) - a probe
     // that is permanently red for a config item stops being read.
-    results.push({ leg, name, ok, detail: String(detail ?? ''), warnOnly });
+    const row = {
+      leg,
+      name,
+      ok,
+      detail: String(detail ?? ''),
+      warnOnly,
+      ...(code ? { code } : {}),
+      ...(typeof durationMs === 'number' ? { duration_ms: durationMs } : {}),
+    };
+    results.push(row);
+    if (code && typeof durationMs === 'number') {
+      checkLatenciesMs[code] = durationMs;
+    }
     const mark = ok ? 'PASS' : warnOnly ? 'WARN' : 'FAIL';
-    log(`[${mark}] ${leg} :: ${name}${detail ? ` - ${detail}` : ''}`);
+    const msTag = typeof durationMs === 'number' ? ` (${durationMs}ms)` : '';
+    log(`[${mark}] ${leg} :: ${name}${detail ? ` - ${detail}` : ''}${msTag}`);
     return ok;
   }
   const failures = () => results.filter((r) => !r.ok && !r.warnOnly);
@@ -67,12 +82,17 @@ export async function runLoginBridgeProbe(opts = {}) {
   async function http(url, init = {}) {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+    const started = Date.now();
+    const headers = { ...(init.headers || {}) };
+    if (REQUEST_ID && !headers['x-request-id'] && url.startsWith(CMD)) {
+      headers['x-request-id'] = REQUEST_ID;
+    }
     try {
-      const res = await fetch(url, { redirect: 'manual', ...init, signal: ctl.signal });
+      const res = await fetch(url, { redirect: 'manual', ...init, headers, signal: ctl.signal });
       const text = await res.text();
       let json = null;
       try { json = JSON.parse(text); } catch { /* not json */ }
-      return { status: res.status, headers: res.headers, text, json, url: res.url };
+      return { status: res.status, headers: res.headers, text, json, url: res.url, durationMs: Date.now() - started };
     } finally {
       clearTimeout(t);
     }
@@ -184,10 +204,13 @@ export async function runLoginBridgeProbe(opts = {}) {
     record(leg, 'guarded API rejects an UNSIGNED staff session (401)', guarded.status === 401, `status=${guarded.status}`);
 
     const verifyUnsigned = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify({ user_id: 'x', venue_id: 1, role: 'owner', session_ts: Date.now() }) } });
-    record(leg, 'staff-session/verify rejects an UNSIGNED staff session (401)', verifyUnsigned.status === 401, `status=${verifyUnsigned.status}`);
+    record(leg, 'staff-session/verify rejects an UNSIGNED staff session (401)', verifyUnsigned.status === 401, `status=${verifyUnsigned.status}`, { code: 'commander_auth_verify', durationMs: verifyUnsigned.durationMs });
 
     const renewNoAuth = await http(`${CMD}/api/commander/staff-session/renew`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    record(leg, 'staff-session/renew requires a Bearer token (401)', renewNoAuth.status === 401, `status=${renewNoAuth.status}`);
+    record(leg, 'staff-session/renew requires a Bearer token (401)', renewNoAuth.status === 401, `status=${renewNoAuth.status}`, { code: 'commander_session_renew', durationMs: renewNoAuth.durationMs });
+
+    const pinNoAuth = await http(`${CMD}/api/commander/admin/pin-verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pin: '1234' }) });
+    record(leg, 'admin/pin-verify requires a Bearer token (401)', pinNoAuth.status === 401, `status=${pinNoAuth.status}`, { code: 'commander_pin_verify', durationMs: pinNoAuth.durationMs });
 
     // 5. Health: secrets present (booleans only) AND the service-role key
     //    actually accepted. "Present" stayed true for the whole 2026-09-18
@@ -196,11 +219,13 @@ export async function runLoginBridgeProbe(opts = {}) {
     //    in the Open Claw dispatcher, which is what turns the line below into
     //    a page rather than a log nobody reads.
     const health = await http(`${CMD}/api/health`);
-    record(leg, '/api/health responds 200', health.status === 200, `status=${health.status}`);
+    record(leg, '/api/health responds 200', health.status === 200, `status=${health.status}`, { code: 'commander_health', durationMs: health.durationMs });
     if (health.json?.auth) {
       // A CI `next start` has no production secrets: these are warnings there.
       record(leg, 'signing secret configured', health.json.auth.staff_session_secret === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
       record(leg, 'service-role key configured', health.json.auth.supabase_service_role === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
+      record(leg, 'supabase JWT secret configured', health.json.auth.supabase_jwt_secret === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
+      record(leg, 'supabase URL configured', health.json.auth.supabase_url === true, LOCAL ? 'not expected on a local build' : '', { warnOnly: LOCAL });
       // null means no key is configured at all (a local build), already
       // covered by the line above; false means Supabase refused the key we do
       // have, which is an outage in progress.
@@ -288,46 +313,111 @@ export async function runLoginBridgeProbe(opts = {}) {
     if (!record(leg, 'check-subscription issues a SIGNED owner staff session', okSub, `status=${cs.status}${cs.status === 404 ? ' (probe account has no Commander subscription)' : ''}`)) return;
 
     // Dedicated auth-only check (isolates HMAC/session validity from settings DB queries)
-    const verifyOk = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
+    const staffHeaders = { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` };
+    const verifyOk = await http(`${CMD}/api/commander/staff-session/verify`, { headers: staffHeaders });
     const verifyErrDetail = verifyOk.status !== 200 ? ` error=${String(verifyOk.json?.error?.message || verifyOk.json?.error || verifyOk.text || '').slice(0, 80)}` : '';
-    record(leg, 'staff-session/verify accepts the signed session (200)', verifyOk.status === 200 && verifyOk.json?.success === true && verifyOk.json?.data?.authenticated === true, `status=${verifyOk.status}${verifyErrDetail}`);
+    record(leg, 'staff-session/verify accepts the signed session (200)', verifyOk.status === 200 && verifyOk.json?.success === true && verifyOk.json?.data?.authenticated === true, `status=${verifyOk.status}${verifyErrDetail}`, { code: 'commander_auth_verify', durationMs: verifyOk.durationMs });
 
     // Guarded API accepts it...
-    const ok = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
+    const ok = await http(`${CMD}/api/commander/settings`, { headers: staffHeaders });
     const okErrDetail = ok.status !== 200 ? ` error=${String(ok.json?.error?.message || ok.json?.error || ok.text || '').slice(0, 80)}` : '';
-    record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}${okErrDetail}`);
+    record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}${okErrDetail}`, { code: 'commander_settings_db', durationMs: ok.durationMs });
+
+    // Idempotent write-path round-trip canary on the synthetic probe venue:
+    // writes back the exact unchanged `room_open` boolean and verifies 200 + readback,
+    // plus asserts oversized venue_profile.hours (>80 chars) is rejected with 400.
+    if (ok.status === 200 && ok.json?.data) {
+      const currentRoomOpen = Boolean(ok.json.data.room_open);
+      const putOk = await http(`${CMD}/api/commander/settings`, {
+        method: 'PUT',
+        headers: { ...staffHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ room_open: currentRoomOpen }),
+      });
+      const putMatch = putOk.status === 200 && putOk.json?.success === true && Boolean(putOk.json?.data?.room_open) === currentRoomOpen;
+      const putErrDetail = !putMatch ? ` error=${String(putOk.json?.error?.message || putOk.json?.error || putOk.text || '').slice(0, 80)}` : '';
+      record(leg, 'settings write-path round-trip preserves state (200)', putMatch, `status=${putOk.status}${putErrDetail}`, { code: 'commander_settings_write', durationMs: putOk.durationMs });
+
+      const putBadHours = await http(`${CMD}/api/commander/settings`, {
+        method: 'PUT',
+        headers: { ...staffHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify({ venue_profile: { hours: 'x'.repeat(81) } }),
+      });
+      record(leg, 'settings rejects oversized venue hours (>80 chars) with 400', putBadHours.status === 400, `status=${putBadHours.status}`, { code: 'commander_settings_write', durationMs: putBadHours.durationMs });
+    }
 
     // Read-only system-info check (ensures venue + print queue DB health checks stay green)
-    const sysInfo = await http(`${CMD}/api/commander/system-info`, { headers: { 'x-staff-session': JSON.stringify(staff), authorization: `Bearer ${accessToken}` } });
+    const sysInfo = await http(`${CMD}/api/commander/system-info`, { headers: staffHeaders });
     const sysDbStatus = sysInfo.json?.data?.health?.database?.status || 'unknown';
     const sysErrDetail = sysInfo.status !== 200 || sysDbStatus !== 'healthy'
       ? ` db=${sysDbStatus} error=${String(sysInfo.json?.data?.health?.database?.error || sysInfo.json?.error?.message || sysInfo.json?.error || '').slice(0, 80)}`
       : '';
-    record(leg, 'system-info reports healthy database (200)', sysInfo.status === 200 && sysInfo.json?.success === true && sysDbStatus === 'healthy', `status=${sysInfo.status}${sysErrDetail}`);
+    record(leg, 'system-info reports healthy database (200)', sysInfo.status === 200 && sysInfo.json?.success === true && sysDbStatus === 'healthy', `status=${sysInfo.status}${sysErrDetail}`, { code: 'commander_system_info', durationMs: sysInfo.durationMs });
+
+    // Lockout-safe PIN-verify validation check (too-short PIN returns 400 before RPC counter)
+    const pinInvalid = await http(`${CMD}/api/commander/admin/pin-verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ pin: '12' }),
+    });
+    record(leg, 'admin/pin-verify validates PIN format with 400 (no 500)', pinInvalid.status === 400, `status=${pinInvalid.status}`, { code: 'commander_pin_verify', durationMs: pinInvalid.durationMs });
+
+    // Multi-tenant isolation check: valid session for staff.venue_id must get 403 on another venue
+    const foreignVenueId = Number(staff.venue_id) + 1;
+    const crossVenue = await http(`${CMD}/api/commander/tables/venue/${foreignVenueId}`, { headers: staffHeaders });
+    record(leg, 'cross-venue tables read is blocked with 403', crossVenue.status === 403, `status=${crossVenue.status}`, { code: 'commander_tenant_isolation', durationMs: crossVenue.durationMs });
+
+    // Core Poker-Room Read-API Heartbeat (parallel GET across 6 floor-ops endpoints)
+    const venueId = staff.venue_id;
+    const heartbeatStarted = Date.now();
+    const heartbeatTargets = [
+      { label: 'tables', url: `${CMD}/api/commander/tables/venue/${venueId}` },
+      { label: 'games', url: `${CMD}/api/commander/games?venue_id=${venueId}` },
+      { label: 'waitlist', url: `${CMD}/api/commander/waitlist?venue_id=${venueId}` },
+      { label: 'tournaments', url: `${CMD}/api/commander/tournaments?venue_id=${venueId}` },
+      { label: 'members', url: `${CMD}/api/commander/members?venue_id=${venueId}&limit=1` },
+      { label: 'dealers', url: `${CMD}/api/commander/dealers?venue_id=${venueId}` },
+    ];
+    const heartbeatResponses = await Promise.all(
+      heartbeatTargets.map(async (t) => {
+        const res = await http(t.url, { headers: staffHeaders });
+        const pass = res.status === 200 && res.json !== null && res.json?.success !== false;
+        return { ...t, status: res.status, pass };
+      })
+    );
+    const failedHeartbeat = heartbeatResponses.filter((r) => !r.pass);
+    record(
+      leg,
+      'core room read-API heartbeat (6 floor-ops routes return 200)',
+      failedHeartbeat.length === 0,
+      failedHeartbeat.length
+        ? `failed: ${failedHeartbeat.map((r) => `${r.label}=${r.status}`).join(', ')}`
+        : `${heartbeatResponses.length}/${heartbeatResponses.length} ok`,
+      { code: 'commander_room_heartbeat', durationMs: Date.now() - heartbeatStarted }
+    );
 
     // ...and rejects the same session with venue_id edited (the club-switcher bug)
     const tampered = { ...staff, venue_id: Number(staff.venue_id) + 1 };
     const verifyBad = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(tampered), authorization: `Bearer ${accessToken}` } });
-    record(leg, 'staff-session/verify rejects a hand-edited session (401)', verifyBad.status === 401, `status=${verifyBad.status}`);
+    record(leg, 'staff-session/verify rejects a hand-edited session (401)', verifyBad.status === 401, `status=${verifyBad.status}`, { code: 'commander_auth_verify', durationMs: verifyBad.durationMs });
     const bad = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(tampered), authorization: `Bearer ${accessToken}` } });
-    record(leg, 'guarded API rejects a hand-edited session (401)', bad.status === 401, `status=${bad.status}`);
+    record(leg, 'guarded API rejects a hand-edited session (401)', bad.status === 401, `status=${bad.status}`, { code: 'commander_settings_db', durationMs: bad.durationMs });
 
     // The cheap renew path: same claims, fresh signature, no DB.
     const renew = await http(`${CMD}/api/commander/staff-session/renew`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ session: staff }),
     });
     const renewed = renew.json?.staff_session;
-    record(leg, 'staff-session/renew re-signs an authentic session (200)', renew.status === 200 && !!renewed?.sig && renewed.sig !== staff.sig && renewed.user_id === staff.user_id, `status=${renew.status}`);
+    record(leg, 'staff-session/renew re-signs an authentic session (200)', renew.status === 200 && !!renewed?.sig && renewed.sig !== staff.sig && renewed.user_id === staff.user_id, `status=${renew.status}`, { code: 'commander_session_renew', durationMs: renew.durationMs });
     const renewBad = await http(`${CMD}/api/commander/staff-session/renew`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${accessToken}` }, body: JSON.stringify({ session: tampered }),
     });
-    record(leg, 'staff-session/renew refuses a hand-edited session (401)', renewBad.status === 401, `status=${renewBad.status}`);
+    record(leg, 'staff-session/renew refuses a hand-edited session (401)', renewBad.status === 401, `status=${renewBad.status}`, { code: 'commander_session_renew', durationMs: renewBad.durationMs });
     if (renewed?.sig) {
       const verifyRenewed = await http(`${CMD}/api/commander/staff-session/verify`, { headers: { 'x-staff-session': JSON.stringify(renewed), authorization: `Bearer ${accessToken}` } });
-      record(leg, 'staff-session/verify accepts the RENEWED session (200)', verifyRenewed.status === 200 && verifyRenewed.json?.success === true, `status=${verifyRenewed.status}`);
+      record(leg, 'staff-session/verify accepts the RENEWED session (200)', verifyRenewed.status === 200 && verifyRenewed.json?.success === true, `status=${verifyRenewed.status}`, { code: 'commander_auth_verify', durationMs: verifyRenewed.durationMs });
       const okRenewed = await http(`${CMD}/api/commander/settings`, { headers: { 'x-staff-session': JSON.stringify(renewed), authorization: `Bearer ${accessToken}` } });
       const okRenewedErrDetail = okRenewed.status !== 200 ? ` error=${String(okRenewed.json?.error?.message || okRenewed.json?.error || okRenewed.text || '').slice(0, 80)}` : '';
-      record(leg, 'guarded API accepts the RENEWED session (200)', okRenewed.status === 200 && okRenewed.json?.success === true, `status=${okRenewed.status}${okRenewedErrDetail}`);
+      record(leg, 'guarded API accepts the RENEWED session (200)', okRenewed.status === 200 && okRenewed.json?.success === true, `status=${okRenewed.status}${okRenewedErrDetail}`, { code: 'commander_settings_db', durationMs: okRenewed.durationMs });
     }
   }
 
@@ -358,6 +448,7 @@ export async function runLoginBridgeProbe(opts = {}) {
     results,
     failures: failed,
     warnings: results.filter((r) => !r.ok && r.warnOnly),
+    check_latencies_ms: checkLatenciesMs,
     markdown: markdownReport(),
     hub: HUB,
     commander: CMD,

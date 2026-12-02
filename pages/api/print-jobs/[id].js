@@ -47,11 +47,18 @@ export default async function handler(req, res) {
     // the table and no list renders it, so this is where the receipts for the
     // one job being printed come from.
     if (req.method === 'GET') {
-      const { data: one } = await getSupabase()
+      const { data: one, error: oneErr } = await getSupabase()
         .from('commander_print_jobs')
         .select('*')
         .eq('id', id)
         .maybeSingle();
+      if (oneErr) {
+        console.error('[print-jobs/[id]] get print job error:', oneErr.message || oneErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Load Print Job' }
+        });
+      }
       if (!one) {
         return res.status(404).json({
           success: false,
@@ -76,11 +83,19 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: job } = await getSupabase()
+    const { data: job, error: jobErr } = await getSupabase()
       .from('commander_print_jobs')
       .select('*')
       .eq('id', id)
       .maybeSingle();
+
+    if (jobErr) {
+      console.error('[print-jobs/[id]] load print job error:', jobErr.message || jobErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'SERVER_ERROR', message: 'Failed To Load Print Job' }
+      });
+    }
 
     if (!job) {
       return res.status(404).json({

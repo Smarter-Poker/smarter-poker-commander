@@ -65,11 +65,16 @@ export default async function handler(req, res) {
       // A valid staff session for any room could therefore reseat any other
       // room's live event. The row is loaded here purely to establish whose
       // tournament this is before a single seat is written.
-      const { data: tournament } = await getSupabase()
+      const { data: tournament, error: tournamentErr } = await getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id')
         .eq('id', tournamentId)
         .maybeSingle();
+
+      if (tournamentErr) {
+        console.error('[balance-execute] Tournament lookup error:', tournamentErr.message || tournamentErr);
+        return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+      }
 
       if (!tournament) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Tournament Not Found' } });

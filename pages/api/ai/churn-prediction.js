@@ -289,10 +289,13 @@ export default async function handler(req, res) {
       const profileMap = new Map();
       for (let i = 0; i < allPlayerIds.length; i += 200) {
         const chunk = allPlayerIds.slice(i, i + 200);
-        const { data: profiles } = await sb
+        const { data: profiles, error: profilesErr } = await sb
           .from('profiles')
           .select('id, display_name, full_name, phone, email')
           .in('id', chunk);
+        if (profilesErr) {
+          console.error('[ai/churn-prediction] profiles enrichment error:', profilesErr.message || profilesErr);
+        }
         for (const p of profiles || []) {
           profileMap.set(String(p.id), p);
         }

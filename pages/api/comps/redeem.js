@@ -147,11 +147,12 @@ async function redeemComps(req, res) {
         if (Number.isFinite(explicitMins) && explicitMins > 0) {
           timeDeltaMinutes = explicitMins;
         } else {
-          const { data: settings } = await getSupabase()
+          const { data: settings, error: settingsErr } = await getSupabase()
             .from('commander_venue_settings')
             .select('time_billing_rate')
             .eq('venue_id', member.venue_id)
             .maybeSingle();
+          if (settingsErr) throw settingsErr;
           const hourlyRate = Number(settings?.time_billing_rate) || 0;
           if (hourlyRate > 0) {
             timeDeltaMinutes = Math.max(1, Math.round((parsedAmount / hourlyRate) * 60));
@@ -272,7 +273,7 @@ async function redeemComps(req, res) {
       throw error;
     }
 
-    const { data: redemption } = await getSupabase()
+    const { data: redemption, error: redemptionErr } = await getSupabase()
       .from('commander_comp_redemptions')
       .select(`
         *,
@@ -281,13 +282,15 @@ async function redeemComps(req, res) {
       `)
       .eq('id', data)
       .maybeSingle();
+    if (redemptionErr) console.error('[comps/redeem] redemption lookup failed:', redemptionErr.message || redemptionErr);
 
-    const { data: balance } = await getSupabase()
+    const { data: balance, error: balanceErr } = await getSupabase()
       .from('commander_comp_balances')
       .select('*')
       .eq('venue_id', venue_id)
       .eq('player_id', player_id)
       .maybeSingle();
+    if (balanceErr) console.error('[comps/redeem] balance lookup failed:', balanceErr.message || balanceErr);
 
     return res.status(200).json({
       success: true,
@@ -351,7 +354,7 @@ async function listRedemptions(req, res) {
       query = query.eq('venue_id', scopedVenueId);
       if (player_id) query = query.eq('player_id', player_id);
     } else if (venue_id) {
-      const { data: staff } = await getSupabase()
+      const { data: staff, error: staffErr } = await getSupabase()
         .from('commander_staff')
         .select('id, role')
         .eq('venue_id', venue_id)
@@ -359,6 +362,7 @@ async function listRedemptions(req, res) {
         .eq('is_active', true)
         .limit(1)
         .maybeSingle();
+      if (staffErr) throw staffErr;
 
       if (staff) {
         query = query.eq('venue_id', venue_id);

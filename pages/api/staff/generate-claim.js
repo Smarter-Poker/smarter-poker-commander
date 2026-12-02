@@ -90,11 +90,12 @@ export default async function handler(req, res) {
         return res.status(500).json({ success: false, error: 'Failed To Generate Claim Code' });
       }
 
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name')
         .eq('id', venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[staff/generate-claim] venue lookup failed:', venueErr.message || venueErr);
 
       return res.status(201).json({
         success: true,

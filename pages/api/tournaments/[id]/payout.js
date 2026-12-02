@@ -739,7 +739,7 @@ async function handlePayout(req, res, tournamentId, staff) {
   }
 
   try {
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
       // scheduled_start/actual_start are needed so points only accrue to a
       // season whose window actually contains this event.
@@ -749,6 +749,11 @@ async function handlePayout(req, res, tournamentId, staff) {
       .select('id, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tournamentErr) {
+      console.error('[payout] Tournament lookup error:', tournamentErr.message || tournamentErr);
+      return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+    }
 
     // A missing tournament used to fall straight through here: every field
     // below reads off `tournament?.` and the payout was written anyway,
@@ -902,7 +907,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
 
     // Get tournament for leaderboard. settings carries the payout denomination
     // and tournament_type drives the satellite/bounty labelling.
-    const { data: tournament } = await getSupabase()
+    const { data: tournament, error: tournamentErr } = await getSupabase()
       .from('commander_tournaments')
       // scheduled_start/actual_start are needed so points only accrue to a
       // season whose window actually contains this event.
@@ -911,6 +916,11 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       .select('id, venue_id, buyin_amount, buyin_fee, rebuy_amount, addon_amount, bounty_amount, tournament_type, settings, ended_at, leaderboard_id, scheduled_start, actual_start')
       .eq('id', tournamentId)
       .maybeSingle();
+
+    if (tournamentErr) {
+      console.error('[payout] Bulk payout tournament lookup error:', tournamentErr.message || tournamentErr);
+      return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+    }
 
     // A missing tournament used to fall straight through here: every field
     // below reads off `tournament?.` and the payout was written anyway,
@@ -1251,11 +1261,14 @@ async function resolveLeaderboard(tournament) {
   const columns = 'id, venue_id, point_for_entry, point_structure, season_start, season_end, is_active';
 
   if (tournament?.leaderboard_id) {
-    const { data } = await getSupabase()
+    const { data, error: lbByIdErr } = await getSupabase()
       .from('commander_tournament_leaderboards')
       .select(columns)
       .eq('id', tournament.leaderboard_id)
       .maybeSingle();
+    if (lbByIdErr) {
+      console.error('[payout] Leaderboard lookup by id error:', lbByIdErr.message || lbByIdErr);
+    }
     if (data && (tournament.venue_id == null || Number(data.venue_id) === Number(tournament.venue_id))) {
       return data;
     }
@@ -1263,7 +1276,7 @@ async function resolveLeaderboard(tournament) {
 
   if (tournament?.venue_id != null) {
     const onDate = tournamentDate(tournament, await fetchVenueTimeZone(getSupabase(), tournament.venue_id));
-    const { data } = await getSupabase()
+    const { data, error: lbByVenueErr } = await getSupabase()
       .from('commander_tournament_leaderboards')
       .select(columns)
       .eq('venue_id', tournament.venue_id)
@@ -1272,6 +1285,9 @@ async function resolveLeaderboard(tournament) {
       .gte('season_end', onDate)
       .order('season_start', { ascending: false })
       .limit(1);
+    if (lbByVenueErr) {
+      console.error('[payout] Active leaderboard lookup error:', lbByVenueErr.message || lbByVenueErr);
+    }
     if (Array.isArray(data) && data.length > 0) return data[0];
   }
 
@@ -1320,7 +1336,11 @@ async function awardTournamentPoints(tournament, tournamentId, entry) {
     existingQuery = entry.player_id
       ? existingQuery.eq('player_id', entry.player_id)
       : existingQuery.is('player_id', null).eq('player_name', entry.player_name);
-    const { data: existing } = await existingQuery.maybeSingle();
+    const { data: existing, error: existingErr } = await existingQuery.maybeSingle();
+    if (existingErr) {
+      console.error('[payout] Existing tournament points lookup error:', existingErr.message || existingErr);
+      return;
+    }
 
     if (existing) {
       const { error } = await getSupabase()

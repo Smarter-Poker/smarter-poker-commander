@@ -75,10 +75,17 @@ export default async function handler(req, res) {
         });
       }
 
-      const { data: squadMembers } = await getSupabase()
+      const { data: squadMembers, error: membersErr } = await getSupabase()
         .from('commander_waitlist_group_members')
         .select('id, player_id, member_status, joined_at, profiles (id, display_name, phone)')
         .eq('group_id', id);
+      if (membersErr) {
+        console.error('[squads/[id]/submit] members lookup error:', membersErr.message || membersErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Load Squad Members' }
+        });
+      }
       squad.commander_waitlist_group_members = squadMembers || [];
 
       // Verify user is the leader
@@ -112,14 +119,21 @@ export default async function handler(req, res) {
       }
 
       // Get current waitlist position
-      const { count: currentPosition } = await getSupabase()
+      const { count: currentPosition, error: posErr } = await getSupabase()
         .from('commander_waitlist')
         .select('id', { count: 'exact', head: true })
         .eq('venue_id', squad.venue_id)
         .eq('game_type', squad.game_type)
         .eq('stakes', squad.stakes)
         .eq('status', 'waiting')
-            .limit(100);
+        .limit(100);
+      if (posErr) {
+        console.error('[squads/[id]/submit] waitlist position error:', posErr.message || posErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'SERVER_ERROR', message: 'Failed To Determine Waitlist Position' }
+        });
+      }
 
       const position = (currentPosition || 0) + 1;
 

@@ -99,7 +99,7 @@ async function listTransactions(req, res) {
       query = query.eq('venue_id', verifiedStaff.venue_id);
       if (player_id) query = query.eq('player_id', player_id);
     } else if (venue_id) {
-      const { data: staff } = await getSupabase()
+      const { data: staff, error: staffErr } = await getSupabase()
         .from('commander_staff')
         .select('id, role')
         .eq('venue_id', venue_id)
@@ -107,6 +107,7 @@ async function listTransactions(req, res) {
         .eq('is_active', true)
         .limit(1)
         .maybeSingle();
+      if (staffErr) throw staffErr;
 
       if (staff) {
         query = query.eq('venue_id', venue_id);
@@ -201,7 +202,7 @@ async function createTransaction(req, res, terminalStaff) {
 
     if (error) throw error;
 
-    const { data: transaction } = await getSupabase()
+    const { data: transaction, error: transactionErr } = await getSupabase()
       .from('commander_comp_transactions')
       .select(`
         *,
@@ -210,13 +211,15 @@ async function createTransaction(req, res, terminalStaff) {
       `)
       .eq('id', data)
       .maybeSingle();
+    if (transactionErr) console.error('[comps/transactions] transaction lookup failed:', transactionErr.message || transactionErr);
 
-    const { data: balance } = await getSupabase()
+    const { data: balance, error: balanceErr } = await getSupabase()
       .from('commander_comp_balances')
       .select('*')
       .eq('venue_id', venue_id)
       .eq('player_id', player_id)
       .maybeSingle();
+    if (balanceErr) console.error('[comps/transactions] balance lookup failed:', balanceErr.message || balanceErr);
 
     return res.status(201).json({
       success: true,

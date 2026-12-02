@@ -50,11 +50,12 @@ export default async function handler(req, res) {
         });
       }
 
-      const { data: entry } = await getSupabase()
+      const { data: entry, error: entryErr } = await getSupabase()
         .from('commander_waitlist')
         .select('*')
         .eq('id', waitlist_id)
         .maybeSingle();
+      if (entryErr) throw entryErr;
 
       if (!entry) {
         return res.status(404).json({
@@ -106,10 +107,12 @@ export default async function handler(req, res) {
       let venueName = 'Your Poker Room';
       let timeoutMinutes = 5;
       try {
-        const [{ data: venue }, { data: venueSettings }] = await Promise.all([
+        const [{ data: venue, error: venueErr }, { data: venueSettings, error: venueSettingsErr }] = await Promise.all([
           getSupabase().from('poker_venues').select('name').eq('id', entry.venue_id).maybeSingle(),
           getSupabase().from('commander_venue_settings').select('call_timeout_minutes').eq('venue_id', entry.venue_id).maybeSingle()
         ]);
+        if (venueErr) console.error('[waitlist/call] venue lookup failed:', venueErr.message || venueErr);
+        if (venueSettingsErr) console.error('[waitlist/call] venueSettings lookup failed:', venueSettingsErr.message || venueSettingsErr);
         if (venue?.name) venueName = venue.name;
         if (venueSettings?.call_timeout_minutes && Number(venueSettings.call_timeout_minutes) > 0) {
           timeoutMinutes = Number(venueSettings.call_timeout_minutes);

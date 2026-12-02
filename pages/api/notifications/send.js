@@ -277,11 +277,14 @@ export default async function handler(req, res) {
 
         await processNotification(existing, existing.channel || 'in_app', existing.metadata?.phone || null);
 
-        const { data: refreshed } = await getSupabase()
+        const { data: refreshed, error: refreshErr } = await getSupabase()
           .from('commander_notifications')
           .select('*')
           .eq('id', existing.id)
           .maybeSingle();
+        if (refreshErr) {
+          console.error('[notifications/send] notification refresh error:', refreshErr.message || refreshErr);
+        }
 
         return res.status(200).json({
           success: true,
@@ -562,19 +565,25 @@ async function sendSmsNotification(notification, phone) {
 
   let toPhone = phone;
   if (!toPhone && notification.player_id) {
-    const { data: prefs } = await getSupabase()
+    const { data: prefs, error: prefsErr } = await getSupabase()
       .from('commander_player_preferences')
       .select('notification_preferences')
       .eq('player_id', notification.player_id)
       .eq('venue_id', notification.venue_id)
       .maybeSingle();
+    if (prefsErr) {
+      console.error('[notifications/send] player preferences lookup error:', prefsErr.message || prefsErr);
+    }
 
     if (!prefs?.notification_preferences?.phone) {
-      const { data: profile } = await getSupabase()
+      const { data: profile, error: profileErr } = await getSupabase()
         .from('profiles')
         .select('phone')
         .eq('id', notification.player_id)
         .maybeSingle();
+      if (profileErr) {
+        console.error('[notifications/send] profile phone lookup error:', profileErr.message || profileErr);
+      }
       toPhone = profile?.phone;
     } else {
       toPhone = prefs.notification_preferences.phone;
@@ -657,11 +666,14 @@ async function sendEmailNotification(notification) {
 
   let toEmail = notification.metadata?.email;
   if (!toEmail && notification.player_id) {
-    const { data: profile } = await getSupabase()
+    const { data: profile, error: profileErr } = await getSupabase()
       .from('profiles')
       .select('email')
       .eq('id', notification.player_id)
       .maybeSingle();
+    if (profileErr) {
+      console.error('[notifications/send] profile email lookup error:', profileErr.message || profileErr);
+    }
     toEmail = profile?.email;
   }
 
@@ -766,11 +778,14 @@ async function sendPushNotification(notification) {
   const appId = process.env.ONESIGNAL_APP_ID;
   const apiKey = process.env.ONESIGNAL_REST_API_KEY;
 
-  const { data: subscriptions } = await getSupabase()
+  const { data: subscriptions, error: subsErr } = await getSupabase()
     .from('commander_push_subscriptions')
     .select('subscription_data, endpoint')
     .eq('user_id', notification.player_id)
     .eq('is_active', true);
+  if (subsErr) {
+    console.error('[notifications/send] push subscriptions lookup error:', subsErr.message || subsErr);
+  }
 
   if (!subscriptions || subscriptions.length === 0) {
     try {

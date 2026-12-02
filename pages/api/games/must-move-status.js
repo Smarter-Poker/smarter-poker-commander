@@ -96,10 +96,11 @@ async function handleGet(req, res, staff) {
     const tableIds = [...new Set(activeGames.filter(g => g.table_id).map(g => g.table_id))];
     const tablesMap = {};
     if (tableIds.length > 0) {
-      const { data: tables } = await getSupabase()
+      const { data: tables, error: tablesErr } = await getSupabase()
         .from('commander_tables')
         .select('id, table_number, table_name, max_seats')
         .in('id', tableIds);
+      if (tablesErr) throw tablesErr;
       (tables || []).forEach(t => { tablesMap[t.id] = t; });
     }
 
@@ -107,13 +108,14 @@ async function handleGet(req, res, staff) {
     const gameIds = activeGames.map(g => g.id);
     const seatsMap = {};
     if (gameIds.length > 0) {
-      const { data: seats } = await getSupabase()
+      const { data: seats, error: seatsErr } = await getSupabase()
         .from('commander_seats')
         .select('id, game_id, seat_number, player_id, player_name, status, seated_at, buyin_amount, created_at')
         .in('game_id', gameIds)
         .eq('status', 'occupied')
         .order('seated_at', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true });
+      if (seatsErr) throw seatsErr;
 
       (seats || []).forEach(s => {
         if (!seatsMap[s.game_id]) seatsMap[s.game_id] = [];
@@ -124,12 +126,13 @@ async function handleGet(req, res, staff) {
     // Also inspect commander_table_seats so open-seat detection reflects physical table occupancy too
     const tableSeatsByNum = {};
     try {
-      const { data: tblSeats } = await getSupabase()
+      const { data: tblSeats, error: tblSeatsErr } = await getSupabase()
         .from('commander_table_seats')
         .select('table_number, seat_number, player_name, seated_at, status')
         .eq('venue_id', venue_id)
         .eq('status', 'occupied')
         .limit(5000);
+      if (tblSeatsErr) console.error('[games/must-move-status] table seats lookup failed:', tblSeatsErr.message || tblSeatsErr);
       (tblSeats || []).forEach(ts => {
         if (!tableSeatsByNum[ts.table_number]) tableSeatsByNum[ts.table_number] = [];
         tableSeatsByNum[ts.table_number].push(ts);
@@ -139,11 +142,12 @@ async function handleGet(req, res, staff) {
     // 4. Waitlist counts per normalized game_type + stakes
     const waitlistCounts = {};
     try {
-      const { data: wlEntries } = await getSupabase()
+      const { data: wlEntries, error: wlEntriesErr } = await getSupabase()
         .from('commander_waitlist')
         .select('game_type, stakes')
         .eq('venue_id', venue_id)
         .in('status', ['waiting', 'called']);
+      if (wlEntriesErr) console.error('[games/must-move-status] waitlist lookup failed:', wlEntriesErr.message || wlEntriesErr);
       (wlEntries || []).forEach(w => {
         const key = `${(w.game_type || '').toLowerCase()}|${normalizeStakes(w.stakes)}`;
         waitlistCounts[key] = (waitlistCounts[key] || 0) + 1;
@@ -437,11 +441,12 @@ async function handlePost(req, res, staff) {
       });
     }
 
-    const { data: scopedGames } = await getSupabase()
+    const { data: scopedGames, error: scopedGamesErr } = await getSupabase()
       .from('commander_games')
       .select('id, venue_id, table_id, status, current_players, max_players')
       .eq('venue_id', staff.venue_id)
       .in('id', [must_move_game_id, actualTargetId]);
+    if (scopedGamesErr) throw scopedGamesErr;
 
     if ((scopedGames || []).length !== 2) {
       return res.status(403).json({
@@ -454,13 +459,14 @@ async function handlePost(req, res, staff) {
     const targetGame = scopedGames.find(g => String(g.id) === String(actualTargetId));
 
     // Fetch occupied seats on the must-move game (FIFO ordered)
-    const { data: seats } = await getSupabase()
+    const { data: seats, error: seatsErr } = await getSupabase()
       .from('commander_seats')
       .select('id, game_id, seat_number, player_id, player_name, buyin_amount, seated_at, created_at')
       .eq('game_id', must_move_game_id)
       .eq('status', 'occupied')
       .order('seated_at', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: true });
+    if (seatsErr) throw seatsErr;
 
     if (!seats || seats.length === 0) {
       return res.status(400).json({
@@ -492,7 +498,7 @@ async function handlePost(req, res, staff) {
     }
 
     // Fetch source & target physical tables
-    const [{ data: targetTable }, { data: mmTable }] = await Promise.all([
+    const [{ data: targetTable, error: targetTableErr }, { data: mmTable, error: mmTableErr }] = await Promise.all([
       getSupabase()
         .from('commander_tables')
         .select('id, table_number, max_seats')
@@ -504,6 +510,8 @@ async function handlePost(req, res, staff) {
         .eq('id', mmGame.table_id)
         .maybeSingle()
     ]);
+    if (targetTableErr) throw targetTableErr;
+    if (mmTableErr) throw mmTableErr;
 
     if (!targetTable) {
       return res.status(404).json({
@@ -517,7 +525,7 @@ async function handlePost(req, res, staff) {
     const maxSeats = targetTable.max_seats || targetGame.max_players || 9;
 
     // Determine occupied seats at target across BOTH commander_seats and commander_table_seats
-    const [{ data: targetSeats }, { data: targetTableSeats }] = await Promise.all([
+    const [{ data: targetSeats, error: targetSeatsErr }, { data: targetTableSeats, error: targetTableSeatsErr }] = await Promise.all([
       getSupabase()
         .from('commander_seats')
         .select('seat_number')
@@ -530,6 +538,8 @@ async function handlePost(req, res, staff) {
         .eq('table_number', toTable)
         .eq('status', 'occupied')
     ]);
+    if (targetSeatsErr) throw targetSeatsErr;
+    if (targetTableSeatsErr) throw targetTableSeatsErr;
 
     const occupiedSeats = new Set();
     (targetSeats || []).forEach(s => occupiedSeats.add(Number(s.seat_number)));

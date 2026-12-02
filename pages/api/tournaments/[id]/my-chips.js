@@ -51,7 +51,7 @@ export default async function handler(req, res) {
       // alternates queue. The hub page cannot compute that itself because RLS
       // hides other players' entries.
       if (req.method === 'GET') {
-          const { data: myEntry } = await getSupabase()
+          const { data: myEntry, error: myEntryErr } = await getSupabase()
               .from('commander_tournament_entries')
               .select('id, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount, registered_at, created_at')
               .eq('tournament_id', tournamentId)
@@ -61,6 +61,11 @@ export default async function handler(req, res) {
               .limit(1)
               .maybeSingle();
 
+          if (myEntryErr) {
+              console.error('[my-chips] Entry lookup error:', myEntryErr.message || myEntryErr);
+              return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } });
+          }
+
           if (!myEntry) {
               return res.status(200).json({ success: true, data: { entry: null, queue_position: null } });
           }
@@ -68,7 +73,7 @@ export default async function handler(req, res) {
           let queuePosition = null;
           let alternatesAhead = null;
           if (myEntry.status === 'alternate') {
-              const { data: queue } = await getSupabase()
+              const { data: queue, error: queueErr } = await getSupabase()
                   .from('commander_tournament_entries')
                   .select('id, registered_at, created_at')
                   .eq('tournament_id', tournamentId)
@@ -76,10 +81,14 @@ export default async function handler(req, res) {
                   .order('registered_at', { ascending: true, nullsFirst: false })
                   .order('created_at', { ascending: true })
                   .limit(500);
-              const idx = (queue || []).findIndex(q => q.id === myEntry.id);
-              if (idx >= 0) {
-                  queuePosition = idx + 1;
-                  alternatesAhead = idx;
+              if (queueErr) {
+                  console.error('[my-chips] Alternates queue lookup error:', queueErr.message || queueErr);
+              } else {
+                  const idx = (queue || []).findIndex(q => q.id === myEntry.id);
+                  if (idx >= 0) {
+                      queuePosition = idx + 1;
+                      alternatesAhead = idx;
+                  }
               }
           }
 

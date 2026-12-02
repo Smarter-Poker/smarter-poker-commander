@@ -143,15 +143,19 @@ export default async function handler(req, res) {
                     return true;
                 });
                 if (candidates.length) {
-                    const { data: liveSubs } = await db
+                    const { data: liveSubs, error: liveSubsErr } = await db
                         .from('commander_subscriptions')
                         .select('venue_id, tier')
                         .in('venue_id', candidates.map(c => c.venue_id))
                         .in('status', ['active', 'trialing']);
-                    const liveByVenue = new Map((liveSubs || []).map(s => [s.venue_id, s]));
-                    staff_venues = candidates
-                        .filter(c => liveByVenue.has(c.venue_id))
-                        .map(c => ({ ...c, tier: liveByVenue.get(c.venue_id)?.tier || null }));
+                    if (liveSubsErr) {
+                        console.error('[my-commander-accounts] liveSubs error:', liveSubsErr.message || liveSubsErr);
+                    } else {
+                        const liveByVenue = new Map((liveSubs || []).map(s => [s.venue_id, s]));
+                        staff_venues = candidates
+                            .filter(c => liveByVenue.has(c.venue_id))
+                            .map(c => ({ ...c, tier: liveByVenue.get(c.venue_id)?.tier || null }));
+                    }
                 }
             } else if (staffRes.error) {
                 console.warn('[my-commander-accounts] staff error:', staffRes.error.message);
@@ -160,10 +164,13 @@ export default async function handler(req, res) {
             // Club logos from venue settings (owned + staff venues, one query)
             const allVenueIds = [...ownedVenueIds, ...staff_venues.map(s => s.venue_id)];
             if (allVenueIds.length) {
-                const { data: settings } = await db
+                const { data: settings, error: settingsErr } = await db
                     .from('commander_venue_settings')
                     .select('venue_id, club_logo_url')
                     .in('venue_id', allVenueIds);
+                if (settingsErr) {
+                    console.error('[my-commander-accounts] venue settings error:', settingsErr.message || settingsErr);
+                }
                 const logoByVenue = new Map((settings || []).map(s => [s.venue_id, s.club_logo_url]));
                 for (const c of clubs) c.logo_url = logoByVenue.get(c.venue_id) || null;
                 for (const s of staff_venues) s.logo_url = logoByVenue.get(s.venue_id) || null;

@@ -152,10 +152,14 @@ async function handleList(req, res) {
     const squadIds = (squads || []).map(s => s.id);
     const membersByGroup = {};
     if (squadIds.length > 0) {
-      const { data: members } = await getSupabase()
+      const { data: members, error: membersErr } = await getSupabase()
         .from('commander_waitlist_group_members')
         .select('id, group_id, player_id, joined_at, profiles:player_id (id, display_name, avatar_url)')
         .in('group_id', squadIds);
+      if (membersErr) {
+        console.error('[squads] members lookup error:', membersErr.message || membersErr);
+        throw membersErr;
+      }
       (members || []).forEach(m => {
         (membersByGroup[m.group_id] = membersByGroup[m.group_id] || []).push(m);
       });

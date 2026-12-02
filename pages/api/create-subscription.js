@@ -49,11 +49,14 @@ async function findUserByEmail(email) {
 
   // Method 0 (Most reliable): Look up via profiles table → get auth user ID
   try {
-    const { data: profile } = await getSupabase()
+    const { data: profile, error: profileErr } = await getSupabase()
       .from('profiles')
       .select('id, email')
       .ilike('email', normalizedEmail)
       .maybeSingle();
+    if (profileErr) {
+      console.error('[create-subscription] Profile lookup error:', profileErr.message || profileErr);
+    }
     if (profile?.id) {
       return { id: profile.id, email: profile.email || normalizedEmail };
     }
@@ -181,12 +184,17 @@ export default async function handler(req, res) {
       // so a signed-in owner may legitimately add another club; pricing for
       // the additional venue is enforced by the free-trial/payment logic.
       if (!existingAccount) {
-        const { data: existingEmailSub } = await getSupabase()
+        const { data: existingEmailSub, error: existingEmailSubErr } = await getSupabase()
           .from('commander_subscriptions')
           .select('id, status, venue:poker_venues(name)')
           .eq('billing_email', email)
           .in('status', ['active', 'trialing'])
           .limit(1);
+
+        if (existingEmailSubErr) {
+          console.error('[create-subscription] Existing email subscription check error:', existingEmailSubErr.message || existingEmailSubErr);
+          return res.status(500).json({ error: 'Database Error' });
+        }
 
         if (existingEmailSub && existingEmailSub.length > 0) {
           const venueName = existingEmailSub[0].venue?.name || 'A Venue';
@@ -314,12 +322,17 @@ export default async function handler(req, res) {
       // Try to find existing venue by name + address (only if address provided)
       let existingVenue = null;
       if (venueAddress) {
-        const { data: foundVenue } = await getSupabase()
+        const { data: foundVenue, error: foundVenueErr } = await getSupabase()
           .from('poker_venues')
           .select('id')
           .eq('name', clubInfo.name)
           .eq('address', venueAddress)
           .maybeSingle();
+        if (foundVenueErr) {
+          console.error('[create-subscription] Venue lookup error:', foundVenueErr.message || foundVenueErr);
+          await doRollback();
+          return res.status(500).json({ error: 'Database Error' });
+        }
         existingVenue = foundVenue;
       }
 
@@ -394,11 +407,17 @@ export default async function handler(req, res) {
       }
 
       // ─── Free Trial Eligibility Check (Anti-Fraud) ───────────────────
-      const { data: pastSubs } = await getSupabase()
+      const { data: pastSubs, error: pastSubsErr } = await getSupabase()
         .from('commander_subscriptions')
         .select('id')
         .eq('owner_id', userId)
         .limit(1);
+
+      if (pastSubsErr) {
+        console.error('[create-subscription] Past subscription check error:', pastSubsErr.message || pastSubsErr);
+        await doRollback();
+        return res.status(500).json({ error: 'Database Error' });
+      }
 
       const hasUsedFreeTrial = pastSubs && pastSubs.length > 0;
 
@@ -470,16 +489,22 @@ export default async function handler(req, res) {
       }
 
       // ─── 4. Commander subscription record ────────────────────────────
-      const { data: existingSub } = await getSupabase()
+      const { data: existingSub, error: existingSubErr } = await getSupabase()
         .from('commander_subscriptions')
         .select('id')
         .eq('venue_id', venueId)
         .maybeSingle();
 
+      if (existingSubErr) {
+        console.error('[create-subscription] Existing subscription lookup error:', existingSubErr.message || existingSubErr);
+        await doRollback();
+        return res.status(500).json({ error: 'Database Error' });
+      }
+
       let subscriptionData;
 
       if (existingSub) {
-        const { data: updatedSub } = await getSupabase()
+        const { data: updatedSub, error: updatedSubErr } = await getSupabase()
           .from('commander_subscriptions')
           .update({
             owner_id: userId,
@@ -495,6 +520,11 @@ export default async function handler(req, res) {
           .eq('id', existingSub.id)
           .select()
           .maybeSingle();
+        if (updatedSubErr) {
+          console.error('[create-subscription] Subscription update error:', updatedSubErr.message || updatedSubErr);
+          await doRollback();
+          return res.status(500).json({ error: 'Failed To Update Subscription' });
+        }
         subscriptionData = updatedSub || existingSub;
       } else {
         const { data: newSub, error: subError } = await getSupabase()
@@ -533,7 +563,7 @@ export default async function handler(req, res) {
       // so it silently failed and owners never got a staff row. Write the
       // real columns and populate BOTH user link columns (user_id and
       // linked_user_id) so every auth helper finds the row.
-      const { data: existingStaff } = await getSupabase()
+      const { data: existingStaff, error: existingStaffErr } = await getSupabase()
         .from('commander_staff')
         .select('id, linked_user_id')
         .eq('venue_id', venueId)
@@ -541,7 +571,9 @@ export default async function handler(req, res) {
         .limit(1)
         .maybeSingle();
 
-      if (!existingStaff) {
+      if (existingStaffErr) {
+        console.error('[create-subscription] Existing staff lookup failed:', existingStaffErr.message || existingStaffErr);
+      } else if (!existingStaff) {
         const { error: staffInsertError } = await getSupabase().from('commander_staff').insert({
           venue_id: venueId,
           user_id: userId,
@@ -567,11 +599,12 @@ export default async function handler(req, res) {
       if (tableCount > 0) {
         try {
           // Check how many tables already exist for this venue
-          const { data: existingTables } = await getSupabase()
+          const { data: existingTables, error: existingTablesErr } = await getSupabase()
             .from('commander_tables')
             .select('table_number')
             .eq('venue_id', venueId)
-                .limit(100)
+                .limit(100);
+          if (existingTablesErr) throw existingTablesErr;
           const existingNumbers = new Set((existingTables || []).map(t => t.table_number));
 
           // Create missing tables (default 9-max, available status)

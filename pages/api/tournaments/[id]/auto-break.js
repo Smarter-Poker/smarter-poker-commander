@@ -459,12 +459,18 @@ async function handleExecute(req, res, tournament, staff) {
       continue;
     }
 
-    const { data: currentEntry } = await getSupabase()
+    const { data: currentEntry, error: entryMetaErr } = await getSupabase()
       .from('commander_tournament_entries')
       .select('metadata')
       .eq('id', a.entry_id)
       .eq('tournament_id', tournament.id)
       .maybeSingle();
+
+    if (entryMetaErr) {
+      console.error('[auto-break] Entry metadata lookup error:', entryMetaErr.message || entryMetaErr);
+      errors.push({ entry_id: a.entry_id, error: 'Failed To Load Entry Metadata' });
+      continue;
+    }
 
     const existingMetadata = currentEntry?.metadata || {};
 

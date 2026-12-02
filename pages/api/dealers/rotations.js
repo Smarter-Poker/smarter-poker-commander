@@ -133,10 +133,11 @@ async function getRotations(req, res) {
     const needsTableEnrichment = rotations.some(r => !r.commander_tables || !r.table_id);
     if (needsTableEnrichment && rotations.length > 0) {
       try {
-        const { data: venueTables } = await getSupabase()
+        const { data: venueTables, error: venueTablesErr } = await getSupabase()
           .from('commander_tables')
           .select('id, table_number, game_type, stakes, status')
           .eq('venue_id', venue_id);
+        if (venueTablesErr) console.error('[dealers/rotations] venue tables enrichment failed:', venueTablesErr.message || venueTablesErr);
         if (Array.isArray(venueTables) && venueTables.length > 0) {
           const byId = new Map(venueTables.map(t => [String(t.id), t]));
           const byNum = new Map(venueTables.map(t => [String(t.table_number), t]));

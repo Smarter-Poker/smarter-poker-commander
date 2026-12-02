@@ -295,21 +295,23 @@ async function handleCreate(req, res, staff) {
     let baseSeq = 1;
     const isAutoNumber = !memberNumber;
     if (isAutoNumber) {
-      const { data: venue } = await getSupabase()
+      const { data: venue, error: venueErr } = await getSupabase()
         .from('poker_venues')
         .select('name')
         .eq('id', venue_id)
         .maybeSingle();
+      if (venueErr) console.error('[members/index] venue lookup failed:', venueErr.message || venueErr);
 
       prefix = (venue?.name || 'CLUB')
         .replace(/[^A-Za-z]/g, '')
         .substring(0, 4)
         .toUpperCase() || 'CLUB';
 
-      const { count } = await getSupabase()
+      const { count, error: countErr } = await getSupabase()
         .from('commander_members')
         .select('id', { count: 'exact', head: true })
         .eq('venue_id', venue_id);
+      if (countErr) throw countErr;
 
       baseSeq = (count || 0) + 1;
       memberNumber = `${prefix}-${String(baseSeq).padStart(5, '0')}`;

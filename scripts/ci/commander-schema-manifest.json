@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-02",
@@ -2259,5 +2259,282 @@
       "voluntary_straddle": "boolean | null",
       "wait_for_big_blind": "boolean"
     }
-  }
+  },
+  "rpcs": {
+    "broadcast_to_home_group_roster": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id",
+        "p_title",
+        "p_body",
+        "p_include_members",
+        "p_include_followers",
+        "p_link_path"
+      ]
+    },
+    "commander_adjust_member_balances": {
+      "params": [
+        "p_member_id",
+        "p_comp_delta",
+        "p_time_delta",
+        "p_earned_delta",
+        "p_redeemed_delta"
+      ]
+    },
+    "commander_adjust_session_added_minutes": {
+      "params": [
+        "p_session_id",
+        "p_delta"
+      ]
+    },
+    "commander_adjust_table_session_payment": {
+      "params": [
+        "p_session_id",
+        "p_delta"
+      ]
+    },
+    "commander_claim_finish_position": {
+      "params": [
+        "p_entry_id",
+        "p_tournament_id",
+        "p_eliminated_by"
+      ]
+    },
+    "commander_claim_member_time_minutes": {
+      "params": [
+        "p_member_id"
+      ]
+    },
+    "commander_claim_open_seat": {
+      "params": [
+        "p_entry_id",
+        "p_tournament_id",
+        "p_expected_status"
+      ]
+    },
+    "commander_clock_write": {
+      "params": [
+        "p_tournament_id",
+        "p_clock_state",
+        "p_updates"
+      ]
+    },
+    "commander_end_table_session": {
+      "params": [
+        "p_session_id",
+        "p_ended_by"
+      ]
+    },
+    "commander_txn_award_comp": {
+      "params": [
+        "p_member_id",
+        "p_venue_id",
+        "p_log_amount",
+        "p_comp_delta",
+        "p_time_delta",
+        "p_earned_delta",
+        "p_redeemed_delta",
+        "p_type",
+        "p_reason",
+        "p_authorized_by",
+        "p_authorized_pin",
+        "p_processed_by",
+        "p_comp_category",
+        "p_notes",
+        "p_idempotency_key"
+      ]
+    },
+    "commander_txn_member_time_purchase": {
+      "params": [
+        "p_member_id",
+        "p_minutes",
+        "p_session_id",
+        "p_venue_id",
+        "p_amount_paid",
+        "p_payment_method",
+        "p_purchased_by",
+        "p_idempotency_key"
+      ]
+    },
+    "commander_txn_session_buyin": {
+      "params": [
+        "p_session_id",
+        "p_amount",
+        "p_idempotency_key"
+      ]
+    },
+    "commander_txn_tournament_addon": {
+      "params": [
+        "p_entry_id",
+        "p_tournament_id",
+        "p_chips",
+        "p_venue_id",
+        "p_amount",
+        "p_player_name",
+        "p_processed_by",
+        "p_idempotency_key"
+      ]
+    },
+    "commander_txn_tournament_rebuy": {
+      "params": [
+        "p_entry_id",
+        "p_tournament_id",
+        "p_chips",
+        "p_max_rebuys",
+        "p_level",
+        "p_venue_id",
+        "p_amount",
+        "p_player_name",
+        "p_processed_by",
+        "p_idempotency_key"
+      ]
+    },
+    "fn_a_banned_network_cannot_create_an_account": {
+      "params": [
+        "event"
+      ]
+    },
+    "fn_rate_limit_blocked": {
+      "params": [
+        "p_identifier",
+        "p_endpoint",
+        "p_identifier_type"
+      ]
+    },
+    "fn_rate_limit_hit": {
+      "params": [
+        "p_identifier",
+        "p_endpoint",
+        "p_max_requests",
+        "p_window_minutes",
+        "p_lockout_minutes",
+        "p_identifier_type"
+      ]
+    },
+    "fn_staff_pin_taken": {
+      "params": [
+        "p_venue_id",
+        "p_pin",
+        "p_exclude_id"
+      ]
+    },
+    "fn_verify_staff_pin": {
+      "params": [
+        "p_venue_id",
+        "p_pin"
+      ]
+    },
+    "get_home_group_roster": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id"
+      ]
+    },
+    "get_next_waitlist_position": {
+      "params": [
+        "p_venue_id",
+        "p_game_type",
+        "p_stakes"
+      ]
+    },
+    "increment_home_game_stats": {
+      "params": [
+        "p_game_id"
+      ]
+    },
+    "increment_table_hands": {
+      "params": [
+        "p_table_id"
+      ]
+    },
+    "issue_manual_comp": {
+      "params": [
+        "p_venue_id",
+        "p_player_id",
+        "p_amount",
+        "p_description",
+        "p_staff_id"
+      ]
+    },
+    "join_home_group": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id",
+        "p_invite_code"
+      ]
+    },
+    "leave_home_group": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id"
+      ]
+    },
+    "manage_home_group_member": {
+      "params": [
+        "p_group_id",
+        "p_member_user_id",
+        "p_action",
+        "p_caller_user_id"
+      ]
+    },
+    "redeem_comps": {
+      "params": [
+        "p_venue_id",
+        "p_player_id",
+        "p_amount",
+        "p_redemption_type",
+        "p_description",
+        "p_staff_id"
+      ]
+    },
+    "set_commander_admin_pin": {
+      "params": [
+        "p_user_id",
+        "p_pin_hash"
+      ]
+    },
+    "start_home_game_player_dm": {
+      "params": [
+        "p_game_id",
+        "p_from_user_id",
+        "p_to_user_id",
+        "p_initial_message"
+      ]
+    },
+    "start_home_group_roster_dm": {
+      "params": [
+        "p_group_id",
+        "p_from_user_id",
+        "p_to_user_id",
+        "p_initial_message"
+      ]
+    },
+    "update_leaderboard_rankings": {
+      "params": [
+        "lb_id"
+      ]
+    },
+    "verify_commander_admin_pin": {
+      "params": [
+        "p_user_id",
+        "p_pin_hash"
+      ]
+    },
+    "approve_home_game_rsvp": {
+      "params": [
+        "p_rsvp_id",
+        "p_caller_user_id",
+        "p_approve",
+        "p_note"
+      ]
+    },
+    "invite_to_home_group": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id",
+        "p_invitee_user_id"
+      ]
+    }
+  },
+  "rpcCount": 35
 }

@@ -323,13 +323,18 @@ export default async function handler(req, res) {
         // players include one who is bagged, that bagged player is the winner
         // when the other busts - searching only seated players would find
         // nobody and the tournament would never be closed out.
-        const { data: winner } = await getSupabase()
+        const { data: winner, error: winnerLookupErr } = await getSupabase()
           .from('commander_tournament_entries')
           .select('*')
           .eq('tournament_id', tournamentId)
           .in('status', ['seated', 'active', 'bagged'])
           .neq('id', entry_id)
           .maybeSingle();
+
+        if (winnerLookupErr) {
+          console.error('[eliminate.js] winner lookup failed:', winnerLookupErr.message || winnerLookupErr);
+          winnerWriteFailure = 'The Winner Could Not Be Loaded. Check The Finishing Order Before Paying Out.';
+        }
 
         if (winner) {
           // Winner payout: exactly position 1 of the same structure + pool
@@ -415,11 +420,14 @@ export default async function handler(req, res) {
       // IMPORTANT: Re-fetch tournament here - the status may have changed to 'completed'
       // if this was the last elimination. checkAndExecuteAutoBreak gates on status,
       // so using a stale 'running' snapshot would incorrectly try to break the winner's table.
-      const { data: freshTournament } = await getSupabase()
+      const { data: freshTournament, error: freshTournamentErr } = await getSupabase()
         .from('commander_tournaments')
         .select('*')
         .eq('id', tournamentId)
         .maybeSingle();
+      if (freshTournamentErr) {
+        console.error('[eliminate.js] fresh tournament lookup failed:', freshTournamentErr.message || freshTournamentErr);
+      }
 
       // --- ALTERNATE AUTO-SEAT (waitlist behavior) ---
       // While registration is still open, a bust frees a seat: the
@@ -539,11 +547,18 @@ export default async function handler(req, res) {
 
 // Field size: every non-cancelled entry (re-entries count as fresh entries).
 async function getTotalEntries(tournamentId) {
-  const { count } = await getSupabase()
+  const { count, error } = await getSupabase()
     .from('commander_tournament_entries')
     .select('id', { count: 'exact', head: true })
     .eq('tournament_id', tournamentId)
     .neq('status', 'cancelled');
+
+  if (error) {
+    console.error('[eliminate] total entries read failed', {
+      tournamentId, code: error.code, message: error.message
+    });
+    throw error;
+  }
 
   return count || 0;
 }
@@ -571,11 +586,18 @@ async function getTotalRebuys(tournamentId) {
 }
 
 async function getTotalAddons(tournamentId) {
-  const { count } = await getSupabase()
+  const { count, error } = await getSupabase()
     .from('commander_tournament_entries')
     .select('*', { count: 'exact', head: true })
     .eq('tournament_id', tournamentId)
-    .eq('addon_taken', true)
+    .eq('addon_taken', true);
+
+  if (error) {
+    console.error('[eliminate] total addons read failed', {
+      tournamentId, code: error.code, message: error.message
+    });
+    throw error;
+  }
 
   return count || 0;
 }

@@ -81,14 +81,17 @@ async function getProfile(req, res, user) {
     }
 
     // Get player preferences
-    const { data: preferences } = await getSupabase()
+    const { data: preferences, error: prefsErr } = await getSupabase()
       .from('commander_player_preferences')
       .select('*')
       .eq('player_id', user.id)
       .maybeSingle();
+    if (prefsErr) {
+      console.error('[profile] preferences lookup error:', prefsErr.message || prefsErr);
+    }
 
     // Get favorite venues (venues where player has sessions)
-    const { data: sessions } = await getSupabase()
+    const { data: sessions, error: sessionsErr } = await getSupabase()
       .from('commander_player_sessions')
       .select(`
         venue_id,
@@ -97,6 +100,9 @@ async function getProfile(req, res, user) {
       .eq('player_id', user.id)
       .order('check_in_at', { ascending: false })
       .limit(10);
+    if (sessionsErr) {
+      console.error('[profile] recent sessions lookup error:', sessionsErr.message || sessionsErr);
+    }
 
     // Count unique venues
     const venueMap = new Map();
@@ -108,11 +114,14 @@ async function getProfile(req, res, user) {
     const favoriteVenues = Array.from(venueMap.values()).slice(0, 5);
 
     // Get achievements (simplified - based on session counts)
-    const { count: sessionCount } = await getSupabase()
+    const { count: sessionCount, error: countErr } = await getSupabase()
       .from('commander_player_sessions')
       .select('id', { count: 'exact', head: true })
       .eq('player_id', user.id)
-          .limit(100)
+      .limit(100);
+    if (countErr) {
+      console.error('[profile] session count error:', countErr.message || countErr);
+    }
 
     const achievements = [];
     if (sessionCount >= 1) achievements.push({ id: 'first_session', name: 'First Session', icon: 'trophy' });

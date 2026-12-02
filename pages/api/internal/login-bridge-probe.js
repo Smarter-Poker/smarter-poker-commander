@@ -81,7 +81,13 @@ function bearerMatches(req, secret) {
 }
 
 export default async function handler(req, res) {
+  const version = process.env.VERCEL_GIT_COMMIT_SHA?.substring(0, 8) ?? 'local';
+  const requestId = (req.headers && req.headers['x-request-id'])
+    ? String(req.headers['x-request-id']).slice(0, 128)
+    : crypto.randomUUID();
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('x-request-id', requestId);
+  res.setHeader('x-commander-version', version);
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -92,6 +98,7 @@ export default async function handler(req, res) {
   if (!cronSecret && !ticketSecret) {
     return res.status(503).json({
       ok: false,
+      request_id: requestId,
       error: 'Neither SUPABASE_JWT_SECRET (hub relay ticket) nor CRON_SECRET is configured on the commander project',
     });
   }
@@ -99,7 +106,7 @@ export default async function handler(req, res) {
   const viaTicket = ticket.ok;
   const viaBearer = !viaTicket && bearerMatches(req, cronSecret);
   if (!viaTicket && !viaBearer) {
-    return res.status(401).json({ error: 'Unauthorized', ticket: ticket.reason });
+    return res.status(401).json({ error: 'Unauthorized', ticket: ticket.reason, request_id: requestId });
   }
 
   const startedAt = Date.now();
@@ -108,6 +115,7 @@ export default async function handler(req, res) {
     email: process.env.PROBE_LOGIN_EMAIL,
     password: process.env.PROBE_LOGIN_PASSWORD,
     timeoutMs: 15000,
+    requestId,
     log: (line) => lines.push(line),
   });
   const elapsedMs = Date.now() - startedAt;
@@ -120,16 +128,19 @@ export default async function handler(req, res) {
     warnings: report.warnings.map((r) => ({ name: r.name, detail: r.detail })),
     signed_in_leg: signedIn,
     elapsed_ms: elapsedMs,
+    check_latencies_ms: report.check_latencies_ms || {},
     at: new Date().toISOString(),
-    version: process.env.VERCEL_GIT_COMMIT_SHA?.substring(0, 8) ?? 'local',
+    version,
+    request_id: requestId,
     auth: viaTicket ? 'hub-ticket' : 'cron-secret',
   };
 
   if (!report.ok) {
     const failedChecks = report.failures.slice(0, 3).map((r) => `${r.name}${r.detail ? ` (${r.detail})` : ''}`);
+    const failureCodes = [...new Set(report.failures.map((r) => r.code).filter(Boolean))];
     console.error('[login-bridge-probe] FAILED\n' + report.markdown);
     await recordRun({
-      startedAt, ok: false, summary: { ...summary, failed_checks: failedChecks },
+      startedAt, ok: false, summary: { ...summary, failed_checks: failedChecks, failure_codes: failureCodes },
       error: report.failures.map((r) => `${r.leg} :: ${r.name} - ${r.detail}`).join('; ').slice(0, 500),
     });
     // Put failed_checks right after ok/failed so OpenClaw's ~120-char alert snippet
@@ -138,19 +149,22 @@ export default async function handler(req, res) {
       ok: false,
       failed: summary.failed,
       failed_checks: failedChecks,
+      ...(failureCodes.length ? { failure_codes: failureCodes } : {}),
       passed: summary.passed,
       warnings: summary.warnings,
       signed_in_leg: summary.signed_in_leg,
       elapsed_ms: summary.elapsed_ms,
+      check_latencies_ms: summary.check_latencies_ms,
       at: summary.at,
       version: summary.version,
+      request_id: summary.request_id,
       auth: summary.auth,
-      failures: report.failures.map((r) => ({ leg: r.leg, name: r.name, detail: r.detail })),
+      failures: report.failures.map((r) => ({ leg: r.leg, name: r.name, detail: r.detail, ...(r.code ? { code: r.code } : {}) })),
       markdown: report.markdown,
     });
   }
 
-  console.log(`[login-bridge-probe] ok passed=${summary.passed} warnings=${summary.warnings.length} signedIn=${signedIn} ${elapsedMs}ms`);
+  console.log(`[login-bridge-probe] ok passed=${summary.passed} warnings=${summary.warnings.length} signedIn=${signedIn} ${elapsedMs}ms req=${requestId}`);
   await recordRun({ startedAt, ok: true, summary });
   return res.status(200).json(summary);
 }

@@ -46,7 +46,7 @@ export default async function handler(req, res) {
 
     const { id: tournamentId, entryId } = req.query;
 
-    const [{ data: tournament }, { data: entry }] = await Promise.all([
+    const [{ data: tournament, error: tournamentErr }, { data: entry, error: entryErr }] = await Promise.all([
       getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id, name, status, starting_chips, late_registration_levels, current_level')
@@ -59,6 +59,15 @@ export default async function handler(req, res) {
         .eq('tournament_id', tournamentId)
         .maybeSingle()
     ]);
+
+    if (tournamentErr || entryErr) {
+      const lookupErr = tournamentErr || entryErr;
+      console.error('[promote.js] Initial lookup error:', lookupErr.message || lookupErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+      });
+    }
 
     if (!tournament || !entry) {
       return res.status(404).json({
@@ -89,7 +98,7 @@ export default async function handler(req, res) {
 
     if (tableNumber && seatNumber) {
       // Explicit seat: verify it is open.
-      const { data: occupant } = await getSupabase()
+      const { data: occupant, error: occupantErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select('id')
         .eq('tournament_id', tournamentId)
@@ -102,6 +111,13 @@ export default async function handler(req, res) {
                 .in('status', LIVE_SEAT_STATUSES)
         .neq('id', entryId)
         .maybeSingle();
+      if (occupantErr) {
+        console.error('[promote.js] Seat occupancy lookup error:', occupantErr.message || occupantErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+        });
+      }
       if (occupant) {
         return res.status(409).json({
           success: false,
@@ -151,11 +167,18 @@ export default async function handler(req, res) {
       }
       tableNumber = seat.table_number;
       seatNumber = seat.seat_number;
-      const { data: claimed } = await getSupabase()
+      const { data: claimed, error: claimedErr } = await getSupabase()
         .from('commander_tournament_entries')
         .select()
         .eq('id', entryId)
         .maybeSingle();
+      if (claimedErr) {
+        console.error('[promote.js] Claimed entry lookup error:', claimedErr.message || claimedErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Database Error' }
+        });
+      }
       promoted = claimed;
     }
 
@@ -204,11 +227,14 @@ export default async function handler(req, res) {
         // holds zero rows. commander_tournaments.venue_id is an INTEGER FK to
         // poker_venues, so the comparison was a type error, the error was
         // discarded, and every seat-ready SMS said "Your Poker Room".
-        const { data: venue } = await getSupabase()
+        const { data: venue, error: venueErr } = await getSupabase()
           .from('poker_venues')
           .select('name')
           .eq('id', tournament.venue_id)
           .maybeSingle();
+        if (venueErr) {
+          console.error('[promote.js] Venue lookup error for SMS:', venueErr.message || venueErr);
+        }
         await sendSeatNotification(
           promoted.player_phone,
           venue?.name || 'Your Poker Room',

@@ -198,11 +198,12 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Internal Server Error' });
         }
 
-        const { data: refreshed } = await getSupabase()
+        const { data: refreshed, error: refreshedErr } = await getSupabase()
           .from('commander_table_sessions')
           .select('*')
           .eq('id', id)
           .maybeSingle();
+        if (refreshedErr) console.error('[time-billing/sessions/id] refreshed session lookup failed:', refreshedErr.message || refreshedErr);
 
         return res.status(200).json({
           success: true,

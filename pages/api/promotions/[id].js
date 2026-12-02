@@ -76,7 +76,7 @@ async function getPromotion(req, res, id, staff) {
 
     if (denyCrossVenue(res, staff, promotion, 'Promotion')) return;
 
-    const { data: recentAwards } = await getSupabase()
+    const { data: recentAwards, error: awardsErr } = await getSupabase()
       .from('commander_promotion_awards')
       .select(`
         id,
@@ -90,6 +90,7 @@ async function getPromotion(req, res, id, staff) {
       .eq('promotion_id', id)
       .order('created_at', { ascending: false })
       .limit(10);
+    if (awardsErr) console.error('[promotions/id] recentAwards lookup failed:', awardsErr.message || awardsErr);
 
     return res.status(200).json({
       success: true,

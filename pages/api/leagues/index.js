@@ -121,10 +121,13 @@ async function listLeagues(req, res, staff) {
     // Get exact player counts per league (never truncated by a global .limit(100)
     // across all leagues combined - P0-12).
     const enrichedLeagues = await Promise.all((leagues || []).map(async (league) => {
-      const { count } = await getSupabase()
+      const { count, error: countErr } = await getSupabase()
         .from('commander_league_standings')
         .select('id', { count: 'exact', head: true })
         .eq('league_id', league.id);
+      if (countErr) {
+        console.error('[leagues] player count error:', countErr.message || countErr);
+      }
       return {
         ...league,
         player_count: count || 0,

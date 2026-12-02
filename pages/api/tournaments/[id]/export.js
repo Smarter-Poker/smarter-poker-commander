@@ -185,11 +185,16 @@ export default async function handler(req, res) {
  * builder expects (it reads entry.profiles.first_name / .city / .country).
  */
 async function loadEventRows(tournamentId) {
-  const { data: tournament } = await getSupabase()
+  const { data: tournament, error: tournamentErr } = await getSupabase()
     .from('commander_tournaments')
     .select('*, poker_venues:venue_id (id, name, city, state, country, address, zip, timezone)')
     .eq('id', tournamentId)
     .maybeSingle();
+
+  if (tournamentErr) {
+    console.error('[export] Tournament lookup error:', tournamentErr.message || tournamentErr);
+    throw tournamentErr;
+  }
 
   if (!tournament) return { tournament: null, entries: [], venue: null };
 
@@ -258,13 +263,17 @@ async function loadTaxEvents(tournament, entries) {
   ])];
 
   try {
-    const { data } = await getSupabase()
+    const { data, error: fallbackErr } = await getSupabase()
       .from('commander_tax_events')
       .select(COLUMNS)
       .eq('venue_id', tournament.venue_id)
       .in('event_date', days)
       .in('player_id', playerIds)
       .limit(500);
+    if (fallbackErr) {
+      console.error('[export] tax event fallback read error:', fallbackErr.message || fallbackErr);
+      return [];
+    }
     return data || [];
   } catch (e) {
     console.warn('[export] tax event fallback read failed:', e?.message || e);

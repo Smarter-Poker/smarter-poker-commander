@@ -27,6 +27,7 @@ const MANIFEST = JSON.parse(
   readFileSync(join(ROOT, 'scripts/ci/commander-schema-manifest.json'), 'utf8')
 );
 const TABLES = MANIFEST.tables;
+const RPCS = MANIFEST.rpcs || {};
 
 function stripComments(src) {
   return src
@@ -228,11 +229,117 @@ describe('Commander full PostgreSQL schema contract law', () => {
           }
         }
       }
+
+      // 3. Dynamic write objects: `const updates = { ... }; updates.foo = ...; .from(tbl).update(updates)`
+      const dynRe = /\.from\(\s*['"]([a-zA-Z0-9_]+)['"]\s*\)\s*\.(?:update|insert|upsert)\(\s*([a-zA-Z_$][a-zA-Z0-9_$]*)\s*(?:,|\))/g;
+      for (const dm of src.matchAll(dynRe)) {
+        const tbl = dm[1];
+        const varName = dm[2];
+        const cols = TABLES[tbl];
+        if (!cols) continue;
+        const before = src.slice(Math.max(0, dm.index - 2500), dm.index);
+        const declRe = new RegExp(`(?:const|let|var)\\s+${varName}\\s*=\\s*\\{([\\s\\S]{0,1200}?)\\};`, 'g');
+        let lastDecl = null;
+        let m2;
+        while ((m2 = declRe.exec(before)) !== null) lastDecl = m2;
+        if (!lastDecl) continue;
+
+        let depth = 0;
+        let cur = '';
+        const segs = [];
+        for (const ch of lastDecl[1]) {
+          if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+          else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+          if (ch === ',' && depth === 0) {
+            segs.push(cur.trim());
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur.trim()) segs.push(cur.trim());
+        for (const seg of segs) {
+          const km = seg.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:/);
+          if (km && !cols[km[1]]) {
+            violations.push(`${rel}: dynamic write init unknown ${tbl}.${km[1]} (${varName})`);
+          }
+        }
+        const afterDecl = before.slice(lastDecl.index + lastDecl[0].length);
+        const assignRe = new RegExp(`\\b${varName}\\.([a-zA-Z_][a-zA-Z0-9_]*)\\s*=`, 'g');
+        for (const am of afterDecl.matchAll(assignRe)) {
+          if (!cols[am[1]]) {
+            violations.push(`${rel}: dynamic write assign unknown ${tbl}.${am[1]} (${varName})`);
+          }
+        }
+      }
     }
 
     expect(
       [...new Set(violations)],
       `Schema contract violations against live PostgreSQL manifest:\n${[...new Set(violations)].join('\n')}`
+    ).toEqual([]);
+  });
+
+  it('every .rpc(name, { ... }) call references an installed SQL RPC and only valid top-level parameters', () => {
+    expect(Object.keys(RPCS).length).toBeGreaterThanOrEqual(30);
+    const files = [
+      ...walkSourceFiles(join(ROOT, 'pages')),
+      ...walkSourceFiles(join(ROOT, 'src')),
+    ];
+    const violations = [];
+
+    for (const file of files) {
+      const src = stripComments(readFileSync(file, 'utf8'));
+      const rel = relative(ROOT, file);
+      const rpcRe = /\.rpc\(\s*['"]([a-zA-Z0-9_]+)['"]/g;
+      for (const rm of src.matchAll(rpcRe)) {
+        const fnName = rm[1];
+        const sig = RPCS[fnName];
+        if (!sig) {
+          violations.push(`${rel}: unknown RPC "${fnName}" (add verified SQL signature to commander-schema-manifest.json)`);
+          continue;
+        }
+        // Extract immediate literal argument object if present: .rpc('name', { ... })
+        const after = src.slice(rm.index + rm[0].length);
+        const objStart = after.match(/^\s*,\s*\{/);
+        if (!objStart) continue;
+        let depth = 1;
+        let i = objStart[0].length;
+        let topBody = '';
+        let inStr = null;
+        while (i < after.length && depth > 0) {
+          const ch = after[i];
+          const prev = i > 0 ? after[i - 1] : '';
+          if (inStr) {
+            if (ch === inStr && prev !== '\\') inStr = null;
+          } else if (ch === "'" || ch === '"' || ch === '`') {
+            inStr = ch;
+          } else if (ch === '{' || ch === '[' || ch === '(') {
+            depth += 1;
+          } else if (ch === '}' || ch === ']' || ch === ')') {
+            depth -= 1;
+            if (depth === 0) break;
+          } else if (depth === 1) {
+            topBody += ch;
+          }
+          i += 1;
+        }
+        if (depth !== 0) continue;
+        const allowedParams = new Set(sig.params || []);
+        for (const seg of topBody.split(',')) {
+          const trimmed = seg.trim();
+          if (!trimmed || trimmed.startsWith('...')) continue;
+          const km = trimmed.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*:/);
+          if (km && !allowedParams.has(km[1])) {
+            violations.push(`${rel}: RPC ${fnName} called with unknown parameter "${km[1]}" (allowed: ${(sig.params || []).join(', ')})`);
+          }
+        }
+      }
+    }
+
+    expect(
+      [...new Set(violations)],
+      `RPC contract violations against SQL manifest:\n${[...new Set(violations)].join('\n')}`
     ).toEqual([]);
   });
 });

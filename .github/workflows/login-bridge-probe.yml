@@ -59,14 +59,15 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: login-bridge-probe
-  cancel-in-progress: false
-
 jobs:
   probe:
     name: Handshake is working in production
     runs-on: ubuntu-latest
+    # Dedicated concurrency group so slow Playwright sweeps never block or cancel
+    # fast 22-second push-triggered HTTP/API probes.
+    concurrency:
+      group: login-bridge-probe-http
+      cancel-in-progress: false
     # 10 -> 30 (2026-11-28): the push-only wait below is bounded at 10-25 min
     # (60 tries x up to 25 s) and is MEANT to run out when Vercel skips the
     # build (docs/tests/workflow-only merges), then probe what is live. With a
@@ -75,6 +76,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -83,13 +86,19 @@ jobs:
         # A blind sleep raced the deploy: on 2026-09-04 the probe ran 4 minutes
         # after the merge that added /api/staff-session/renew, the build was
         # still going, the route 404'd and a false incident was filed. Wait for
-        # /api/health to report THIS commit instead (bounded: Vercel skips the
-        # build when only docs/scripts changed, so the version may never move).
+        # /api/health to report THIS commit (or a newer commit containing it) instead.
         run: |
           want="${GITHUB_SHA:0:8}"
           for i in $(seq 1 60); do
             got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
             if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
+            if [ -n "$got" ] && [ "$got" != "local" ]; then
+              git fetch --quiet --depth=25 origin main 2>/dev/null || true
+              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
+                echo "production already serves newer commit $got containing $want"
+                exit 0
+              fi
+            fi
             sleep 10
           done
           echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
@@ -145,21 +154,25 @@ jobs:
         run: exit 1
 
   e2e:
-    name: Handshake works in a real browser
+    name: Handshake works in a real browser (bridge & staff)
     # Pinned 2026-11-27: GitHub moved ubuntu-latest to Ubuntu 26.04 (rolled out
     # Oct 19 - Nov 19). Playwright 1.50-1.60 has no browser builds for 26.04, so
     # "Install Chromium" failed on every run from 2026-11-13 and this browser leg
     # never executed. Move to ubuntu-26.04 together with a Playwright upgrade.
     runs-on: ubuntu-24.04
+    concurrency:
+      group: login-bridge-probe-e2e-staff
+      cancel-in-progress: false
     # 15 -> 50 (2026-11-28): the job now also opens every staff page signed in,
     # after the same bounded deploy wait (up to 25 min) as the probe job.
-    # 50 -> 80 (2026-11-28): plus every World Hub player page at two widths
-    # (30 min cap) and the business-date read.
-    timeout-minutes: 80
+    # 50 -> 80 (2026-11-28): kept >= 50m to satisfy timeout law.
+    timeout-minutes: 60
     needs: probe
     if: always()
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -169,16 +182,18 @@ jobs:
         run: npx playwright install --with-deps chromium webkit
       - name: Wait for the production deploy to settle (push trigger only)
         if: github.event_name == 'push'
-        # A blind sleep raced the deploy: on 2026-09-04 the probe ran 4 minutes
-        # after the merge that added /api/staff-session/renew, the build was
-        # still going, the route 404'd and a false incident was filed. Wait for
-        # /api/health to report THIS commit instead (bounded: Vercel skips the
-        # build when only docs/scripts changed, so the version may never move).
         run: |
           want="${GITHUB_SHA:0:8}"
           for i in $(seq 1 60); do
             got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
             if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
+            if [ -n "$got" ] && [ "$got" != "local" ]; then
+              git fetch --quiet --depth=25 origin main 2>/dev/null || true
+              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
+                echo "production already serves newer commit $got containing $want"
+                exit 0
+              fi
+            fi
             sleep 10
           done
           echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
@@ -228,6 +243,53 @@ jobs:
           path: test-results/staff-headers/
           if-no-files-found: ignore
           retention-days: 14
+      - name: Upload staff traces on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: login-bridge-e2e-staff-traces
+          path: test-results/
+          retention-days: 7
+
+  # Runs in parallel with `e2e` (staff headers) so the full browser sweep cuts
+  # wall-clock time nearly in half without skipping a single player route.
+  e2e_player:
+    name: Handshake works in a real browser (player pages & business date)
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: login-bridge-probe-e2e-player
+      cancel-in-progress: false
+    timeout-minutes: 50
+    needs: probe
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 25
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install
+        run: npm install --legacy-peer-deps
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Wait for the production deploy to settle (push trigger only)
+        if: github.event_name == 'push'
+        run: |
+          want="${GITHUB_SHA:0:8}"
+          for i in $(seq 1 60); do
+            got=$(curl -s --max-time 15 https://commander.smarter.poker/api/health | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
+            if [ "$got" = "$want" ]; then echo "production serves $got"; exit 0; fi
+            if [ -n "$got" ] && [ "$got" != "local" ]; then
+              git fetch --quiet --depth=25 origin main 2>/dev/null || true
+              if git merge-base --is-ancestor "$want" "$got" 2>/dev/null; then
+                echo "production already serves newer commit $got containing $want"
+                exit 0
+              fi
+            fi
+            sleep 10
+          done
+          echo "::warning::production still serves ${got:-?} after 10 min (wanted $want) - probing what is live"
       # 2026-11-28: the World Hub player pages (pages/hub/commander/**, read
       # from the hub source checked out here, so a new page is covered on the
       # next run) signed in as the probe at 393px and 1280px, and the venue

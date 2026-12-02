@@ -342,11 +342,12 @@ async function generateW2G(req, res, staff) {
 
     let playerName = extractNotePlayerName(event.notes) || 'Unknown Player';
     if (event.player_id) {
-      const { data: profile } = await getSupabase()
+      const { data: profile, error: profileErr } = await getSupabase()
         .from('profiles')
         .select('display_name, full_name')
         .eq('id', event.player_id)
         .maybeSingle();
+      if (profileErr) console.error('[tax/w2g] profile lookup failed:', profileErr.message || profileErr);
       if (profile?.full_name || profile?.display_name) {
         playerName = profile.full_name || profile.display_name;
       }

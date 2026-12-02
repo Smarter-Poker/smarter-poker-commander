@@ -377,10 +377,13 @@ export default async function handler(req, res) {
       let resolvedPlayerName = primaryEntry?.player_name || '';
 
       if (!resolvedVenueId || !resolvedPlayerName) {
-        const { data: members } = await supabase
+        const { data: members, error: membersErr } = await supabase
           .from('commander_members')
           .select('id, venue_id, first_name, last_name, phone')
           .limit(500);
+        if (membersErr) {
+          console.error('[twilio-inbound] member lookup error:', membersErr.message || membersErr);
+        }
 
         const matchedMember = (members || []).find(
           (m) => normalizePhoneLast10(m.phone) === last10

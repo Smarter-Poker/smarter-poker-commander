@@ -210,11 +210,14 @@ async function forceCloseRoom(req, res, staff) {
       .limit(500);
     if (sessionsFetchErr) throw sessionsFetchErr;
 
-    const { data: venueSettings } = await supabase
+    const { data: venueSettings, error: venueSettingsErr } = await supabase
       .from('commander_venue_settings')
       .select('time_billing_rate')
       .eq('venue_id', venueId)
       .maybeSingle();
+    if (venueSettingsErr) {
+      console.error('[close-day] Venue settings lookup error:', venueSettingsErr.message || venueSettingsErr);
+    }
     const defaultHourlyRate = Number.isFinite(Number(venueSettings?.time_billing_rate))
       ? Number(venueSettings.time_billing_rate)
       : 0;

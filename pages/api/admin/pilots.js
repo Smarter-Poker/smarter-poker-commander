@@ -96,7 +96,8 @@ export default async function handler(req, res) {
           status: 'active',
           pilot_start_date: new Date().toISOString(),
         };
-        if (notes) insertRow.notes = String(notes).slice(0, 2000);
+        // commander_pilot_venues stores free-form pilot notes in final_assessment (no `notes` column).
+        if (notes) insertRow.final_assessment = String(notes).slice(0, 2000);
 
         const { data, error } = await supabase
           .from('commander_pilot_venues')

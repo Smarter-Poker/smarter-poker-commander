@@ -70,11 +70,15 @@ export default async function handler(req, res) {
       const rawRate = session.rate_per_hour;
       let ratePerHour = (rawRate !== null && rawRate !== undefined && rawRate !== '') ? Number(rawRate) : NaN;
       if (!Number.isFinite(ratePerHour) || ratePerHour <= 0) {
-        const { data: settings } = await getSupabase()
+        const { data: settings, error: settingsErr } = await getSupabase()
           .from('commander_venue_settings')
           .select('time_billing_rate')
           .eq('venue_id', session.venue_id)
           .maybeSingle();
+        if (settingsErr) {
+          console.error('[time-billing/stop] venue settings lookup failed:', settingsErr.message || settingsErr);
+          return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
+        }
         const venueRate = Number(settings?.time_billing_rate);
         ratePerHour = Number.isFinite(venueRate) && venueRate >= 0 ? venueRate : 0;
       }
@@ -130,18 +134,19 @@ export default async function handler(req, res) {
 
       if (compPlayerId && billableMinutes > 0) {
         try {
-          const { data: compSettings } = await getSupabase()
+          const { data: compSettings, error: compSettingsErr } = await getSupabase()
             .from('commander_venue_settings')
             .select('auto_comp_rate')
             .eq('venue_id', session.venue_id)
             .maybeSingle();
+          if (compSettingsErr) console.error('[time-billing/stop] compSettings lookup failed:', compSettingsErr.message || compSettingsErr);
 
           const autoCompRate = Number(compSettings?.auto_comp_rate);
           if (Number.isFinite(autoCompRate) && autoCompRate > 0) {
             const compAward = Math.round((billableMinutes / 60) * autoCompRate * 100) / 100;
             if (compAward > 0) {
               const autoCompTag = `[AUTO-COMP:${session.id}]`;
-              const { data: existingComp } = await getSupabase()
+              const { data: existingComp, error: existingCompErr } = await getSupabase()
                 .from('commander_comp_transactions')
                 .select('id')
                 .eq('venue_id', session.venue_id)
@@ -150,52 +155,58 @@ export default async function handler(req, res) {
                 .limit(1)
                 .maybeSingle();
 
-              if (!existingComp) {
-                const { data: existingBalance } = await getSupabase()
+              if (existingCompErr) {
+                console.error('[time-billing/stop] existingComp lookup failed:', existingCompErr.message || existingCompErr);
+              } else if (!existingComp) {
+                const { data: existingBalance, error: existingBalanceErr } = await getSupabase()
                   .from('commander_comp_balances')
                   .select('current_balance, lifetime_earned, lifetime_redeemed')
                   .eq('venue_id', session.venue_id)
                   .eq('player_id', compPlayerId)
                   .maybeSingle();
 
-                const nextBalance = Math.round(((Number(existingBalance?.current_balance) || 0) + compAward) * 100) / 100;
-                const nextLifetime = Math.round(((Number(existingBalance?.lifetime_earned) || 0) + compAward) * 100) / 100;
-                const nowIso = endedAt.toISOString();
-
-                const { error: balErr } = await getSupabase()
-                  .from('commander_comp_balances')
-                  .upsert(
-                    {
-                      venue_id: session.venue_id,
-                      player_id: compPlayerId,
-                      current_balance: nextBalance,
-                      lifetime_earned: nextLifetime,
-                      lifetime_redeemed: Number(existingBalance?.lifetime_redeemed) || 0,
-                      last_earned_at: nowIso,
-                      updated_at: nowIso,
-                    },
-                    { onConflict: 'venue_id,player_id' }
-                  );
-
-                if (balErr) {
-                  console.warn('Auto-comp balance upsert warning:', balErr?.message || balErr);
+                if (existingBalanceErr) {
+                  console.error('[time-billing/stop] existingBalance lookup failed:', existingBalanceErr.message || existingBalanceErr);
                 } else {
-                  const { error: txErr } = await getSupabase()
-                    .from('commander_comp_transactions')
-                    .insert({
-                      venue_id: session.venue_id,
-                      player_id: compPlayerId,
-                      transaction_type: 'earn',
-                      amount: compAward,
-                      balance_after: nextBalance,
-                      description: `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr) ${autoCompTag}`,
-                      approved_by: (staff && staff !== true && staff.id) ? staff.id : null,
-                    });
+                  const nextBalance = Math.round(((Number(existingBalance?.current_balance) || 0) + compAward) * 100) / 100;
+                  const nextLifetime = Math.round(((Number(existingBalance?.lifetime_earned) || 0) + compAward) * 100) / 100;
+                  const nowIso = endedAt.toISOString();
 
-                  if (txErr) {
-                    console.warn('Auto-comp transaction insert warning:', txErr?.message || txErr);
+                  const { error: balErr } = await getSupabase()
+                    .from('commander_comp_balances')
+                    .upsert(
+                      {
+                        venue_id: session.venue_id,
+                        player_id: compPlayerId,
+                        current_balance: nextBalance,
+                        lifetime_earned: nextLifetime,
+                        lifetime_redeemed: Number(existingBalance?.lifetime_redeemed) || 0,
+                        last_earned_at: nowIso,
+                        updated_at: nowIso,
+                      },
+                      { onConflict: 'venue_id,player_id' }
+                    );
+
+                  if (balErr) {
+                    console.warn('Auto-comp balance upsert warning:', balErr?.message || balErr);
                   } else {
-                    autoCompAwarded = compAward;
+                    const { error: txErr } = await getSupabase()
+                      .from('commander_comp_transactions')
+                      .insert({
+                        venue_id: session.venue_id,
+                        player_id: compPlayerId,
+                        transaction_type: 'earn',
+                        amount: compAward,
+                        balance_after: nextBalance,
+                        description: `Seat-Time Auto-Comp (${billableMinutes} Min @ $${autoCompRate}/Hr) ${autoCompTag}`,
+                        approved_by: (staff && staff !== true && staff.id) ? staff.id : null,
+                      });
+
+                    if (txErr) {
+                      console.warn('Auto-comp transaction insert warning:', txErr?.message || txErr);
+                    } else {
+                      autoCompAwarded = compAward;
+                    }
                   }
                 }
               }

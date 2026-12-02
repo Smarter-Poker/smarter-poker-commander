@@ -40,22 +40,24 @@ export default async function handler(req, res) {
 
       if (req.method === 'GET') {
         // Get table
-        const { data: table } = await getSupabase()
+        const { data: table, error: tableErr } = await getSupabase()
           .from('commander_tables')
           .select('*')
           .eq('venue_id', staff.venue_id)
           .eq('table_number', parsedTableNum)
           .maybeSingle();
+        if (tableErr) throw tableErr;
 
         if (!table) return res.status(404).json({ success: false, error: 'Table Not Found' });
 
         // Get seats
-        const { data: seats } = await getSupabase()
+        const { data: seats, error: seatsErr } = await getSupabase()
           .from('commander_table_seats')
           .select('*')
           .eq('venue_id', staff.venue_id)
           .eq('table_number', parsedTableNum)
           .order('seat_number');
+        if (seatsErr) throw seatsErr;
 
         // If tournament mode, fetch tournament info
         let tournament = null;
@@ -72,7 +74,7 @@ export default async function handler(req, res) {
         // If cash mode, fetch active game info (must-move status)
         let game = null;
         if (table.mode === 'cash') {
-          const { data: g } = await getSupabase()
+          const { data: g, error: gErr } = await getSupabase()
             .from('commander_games')
             .select('id, game_type, stakes, status, is_must_move, parent_game_id')
             .eq('table_id', table.id)
@@ -80,6 +82,7 @@ export default async function handler(req, res) {
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle();
+          if (gErr) console.error('[tables/by-number] active game lookup failed:', gErr.message || gErr);
           game = g || null;
         }
 

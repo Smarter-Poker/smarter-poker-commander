@@ -206,12 +206,17 @@ async function teardownTableCashState({ venueId, tableId, tableNumber, closedGam
 }
 
 async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId, venueId }) {
-  const { data: table } = await getSupabase()
+  const { data: table, error: tableErr } = await getSupabase()
     .from('commander_tables')
     .select('*')
     .eq('id', tableId)
     .eq('venue_id', venueId)
     .maybeSingle();
+
+  if (tableErr) {
+    console.error('[table-assignments] Table lookup error:', tableErr.message || tableErr);
+    return { status: 500, body: { success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } } };
+  }
 
   if (!table) {
     return { status: 404, body: { success: false, error: { code: 'NOT_FOUND', message: 'Table Not Found' } } };
@@ -279,12 +284,17 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
 
   if (mode === 'cash') {
     // Check for an already-active game on this table so we never wipe a running matching game
-    const { data: existingGames } = await getSupabase()
+    const { data: existingGames, error: existingGamesErr } = await getSupabase()
       .from('commander_games')
       .select('id, game_type, stakes, status')
       .eq('table_id', tableId)
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'running', 'active']);
+
+    if (existingGamesErr) {
+      console.error('[table-assignments] Existing games lookup error:', existingGamesErr.message || existingGamesErr);
+      return { status: 500, body: { success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } } };
+    }
 
     const matchingGame = (existingGames || []).find(g =>
       normalizeGameKey(g.game_type) === normalizedGame &&
@@ -350,12 +360,16 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
   } else {
     // Switching to inactive or tournament: close active cash games, vacate seats, clear table_seats, end ALL sessions
     const nowIso = new Date().toISOString();
-    const { data: openGames } = await getSupabase()
+    const { data: openGames, error: openGamesErr } = await getSupabase()
       .from('commander_games')
       .select('id')
       .eq('table_id', tableId)
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'running', 'active']);
+    if (openGamesErr) {
+      console.error('[table-assignments] Open games lookup error:', openGamesErr.message || openGamesErr);
+      return { status: 500, body: { success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } } };
+    }
     await teardownTableCashState({
       venueId,
       tableId,
@@ -476,12 +490,20 @@ async function handleClose(req, res, venueId) {
     });
   }
 
-  const { data: table } = await getSupabase()
+  const { data: table, error: tableErr } = await getSupabase()
     .from('commander_tables')
     .select('*')
     .eq('id', table_id)
     .eq('venue_id', venueId)
     .maybeSingle();
+
+  if (tableErr) {
+    console.error('[table-assignments] Close table lookup error:', tableErr.message || tableErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DATABASE_ERROR', message: 'Database Error' },
+    });
+  }
 
   if (!table) {
     return res.status(404).json({
@@ -526,12 +548,20 @@ async function handleClose(req, res, venueId) {
   }
 
   const nowIso = new Date().toISOString();
-  const { data: openGames } = await getSupabase()
+  const { data: openGames, error: openGamesErr } = await getSupabase()
     .from('commander_games')
     .select('id')
     .eq('table_id', table_id)
     .eq('venue_id', venueId)
     .in('status', ['waiting', 'running', 'active']);
+
+  if (openGamesErr) {
+    console.error('[table-assignments] Close open games lookup error:', openGamesErr.message || openGamesErr);
+    return res.status(500).json({
+      success: false,
+      error: { code: 'DATABASE_ERROR', message: 'Database Error' },
+    });
+  }
 
   await teardownTableCashState({
     venueId,

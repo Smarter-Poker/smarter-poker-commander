@@ -132,12 +132,13 @@ async function handleGet(req, res, staff) {
       // 12-table room fills. The truncated tail silently read as empty seats,
       // so the lobby board under-counted a busy room.
       try {
-        const { data: seats } = await getSupabase()
+        const { data: seats, error: seatsErr } = await getSupabase()
           .from('commander_table_seats')
           .select('table_number, seat_number, status, player_name, seated_at')
           .eq('venue_id', venue_id)
           .eq('status', 'occupied')
           .limit(5000);
+        if (seatsErr) console.error('[tables] seats lookup failed:', seatsErr.message || seatsErr);
         // Merge seats into table data
         if (seats && data) {
           const seatsByTable = {};
@@ -157,12 +158,13 @@ async function handleGet(req, res, staff) {
       // array, which stays authoritative for WHICH seats are taken when it has
       // rows.
       try {
-        const { data: liveSessions } = await getSupabase()
+        const { data: liveSessions, error: liveSessionsErr } = await getSupabase()
           .from('commander_table_sessions')
           .select('table_number')
           .eq('venue_id', venue_id)
           .in('status', ['active', 'paused', 'meal_break'])
           .limit(5000);
+        if (liveSessionsErr) console.error('[tables] liveSessions lookup failed:', liveSessionsErr.message || liveSessionsErr);
         if (liveSessions && data) {
           const countByTable = {};
           liveSessions.forEach(s => {
@@ -184,11 +186,12 @@ async function handleGet(req, res, staff) {
       try {
         const tournamentIds = [...new Set((data || []).filter(t => t.tournament_id).map(t => t.tournament_id))];
         if (tournamentIds.length > 0) {
-          const { data: tournaments } = await getSupabase()
+          const { data: tournaments, error: tournamentsErr } = await getSupabase()
             .from('commander_tournaments')
             .select('id, name, status, buyin_amount, buyin_fee, current_level, players_remaining, current_entries, starting_chips, tournament_type')
             .in('id', tournamentIds)
             .limit(100);
+          if (tournamentsErr) console.error('[tables] tournaments lookup failed:', tournamentsErr.message || tournamentsErr);
           if (tournaments) {
             const tournMap = Object.fromEntries(tournaments.map(t => [t.id, t]));
             data = data.map(t => t.tournament_id ? { ...t, tournament: tournMap[t.tournament_id] || null } : t);
@@ -270,10 +273,17 @@ async function handlePost(req, res, _authResult) {
         });
       }
 
-      const { data: existingRows } = await getSupabase()
+      const { data: existingRows, error: existingRowsErr } = await getSupabase()
         .from('commander_tables')
         .select('table_number')
         .eq('venue_id', venue_id);
+      if (existingRowsErr) {
+        console.error('[tables] existing tables lookup failed:', existingRowsErr.message || existingRowsErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Existing Tables' }
+        });
+      }
       const existingSet = new Set((existingRows || []).map(r => Number(r.table_number)));
 
       const toInsert = [];
@@ -349,12 +359,19 @@ async function handlePost(req, res, _authResult) {
     }
 
     // Check if table number already exists at venue
-    const { data: existing } = await getSupabase()
+    const { data: existing, error: existingErr } = await getSupabase()
       .from('commander_tables')
       .select('id')
       .eq('venue_id', venue_id)
       .eq('table_number', table_number)
       .maybeSingle();
+    if (existingErr) {
+      console.error('[tables] duplicate table check failed:', existingErr.message || existingErr);
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Table Number' }
+      });
+    }
 
     if (existing) {
       return res.status(400).json({

@@ -64,10 +64,13 @@ export default async function handler(req, res) {
         const reviewerIds = [...new Set((data || []).map(r => r.reviewer_id).filter(Boolean))];
         const reviewerMap = {};
         if (reviewerIds.length > 0) {
-          const { data: reviewers } = await getSupabase()
+          const { data: reviewers, error: reviewersErr } = await getSupabase()
             .from('profiles')
             .select('id, display_name, avatar_url')
             .in('id', reviewerIds);
+          if (reviewersErr) {
+            console.error('[venues/reviews] reviewers lookup error:', reviewersErr.message || reviewersErr);
+          }
           (reviewers || []).forEach(p => { reviewerMap[p.id] = p; });
         }
 
@@ -127,12 +130,17 @@ export default async function handler(req, res) {
         }
 
         // Check if user already reviewed this venue
-        const { data: existing } = await getSupabase()
+        const { data: existing, error: existingErr } = await getSupabase()
           .from('commander_venue_reviews')
           .select('id')
           .eq('venue_id', id)
           .eq('reviewer_id', user.id)
           .maybeSingle();
+
+        if (existingErr) {
+          console.error('[venues/reviews] existing review check error:', existingErr.message || existingErr);
+          throw existingErr;
+        }
 
         if (existing) {
           // Update existing review
@@ -185,13 +193,15 @@ export default async function handler(req, res) {
         if (error) throw error;
 
         // Update venue review count and rating
-        const { data: allReviews } = await getSupabase()
+        const { data: allReviews, error: allReviewsErr } = await getSupabase()
           .from('commander_venue_reviews')
           .select('overall_rating')
           .eq('venue_id', id)
           .eq('is_published', true);
 
-        if (allReviews && allReviews.length > 0) {
+        if (allReviewsErr) {
+          console.error('[venues/reviews] rating recalculation lookup error:', allReviewsErr.message || allReviewsErr);
+        } else if (allReviews && allReviews.length > 0) {
           const avgRating = allReviews.reduce((sum, r) => sum + r.overall_rating, 0) / allReviews.length;
           await getSupabase()
             .from('poker_venues')

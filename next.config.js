@@ -34,6 +34,7 @@ const nextConfig = {
   assetPrefix: COMMANDER_ASSET_PREFIX || undefined,
   env: {
     NEXT_PUBLIC_COMMANDER_ASSET_PREFIX: COMMANDER_ASSET_PREFIX,
+    NEXT_PUBLIC_COMMANDER_VERSION: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8),
   },
 
   // ─── Serverless Bundle Slimming ────────────────────────────────────────────────────
@@ -177,6 +178,17 @@ const nextConfig = {
         source: '/commander/tournaments/:id',
         destination: '/commander/td/:id',
         permanent: false,
+      },
+    ];
+  },
+  async headers() {
+    const version = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8);
+    return [
+      {
+        source: '/api/:path*',
+        headers: [
+          { key: 'x-commander-version', value: version },
+        ],
       },
     ];
   },

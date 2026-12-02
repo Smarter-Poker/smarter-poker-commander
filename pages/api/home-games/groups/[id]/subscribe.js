@@ -77,12 +77,17 @@ async function subscribe(req, res, groupId, userId) {
     }
 
     // Check membership
-    const { data: membership } = await getSupabase()
+    const { data: membership, error: membershipErr } = await getSupabase()
       .from('commander_home_members')
       .select('id, status')
       .eq('group_id', groupId)
       .eq('user_id', userId)
       .maybeSingle();
+
+    if (membershipErr) {
+      console.error('[home-games/subscribe] membership check error:', membershipErr.message || membershipErr);
+      return res.status(500).json({ success: false, error: 'Failed To Verify Group Membership' });
+    }
 
     if (!membership || membership.status !== 'approved') {
       return res.status(403).json({ success: false, error: 'You Are Not A Member Of This Group' });

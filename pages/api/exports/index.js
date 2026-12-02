@@ -200,11 +200,12 @@ async function createExport(req, res, staff) {
 
     await processExport(exportJob.id);
 
-    const { data: updatedJob } = await getSupabase()
+    const { data: updatedJob, error: updatedJobErr } = await getSupabase()
       .from('commander_export_jobs')
       .select(EXPORT_LIST_COLUMNS)
       .eq('id', exportJob.id)
       .maybeSingle();
+    if (updatedJobErr) console.error('[exports] updatedJob lookup failed:', updatedJobErr.message || updatedJobErr);
 
     const safeJob = decorateExportRow(updatedJob || exportJob);
 
@@ -238,11 +239,12 @@ async function processExport(exportId) {
       .update({ status: 'processing', started_at: new Date().toISOString() })
       .eq('id', exportId);
 
-    const { data: job } = await sb
+    const { data: job, error: jobErr } = await sb
       .from('commander_export_jobs')
       .select('*')
       .eq('id', exportId)
       .maybeSingle();
+    if (jobErr) throw jobErr;
 
     if (!job) return;
 
