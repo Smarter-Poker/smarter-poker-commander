@@ -16,12 +16,10 @@ import Pagination from '../../../src/components/commander/shared/Pagination';
 import { useCommanderSync, broadcastChange } from '../../../src/lib/commander/useCommanderSync';
 import {
   Loader2, Users, UserPlus, ArrowLeft, ArrowRight, ArrowRightLeft,
-  PhoneCall, Armchair, SkipForward, Trash2, MessageSquare, Phone,
-  X, Settings, Upload, Plus, Trash, GripVertical, CheckCircle,
-  Search, ArrowUp, ArrowDown, Clock, Pause, Play, AlertTriangle, RefreshCw, UserX, Volume2
+  MessageSquare, Phone, X, Settings, Plus, CheckCircle,
+  Search, Clock, Pause, Play, AlertTriangle, RefreshCw,
 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import DealerTicker from '../../../src/components/commander/shared/DealerTicker';
 import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
@@ -35,13 +33,24 @@ import ClubArenaTableFelt, {
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
 } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData } from '../../../src/lib/commander/apiShape';
-import { playSeatCall } from '../../../src/lib/commander/soundEngine';
-import { announceSeatReady } from '../../../src/lib/commander/paAnnouncer';
 
+const DealerTicker = dynamic(() => import('../../../src/components/commander/shared/DealerTicker'), { ssr: false });
 const SkeletonDark = dynamic(() => import('../../../src/components/ui/SkeletonDark'), { ssr: false });
 const AddPlayerModal = dynamic(() => import('../../../src/components/commander/waitlist/AddPlayerModal'), { ssr: false });
 const TableChangeDrawer = dynamic(() => import('../../../src/components/commander/waitlist/TableChangeDrawer'), { ssr: false });
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
+const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
+
+const playSeatCall = () => {
+  import('../../../src/lib/commander/soundEngine')
+    .then((m) => m.playSeatCall?.())
+    .catch(() => {});
+};
+const triggerAnnounceSeatReady = (payload, opts) => (
+  import('../../../src/lib/commander/paAnnouncer')
+    .then((m) => Boolean(m.announceSeatReady?.(payload, opts)))
+    .catch(() => false)
+);
 
 // Seat Player badges scale with the seat box; ~658px is its width in the 700px modal on desktop.
 const sp = seatScale(658);
@@ -232,7 +241,7 @@ export default function WaitlistDesk() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const searchInputRef = useRef(null);
-  const preSettingsCustomRef = useRef(null);
+  const initialCustomRef = useRef(null);
   const waitlistsRef = useRef([]);
   const handleCallRef = useRef(null);
 
@@ -332,6 +341,35 @@ export default function WaitlistDesk() {
     }
   };
 
+  // P0-3: Upload via commanderFetch('/api/commander/settings/logo') as base64 JSON (works for PIN staff!)
+  const handleUploadDeskLogo = async (file) => {
+    const base64Data = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const idx = result.indexOf(',');
+        resolve(idx >= 0 ? result.slice(idx + 1) : result);
+      };
+      reader.onerror = () => reject(new Error('Failed To Read Image File'));
+      reader.readAsDataURL(file);
+    });
+    const res = await commanderFetch('/api/commander/settings/logo', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        data: base64Data,
+        filename: file.name || 'logo.png',
+        contentType: file.type || 'image/png',
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    const uploadedUrl = apiData(json).club_logo_url || json.url;
+    if (res.ok && json.success && uploadedUrl) {
+      return { ok: true, url: uploadedUrl };
+    }
+    return { ok: false, error: `Upload Failed: ${extractApiError(json, `Request Failed (${res.status})`)}` };
+  };
+
   const callTimeoutRef = useRef(callTimeoutMinutes);
   useEffect(() => { callTimeoutRef.current = callTimeoutMinutes; }, [callTimeoutMinutes]);
 
@@ -422,9 +460,9 @@ export default function WaitlistDesk() {
         setShowAddWalkIn(false);
         setShowAddGame(false);
         setEditGame(null);
-        if (preSettingsCustomRef.current) {
-          setCustom(preSettingsCustomRef.current);
-          preSettingsCustomRef.current = null;
+        if (initialCustomRef.current) {
+          setCustom(initialCustomRef.current);
+          initialCustomRef.current = null;
         }
         setShowSettings(false);
         setShowTableChanges(false);
@@ -490,7 +528,7 @@ export default function WaitlistDesk() {
         showBanner('sent', `${titleCase(entry.player_name)} Marked Called (${nextCount}x)`);
       }
       playSeatCall();
-      announceSeatReady(
+      triggerAnnounceSeatReady(
         {
           playerName: entry.player_name,
           gameLabel: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
@@ -1259,7 +1297,7 @@ export default function WaitlistDesk() {
             </button>
             <button
               type="button"
-              onClick={() => { preSettingsCustomRef.current = custom; setShowSettings(true); }}
+              onClick={() => { initialCustomRef.current = custom; setShowSettings(true); }}
               style={{ ...makeBtn(c), padding: '7px 10px' }}
               title="Customize Desk"
               aria-label="Customize Desk"
@@ -1560,117 +1598,44 @@ export default function WaitlistDesk() {
                               )}
                             </div>
 
-                            {/* Expanded Action Bar */}
+                            {/* Expanded Action Bar (Lazy-Loaded) */}
                             {isSelected && (
-                              <div style={{
-                                display: 'flex', padding: '8px 10px', gap: '6px',
-                                background: '#0A1829', borderBottom: `2px solid ${c.borderColor}`,
-                                flexWrap: 'wrap'
-                              }}>
-                                {!isCheckedIn && (
-                                  <button
-                                    type="button"
-                                    disabled={actionLock === entry.id}
-                                    onClick={(e) => { e.stopPropagation(); handleCheckIn(entry); }}
-                                    style={makeActionBtnGreen()}
-                                  >
-                                    <CheckCircle size={14} /> Mark Arrived
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); handleCall(entry); }}
-                                  disabled={callLoading === entry.id || actionLock === entry.id}
-                                  style={makeActionBtn(c)}
-                                >
-                                  {callLoading === entry.id ? <Loader2 size={14} className="animate-spin" /> : <PhoneCall size={14} />}
-                                  {isCalled ? 'Re-Call SMS' : 'Call SMS'}
-                                </button>
-                                {isCalled && (
-                                  <button
-                                    type="button"
-                                    disabled={actionLock === entry.id}
-                                    onClick={(e) => { e.stopPropagation(); handleHoldExtend(entry, 5); }}
-                                    style={makeActionBtn(c)}
-                                  >
-                                    <Clock size={14} /> Hold +5m
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={actionLock === entry.id}
-                                  onClick={(e) => { e.stopPropagation(); setSeatModal(entry); }}
-                                  style={makeActionBtnGreen()}
-                                >
-                                  <Armchair size={14} /> Seat Player
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={actionLock === entry.id}
-                                  onClick={(e) => { e.stopPropagation(); handlePass(entry); }}
-                                  style={makeActionBtn(c)}
-                                >
-                                  <SkipForward size={14} /> Pass
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const spoken = announceSeatReady({
-                                      playerName: entry.player_name,
-                                      gameLabel: `${String(entry.game_type || '').toUpperCase()} ${entry.stakes || ''}`.trim(),
-                                      stakes: entry.stakes,
-                                      force: true
-                                    });
+                              <WaitlistSecondaryModals
+                                section="playerActions"
+                                entry={entry}
+                                entries={entries}
+                                entryIdx={entryIdx}
+                                isCheckedIn={isCheckedIn}
+                                isCalled={isCalled}
+                                custom={c}
+                                actionLock={actionLock}
+                                callLoading={callLoading}
+                                canMoveUp={!isCalled && entryIdx > 0 && sameSortTier(entry, entries[entryIdx - 1])}
+                                canMoveDown={!isCalled && entryIdx < entries.length - 1 && sameSortTier(entry, entries[entryIdx + 1])}
+                                onCheckIn={handleCheckIn}
+                                onCall={handleCall}
+                                onHoldExtend={handleHoldExtend}
+                                onSeat={setSeatModal}
+                                onPass={handlePass}
+                                onAnnouncePa={(targetEntry, displayName) => {
+                                  triggerAnnounceSeatReady({
+                                    playerName: targetEntry.player_name,
+                                    gameLabel: `${String(targetEntry.game_type || '').toUpperCase()} ${targetEntry.stakes || ''}`.trim(),
+                                    stakes: targetEntry.stakes,
+                                    force: true,
+                                  }).then((spoken) => {
                                     showBanner(
                                       'sent',
                                       spoken
-                                        ? `PA Announced For ${titleCase(entry.player_name)}`
-                                        : `PA Chime Played For ${titleCase(entry.player_name)}`
+                                        ? `PA Announced For ${displayName}`
+                                        : `PA Chime Played For ${displayName}`
                                     );
-                                  }}
-                                  style={{ ...makeActionBtn(c), borderColor: '#22D3EE', color: '#22D3EE' }}
-                                >
-                                  <Volume2 size={14} /> Announce PA
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={actionLock === entry.id || isCalled || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])}
-                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'up', entries); }}
-                                  aria-label="Move Up"
-                                  style={{ ...makeActionBtn(c), padding: '7px 10px', opacity: (isCalled || entryIdx === 0 || !sameSortTier(entry, entries[entryIdx - 1])) ? 0.4 : 1 }}
-                                >
-                                  <ArrowUp size={14} /> Move Up
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={actionLock === entry.id || isCalled || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])}
-                                  onClick={(e) => { e.stopPropagation(); handleReorder(entry, 'down', entries); }}
-                                  aria-label="Move Down"
-                                  style={{ ...makeActionBtn(c), padding: '7px 10px', opacity: (isCalled || entryIdx === entries.length - 1 || !sameSortTier(entry, entries[entryIdx + 1])) ? 0.4 : 1 }}
-                                >
-                                  <ArrowDown size={14} /> Move Down
-                                </button>
-                                {isCalled && (
-                                  <button
-                                    type="button"
-                                    disabled={actionLock === entry.id}
-                                    onClick={(e) => { e.stopPropagation(); handleNoShow(entry); }}
-                                    style={makeActionBtnRed()}
-                                  >
-                                    <UserX size={14} /> No-Show
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  disabled={actionLock === entry.id}
-                                  onClick={(e) => { e.stopPropagation(); handleRemove(entry); }}
-                                  aria-label="Remove Player"
-                                  style={makeActionBtnRed()}
-                                >
-                                  <Trash2 size={14} /> Remove
-                                </button>
-                              </div>
+                                  });
+                                }}
+                                onReorder={handleReorder}
+                                onNoShow={handleNoShow}
+                                onRemove={handleRemove}
+                              />
                             )}
                           </div>
                         );
@@ -2071,105 +2036,33 @@ export default function WaitlistDesk() {
           />
         )}
 
-        {/* ═══ EDIT GAME MODAL ═══ */}
-        {editGame && (
-          <div onClick={() => setEditGame(null)} style={overlayStyle}>
-            <div onClick={e => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Edit Game</h3>
-                <button type="button" onClick={() => setEditGame(null)} aria-label="Close Edit Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div>
-                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
-                  <input
-                    value={editGame.gameType}
-                    onChange={e => setEditGame(prev => ({ ...prev, gameType: e.target.value }))}
-                    placeholder="NLH, PLO, Etc."
-                    style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
-                    autoFocus
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
-                  <input
-                    value={editGame.stakes}
-                    onChange={e => setEditGame(prev => ({ ...prev, stakes: e.target.value }))}
-                    placeholder="$1/$3, $2/$5, Etc."
-                    style={formInputStyle(c)}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                  <button type="button" onClick={() => setEditGame(null)} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-                  <button type="button" onClick={handleRenameGame} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800 }}>Save</button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveGame(editGame.oldLabel)}
-                  style={{ ...makeBtn(c), width: '100%', justifyContent: 'center', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', color: '#F87171', fontWeight: 700, marginTop: '6px' }}
-                >
-                  <Trash size={15} /> Remove This Game
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ═══ ADD GAME MODAL ═══ */}
-        {showAddGame && (
-          <div onClick={() => setShowAddGame(false)} style={overlayStyle}>
-            <div onClick={e => e.stopPropagation()} style={{ ...modalStyle(c), maxWidth: '400px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
-                <h3 style={{ fontSize: '18px', fontWeight: 700, color: c.accentColor, margin: 0 }}>Add Game / Interest List</h3>
-                <button type="button" onClick={() => setShowAddGame(false)} aria-label="Close Add Game Modal" style={modalCloseStyle(c)}><X size={16} /></button>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                <div>
-                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Game Type</label>
-                  <input
-                    value={newGameType}
-                    onChange={e => setNewGameType(e.target.value)}
-                    placeholder="NLH, PLO, Etc."
-                    style={{ ...formInputStyle(c), textTransform: 'uppercase' }}
-                    autoFocus
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Stakes</label>
-                  <input
-                    value={newGameStakes}
-                    onChange={e => setNewGameStakes(e.target.value)}
-                    placeholder="$1/$3, $2/$5, Etc."
-                    style={formInputStyle(c)}
-                  />
-                </div>
-                <div>
-                  <label style={{ fontSize: '13px', color: '#BDD0E2', marginBottom: '4px', display: 'block' }}>Table Number (Optional)</label>
-                  <input
-                    value={newGameTable}
-                    onChange={e => setNewGameTable(e.target.value)}
-                    placeholder="Table Number"
-                    type="number"
-                    min="1"
-                    style={formInputStyle(c)}
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
-                  <button type="button" onClick={() => setShowAddGame(false)} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: '#132A42', color: '#F2F7FF', border: `1px solid ${c.borderColor}` }}>Cancel</button>
-                  <button type="button" onClick={handleAddGame} disabled={!newGameType.trim() || !newGameStakes.trim()} style={{ ...makeBtn(c), flex: 1, justifyContent: 'center', background: c.accentColor, color: '#040D18', fontWeight: 800, opacity: (!newGameType.trim() || !newGameStakes.trim()) ? 0.5 : 1 }}>Add Game</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ═══ SETTINGS MODAL ═══ */}
-        {showSettings && (
-          <DeskSettingsModal
+        {/* ═══ LAZY-LOADED SECONDARY MODALS (Edit Game, Add Game, Desk Customization) ═══ */}
+        {(editGame || showAddGame || showSettings) && (
+          <WaitlistSecondaryModals
             custom={custom}
-            onSave={(newCustom) => { preSettingsCustomRef.current = null; saveCustomization(newCustom); setShowSettings(false); }}
-            onClose={() => { preSettingsCustomRef.current = null; setShowSettings(false); }}
-            onUpdate={setCustom}
+            defaultCustom={DEFAULT_CUSTOM}
+            editGame={editGame}
+            setEditGame={setEditGame}
+            onRenameGame={handleRenameGame}
+            onRemoveGame={handleRemoveGame}
+            onCloseEditGame={() => setEditGame(null)}
+            showAddGame={showAddGame}
+            newGameType={newGameType}
+            setNewGameType={setNewGameType}
+            newGameStakes={newGameStakes}
+            setNewGameStakes={setNewGameStakes}
+            newGameTable={newGameTable}
+            setNewGameTable={setNewGameTable}
+            onAddGame={handleAddGame}
+            onCloseAddGame={() => setShowAddGame(false)}
+            showSettings={showSettings}
+            onSaveSettings={(newCustom) => { initialCustomRef.current = null; saveCustomization(newCustom); setShowSettings(false); }}
+            onCloseSettings={() => { initialCustomRef.current = null; setShowSettings(false); }}
+            onUpdateCustom={setCustom}
+            onUploadLogo={handleUploadDeskLogo}
+            renderColorPicker={(label, value, onChange) => (
+              <SdSwatchPicker label={label} value={value} onChange={onChange} />
+            )}
           />
         )}
       </div>
@@ -2205,275 +2098,6 @@ export default function WaitlistDesk() {
   );
 }
 
-// ══════════════════════════════════════════════════════════════════
-// DESK SETTINGS MODAL (P0-3: PIN-safe base64 logo upload + Cancel snapshot revert)
-// ══════════════════════════════════════════════════════════════════
-function DeskSettingsModal({ custom, onSave, onClose, onUpdate }) {
-  const initialCustomRef = useRef({ ...DEFAULT_CUSTOM, ...custom });
-  const [draft, setDraft] = useState({ ...DEFAULT_CUSTOM, ...custom });
-  const [activeTab, setActiveTab] = useState('colors');
-  const [newGame, setNewGame] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [toast, setToast] = useState(null);
-  const logoInputRef = useRef(null);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  const handleCancel = () => {
-    onUpdate(initialCustomRef.current);
-    onClose();
-  };
-
-  // P0-3: Upload via commanderFetch('/api/commander/settings/logo') as base64 JSON (works for PIN staff!)
-  const handleLogoUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      setToast({ type: 'error', text: 'File Too Large. Maximum 5MB.' });
-      return;
-    }
-    setUploading(true);
-    try {
-      const base64Data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = String(reader.result || '');
-          const idx = result.indexOf(',');
-          resolve(idx >= 0 ? result.slice(idx + 1) : result);
-        };
-        reader.onerror = () => reject(new Error('Failed To Read Image File'));
-        reader.readAsDataURL(file);
-      });
-
-      const res = await commanderFetch('/api/commander/settings/logo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          data: base64Data,
-          filename: file.name || 'logo.png',
-          contentType: file.type || 'image/png'
-        })
-      });
-      const json = await res.json().catch(() => ({}));
-      const uploadedUrl = apiData(json).club_logo_url || json.url;
-      if (res.ok && json.success && uploadedUrl) {
-        update('logoUrl', uploadedUrl);
-        setToast({ type: 'success', text: 'Club Logo Uploaded' });
-      } else {
-        setToast({ type: 'error', text: `Upload Failed: ${extractApiError(json, `Request Failed (${res.status})`)}` });
-      }
-    } catch (err) {
-      console.warn('Logo upload error:', err);
-      setToast({ type: 'error', text: 'Upload Failed' });
-    } finally {
-      setUploading(false);
-      if (logoInputRef.current) logoInputRef.current.value = '';
-    }
-  };
-
-  const update = (field, value) => {
-    const next = { ...draft, [field]: value };
-    setDraft(next);
-    onUpdate(next);
-  };
-
-  const tabs = [
-    { id: 'colors', label: 'Colors' },
-    { id: 'branding', label: 'Logo & Branding' },
-    { id: 'games', label: 'Game Types' }
-  ];
-
-  const colorFields = [
-    { key: 'headerColor', label: 'Column Header' },
-    { key: 'accentColor', label: 'Accent' },
-    { key: 'bgColor', label: 'Background' },
-    { key: 'cardBgColor', label: 'Bar Background' },
-    { key: 'textColor', label: 'Player Text' },
-    { key: 'borderColor', label: 'Borders' }
-  ];
-
-  return (
-    <div style={overlayStyle} onClick={handleCancel}>
-      <div style={{ background: '#0A1829', border: '1px solid #2A4560', borderRadius: '12px', width: '100%', maxWidth: '520px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
-        {/* Header */}
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Settings size={20} color="#86DAFF" />
-            <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: '#F2F7FF' }}>Desk Customization</h3>
-          </div>
-          <button type="button" onClick={handleCancel} aria-label="Close Settings" style={{ width: '32px', height: '32px', borderRadius: '6px', background: '#132A42', border: '1px solid #2A4560', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#BDD0E2' }}>
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Tabs */}
-        <div style={{ display: 'flex', borderBottom: '1px solid #2A4560', background: '#040D18' }}>
-          {tabs.map(t => (
-            <button key={t.id} type="button" onClick={() => setActiveTab(t.id)}
-              style={{
-                flex: 1, padding: '10px 8px', background: 'transparent', border: 'none',
-                borderBottom: activeTab === t.id ? '2px solid #86DAFF' : '2px solid transparent',
-                color: activeTab === t.id ? '#86DAFF' : '#9FB3C8', fontSize: '13px',
-                fontWeight: 600, cursor: 'pointer'
-              }}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Content */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '20px' }}>
-          {activeTab === 'colors' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {colorFields.map(cf => (
-                <div key={cf.key}>
-                  <p style={{ margin: '0 0 2px', fontSize: '14px', fontWeight: 600, color: '#BDD0E2' }}>{cf.label}</p>
-                  <SdSwatchPicker label={cf.label} value={draft[cf.key]} onChange={hex => update(cf.key, hex)} />
-                </div>
-              ))}
-              <button type="button" onClick={() => {
-                // Reset ONLY colors — preserve gameTypes, logoUrl, tickerMessage, and playerFontSize
-                const resetDraft = {
-                  ...draft,
-                  headerColor: DEFAULT_CUSTOM.headerColor,
-                  accentColor: DEFAULT_CUSTOM.accentColor,
-                  bgColor: DEFAULT_CUSTOM.bgColor,
-                  cardBgColor: DEFAULT_CUSTOM.cardBgColor,
-                  textColor: DEFAULT_CUSTOM.textColor,
-                  borderColor: DEFAULT_CUSTOM.borderColor,
-                };
-                setDraft(resetDraft);
-                onUpdate(resetDraft);
-              }} style={{ marginTop: '8px', padding: '8px 16px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                Reset Colors To Defaults
-              </button>
-            </div>
-          )}
-
-          {activeTab === 'branding' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#BDD0E2', marginBottom: '8px' }}>Club Logo</label>
-                <input type="file" ref={logoInputRef} accept="image/*" onChange={handleLogoUpload} style={{ display: 'none' }} />
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    onClick={() => logoInputRef.current?.click()}
-                    disabled={uploading}
-                    style={{
-                      display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 20px',
-                      background: '#0F2236', border: '2px solid #86DAFF',
-                      borderRadius: '8px', color: '#86DAFF', fontSize: '14px', fontWeight: 700,
-                      cursor: uploading ? 'wait' : 'pointer', opacity: uploading ? 0.6 : 1
-                    }}
-                  >
-                    {uploading ? <Loader2 size={18} className="animate-spin" /> : <Upload size={18} />}
-                    {uploading ? 'Uploading...' : 'Upload Logo'}
-                  </button>
-                  {draft.logoUrl && (
-                    <button type="button" onClick={() => update('logoUrl', '')} style={{ padding: '8px 12px', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', borderRadius: '6px', color: '#F87171', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
-                      Remove
-                    </button>
-                  )}
-                </div>
-                {draft.logoUrl && (
-                  <div style={{ marginTop: '12px', padding: '16px', background: '#040D18', borderRadius: '8px', border: '1px solid #2A4560', textAlign: 'center' }}>
-                    <img src={draft.logoUrl} alt="Logo Preview" style={{ maxHeight: '80px', maxWidth: '240px', objectFit: 'contain' }} onError={e => { e.target.style.display = 'none'; }} />
-                  </div>
-                )}
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#BDD0E2', marginBottom: '8px' }}>Ticker Message</label>
-                <input
-                  type="text"
-                  value={draft.tickerMessage}
-                  onChange={e => update('tickerMessage', e.target.value)}
-                  placeholder="Download The Smarter Poker App For Live Waitlist Updates"
-                  style={{ width: '100%', padding: '10px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px', boxSizing: 'border-box' }}
-                />
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'games' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <p style={{ fontSize: '13px', color: '#9FB3C8', margin: 0 }}>
-                Add Custom Game Types. If Empty, Games Auto-Detect From Your Active Tables.
-              </p>
-              {(draft.gameTypes || []).map((g, i) => (
-                <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <GripVertical size={16} color="#445E77" />
-                  <span style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}>{g}</span>
-                  <button type="button" aria-label={`Remove ${g}`} onClick={() => {
-                    const next = draft.gameTypes.filter((_, idx) => idx !== i);
-                    update('gameTypes', next);
-                  }} style={{ width: '32px', height: '32px', borderRadius: '6px', background: 'rgba(239,68,68,0.15)', border: '1px solid #EF4444', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#F87171' }}>
-                    <Trash size={14} />
-                  </button>
-                </div>
-              ))}
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  type="text"
-                  value={newGame}
-                  onChange={e => setNewGame(e.target.value)}
-                  placeholder="NLH $5/$10"
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' && newGame.trim()) {
-                      update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
-                      setNewGame('');
-                    }
-                  }}
-                  style={{ flex: 1, padding: '8px 12px', background: '#0F2236', border: '1px solid #2A4560', borderRadius: '6px', color: '#F2F7FF', fontSize: '14px' }}
-                />
-                <button type="button" onClick={() => {
-                  if (newGame.trim()) {
-                    update('gameTypes', [...(draft.gameTypes || []), newGame.trim()]);
-                    setNewGame('');
-                  }
-                }} style={{ padding: '8px 14px', background: '#86DAFF', color: '#040D18', borderRadius: '6px', border: 'none', fontWeight: 700, fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Plus size={14} /> Add
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{ padding: '16px 20px', borderTop: '1px solid #2A4560', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-          <button type="button" onClick={handleCancel} style={{ padding: '10px 20px', background: '#132A42', border: '1px solid #2A4560', borderRadius: '6px', color: '#BDD0E2', fontSize: '14px', fontWeight: 600, cursor: 'pointer' }}>
-            Cancel
-          </button>
-          <button type="button" onClick={() => onSave(draft)} style={{ padding: '10px 24px', background: '#86DAFF', border: 'none', borderRadius: '6px', color: '#040D18', fontSize: '14px', fontWeight: 700, cursor: 'pointer' }}>
-            Save Settings
-          </button>
-        </div>
-      </div>
-
-      {toast && (
-        <div style={{
-          position: 'fixed', bottom: 24, right: 24, zIndex: 9999,
-          padding: '12px 20px', borderRadius: 12,
-          background: toast.type === 'success' ? '#31A24C' : '#EF4444',
-          color: '#FFFFFF', fontSize: 13, fontWeight: 600,
-          boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
-          display: 'flex', alignItems: 'center', gap: 8, maxWidth: 360
-        }}>
-          <span>{toast.text}</span>
-          <button type="button" onClick={() => setToast(null)} aria-label="Dismiss Toast" style={{
-            background: 'none', border: 'none', color: '#FFFFFF',
-            cursor: 'pointer', fontSize: 16, lineHeight: 1, padding: 0, marginLeft: 8
-          }}>×</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
 function makeBtn(c) {
   return {
     display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px',
@@ -2482,33 +2106,6 @@ function makeBtn(c) {
     fontSize: '14px', fontWeight: 700, cursor: 'pointer',
     boxShadow: `0 2px 8px ${c.accentColor}33`,
     textTransform: 'uppercase', letterSpacing: '0.4px'
-  };
-}
-
-function makeActionBtn(c) {
-  return {
-    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
-    borderRadius: '6px', border: `1px solid ${c.borderColor}`, fontSize: '13px',
-    fontWeight: 700, cursor: 'pointer',
-    background: '#132A42', color: '#F2F7FF'
-  };
-}
-
-function makeActionBtnGreen() {
-  return {
-    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
-    borderRadius: '6px', border: '1px solid #31A24C', fontSize: '13px',
-    fontWeight: 700, cursor: 'pointer',
-    background: 'rgba(49,162,76,0.2)', color: '#4ADE80'
-  };
-}
-
-function makeActionBtnRed() {
-  return {
-    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 11px',
-    borderRadius: '6px', border: '1px solid #EF4444', fontSize: '13px',
-    fontWeight: 700, cursor: 'pointer',
-    background: 'rgba(239,68,68,0.16)', color: '#F87171'
   };
 }
 
@@ -2529,13 +2126,5 @@ function modalCloseStyle(c) {
     width: '30px', height: '30px', borderRadius: '6px', background: '#132A42',
     border: `1px solid ${c.borderColor}`, display: 'flex', alignItems: 'center',
     justifyContent: 'center', cursor: 'pointer', color: '#BDD0E2'
-  };
-}
-
-function formInputStyle(c) {
-  return {
-    width: '100%', height: '40px', padding: '0 10px', background: '#0F2236',
-    border: `1px solid ${c.borderColor}`, borderRadius: '6px', color: '#F2F7FF',
-    fontSize: '14px', outline: 'none', boxSizing: 'border-box'
   };
 }

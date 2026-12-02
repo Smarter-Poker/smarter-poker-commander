@@ -79,6 +79,7 @@ function dedupeSubsByVenue(subs) {
 
 export default async function handler(req, res) {
     try {
+        res.setHeader('Cache-Control', 'private, no-store');
         if (req.method !== 'GET' && req.method !== 'POST') {
             return res.status(405).json({ error: 'Method Not Allowed' });
         }

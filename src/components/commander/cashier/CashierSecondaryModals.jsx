@@ -1,5 +1,5 @@
 /**
- * Lazy-Loaded Secondary Modals for /commander/cashier
+ * Lazy-Loaded Secondary Modals & Panels for /commander/cashier
  *
  * Extracted via next/dynamic({ ssr: false }) to drop First-Load JS on
  * /commander/cashier comfortably below its performance budget while
@@ -8,8 +8,382 @@
 import {
   Lock, Loader2, Delete, QrCode, Search, ChevronDown, Users,
   DollarSign, Banknote, CreditCard, CheckCircle2, AlertTriangle, Printer,
+  RefreshCw, Receipt,
 } from 'lucide-react';
-import { CASH_TX_PAYMENT_METHOD_OPTIONS } from '../../../lib/commander/paymentMethods';
+import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
+import { resolveTxType, getTxDisplayMeta } from './cashierUtils';
+
+export function CashierPinSubmitButton({
+  action,
+  label,
+  color = '#31A24C',
+  disabled = false,
+  pinCached,
+  verifiedStaff,
+  actionLoading,
+  onLockPin,
+  onRequestPin,
+}) {
+  return (
+    <>
+      {pinCached && (
+        <div className="flex items-center justify-between p-2 rounded-lg bg-[#31A24C]/10 mb-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#31A24C]" aria-hidden="true" />
+            <span className="text-xs text-[#31A24C] font-medium">
+              Verified As {verifiedStaff?.display_name || 'Staff'}
+            </span>
+          </div>
+          <button type="button" onClick={onLockPin} className="text-xs text-[#BDD0E2] flex items-center gap-1">
+            <Lock className="w-3 h-3" aria-hidden="true" /> Lock
+          </button>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => onRequestPin(action)}
+        disabled={actionLoading || disabled}
+        className="w-full py-3.5 rounded-xl text-base font-bold flex items-center justify-center gap-2 text-white active:opacity-80 disabled:opacity-50"
+        style={{ backgroundColor: color }}
+      >
+        {actionLoading ? (
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+        ) : (
+          !pinCached && <Lock className="w-4 h-4 mr-1" aria-hidden="true" />
+        )}
+        {label}
+      </button>
+    </>
+  );
+}
+
+export function CashierSuccessOverlay({ successOverlay }) {
+  if (!successOverlay) return null;
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90" style={{ animation: 'fadeIn 0.2s ease-out' }}>
+      <div className="bg-[#0A1829] rounded-2xl px-10 py-8 text-center border border-[#445E77] shadow-2xl" style={{ animation: 'scaleIn 0.3s ease-out', minWidth: '320px' }}>
+        <div className="w-24 h-24 rounded-full bg-[#31A24C]/20 flex items-center justify-center mx-auto mb-5">
+          <CheckCircle2 className="w-14 h-14 text-[#31A24C]" aria-hidden="true" />
+        </div>
+        <h2 className="text-2xl font-bold text-[#F2F7FF] mb-2">{successOverlay.title}</h2>
+        <p className="text-4xl font-black text-[#31A24C] mb-3">{successOverlay.amount}</p>
+        <p className="text-base text-[#BDD0E2] mb-1">{successOverlay.detail}</p>
+        {successOverlay.balance && (
+          <p className="text-sm font-semibold text-[#86DAFF] mt-2 bg-[#0C55C0]/10 px-4 py-2 rounded-xl inline-block">
+            {successOverlay.balance}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CashierTransactionLogPanel({
+  transactions = [],
+  formatCurrency,
+  onPreviewReceipt,
+  onVoidTransaction,
+}) {
+  return (
+    <div className="mx-2 mt-2">
+      {transactions.length > 0 && (
+        <div className="flex items-center justify-between mb-2">
+          <p className="text-xs text-[#BDD0E2] font-semibold">
+            {transactions.length} Transactions Today
+          </p>
+          <button
+            type="button"
+            onClick={() => { if (transactions.length > 0) onPreviewReceipt(transactions[0]); }}
+            className="text-[10px] text-[#86DAFF] font-semibold px-2.5 py-1 rounded-lg bg-[#0C55C0]/15 flex items-center gap-1"
+          >
+            <Receipt className="w-3 h-3" aria-hidden="true" /> Preview Last Receipt
+          </button>
+        </div>
+      )}
+
+      {transactions.length > 0 ? (
+        <div className="bg-[#0A1829] border border-[#445E77] rounded-xl overflow-hidden max-h-80 overflow-y-auto divide-y divide-[#445E77]">
+          {transactions.map((tx) => {
+            const txType = resolveTxType(tx);
+            const meta = getTxDisplayMeta(tx);
+            const txTime = new Date(tx.created_at);
+            const minsAgo = (Date.now() - txTime.getTime()) / 60000;
+            const isVoidable = minsAgo <= 15;
+            const isVoidTx = !!tx.voided_at || txType === 'void' || (tx.notes || '').includes('VOID') || (tx.notes || '').includes('REFUND');
+            const isOutflow = isVoidTx || txType === 'cash_out' || txType === 'chip_fill';
+
+            const amountColor = isVoidTx || txType === 'cash_out'
+              ? 'text-[#EF4444]'
+              : txType === 'chip_fill' || txType === 'time_purchase'
+                ? 'text-[#22D3EE]'
+                : 'text-[#31A24C]';
+
+            return (
+              <div key={tx.id} className="px-4 py-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${isVoidTx || txType === 'cash_out' ? 'bg-[#EF4444]/15' : 'bg-[#31A24C]/15'}`}>
+                    <DollarSign className={`w-3.5 h-3.5 ${amountColor}`} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-xs font-medium text-[#F2F7FF] truncate">{tx.player_name}</p>
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[#132A42] text-[#86DAFF] shrink-0">
+                        {meta.label}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-[#BDD0E2] truncate">
+                      {tx.notes || meta.label} • {cashTxPaymentMethodLabel(tx.payment_method || 'cash')} • {txTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className={`text-sm font-bold ${amountColor}`}>
+                    {isOutflow ? '-' : ''}{formatCurrency(parseFloat(tx.amount) || 0)}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Preview Thermal Receipt"
+                    onClick={() => onPreviewReceipt(tx)}
+                    className="w-7 h-7 rounded-lg bg-[#132A42] flex items-center justify-center active:bg-[#1B3753]"
+                  >
+                    <Receipt className="w-3.5 h-3.5 text-[#86DAFF]" aria-hidden="true" />
+                  </button>
+                  {!isVoidTx && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const voidKind =
+                          txType === 'time_purchase' ? 'time'
+                            : txType === 'membership' ? 'membership'
+                              : txType;
+                        const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
+                        const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+                        onVoidTransaction(tx.id, voidKind, {
+                          player_name: tx.player_name,
+                          amount: parseFloat(tx.amount) || 0,
+                          payment_method: tx.payment_method,
+                          notes: tx.notes,
+                          minutes: mins,
+                          created_at: tx.created_at,
+                        });
+                      }}
+                      className={`px-1.5 py-1 rounded-lg text-[9px] font-bold ${
+                        isVoidable ? 'bg-[#EF4444]/15 text-[#EF4444]' : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                      }`}
+                    >
+                      {isVoidable ? 'VOID' : 'REFUND'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-6 text-center">
+          <p className="text-sm text-[#BDD0E2]">No Transactions Today</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function CashierAddTimeModal({
+  selectedPlayer,
+  timeOptions = [],
+  selectedTime,
+  setSelectedTime,
+  timePayMethod,
+  setTimePayMethod,
+  timePricingUnavailable,
+  pricingLoading,
+  recentTimeTxs = [],
+  showRecentTime,
+  setShowRecentTime,
+  formatCurrency,
+  onClose,
+  onFindPlayer,
+  onRetryPricing,
+  onVoidTransaction,
+  pinCached,
+  verifiedStaff,
+  actionLoading,
+  onLockPin,
+  onRequestPin,
+  timeRateUnavailableLabel = 'Time Rate Unavailable',
+  retryPricingLabel = 'Retry Pricing',
+}) {
+  const selectedOpt = selectedTime
+    ? (timeOptions.find((o) => o.key === selectedTime)
+      || timeOptions.find((o) => o.minutes === selectedTime)
+      || null)
+    : null;
+  const timePrice = selectedOpt?.price || 0;
+
+  return (
+    <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
+      <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-bold text-[#F2F7FF]">Add Time</h3>
+          <button type="button" aria-label="Close Add Time Modal" onClick={onClose} className="text-[#BDD0E2] text-2xl leading-none">&times;</button>
+        </div>
+        {selectedPlayer ? (
+          <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-3 mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Users className="w-4 h-4 text-[#86DAFF]" aria-hidden="true" />
+              <span className="text-sm text-[#F2F7FF] font-medium">{selectedPlayer.player_name}</span>
+            </div>
+            <span className="text-xs text-[#86DAFF] font-medium">
+              Balance: {Math.floor((selectedPlayer.time_balance_minutes || 0) / 60)}h {(selectedPlayer.time_balance_minutes || 0) % 60}m
+            </span>
+          </div>
+        ) : (
+          <div className="mb-4">
+            <p className="text-xs text-[#EF4444] font-semibold mb-2">Select A Player First</p>
+            <button
+              type="button"
+              onClick={onFindPlayer}
+              className="w-full bg-[#0C55C0] text-white py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" /> Scan Or Search For Player
+            </button>
+          </div>
+        )}
+
+        {timePricingUnavailable ? (
+          <div className="mb-4 p-4 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/35">
+            <div className="flex items-center gap-2 mb-2">
+              <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" aria-hidden="true" />
+              <span className="text-sm text-[#EF4444] font-bold">{timeRateUnavailableLabel}</span>
+            </div>
+            <p className="text-xs text-[#BDD0E2] mb-3">
+              Unable To Load Hourly Time Rate Or Packages. Time Sales Are Blocked To Prevent Free Grants.
+            </p>
+            <button
+              type="button"
+              onClick={onRetryPricing}
+              disabled={pricingLoading}
+              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${pricingLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {retryPricingLabel}
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Select Time Package</p>
+            <div className="grid grid-cols-2 gap-2 mb-4">
+              {timeOptions.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setSelectedTime(opt.key)}
+                  className={`py-3 px-2 rounded-xl text-left ${selectedTime === opt.key ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#F2F7FF] active:bg-[#1B3753]'}`}
+                >
+                  <span className="text-sm font-bold block">{opt.label}</span>
+                  <span className={`text-xs font-semibold ${selectedTime === opt.key ? 'text-white/80' : 'text-[#31A24C]'}`}>
+                    {formatCurrency(opt.price)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {selectedTime && !timePricingUnavailable && (
+          <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 mb-4 flex items-center justify-between">
+            <span className="text-sm font-semibold text-[#86DAFF]">Total Due</span>
+            <span className="text-2xl font-black text-[#F2F7FF]">{formatCurrency(timePrice)}</span>
+          </div>
+        )}
+
+        <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider mb-2">Payment Method</p>
+        <div className="grid grid-cols-4 gap-1.5 mb-4">
+          {CASH_TX_PAYMENT_METHOD_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => setTimePayMethod(opt.value)}
+              className={`py-2.5 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 ${
+                timePayMethod === opt.value ? 'bg-[#0C55C0] text-white' : 'bg-[#132A42] text-[#BDD0E2]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <CashierPinSubmitButton
+          action="addtime"
+          color="#1981EC"
+          label={
+            timePricingUnavailable
+              ? timeRateUnavailableLabel
+              : `Collect ${formatCurrency(timePrice)} - ${selectedOpt?.label || 'Time'}`
+          }
+          disabled={timePricingUnavailable || !selectedTime || !selectedPlayer?.id || timePrice <= 0}
+          pinCached={pinCached}
+          verifiedStaff={verifiedStaff}
+          actionLoading={actionLoading}
+          onLockPin={onLockPin}
+          onRequestPin={onRequestPin}
+        />
+
+        {(!selectedPlayer?.id || !selectedTime) && !timePricingUnavailable && (
+          <p className="text-xs text-center text-[#BDD0E2] mt-2">
+            {!selectedPlayer?.id ? 'Select A Player Above To Continue' : 'Choose A Time Package Above'}
+          </p>
+        )}
+
+        {recentTimeTxs.length > 0 && (
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => setShowRecentTime(!showRecentTime)}
+              className="w-full flex items-center justify-between py-2 px-3 rounded-lg bg-[#132A42]/30 text-[#BDD0E2] text-xs font-semibold uppercase tracking-wider"
+            >
+              <span>Recent Time Sales (Void If Mistake)</span>
+              <ChevronDown className={`w-4 h-4 transition-transform ${showRecentTime ? 'rotate-180' : ''}`} aria-hidden="true" />
+            </button>
+            {showRecentTime && (
+              <div className="space-y-1 mt-2">
+                {recentTimeTxs.slice(0, 5).map((tx) => {
+                  const minsMatch = (tx.notes || '').match(/Time Purchase:\s*(\d+)\s*minutes/);
+                  const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+                  return (
+                    <div key={tx.id} className="bg-[#040D18] rounded-lg p-2.5 flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
+                        <p className="text-[10px] text-[#BDD0E2]">
+                          {tx.notes} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onVoidTransaction(tx.id, 'time', {
+                          player_name: tx.player_name,
+                          amount: parseFloat(tx.amount) || 0,
+                          payment_method: tx.payment_method,
+                          notes: tx.notes,
+                          minutes: mins,
+                          created_at: tx.created_at,
+                        })}
+                        className="px-2 py-1 rounded-lg bg-[#EF4444]/15 text-[#EF4444] text-[10px] font-bold"
+                      >
+                        VOID
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function CashierPinKeypad({ pinDigits, pinError, pinVerifying, onDigit, onDelete, onClose }) {
   return (
@@ -208,7 +582,13 @@ export function CashierBuyInModal({
   onClose,
   onFindPlayer,
   pinSubmitNode,
+  pinCached,
+  verifiedStaff,
+  actionLoading,
+  onLockPin,
+  onRequestPin,
 }) {
+  const parsedAmount = parseFloat(buyInAmount);
   return (
     <div className="fixed inset-0 bg-black/90 z-50 flex flex-col" onClick={onClose}>
       <div className="bg-[#0A1829] w-full h-full overflow-y-auto p-5" onClick={(e) => e.stopPropagation()}>
@@ -270,7 +650,18 @@ export function CashierBuyInModal({
             </button>
           ))}
         </div>
-        {pinSubmitNode}
+        {pinSubmitNode || (
+          <CashierPinSubmitButton
+            action="buyin"
+            label={`Print Buy-In Receipt${buyInAmount && parsedAmount > 0 ? ` - ${formatCurrency(parsedAmount)}` : ''}`}
+            disabled={!buyInAmount || parsedAmount <= 0}
+            pinCached={pinCached}
+            verifiedStaff={verifiedStaff}
+            actionLoading={actionLoading}
+            onLockPin={onLockPin}
+            onRequestPin={onRequestPin}
+          />
+        )}
       </div>
     </div>
   );
@@ -296,6 +687,11 @@ export function CashierMembershipModal({
   onVoidTransaction,
   onPrintNewCard,
   pinSubmitNode,
+  pinCached,
+  verifiedStaff,
+  actionLoading,
+  onLockPin,
+  onRequestPin,
 }) {
   const activeTier = selectedTier ? membershipTiers.find((t) => t.tier === selectedTier) : null;
   return (
@@ -401,7 +797,23 @@ export function CashierMembershipModal({
           </div>
         )}
 
-        {pinSubmitNode}
+        {pinSubmitNode || (
+          <CashierPinSubmitButton
+            action="membership"
+            color="#1981EC"
+            label={
+              membershipPricingUnavailable
+                ? 'Pricing Unavailable'
+                : `Collect ${formatCurrency(activeTier?.price || 0)} - ${activeTier?.label || '...'}`
+            }
+            disabled={membershipPricingUnavailable || !selectedTier || !selectedPlayer?.id}
+            pinCached={pinCached}
+            verifiedStaff={verifiedStaff}
+            actionLoading={actionLoading}
+            onLockPin={onLockPin}
+            onRequestPin={onRequestPin}
+          />
+        )}
 
         {recentMembershipTxs.length > 0 && (
           <div className="mt-4">
@@ -458,8 +870,30 @@ export function CashierMembershipModal({
 }
 
 export default function CashierSecondaryModals(props) {
+  if (props.section === 'log') {
+    return (
+      <CashierTransactionLogPanel
+        transactions={props.transactions}
+        formatCurrency={props.formatCurrency}
+        onPreviewReceipt={props.onPreviewReceipt}
+        onVoidTransaction={props.onVoidTransaction}
+      />
+    );
+  }
+
+  const allTxs = Array.isArray(props.transactions) ? props.transactions : [];
+  const recentTimeTxs = props.recentTimeTxs || allTxs.filter(
+    (tx) => (resolveTxType(tx) === 'time_purchase' || (tx.notes || '').includes('Time Purchase')) && !tx.voided_at && resolveTxType(tx) !== 'void'
+  );
+  const recentMembershipTxs = props.recentMembershipTxs || allTxs.filter(
+    (tx) => (resolveTxType(tx) === 'membership' || (tx.notes || '').includes('Membership')) && !tx.voided_at && resolveTxType(tx) !== 'void'
+  );
+
   return (
     <>
+      {props.successOverlay && (
+        <CashierSuccessOverlay successOverlay={props.successOverlay} />
+      )}
       {props.showPlayerSearch && (
         <CashierPlayerSearchModal
           searchQuery={props.searchQuery}
@@ -485,6 +919,38 @@ export default function CashierSecondaryModals(props) {
           onClose={props.onCloseBuyIn}
           onFindPlayer={props.onFindPlayerForBuyIn}
           pinSubmitNode={props.buyInSubmitNode}
+          pinCached={props.pinCached}
+          verifiedStaff={props.verifiedStaff}
+          actionLoading={props.actionLoading}
+          onLockPin={props.onLockPin}
+          onRequestPin={props.onRequestPin}
+        />
+      )}
+      {props.showAddTime && (
+        <CashierAddTimeModal
+          selectedPlayer={props.selectedPlayer}
+          timeOptions={props.timeOptions}
+          selectedTime={props.selectedTime}
+          setSelectedTime={props.setSelectedTime}
+          timePayMethod={props.timePayMethod}
+          setTimePayMethod={props.setTimePayMethod}
+          timePricingUnavailable={props.timePricingUnavailable}
+          pricingLoading={props.pricingLoading}
+          recentTimeTxs={recentTimeTxs}
+          showRecentTime={props.showRecentTime}
+          setShowRecentTime={props.setShowRecentTime}
+          formatCurrency={props.formatCurrency}
+          onClose={props.onCloseAddTime}
+          onFindPlayer={props.onFindPlayerForAddTime}
+          onRetryPricing={props.onRetryPricing}
+          onVoidTransaction={props.onVoidTransaction}
+          pinCached={props.pinCached}
+          verifiedStaff={props.verifiedStaff}
+          actionLoading={props.actionLoading}
+          onLockPin={props.onLockPin}
+          onRequestPin={props.onRequestPin}
+          timeRateUnavailableLabel={props.timeRateUnavailableLabel}
+          retryPricingLabel={props.retryPricingLabel}
         />
       )}
       {props.showMembership && (
@@ -497,7 +963,7 @@ export default function CashierSecondaryModals(props) {
           setMemberPayMethod={props.setMemberPayMethod}
           membershipPricingUnavailable={props.membershipPricingUnavailable}
           pricingLoading={props.pricingLoading}
-          recentMembershipTxs={props.recentMembershipTxs}
+          recentMembershipTxs={recentMembershipTxs}
           showRecentMembership={props.showRecentMembership}
           setShowRecentMembership={props.setShowRecentMembership}
           formatCurrency={props.formatCurrency}
@@ -508,6 +974,11 @@ export default function CashierSecondaryModals(props) {
           onVoidTransaction={props.onVoidTransaction}
           onPrintNewCard={props.onPrintNewCardFromMembership}
           pinSubmitNode={props.membershipSubmitNode}
+          pinCached={props.pinCached}
+          verifiedStaff={props.verifiedStaff}
+          actionLoading={props.actionLoading}
+          onLockPin={props.onLockPin}
+          onRequestPin={props.onRequestPin}
         />
       )}
       {props.pinStep && (

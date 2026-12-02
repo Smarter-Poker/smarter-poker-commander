@@ -31,8 +31,10 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
+// Auth: PUBLIC - Public venue directory with live game and waitlist counts.
 export default async function handler(req, res) {
   try {
+    res.setHeader('Cache-Control', 'public, s-maxage=15, stale-while-revalidate=30');
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
     if (req.method !== 'GET') {

@@ -13,6 +13,13 @@ import { guardStaff, guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import {
+  readDedicatedRows,
+  insertDedicatedRow,
+  toCents,
+  fromCents,
+  toVenueIdInt,
+} from '../../../src/lib/commander/dedicatedLedgerAdapter';
 
 const VALID_POOLS = ['primary_bbj', 'backup_bbj', 'high_hand_pool', 'splash_pot_pool'];
 const VALID_ENTRY_TYPES = ['drop', 'seed', 'payout', 'transfer'];
@@ -69,6 +76,53 @@ function computeTotalPromoFunds(pools) {
   );
 }
 
+function mergeDedicatedJackpotLedger(dedicatedRows, jsonbPools, jsonbEntries) {
+  const byId = new Map();
+  for (const item of jsonbEntries) {
+    if (item?.id) byId.set(String(item.id), item);
+  }
+
+  const pools = { ...jsonbPools };
+  const seenPools = new Set();
+  const seenIds = new Set();
+  const entries = [];
+
+  for (const row of dedicatedRows) {
+    if (VALID_POOLS.includes(row.pool_key) && !seenPools.has(row.pool_key)) {
+      const bal = roundMoney(fromCents(row.balance_after_cents));
+      pools[row.pool_key] = bal >= 0 ? bal : 0;
+      seenPools.add(row.pool_key);
+    }
+
+    if (row.entry_type === 'transfer_in') continue;
+
+    const idStr = String(row.id);
+    const mirror = byId.get(idStr) || null;
+    seenIds.add(idStr);
+    entries.push({
+      id: idStr,
+      at: row.created_at || mirror?.at || null,
+      pool: row.pool_key,
+      entry_type: row.entry_type,
+      amount: roundMoney(fromCents(row.amount_cents)),
+      balance_after: roundMoney(fromCents(row.balance_after_cents)),
+      actor: row.created_by || mirror?.actor || 'Manager',
+      note: row.notes || mirror?.note || '',
+      target_pool: mirror?.target_pool || null,
+    });
+  }
+
+  for (const item of jsonbEntries) {
+    if (item?.id && seenIds.has(String(item.id))) continue;
+    entries.push(item);
+  }
+
+  return {
+    pools,
+    entries: entries.slice(0, MAX_LEDGER_ENTRIES),
+  };
+}
+
 // Auth: GET -> guardStaff, POST -> guardManager
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -117,9 +171,17 @@ export default async function handler(req, res) {
         ? { ...currentDesk.tc_config }
         : {};
 
-    const { pools: currentPools, entries: currentEntries } = normalizeJackpotState(
+    const { pools: jsonbPools, entries: jsonbEntries } = normalizeJackpotState(
       currentTcConfig.jackpot_pools
     );
+
+    const dedicatedRead = await readDedicatedRows(supabase, 'jackpot_ledger', venue_id, {
+      limit: MAX_LEDGER_ENTRIES,
+    });
+    const { pools: currentPools, entries: currentEntries } =
+      dedicatedRead.available && dedicatedRead.rows.length > 0
+        ? mergeDedicatedJackpotLedger(dedicatedRead.rows, jsonbPools, jsonbEntries)
+        : { pools: jsonbPools, entries: jsonbEntries };
 
     if (req.method === 'GET') {
       return res.status(200).json({
@@ -220,6 +282,32 @@ export default async function handler(req, res) {
     const nextEntries = [entry, ...currentEntries].slice(0, MAX_LEDGER_ENTRIES);
     const totalPromoFunds = computeTotalPromoFunds(nextPools);
 
+    // Dual-write append-only entry to dedicated SQL jackpot ledger when installed
+    const dedicatedInsert = await insertDedicatedRow(supabase, 'jackpot_ledger', {
+      id: entry.id,
+      venue_id: toVenueIdInt(venue_id),
+      pool_key: pool,
+      entry_type,
+      amount_cents: toCents(parsedAmount),
+      balance_after_cents: toCents(entry.balance_after),
+      notes: cleanNote || null,
+      created_by: actor,
+      created_at: nowIso,
+    });
+    if (entry_type === 'transfer' && resolvedTargetPool && dedicatedInsert.available) {
+      await insertDedicatedRow(supabase, 'jackpot_ledger', {
+        id: crypto.randomUUID(),
+        venue_id: toVenueIdInt(venue_id),
+        pool_key: resolvedTargetPool,
+        entry_type: 'transfer_in',
+        amount_cents: toCents(parsedAmount),
+        balance_after_cents: toCents(nextPools[resolvedTargetPool]),
+        notes: cleanNote || `Transfer From ${pool}`,
+        created_by: actor,
+        created_at: nowIso,
+      });
+    }
+
     const nextDesk = {
       ...currentDesk,
       tc_config: {
@@ -257,7 +345,7 @@ export default async function handler(req, res) {
         ? `Jackpot Pool Transfer: ${poolLabel} To ${targetLabel} - $${parsedAmount.toFixed(2)}`
         : `Jackpot Pool ${actionLabel}: ${poolLabel} - $${parsedAmount.toFixed(2)}`;
 
-      await supabase.from('commander_activity_log').insert({
+      const { error: logInsertErr } = await supabase.from('commander_activity_log').insert({
         venue_id,
         event_type: `jackpot_ledger_${entry_type}`,
         message: activityMessage,
@@ -274,6 +362,9 @@ export default async function handler(req, res) {
           total_promo_funds: totalPromoFunds,
         },
       });
+      if (logInsertErr) {
+        console.warn('Jackpot ledger activity log insert warning:', logInsertErr?.message || logInsertErr);
+      }
     } catch (logErr) {
       console.warn('Jackpot ledger activity log warning:', logErr?.message || logErr);
     }

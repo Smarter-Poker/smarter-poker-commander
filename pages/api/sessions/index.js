@@ -24,9 +24,9 @@ function getSupabase() {
 // Auth: STAFF_WRITE - requires manager or owner role
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      if (!applyRateLimit(req, res, LIMITS.write)) return;
-    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    const rateTier = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? LIMITS.write : LIMITS.read;
+    if (!applyRateLimit(req, res, rateTier)) return;
 
     // 2026-07-25 audit fix: resolve identity - verified staff session first,
     // then authenticated player (Bearer/cookie). Anonymous callers get 401.
