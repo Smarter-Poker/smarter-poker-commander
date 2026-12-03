@@ -1,0 +1,224 @@
+/**
+ * WebPush (VAPID) Subscription Registry API
+ * POST   /api/commander/notifications/push-subscribe - Register player or floor staff push subscription
+ * DELETE /api/commander/notifications/push-subscribe - Unsubscribe an endpoint
+ *
+ * Auth:
+ *  - `scope: 'floor_staff'` requires a valid authenticated staff session (`verifyStaffSession`).
+ *  - `scope: 'waitlist'` verifies a real `waitlist_entry_id` UUID belonging to `venue_id` in `commander_waitlist`.
+ *  Stores subscriptions under `commander_venue_settings.desk_customization.tc_config.push_subscriptions`
+ *  (bounded to 500 entries per venue, deduplicated by SHA-256 endpoint hash).
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SUBSCRIPTIONS_PER_VENUE = 500;
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+function hashEndpoint(endpoint) {
+  return crypto.createHash('sha256').update(String(endpoint || '')).digest('hex').slice(0, 24);
+}
+
+function isValidHttpsEndpoint(endpoint) {
+  try {
+    const u = new URL(String(endpoint || ''));
+    return u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const timer = createServerTimer(res);
+
+  try {
+    if (req.method !== 'POST' && req.method !== 'DELETE') {
+      res.setHeader('Allow', ['POST', 'DELETE']);
+      timer.flush();
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const scope = String(body.scope || 'waitlist').trim().toLowerCase();
+    const rawVenueId = Number(body.venue_id);
+    const subscription = body.subscription && typeof body.subscription === 'object' ? body.subscription : {};
+    const endpoint = typeof subscription.endpoint === 'string'
+      ? subscription.endpoint.trim()
+      : (typeof body.endpoint === 'string' ? body.endpoint.trim() : '');
+
+    if (!endpoint || !isValidHttpsEndpoint(endpoint)) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid HTTPS Push Endpoint Is Required' },
+      });
+    }
+
+    const supabase = getSupabase();
+    let authorizedVenueId = null;
+    let actorRole = 'player';
+    let waitlistEntryId = null;
+
+    if (scope === 'floor_staff') {
+      const verified = await verifyStaffSession(req);
+      if (!verified?.staff?.venue_id) {
+        timer.flush();
+        return res.status(401).json({
+          success: false,
+          error: { code: 'AUTH_REQUIRED', message: 'Staff Session Required For Floor Push Alerts' },
+        });
+      }
+      authorizedVenueId = Number(verified.staff.venue_id);
+      actorRole = String(verified.staff.role || 'staff');
+    } else if (scope === 'waitlist') {
+      const entryId = typeof body.waitlist_entry_id === 'string' ? body.waitlist_entry_id.trim() : '';
+      if (!UUID_RE.test(entryId) || !Number.isInteger(rawVenueId) || rawVenueId <= 0) {
+        timer.flush();
+        return res.status(400).json({
+          success: false,
+          error: { code: 'VALIDATION_ERROR', message: 'Valid Waitlist Entry ID And Venue ID Are Required' },
+        });
+      }
+      const { data: entry, error: entryErr } = await supabase
+        .from('commander_waitlist')
+        .select('id, venue_id, status')
+        .eq('id', entryId)
+        .maybeSingle();
+
+      if (entryErr) {
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DB_ERROR', message: 'Failed To Verify Waitlist Entry' },
+        });
+      }
+      if (!entry || Number(entry.venue_id) !== rawVenueId) {
+        timer.flush();
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found For Venue' },
+        });
+      }
+      authorizedVenueId = rawVenueId;
+      waitlistEntryId = entry.id;
+    } else {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Invalid Push Subscription Scope' },
+      });
+    }
+
+    const { data: settingsRow, error: settingsErr } = await supabase
+      .from('commander_venue_settings')
+      .select('venue_id, desk_customization')
+      .eq('venue_id', authorizedVenueId)
+      .maybeSingle();
+
+    if (settingsErr) {
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Load Venue Push Registry' },
+      });
+    }
+
+    const desk =
+      settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
+        ? settingsRow.desk_customization
+        : {};
+    const tcConfig = desk.tc_config && typeof desk.tc_config === 'object' ? desk.tc_config : {};
+    const existingSubs = Array.isArray(tcConfig.push_subscriptions) ? tcConfig.push_subscriptions : [];
+    const endpointHash = hashEndpoint(endpoint);
+
+    let nextSubs;
+    if (req.method === 'DELETE') {
+      nextSubs = existingSubs.filter((s) => s?.endpoint_hash !== endpointHash);
+    } else {
+      const keys = subscription.keys && typeof subscription.keys === 'object'
+        ? {
+            p256dh: typeof subscription.keys.p256dh === 'string' ? subscription.keys.p256dh.slice(0, 256) : '',
+            auth: typeof subscription.keys.auth === 'string' ? subscription.keys.auth.slice(0, 128) : '',
+          }
+        : {};
+      const record = {
+        endpoint_hash: endpointHash,
+        endpoint: endpoint.slice(0, 512),
+        keys,
+        scope,
+        actor_role: actorRole,
+        waitlist_entry_id: waitlistEntryId,
+        registered_at: new Date().toISOString(),
+      };
+      nextSubs = [record, ...existingSubs.filter((s) => s?.endpoint_hash !== endpointHash)].slice(
+        0,
+        MAX_SUBSCRIPTIONS_PER_VENUE
+      );
+    }
+
+    const nextDesk = {
+      ...desk,
+      tc_config: {
+        ...tcConfig,
+        push_subscriptions: nextSubs,
+      },
+    };
+
+    const { error: saveErr } = await supabase
+      .from('commander_venue_settings')
+      .upsert(
+        {
+          venue_id: authorizedVenueId,
+          desk_customization: nextDesk,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'venue_id' }
+      );
+
+    if (saveErr) {
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Persist Push Subscription' },
+      });
+    }
+
+    timer.flush();
+    return res.status(200).json({
+      success: true,
+      data: {
+        subscribed: req.method === 'POST',
+        endpoint_hash: endpointHash,
+        scope,
+        active_count: nextSubs.length,
+      },
+    });
+  } catch (err) {
+    reportApiError(err, req);
+    timer.flush();
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
+    });
+  }
+}

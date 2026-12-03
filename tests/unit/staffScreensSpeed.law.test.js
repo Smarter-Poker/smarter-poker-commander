@@ -104,7 +104,16 @@ describe('staff screens speed', () => {
     expect(hasCryptoPolyfill('a.prototype._createNamed=function(t){e=r(6144).runInThisContext("(function "')).toBe(true);
     expect(hasCryptoPolyfill('export const x = 1')).toBe(false);
     const budget = JSON.parse(read('scripts/ci/first-load-budget.json')).budgets;
-    expect(Object.keys(budget).sort()).toEqual(['/commander/cashier', '/commander/dashboard', '/commander/login', '/commander/tables', '/commander/waitlist/desk']);
+    expect(Object.keys(budget).sort()).toEqual([
+      '/commander/cashier',
+      '/commander/dashboard',
+      '/commander/login',
+      '/commander/system-info',
+      '/commander/tables',
+      '/commander/tablet/[tableNumber]',
+      '/commander/waitlist/desk',
+      '/commander/waitlist/status/[id]',
+    ]);
     for (const kb of Object.values(budget)) expect(kb).toBeLessThan(215);
     expect(read('.github/workflows/ci.yml')).toContain('run: node scripts/check-first-load-budget.mjs');
   });

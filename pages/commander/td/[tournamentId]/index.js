@@ -23,6 +23,7 @@ import {
   Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../../src/components/commander/shared/PageHelp';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import { apiData, apiError, apiFailed, asArray, asObject, isPlainObject, readJson } from '../../../../src/lib/commander/apiShape';
@@ -432,13 +433,17 @@ export default function TDControlCenter() {
     const path = isBag ? 'bag-and-tag' : 'resume-day';
     setMultiDayBusy(true);
     try {
-      const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
-      });
-      const json = await res.json().catch(() => null);
-      if (json?.success) {
+      const wr = await resilientWrite(
+        `/api/commander/tournaments/${tournamentId}/${path}`,
+        { method: 'POST', body: {} },
+        {
+          actionType: isBag ? 'tournament_bag_and_tag' : 'tournament_resume_day',
+          label: isBag ? 'Close Tournament Day' : 'Resume Tournament Day',
+          allowOfflineQueue: false,
+        }
+      );
+      const json = wr.data;
+      if (wr.ok && json?.success) {
         setToast({
           type: 'success',
           text: apiData(json).message || (isBag ? 'Day Closed.' : 'Day Resumed.')
@@ -447,7 +452,7 @@ export default function TDControlCenter() {
       } else {
         setToast({
           type: 'error',
-          text: extractErrorMessage(json?.error, apiData(json).message ||
+          text: wr.error || extractErrorMessage(json?.error, apiData(json).message ||
             (isBag ? 'The Day Could Not Be Closed.' : 'The Day Could Not Be Resumed.'))
         });
       }

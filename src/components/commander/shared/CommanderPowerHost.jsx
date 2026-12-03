@@ -37,9 +37,13 @@ const RulebookLookupModal = dynamic(
 );
 import {
   getPendingOfflineActions,
+  listIdbMutations,
   flushOfflineQueue,
   OFFLINE_QUEUE_EVENT,
 } from '../../../lib/commander/offlineQueue';
+import { UNDO_EVENT } from '../../../lib/commander/undoBus';
+import { createHardwareWedgeDetector, HARDWARE_SCAN_EVENT } from '../../../lib/commander/hardwareWedge';
+import { startFirstPartyVitalsObserver } from '../../../lib/commander/perfTelemetry';
 import {
   isAudioMuted,
   toggleAudioMuted,
@@ -221,6 +225,11 @@ export default function CommanderPowerHost() {
   const [queuedCount, setQueuedCount] = useState(0);
   const [reconnectToast, setReconnectToast] = useState(null);
 
+  // Universal 15-second Undo Mis-Tap Toast + Hardware Wedge Scan Banner
+  const [undoToast, setUndoToast] = useState(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [wedgeScan, setWedgeScan] = useState(null);
+
   const venueId = staff?.venue_id || null;
   const staffRole = staff?.role || 'staff';
   const onFloorCallsPage = router.pathname === '/commander/floor-calls';
@@ -272,32 +281,38 @@ export default function CommanderPowerHost() {
     return () => clearTimeout(t);
   }, [reconnectToast]);
 
-  // Monitor browser online/offline state and auto-flush queued mutations on reconnect
+  // Monitor browser online/offline state and auto-flush queued mutations (both IDB + localStorage) on reconnect
   useEffect(() => {
     let active = true;
-    const syncQueueCount = () => {
-      if (!active) return;
-      setQueuedCount(getPendingOfflineActions().length);
+    const syncQueueCount = async () => {
+      try {
+        const idbItems = await listIdbMutations();
+        const legacyItems = getPendingOfflineActions();
+        if (active) setQueuedCount(idbItems.length + legacyItems.length);
+      } catch {
+        if (active) setQueuedCount(getPendingOfflineActions().length);
+      }
     };
 
-    const attemptFlush = () => {
-      const pending = getPendingOfflineActions();
-      if (active) setQueuedCount(pending.length);
-      if (pending.length === 0) return;
-      flushOfflineQueue(commanderFetch)
-        .then(({ flushed, remaining }) => {
-          if (!active) return;
-          setQueuedCount(remaining);
-          if (flushed > 0) {
-            playSuccess();
-            setReconnectToast(
-              `Reconnected — Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
-            );
-          }
-        })
-        .catch(() => {
-          if (active) syncQueueCount();
-        });
+    const attemptFlush = async () => {
+      try {
+        const idbItems = await listIdbMutations();
+        const legacyItems = getPendingOfflineActions();
+        const total = idbItems.length + legacyItems.length;
+        if (active) setQueuedCount(total);
+        if (total === 0) return;
+        const { flushed, remaining } = await flushOfflineQueue(commanderFetch);
+        if (!active) return;
+        setQueuedCount(remaining);
+        if (flushed > 0) {
+          playSuccess();
+          setReconnectToast(
+            `Reconnected — Synced ${flushed} Queued ${flushed === 1 ? 'Action' : 'Actions'}`
+          );
+        }
+      } catch {
+        if (active) syncQueueCount();
+      }
     };
 
     const handleOffline = () => {
@@ -338,6 +353,67 @@ export default function CommanderPowerHost() {
       window.removeEventListener('storage', syncQueueCount);
     };
   }, []);
+
+  // First-Party Web Vitals Observer (LCP / CLS / TTFB — zero external telemetry)
+  useEffect(() => {
+    const stopObserver = startFirstPartyVitalsObserver();
+    return () => {
+      if (typeof stopObserver === 'function') stopObserver();
+    };
+  }, []);
+
+  // Universal 15-Second Undo Mis-Tap Toast Listener
+  useEffect(() => {
+    const onUndoEvent = (e) => {
+      const detail = e?.detail;
+      if (!detail || typeof detail.onUndo !== 'function') return;
+      setUndoBusy(false);
+      setUndoToast(detail);
+    };
+    window.addEventListener(UNDO_EVENT, onUndoEvent);
+    return () => window.removeEventListener(UNDO_EVENT, onUndoEvent);
+  }, []);
+
+  useEffect(() => {
+    if (!undoToast) return undefined;
+    const remaining = Math.max(1000, (undoToast.expiresAt || Date.now() + 15000) - Date.now());
+    const t = setTimeout(() => setUndoToast(null), remaining);
+    return () => clearTimeout(t);
+  }, [undoToast]);
+
+  // Global Scan-Anywhere Hardware Wedge Listener (Barcode / MagStripe / AAMVA ID / Satellite Voucher)
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const detector = createHardwareWedgeDetector({
+      onScan: (parsed) => {
+        setWedgeScan(parsed);
+        try {
+          window.dispatchEvent(new CustomEvent(HARDWARE_SCAN_EVENT, { detail: parsed }));
+        } catch {
+          // ignore
+        }
+        if (parsed.lookupQuery) {
+          setQuery(parsed.lookupQuery);
+          setPaletteOpen(true);
+        }
+      },
+    });
+    const onKeyDown = (e) => {
+      if (isTypingTarget(e.target)) return;
+      detector.handleKeyDown(e);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      detector.reset();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [venueId]);
+
+  useEffect(() => {
+    if (!wedgeScan) return undefined;
+    const t = setTimeout(() => setWedgeScan(null), 5000);
+    return () => clearTimeout(t);
+  }, [wedgeScan]);
 
   // Global keyboard listener: Cmd/Ctrl+K for Palette, '?' for Shortcuts, Escape to close
   useEffect(() => {
@@ -1097,6 +1173,66 @@ export default function CommanderPowerHost() {
           initialRuleId={rulebookRuleId}
           onClose={() => setRulebookOpen(false)}
         />
+      )}
+
+      {/* Universal 15-Second Undo Mis-Tap Toast */}
+      {undoToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-4 left-4 z-[85] max-w-md rounded-2xl bg-[#0A1829] border border-[#22D3EE]/70 shadow-2xl px-4 py-3 flex items-center gap-3 print:hidden"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-bold text-[#F2F7FF] truncate">{undoToast.label}</p>
+            {undoToast.detail && (
+              <p className="text-xs text-[#BDD0E2] truncate">{undoToast.detail}</p>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={undoBusy}
+            onClick={async () => {
+              if (undoBusy) return;
+              setUndoBusy(true);
+              try {
+                const ok = await undoToast.onUndo();
+                if (ok !== false) {
+                  playSuccess();
+                  setBannerToast(`Undid: ${undoToast.label}`);
+                }
+              } catch (err) {
+                setBannerToast(err?.message || 'Unable To Undo Action');
+              } finally {
+                setUndoBusy(false);
+                setUndoToast(null);
+              }
+            }}
+            className="px-3 py-1.5 rounded-lg bg-[#22D3EE] text-[#040D18] text-xs font-extrabold hover:bg-[#67E8F9] disabled:opacity-50 shrink-0"
+          >
+            {undoBusy ? 'Undoing...' : 'Undo'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoToast(null)}
+            aria-label="Dismiss Undo"
+            className="p-1 rounded-lg text-[#BDD0E2] hover:text-white"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Global Scan-Anywhere Hardware Wedge Badge */}
+      {wedgeScan && (
+        <div
+          role="status"
+          className="fixed top-4 right-4 z-[86] rounded-xl bg-[#0A1829] border border-[#10B981]/70 px-3.5 py-2 shadow-xl flex items-center gap-2 print:hidden"
+        >
+          <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" aria-hidden="true" />
+          <span className="text-xs font-bold text-[#F2F7FF]">
+            Scanned ({wedgeScan.kind.replace(/_/g, ' ')}): {wedgeScan.lookupQuery || wedgeScan.raw}
+          </span>
+        </div>
       )}
     </>
   );

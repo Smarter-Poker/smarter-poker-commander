@@ -5,6 +5,9 @@
     "/commander/waitlist/desk": 190.0,
     "/commander/cashier": 203.7,
     "/commander/dashboard": 195.2,
-    "/commander/login": 164.8
+    "/commander/login": 164.8,
+    "/commander/system-info": 207.5,
+    "/commander/tablet/[tableNumber]": 196.5,
+    "/commander/waitlist/status/[id]": 178.0
   }
 }

@@ -21,6 +21,7 @@ import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../src/lib/commander/resilientWrite';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
 
@@ -348,6 +349,38 @@ export default function OpenGame() {
           normalizeStakesKey(c.stakes) === normalizeStakesKey(stakes)
       );
       const maxPlayers = selectedTable.max_seats || selectedTable.seats || matchedCatalogEntry?.max_players || 9;
+
+      // Fast atomic path: Interest List -> One-Tap Launch Table & Bulk-Notify
+      if (callSelectedPlayers && !linkMustMove && !showAnyStakes && selectedWaitlistIds.length > 0) {
+        const launchRes = await resilientWrite(
+          '/api/commander/games/launch-interest',
+          {
+            method: 'POST',
+            body: {
+              table_id: selectedTable.id,
+              game_type: gameTypeLower,
+              stakes,
+              max_players: maxPlayers,
+              min_buyin: matchedCatalogEntry?.min_buyin || selectedGame.min_buyin || 100,
+              max_buyin: matchedCatalogEntry?.max_buyin || selectedGame.max_buyin || 1000,
+            },
+          },
+          { actionType: 'launch_interest', label: `Launch ${selectedGame.type} ${stakes}`, allowOfflineQueue: false }
+        );
+        if (launchRes.ok && launchRes.data?.success) {
+          const d = apiData(launchRes.data);
+          broadcastChange('games');
+          broadcastChange('tables');
+          broadcastChange('waitlist');
+          setToast({
+            type: 'success',
+            text: `Opened Table ${d.table_number || selectedTable.table_number} & Called ${d.called_count || 0} Waiting Players!`,
+          });
+          setStep(1);
+          setSelectedTable(null);
+          return;
+        }
+      }
 
       // 1. Create the game record FIRST — abort immediately on error so table is NEVER orphaned in_use!
       const gameRes = await commanderFetch('/api/commander/games', {

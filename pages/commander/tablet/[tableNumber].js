@@ -29,6 +29,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
+import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
@@ -527,25 +528,36 @@ export default function TabletDisplay() {
         }
         setServiceBusy(true);
         try {
-            const res = await fetch('/api/commander/services/request', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    venue_id: venueId,
-                    table_number: parseInt(tableNumber, 10),
-                    seat_number: serviceSeat ? parseInt(serviceSeat, 10) : null,
-                    request_type: serviceType,
-                    source: 'table_tablet',
-                    details: serviceNotes.trim() ? { notes: serviceNotes.trim() } : {}
-                })
-            });
-            const json = await res.json().catch(() => ({}));
-            if (!res.ok || !json.success) {
-                setToastMsg({ type: 'error', text: extractErr(json, 'Service Request Failed') });
+            const label = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
+            const wr = await resilientWrite(
+                '/api/commander/services/request',
+                {
+                    method: 'POST',
+                    body: {
+                        venue_id: venueId,
+                        table_number: parseInt(tableNumber, 10),
+                        seat_number: serviceSeat ? parseInt(serviceSeat, 10) : null,
+                        request_type: serviceType,
+                        source: 'table_tablet',
+                        details: serviceNotes.trim() ? { notes: serviceNotes.trim() } : {},
+                    },
+                },
+                {
+                    actionType: 'service_request',
+                    label: `${label} — Table ${tableNumber}`,
+                    fetchImpl: fetch,
+                }
+            );
+            if (!wr.ok) {
+                setToastMsg({ type: 'error', text: wr.error || 'Service Request Failed' });
                 return;
             }
-            const label = serviceType === 'chips' ? 'Chip Runner' : serviceType === 'drink' ? 'Drink Service' : 'Food Service';
-            setToastMsg({ type: 'success', text: `${label} Requested For Table ${tableNumber}!` });
+            setToastMsg({
+                type: 'success',
+                text: wr.queuedOffline
+                    ? `Offline — ${label} Queued For Auto-Sync`
+                    : `${label} Requested For Table ${tableNumber}!`,
+            });
             setServiceOpen(false);
             setServiceNotes('');
         } catch {

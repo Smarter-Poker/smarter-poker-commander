@@ -192,6 +192,68 @@ export function applyRateLimit(req, res, opts = {}) {
   return true;
 }
 
+/**
+ * Distributed sliding-window rate limit check (opt-in Upstash/KV REST backing
+ * when UPSTASH_REDIS_REST_URL & UPSTASH_REDIS_REST_TOKEN are configured, with
+ * seamless fallback to the bounded LRU in-memory store).
+ * Never throws or blocks traffic if the external KV store is unavailable.
+ */
+export async function applyDurableRateLimit(req, res, opts = {}) {
+  const { max = 60, windowMs = 60_000, scope = '' } = opts;
+  const restUrl = (process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
+  const restToken = (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+
+  if (restUrl && restToken && typeof fetch === 'function') {
+    try {
+      const { id } = getIdentifier(req);
+      const endpoint = (req.url?.split('?')[0] || '') + scope;
+      const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+      const bucketKey = `cmd:rl:${id}:${endpoint}:${Math.floor(Date.now() / windowMs)}`;
+
+      const pipeRes = await fetch(`${restUrl}/pipeline`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${restToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          ['INCR', bucketKey],
+          ['EXPIRE', bucketKey, windowSec + 5],
+        ]),
+      });
+
+      if (pipeRes.ok) {
+        const pipeData = await pipeRes.json().catch(() => null);
+        const count = Number(pipeData?.[0]?.result);
+        if (Number.isFinite(count) && count > 0) {
+          const remaining = Math.max(0, max - count);
+          const resetSec = Math.ceil((Math.floor(Date.now() / windowMs) + 1) * (windowMs / 1000));
+          res.setHeader('X-RateLimit-Limit', String(max));
+          res.setHeader('X-RateLimit-Remaining', String(remaining));
+          res.setHeader('X-RateLimit-Reset', String(resetSec));
+          res.setHeader('X-RateLimit-Store', 'distributed');
+          if (count > max) {
+            const retryAfter = Math.max(1, resetSec - Math.floor(Date.now() / 1000));
+            res.setHeader('Retry-After', String(retryAfter));
+            res.status(429).json({
+              success: false,
+              error: 'Too Many Requests',
+              message: 'Rate Limit Exceeded. Please Try Again Later.',
+              retryAfter,
+            });
+            return false;
+          }
+          return true;
+        }
+      }
+    } catch {
+      // Fall through cleanly to bounded local LRU rate limiter
+    }
+  }
+
+  return applyRateLimit(req, res, opts);
+}
+
 // Pre-defined limit tiers
 export const LIMITS = {
   ai:        { max: 5,  windowMs: 60_000 },       // 5/min

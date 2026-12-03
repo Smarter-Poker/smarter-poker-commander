@@ -29,12 +29,14 @@ export const ADDITIVE_OFFLINE_ACTIONS = Object.freeze([
 
 export const OFFLINE_ACTION_ROUTE_MAP = Object.freeze({
   waitlist_join: '/api/commander/waitlist',
+  cashier_tx: '/api/commander/cashier',
   chip_fill_log: '/api/commander/cashier/fills',
   floor_call: '/api/commander/floor-calls',
   table_change: '/api/commander/waitlist/table-changes',
   table_concierge: '/api/commander/player/table-concierge',
   house_rules: '/api/commander/tables/house-rules',
   dealer_hand_count: '/api/commander/dealer/hand-count',
+  dealer_unseat: '/api/commander/dealer/player-unseat',
   service_request: '/api/commander/services/request',
 });
 

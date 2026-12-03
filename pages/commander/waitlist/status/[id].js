@@ -25,7 +25,8 @@ import {
 } from 'lucide-react';
 import { getToken } from '../../../../src/lib/commander/clientAuth';
 import { apiData } from '../../../../src/lib/commander/apiShape';
-import { getCommanderLang, setCommanderLang, t } from '../../../../src/lib/commander/i18n';
+import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
+import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushClient';
 
 const HOLD_DURATION_SEC = 10 * 60;
 
@@ -302,20 +303,21 @@ export default function WaitlistStatus() {
   }, [router.isReady, id, fetchStatus]);
 
   const handleEnableAlerts = async () => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      setNotice({ type: 'info', text: 'Browser Notifications Are Not Supported On This Device.' });
-      return;
-    }
-    try {
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') {
-        setAlertsEnabled(true);
-        setNotice({ type: 'success', text: 'Seat-Ready Alerts Enabled!' });
-      } else {
-        setNotice({ type: 'info', text: 'Notifications Blocked In Browser Settings.' });
-      }
-    } catch {
-      setNotice({ type: 'info', text: 'Unable To Enable Browser Alerts.' });
+    const result = await subscribeToCommanderPush({
+      venueId: entry?.venue_id,
+      scope: 'waitlist',
+      waitlistEntryId: id,
+    });
+    if (result.ok) {
+      setAlertsEnabled(true);
+      setNotice({
+        type: 'success',
+        text: result.mode === 'web_push'
+          ? 'Lock-Screen Push Seat Alerts Enabled!'
+          : 'Seat-Ready Browser Alerts Enabled!',
+      });
+    } else {
+      setNotice({ type: 'info', text: result.error || 'Unable To Enable Alerts On This Device.' });
     }
   };
 
@@ -526,26 +528,26 @@ export default function WaitlistStatus() {
       <div className="min-h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] flex flex-col items-center justify-center p-6">
         <div className="w-full max-w-sm space-y-5">
 
-          {/* Header EN / ES Language Toggle */}
+          {/* Header EN / ES / ZH / VI Language Toggle */}
           <div className="flex justify-end">
             <div
               role="group"
               aria-label="Language Selector"
               className="inline-flex items-center rounded-xl bg-[#0A1829] border border-[#445E77] p-0.5"
             >
-              {['en', 'es'].map(c => (
+              {SUPPORTED_LANGS.map(c => (
                 <button
                   key={c}
                   type="button"
                   onClick={() => handleLangChange(c)}
                   aria-pressed={lang === c}
-                  className={`px-3 py-1 rounded-lg text-xs font-bold ${
+                  className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
                     lang === c
                       ? 'bg-[#0C55C0] text-white border border-[#86DAFF]'
                       : 'text-[#7F97B0] border border-transparent'
                   }`}
                 >
-                  {c.toUpperCase()}
+                  {LANG_LABELS[c] || c.toUpperCase()}
                 </button>
               ))}
             </div>

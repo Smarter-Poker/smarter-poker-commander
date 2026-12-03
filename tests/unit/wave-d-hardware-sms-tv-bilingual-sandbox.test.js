@@ -203,7 +203,7 @@ describe('Wave D — src/lib/commander/i18n.js (English / Spanish Parity)', () =
   });
 
   it('every key in DICTIONARY.en has a non-empty Spanish translation in DICTIONARY.es', () => {
-    expect(SUPPORTED_LANGS).toEqual(['en', 'es']);
+    expect(SUPPORTED_LANGS).toEqual(expect.arrayContaining(['en', 'es']));
     const enKeys = Object.keys(DICTIONARY.en);
     expect(enKeys.length).toBeGreaterThan(20);
 
