@@ -12,6 +12,7 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
+import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import {
   createServerTimer,
   validateRequestBody,
@@ -205,6 +206,18 @@ export default async function handler(req, res) {
       },
     }).catch(() => {});
 
+    const socialPublish = await publishVenueSocialEvent(supabase, {
+      venueId,
+      eventType: 'interest_launched',
+      data: {
+        game_id: createdGame.id,
+        table_number: tableRow.table_number,
+        game_type: createdGame.game_type,
+        stakes: createdGame.stakes,
+        called_count: calledPlayers.length,
+      },
+    }).catch(() => ({ published: false, reason: 'unexpected_error' }));
+
     const payload = {
       success: true,
       data: {
@@ -212,6 +225,7 @@ export default async function handler(req, res) {
         table_number: tableRow.table_number,
         called_count: calledPlayers.length,
         called_players: calledPlayers,
+        social_post: socialPublish,
       },
     };
     if (idempotencyKey) {

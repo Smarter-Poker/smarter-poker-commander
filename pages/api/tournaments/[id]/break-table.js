@@ -15,6 +15,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
+import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 
 /**
  * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
@@ -74,6 +75,34 @@ export async function dispatchSeatMoveSlips(supabase, { tournament, tournamentId
             })
             .catch((err) => {
               console.warn('[tournaments/break-table] seat-move push failed:', err?.message || err);
+            })
+        );
+      }
+
+      if (m.player_id) {
+        deliveryTasks.push(
+          sendWebPushToPlayer(supabase, {
+            venueId: tournament?.venue_id ?? null,
+            playerId: m.player_id,
+            payload: {
+              title,
+              body: message,
+              tag: `table-break-${tournamentId}-${m.entry_id}`,
+              requireInteraction: true,
+              data: {
+                url: `/hub/commander/tournament/${tournamentId}/my-status`,
+                type: 'seat_move_slip',
+                tournament_id: tournamentId,
+                to_table: m.to_table,
+                to_seat: m.to_seat,
+              },
+            },
+          })
+            .then((wpRes) => {
+              if ((wpRes?.sent || 0) > 0) dispatchedEntryIds.add(m.entry_id);
+            })
+            .catch((err) => {
+              console.warn('[tournaments/break-table] seat-move webpush failed:', err?.message || err);
             })
         );
       }

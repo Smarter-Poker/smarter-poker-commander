@@ -48,6 +48,10 @@ const TableConciergeQueuePanel = dynamic(
   () => import('../../src/components/commander/floor/TableConciergeQueuePanel'),
   { ssr: false }
 );
+const FloorRequestsPanel = dynamic(
+  () => import('../../src/components/commander/FloorRequestsPanel'),
+  { ssr: false }
+);
 
 /* ─── Constants ──────────────────────────────────────────────── */
 
@@ -721,6 +725,11 @@ export default function FloorCalls() {
                   onCountChange={setConciergeCount}
                 />
               </div>
+            )}
+
+            {/* ━━━ TYPED FLOOR DISPATCH REQUESTS (CHIP RUNNER / F&B / SEAT CHANGE / TRANSFER) ━━━ */}
+            {(tab === 'active' || tab === 'runner') && venueId && (
+              <FloorRequestsPanel onNotify={setToast} />
             )}
 
             {/* ━━━ ACTIVE TAB ━━━ */}

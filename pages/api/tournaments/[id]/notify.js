@@ -12,6 +12,7 @@ import {
     sendPushNotification,
     isOneSignalConfigured
 } from '../../../../src/lib/commander/pushNotifications';
+import { sendWebPushToVenue } from '../../../../src/lib/commander/webPushSender';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -224,6 +225,32 @@ export default async function handler(req, res) {
               }
           }
 
+          // Native WebPush delivery (non-blocking)
+          let webPushSent = 0;
+          try {
+              const wpRes = await sendWebPushToVenue(getSupabase(), {
+                  venueId: tournament.venue_id,
+                  playerIds: targetUserIds,
+                  payload: {
+                      title: notification.title,
+                      body: notification.body,
+                      tag: `tournament-${tournamentId}-${type}`,
+                      data: {
+                          url: `/hub/commander/tournament/${tournamentId}/my-status`,
+                          type: 'tournament_notification',
+                          tournament_id: tournamentId,
+                          notification_type: type
+                      }
+                  }
+              });
+              webPushSent = wpRes?.sent || 0;
+              if (sentCount === 0 && webPushSent > 0) {
+                  sentCount = webPushSent;
+              }
+          } catch (wpErr) {
+              console.warn('[notify.js] WebPush error:', wpErr?.message || wpErr);
+          }
+
           // Also insert in-app notifications for each player
           const notificationRows = targetUserIds.map(uid => ({
               player_id: uid,
@@ -264,6 +291,7 @@ export default async function handler(req, res) {
               success: true,
               data: {
                   sent: sentCount,
+                  web_push_sent: webPushSent,
                   in_app: insertErr ? 0 : targetUserIds.length,
                   in_app_error: insertErr ? insertErr.message : undefined,
                   type,

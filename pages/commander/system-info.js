@@ -13,6 +13,10 @@ const SystemSecurityOpsPanel = dynamic(
   () => import('../../src/components/commander/ops/SystemSecurityOpsPanel'),
   { ssr: false }
 );
+const DistributionHealthCard = dynamic(
+  () => import('../../src/components/commander/DistributionHealthCard'),
+  { ssr: false }
+);
 import {
   Server, Database, Wifi, Shield, Clock, RefreshCw, RotateCw,
   CheckCircle, XCircle, AlertTriangle, Loader2, HelpCircle, Activity,
@@ -957,6 +961,9 @@ export default function SystemInfoPage() {
                     </div>
                   </section>
                 )}
+
+                {/* Self-Serve Distribution Health, Atomic Sync & Fill-This-Table Broadcast */}
+                <DistributionHealthCard />
 
                 {/* First-Party Telemetry, Daily Regulatory Packet ZIP & Device Kill Switch */}
                 <SystemSecurityOpsPanel />

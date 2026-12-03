@@ -1,0 +1,230 @@
+/**
+ * Home Game Host RSVP Approval & Exact-Address Privacy Shield API
+ * POST /api/commander/home-games/approve-rsvp
+ *
+ * Host-authenticated handler to approve or decline a player's home-game RSVP
+ * (`commander_home_rsvps.is_confirmed` + `response`), enforcing the exact-address
+ * privacy shield so exact street address and gate/location notes are ONLY
+ * unlocked for approved/confirmed RSVPs (or the host).
+ *
+ * Auth: USER (`guardUser` + strict host/group-owner/admin authorization check)
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardUser } from '../../../src/lib/commander/auth';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+/**
+ * Pure Home-Game Exact-Address Privacy Shield.
+ * Exact `address`, `location_notes`, and `notes_for_attendees` are ONLY returned
+ * when `isHost` is true OR the RSVP is explicitly approved (`is_confirmed === true`
+ * and `response === 'yes'`). Otherwise they are stripped and only approximate
+ * neighborhood / fuzzy coordinates are exposed.
+ */
+export function applyHomeGameAddressShield(game, rsvp, { isHost = false } = {}) {
+  if (!game || typeof game !== 'object') return null;
+  const isApprovedRsvp = Boolean(rsvp?.is_confirmed === true && String(rsvp?.response || '').toLowerCase() === 'yes');
+  const addressUnlocked = Boolean(isHost || isApprovedRsvp);
+
+  return {
+    id: game.id,
+    title: game.title || 'Home Game',
+    scheduled_date: game.scheduled_date || null,
+    start_time: game.start_time || null,
+    neighborhood: game.neighborhood || null,
+    approximate_lat: game.approximate_lat ?? null,
+    approximate_lng: game.approximate_lng ?? null,
+    address_unlocked: addressUnlocked,
+    address: addressUnlocked ? (game.address || null) : null,
+    location_notes: addressUnlocked ? (game.location_notes || null) : null,
+    notes_for_attendees: addressUnlocked ? (game.notes_for_attendees || null) : null,
+  };
+}
+
+// Auth: USER - requires authenticated host or group admin/owner
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const timer = createServerTimer(res);
+
+  try {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', ['POST']);
+      timer.flush();
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    const user = await guardUser(req, res);
+    if (!user) return;
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rsvpId = String(body.rsvp_id || '').trim();
+    const action = String(body.action || '').trim().toLowerCase();
+
+    if (!rsvpId || !UUID_RE.test(rsvpId)) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid RSVP ID Is Required' },
+      });
+    }
+
+    if (action !== 'approve' && action !== 'decline') {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Action Must Be Approve Or Decline' },
+      });
+    }
+
+    const supabase = getSupabase();
+
+    const { data: rsvp, error: rsvpErr } = await supabase
+      .from('commander_home_rsvps')
+      .select('id, game_id, user_id, response, is_confirmed, message, seat_number')
+      .eq('id', rsvpId)
+      .maybeSingle();
+
+    if (rsvpErr) {
+      console.error('[home-games/approve-rsvp] RSVP lookup error:', rsvpErr.message || rsvpErr);
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load RSVP Record' },
+      });
+    }
+
+    if (!rsvp) {
+      timer.flush();
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'RSVP Record Not Found' },
+      });
+    }
+
+    const { data: game, error: gameErr } = await supabase
+      .from('commander_home_games')
+      .select('id, group_id, host_id, title, scheduled_date, start_time, address, address_visible_to, location_notes, notes_for_attendees, neighborhood, approximate_lat, approximate_lng, max_players')
+      .eq('id', rsvp.game_id)
+      .maybeSingle();
+
+    if (gameErr) {
+      console.error('[home-games/approve-rsvp] Game lookup error:', gameErr.message || gameErr);
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Home Game' },
+      });
+    }
+
+    if (!game) {
+      timer.flush();
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Home Game Not Found' },
+      });
+    }
+
+    // Fail-closed host authorization check
+    let isAuthorizedHost = Boolean(game.host_id && String(game.host_id) === String(user.id));
+    if (!isAuthorizedHost && game.group_id) {
+      const { data: membership, error: memErr } = await supabase
+        .from('commander_home_members')
+        .select('id, role, status')
+        .eq('group_id', game.group_id)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (memErr) {
+        console.error('[home-games/approve-rsvp] Membership check error:', memErr.message || memErr);
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Host Authorization' },
+        });
+      }
+
+      if (
+        membership &&
+        membership.status === 'approved' &&
+        ['owner', 'admin'].includes(String(membership.role || '').toLowerCase())
+      ) {
+        isAuthorizedHost = true;
+      }
+    }
+
+    if (!isAuthorizedHost) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: { code: 'FORBIDDEN', message: 'Only The Home Game Host May Approve Or Decline RSVPs' },
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const isApproving = action === 'approve';
+    const nextPatch = {
+      response: isApproving ? 'yes' : 'no',
+      is_confirmed: isApproving,
+      updated_at: nowIso,
+    };
+
+    const { data: updatedRsvp, error: updErr } = await supabase
+      .from('commander_home_rsvps')
+      .update(nextPatch)
+      .eq('id', rsvp.id)
+      .select('id, game_id, user_id, response, is_confirmed, seat_number, updated_at')
+      .maybeSingle();
+
+    if (updErr || !updatedRsvp) {
+      console.error('[home-games/approve-rsvp] Update error:', updErr?.message || updErr);
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Update RSVP Status' },
+      });
+    }
+
+    // Return the guest-scoped shielded view of the game so callers immediately see
+    // whether exact address + gate notes are now unlocked for this guest
+    const guestGameView = applyHomeGameAddressShield(game, updatedRsvp, { isHost: false });
+
+    timer.flush();
+    return res.status(200).json({
+      success: true,
+      data: {
+        action,
+        rsvp: updatedRsvp,
+        guest_game_view: guestGameView,
+        address_unlocked_for_guest: guestGameView.address_unlocked,
+      },
+      message: isApproving
+        ? 'Guest Seat Approved — Exact Address Unlocked For Player'
+        : 'Guest Seat Request Declined — Address Remains Shielded',
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[home-games/approve-rsvp] Error reporting failed:', _loggingErr?.message || _loggingErr); }
+    timer.flush();
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
+    });
+  }
+}

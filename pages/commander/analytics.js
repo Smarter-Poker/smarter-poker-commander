@@ -30,6 +30,10 @@ const RoomEconomicsWinBackPanel = dynamic(
   () => import('../../src/components/commander/analytics/RoomEconomicsWinBackPanel'),
   { ssr: false }
 );
+const RoomIntelligencePanel = dynamic(
+  () => import('../../src/components/commander/analytics/RoomIntelligencePanel'),
+  { ssr: false }
+);
 
 function csvCell(val) {
   if (val === null || val === undefined) return '';
@@ -857,6 +861,7 @@ export default function AnalyticsPage() {
               }}
             />
           )}
+          {venueId && <RoomIntelligencePanel venueId={venueId} />}
           {loading ? (
             <div className="flex justify-center py-12">
               <Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" />

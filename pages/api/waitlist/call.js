@@ -7,6 +7,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { sendSeatNotification, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
+import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -151,6 +152,29 @@ export default async function handler(req, res) {
         }
       }
 
+      let webPushResult = null;
+      try {
+        webPushResult = await sendWebPushToPlayer(getSupabase(), {
+          venueId: entry.venue_id,
+          playerId: entry.player_id || null,
+          waitlistEntryId: entry.id,
+          payload: {
+            title: isRecall ? 'Seat Reminder — Report Now' : 'Your Seat Is Ready!',
+            body: `${venueName}: ${gameLabel}${tableInfo} — Check In Within ${timeoutMinutes} Min.`,
+            tag: `waitlist-call-${entry.id}`,
+            requireInteraction: true,
+            data: {
+              url: `/commander/waitlist/status/${entry.id}`,
+              type: 'seat_ready',
+              waitlist_id: entry.id,
+              venue_id: entry.venue_id,
+            },
+          },
+        });
+      } catch (wpErr) {
+        console.warn('[waitlist/call] webpush failed:', wpErr?.message || wpErr);
+      }
+
       try {
         await logAction(AuditActions.WAITLIST_CALL, {
           venueId: staff.venue_id,
@@ -170,8 +194,13 @@ export default async function handler(req, res) {
           is_recall: isRecall,
           sms_sent: smsResult?.success || false,
           sms_status: smsResult?.success ? 'sent' : (entry.player_phone ? (smsResult?.reason || 'no_config') : 'no_phone'),
-          push_sent: pushResult?.success || false,
-          push_status: pushResult?.success ? 'sent' : (entry.player_id ? (pushResult?.reason || 'no_config') : 'no_player_id'),
+          push_sent: Boolean(pushResult?.success || (webPushResult?.sent || 0) > 0),
+          push_status: pushResult?.success
+            ? 'sent'
+            : ((webPushResult?.sent || 0) > 0
+              ? 'web_push_sent'
+              : (entry.player_id ? (pushResult?.reason || 'no_config') : (webPushResult?.skipped || 'no_player_id'))),
+          web_push_sent: webPushResult?.sent || 0,
         }
       });
     } catch (err) {
