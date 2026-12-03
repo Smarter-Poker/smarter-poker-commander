@@ -55,8 +55,13 @@ export function scanApiHygieneFile(src) {
     soft_200_failure: 0,
   };
 
-  // 1. Guarded staff route missing Cache-Control: ... no-store
-  if (/\b(?:guardStaff|guardManager)\s*\(/.test(clean)) {
+  // 1. Guarded authenticated route missing Cache-Control: ... no-store
+  //    Covers ALL staff, manager, owner, write-staff, user, and admin auth guards.
+  if (
+    /\b(?:guardStaff|guardManager|guardOwnerStaff|guardWriteStaff|verifyStaffSession|verifyManagerSession|guardUser|resolveAdminScope)\s*\(/.test(
+      clean,
+    )
+  ) {
     const setsNoStore =
       /setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"][^'"]*no-store[^'"]*['"]\s*\)/i.test(clean);
     if (!setsNoStore) {
