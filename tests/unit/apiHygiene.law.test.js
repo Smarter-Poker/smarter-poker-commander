@@ -36,6 +36,20 @@ describe('Commander API hygiene law', () => {
     expect(bad.raw_error_leak).toBe(1);
     expect(bad.soft_200_failure).toBe(1);
 
+    for (const guardCall of [
+      'guardStaff(req, res)',
+      'guardManager(req, res)',
+      'guardOwnerStaff(req, res)',
+      'guardWriteStaff(req, res)',
+      'verifyStaffSession(req)',
+      'verifyManagerSession(req)',
+      'guardUser(req, res)',
+      'resolveAdminScope(req)',
+    ]) {
+      const missing = scanApiHygieneFile(`export default async function h(req, res) { await ${guardCall}; return res.status(200).json({ ok: true }); }`);
+      expect(missing.missing_no_store, `${guardCall} must require Cache-Control: no-store`).toBe(1);
+    }
+
     const good = scanApiHygieneFile(`
       export default async function handler(req, res) {
         res.setHeader('Cache-Control', 'private, no-store');

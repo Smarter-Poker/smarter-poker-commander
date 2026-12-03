@@ -4,7 +4,6 @@
  * Reference: API_REFERENCE.md - Promotions section
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
@@ -23,9 +22,6 @@ function getSupabase() {
 export default async function handler(req, res) {
   try {
     if (!applyRateLimit(req, res, LIMITS.read)) return;
-
-    const _authResult = await guardWriteStaff(req, res);
-    if (!_authResult) return;
 
     if (req.method !== 'GET') {
       res.setHeader('Allow', ['GET']);

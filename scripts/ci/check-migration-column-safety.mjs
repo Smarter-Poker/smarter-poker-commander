@@ -32,6 +32,35 @@ function walkSource(dir, out = []) {
   return out;
 }
 
+const WIDENING_TYPES = new Set([
+  'text',
+  'bigint',
+  'int8',
+  'double precision',
+  'float8',
+  'timestamptz',
+  'timestamp with time zone',
+  'jsonb',
+  'numeric',
+  'decimal',
+]);
+
+function normalizeTypeSpec(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\bUSING\b[\s\S]*$/i, '')
+    .replace(/\bCOLLATE\b[\s\S]*$/i, '')
+    .trim()
+    .toLowerCase();
+}
+
+export function isNarrowingType(typeSpec) {
+  const norm = normalizeTypeSpec(typeSpec);
+  if (!norm) return false;
+  return !WIDENING_TYPES.has(norm);
+}
+
 export function extractDestructiveColumnOps(sql) {
   const ops = [];
   const verifiedUnused = new Set();
@@ -40,16 +69,35 @@ export function extractDestructiveColumnOps(sql) {
   }
   const cleanSql = sql.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 
-  const dropRe = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?"?([a-zA-Z0-9_]+)"?\s+DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?/gi;
-  for (const m of cleanSql.matchAll(dropRe)) {
-    const key = `${m[1].toLowerCase()}.${m[2].toLowerCase()}`;
-    if (!verifiedUnused.has(key)) ops.push({ kind: 'DROP COLUMN', table: m[1].toLowerCase(), column: m[2].toLowerCase() });
-  }
+  // Parse per-ALTER TABLE statement so multi-clause statements
+  // (e.g. `ALTER TABLE t DROP COLUMN a, DROP COLUMN b;`) and narrowing
+  // `ALTER COLUMN col [SET DATA] TYPE numeric(10, 2)` are all caught.
+  const alterRe = /\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?"?([a-zA-Z0-9_]+)"?\s+([^;]+);/gi;
+  for (const m of cleanSql.matchAll(alterRe)) {
+    const table = m[1].toLowerCase();
+    const clause = m[2];
 
-  const renameRe = /ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?(?:public\.)?"?([a-zA-Z0-9_]+)"?\s+RENAME\s+COLUMN\s+"?([a-zA-Z0-9_]+)"?\s+TO\s+"?([a-zA-Z0-9_]+)"?/gi;
-  for (const m of cleanSql.matchAll(renameRe)) {
-    const key = `${m[1].toLowerCase()}.${m[2].toLowerCase()}`;
-    if (!verifiedUnused.has(key)) ops.push({ kind: 'RENAME COLUMN', table: m[1].toLowerCase(), column: m[2].toLowerCase(), to: m[3].toLowerCase() });
+    for (const dm of clause.matchAll(/\bDROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?"?([a-zA-Z0-9_]+)"?/gi)) {
+      const col = dm[1].toLowerCase();
+      if (!verifiedUnused.has(`${table}.${col}`)) {
+        ops.push({ kind: 'DROP COLUMN', table, column: col });
+      }
+    }
+
+    for (const rm of clause.matchAll(/\bRENAME\s+COLUMN\s+"?([a-zA-Z0-9_]+)"?\s+TO\s+"?([a-zA-Z0-9_]+)"?/gi)) {
+      const col = rm[1].toLowerCase();
+      if (!verifiedUnused.has(`${table}.${col}`)) {
+        ops.push({ kind: 'RENAME COLUMN', table, column: col, to: rm[2].toLowerCase() });
+      }
+    }
+
+    for (const tm of clause.matchAll(/\bALTER\s+(?:COLUMN\s+)?"?([a-zA-Z0-9_]+)"?\s+(?:SET\s+DATA\s+)?TYPE\s+((?:[^,(]|\([^)]*\))+?)(?=(?:,|\s*$))/gi)) {
+      const col = tm[1].toLowerCase();
+      const targetType = normalizeTypeSpec(tm[2]);
+      if (isNarrowingType(targetType) && !verifiedUnused.has(`${table}.${col}`)) {
+        ops.push({ kind: 'NARROW COLUMN TYPE', table, column: col, toType: targetType });
+      }
+    }
   }
 
   return ops;
@@ -89,11 +137,19 @@ export function collectActiveTableColumnRefs(sourceFiles) {
   return refs;
 }
 
+// Historical already-committed Tier-3 migrations reviewed prior to the
+// narrowing-type gate (never edit historical SQL files). Every NEW migration
+// is strictly blocked on DROP COLUMN, RENAME COLUMN, and narrowing TYPE.
+const HISTORICAL_REVIEWED_OPS = new Set([
+  '20260729_shift_handoffs_venue_id_type.sql:commander_shift_handoffs.venue_id',
+]);
+
 export function checkMigrationSqlSafety({ migrations, sourceFiles }) {
   const refs = collectActiveTableColumnRefs(sourceFiles);
   const violations = [];
   for (const { name, sql } of migrations) {
     for (const op of extractDestructiveColumnOps(sql)) {
+      if (HISTORICAL_REVIEWED_OPS.has(`${name}:${op.table}.${op.column}`)) continue;
       const colFiles = refs.get(op.table)?.get(op.column);
       if (colFiles && colFiles.size > 0) {
         violations.push({
