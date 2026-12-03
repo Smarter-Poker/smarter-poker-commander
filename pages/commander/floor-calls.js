@@ -26,6 +26,8 @@ import {
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../src/lib/commander/resilientWrite';
+import { pushUndoAction } from '../../src/lib/commander/undoBus';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import { downloadCsv } from '../../src/lib/commander/reportExport';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
@@ -375,22 +377,26 @@ export default function FloorCalls() {
     }
     setSubmitting(true);
     try {
-      const res = await commanderFetch('/api/commander/floor-calls', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: venueId,
-          table_number: parsedTable,
-          reason: newReason,
-          priority: newPriority,
-          description: newDesc.trim(),
-          called_by: staff?.display_name || staff?.name || 'Staff',
-        }),
-      });
-      const json = await readJson(res);
-      if (!res.ok || json?.success === false) {
-        const msg = extractErrorMsg(json, `Failed To Create Floor Call (${res.status})`);
-        setToast({ type: 'error', text: msg });
+      const wr = await resilientWrite(
+        '/api/commander/floor-calls',
+        {
+          method: 'POST',
+          body: {
+            venue_id: venueId,
+            table_number: parsedTable,
+            reason: newReason,
+            priority: newPriority,
+            description: newDesc.trim(),
+            called_by: staff?.display_name || staff?.name || 'Staff',
+          },
+        },
+        {
+          actionType: 'floor_call',
+          label: `Floor Call Table ${parsedTable} (${newReason})`,
+        }
+      );
+      if (!wr.ok) {
+        setToast({ type: 'error', text: wr.error || 'Failed To Create Floor Call' });
         return;
       }
       setShowNewCall(false);
@@ -398,11 +404,18 @@ export default function FloorCalls() {
       setNewReason('dispute');
       setNewPriority('normal');
       setNewDesc('');
+      if (wr.queuedOffline) {
+        setToast({
+          type: 'success',
+          text: `Offline — Floor Call For Table ${parsedTable} Queued For Auto-Sync`,
+        });
+        return;
+      }
       await fetchCalls();
       broadcastChange('floor_calls');
       setToast({
         type: 'success',
-        text: json?.duplicate ? 'Floor Call Already Active For This Table' : `Floor Call Created For Table ${parsedTable}`,
+        text: wr.data?.duplicate ? 'Floor Call Already Active For This Table' : `Floor Call Created For Table ${parsedTable}`,
       });
     } catch (err) {
       console.warn(err);
@@ -414,12 +427,18 @@ export default function FloorCalls() {
 
   const handleResolve = async () => {
     if (!resolveModal || submitting) return;
+    const resolvedCall = resolveModal;
     setSubmitting(true);
-    const ok = await updateCall(resolveModal.id, 'resolved', resolveNote.trim() || 'Resolved');
+    const ok = await updateCall(resolvedCall.id, 'resolved', resolveNote.trim() || 'Resolved');
     setSubmitting(false);
     if (ok) {
       setResolveModal(null);
       setResolveNote('');
+      pushUndoAction({
+        label: `Resolved Floor Call (Table ${resolvedCall.table_number})`,
+        detail: 'Tap Undo Within 15s To Re-Open Call',
+        onUndo: () => updateCall(resolvedCall.id, 'pending', 'Re-Opened Via 15s Undo'),
+      });
     }
   };
 

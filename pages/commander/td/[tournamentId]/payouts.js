@@ -6,8 +6,14 @@
  * UI: Dark theme, SmarterPoker colors, Inter font, 44px+ touch targets
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../../../src/components/seo/SEOHead';
+
+const MysteryBountyDrawer = dynamic(
+    () => import('../../../../src/components/commander/td/MysteryBountyDrawer'),
+    { ssr: false }
+);
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
@@ -812,6 +818,17 @@ export default function TDPayouts() {
                         onClose={() => setShowDealCalc(false)}
                         onApplied={async () => { await fetchPayouts(); broadcastChange('tournaments'); }}
                     />
+                )}
+
+                {/* Mystery Bounty Pool, Atomic Draw & Live Chip-Count Color-Up Auditor */}
+                {tournamentId && (
+                    <div className="max-w-4xl mx-auto px-4 pb-24">
+                        <MysteryBountyDrawer
+                            tournamentId={tournamentId}
+                            tournament={tournamentInfo}
+                            entries={entries}
+                        />
+                    </div>
                 )}
 
                 {/* Bottom Nav */}

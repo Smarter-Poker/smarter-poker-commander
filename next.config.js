@@ -183,11 +183,34 @@ const nextConfig = {
   },
   async headers() {
     const version = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8);
+    const cspPolicy = [
+      "default-src 'self' https://commander.smarter.poker https://smarter.poker",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://commander.smarter.poker https://smarter.poker",
+      "font-src 'self' data: https://fonts.gstatic.com https://commander.smarter.poker",
+      "img-src 'self' data: blob: https:",
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com",
+      "frame-ancestors 'self' https://smarter.poker https://*.smarter.poker",
+      "base-uri 'self'",
+      "form-action 'self' https://commander.smarter.poker https://smarter.poker",
+    ].join('; ');
+    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(), payment=(self)';
+
     return [
       {
         source: '/api/:path*',
         headers: [
           { key: 'x-commander-version', value: version },
+          { key: 'Permissions-Policy', value: permissionsPolicy },
+        ],
+      },
+      {
+        source: '/commander/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: cspPolicy },
+          { key: 'Permissions-Policy', value: permissionsPolicy },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
         ],
       },
     ];

@@ -1,10 +1,17 @@
 /**
- * Club Commander Player-Facing i18n Utility (English / Spanish)
+ * Club Commander Player-Facing i18n Utility (English / Spanish / Chinese / Vietnamese)
  * Zero-dependency dictionary and localStorage persistence for Kiosk,
- * Self Check-In, Waitlist Status, and Public Lobby surfaces.
+ * Self Check-In, Waitlist Status, Public Lobby, Displays, and Tournament Public surfaces.
  */
 
-export const SUPPORTED_LANGS = ['en', 'es'];
+export const SUPPORTED_LANGS = ['en', 'es', 'zh', 'vi'];
+
+export const LANG_LABELS = Object.freeze({
+  en: 'EN',
+  es: 'ES',
+  zh: '中文',
+  vi: 'VI',
+});
 
 const STORAGE_KEY = 'commander_ui_lang';
 
@@ -241,7 +248,152 @@ export const DICTIONARY = {
     scanToJoinHint: 'Escanea Con Tu Teléfono Para Registrarte O Unirte A La Lista',
     roomNews: 'Noticias De Sala',
   },
+  zh: {
+    joinWaitlist: '加入候补名单',
+    checkIn: '签到',
+    liveLobby: '实时大厅',
+    buyTime: '增加时间 / 购买时长',
+    yourPosition: '您的排位',
+    estimatedWait: '预计等待',
+    gamesRunning: '进行中牌桌',
+    waitingPlayers: '等候玩家',
+    scanId: '扫描证件',
+    submit: '提交',
+    cancel: '取消',
+    seatReady: '您的座位已准备好！',
+    welcome: '欢迎',
+    tapToStart: '点击选项开始',
+    newMember: '新会员',
+    home: '首页',
+    chooseCheckIn: '选择签到方式',
+    scanPlayerCard: '扫描会员卡',
+    searchByName: '按姓名搜索',
+    searchByPhone: '按电话搜索',
+    yourName: '您的姓名 *',
+    mobilePhone: '手机号（短信座位通知）',
+    selectGame: '选择游戏',
+    done: '完成',
+    checkedInAtRoom: '已在房间签到',
+    reportToFrontDesk: '请立即前往前台报到',
+    timeToRespond: '响应剩余时间',
+    holdWindow: '分钟保留时间',
+    seatedTitle: '已入座',
+    enjoyYourGame: '您已入座，祝您游戏愉快！',
+    youAreNext: '您是下一位！',
+    aheadOfYou: '排在您前面',
+    calculating: '计算中...',
+    weWillNotifyYou: '叫号时我们会通知您',
+    liveUpdatesActive: '实时更新已开启',
+    positionUpdatesInstantly: '排位即时更新',
+    alertMe: '提醒我',
+    imHereCheckIn: '我已到达 · 签到',
+    leaveWaitlist: '退出候补',
+    keepMySpot: '保留位置',
+    confirmLeave: '确认退出',
+    seatPassed: '已过号',
+    entryExpired: '已过期',
+    removed: '已移除',
+    nowPlaying: '正在进行',
+    tablesRunning: '进行中牌桌',
+    tableRunning: '进行中牌桌',
+    onWaitlist: '候补中',
+    noWaitlist: '无人候补',
+    waiting: '等候',
+    openSeats: '空位',
+    openSeat: '空位',
+    full: '满座',
+    currentHighHand: '当前最高牌型',
+    waitlist: '候补名单',
+    tournaments: '锦标赛',
+    scanToJoin: '扫码加入',
+    roomNews: '房间公告',
+  },
+  vi: {
+    joinWaitlist: 'Vào Danh Sách Chờ',
+    checkIn: 'Điểm Danh',
+    liveLobby: 'Sảnh Trực Tiếp',
+    buyTime: 'Mua Thêm Giờ',
+    yourPosition: 'Vị Trí Của Bạn',
+    estimatedWait: 'Thời Gian Chờ Ước Tính',
+    gamesRunning: 'Bàn Đang Chơi',
+    waitingPlayers: 'Người Đang Chờ',
+    scanId: 'Quét Giấy Tờ',
+    submit: 'Gửi',
+    cancel: 'Hủy',
+    seatReady: 'Ghế Của Bạn Đã Sẵn Sàng!',
+    welcome: 'Chào Mừng',
+    tapToStart: 'Chạm Để Bắt Đầu',
+    newMember: 'Thành Viên Mới',
+    home: 'Trang Chủ',
+    chooseCheckIn: 'Chọn Cách Điểm Danh',
+    scanPlayerCard: 'Quét Thẻ Thành Viên',
+    searchByName: 'Tìm Theo Tên',
+    searchByPhone: 'Tìm Theo Số Điện Thoại',
+    yourName: 'Tên Của Bạn *',
+    mobilePhone: 'Số Di Động (Nhận SMS Gọi Bàn)',
+    selectGame: 'Chọn Trò Chơi',
+    done: 'Xong',
+    checkedInAtRoom: 'Đã Điểm Danh Tại Phòng',
+    reportToFrontDesk: 'Vui Lòng Đến Quầy Lễ Tân Ngay',
+    timeToRespond: 'Thời Gian Phản Hồi',
+    holdWindow: 'Phút Giữ Chỗ',
+    seatedTitle: 'Đã Vào Bàn',
+    enjoyYourGame: 'Bạn Đã Vào Bàn. Chúc Chơi Vui Vẻ!',
+    youAreNext: 'Đến Lượt Bạn Tiếp Theo!',
+    aheadOfYou: 'Người Phía Trước',
+    calculating: 'Đang Tính...',
+    weWillNotifyYou: 'Chúng Tôi Sẽ Thông Báo Khi Gọi Tên',
+    liveUpdatesActive: 'Cập Nhật Trực Tiếp Đang Bật',
+    positionUpdatesInstantly: 'Vị Trí Cập Nhật Tức Thì',
+    alertMe: 'Báo Cho Tôi',
+    imHereCheckIn: 'Tôi Đã Đến · Điểm Danh',
+    leaveWaitlist: 'Rời Danh Sách',
+    keepMySpot: 'Giữ Chỗ',
+    confirmLeave: 'Xác Nhận Rời',
+    seatPassed: 'Đã Bỏ Lượt',
+    entryExpired: 'Hết Hạn',
+    removed: 'Đã Xóa',
+    nowPlaying: 'Đang Chơi',
+    tablesRunning: 'Bàn Đang Mở',
+    tableRunning: 'Bàn Đang Mở',
+    onWaitlist: 'Trong Danh Sách Chờ',
+    noWaitlist: 'Chưa Có Người Chờ',
+    waiting: 'Đang Chờ',
+    openSeats: 'Ghế Trống',
+    openSeat: 'Ghế Trống',
+    full: 'Đầy Bàn',
+    currentHighHand: 'Bài Cao Nhất Hiện Tại',
+    waitlist: 'Danh Sách Chờ',
+    tournaments: 'Giải Đấu',
+    scanToJoin: 'Quét Để Tham Gia',
+    roomNews: 'Tin Tức Phòng Bài',
+  },
 };
+
+export function formatSmsTemplate(lang, kind, vars = {}) {
+  const safeLang = SUPPORTED_LANGS.includes(lang) ? lang : 'en';
+  const venue = vars.venueName || 'Poker Room';
+  const game = vars.gameLabel || 'Cash Game';
+  const mins = Number(vars.timeoutMinutes) || 10;
+
+  if (kind === 'seat_called') {
+    const map = {
+      en: `${venue}: Your Seat For ${game} Is Ready! Please Report To The Front Desk Within ${mins} Minutes.`,
+      es: `${venue}: ¡Tu Asiento Para ${game} Está Listo! Acude A Recepción En Los Próximos ${mins} Minutos.`,
+      zh: `${venue}：您的 ${game} 座位已准备好！请在 ${mins} 分钟内前往前台报到。`,
+      vi: `${venue}: Ghế ${game} Đã Sẵn Sàng! Vui Lòng Đến Quầy Trong ${mins} Phút.`,
+    };
+    return map[safeLang] || map.en;
+  }
+
+  const fallbackMap = {
+    en: `${venue}: You Are On The Waitlist For ${game}.`,
+    es: `${venue}: Estás En La Lista De Espera Para ${game}.`,
+    zh: `${venue}：您已加入 ${game} 候补名单。`,
+    vi: `${venue}: Bạn Đã Vào Danh Sách Chờ ${game}.`,
+  };
+  return fallbackMap[safeLang] || fallbackMap.en;
+}
 
 export function getCommanderLang() {
   if (typeof window === 'undefined') return 'en';

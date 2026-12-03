@@ -24,6 +24,7 @@ import useClubBranding from '../../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../../src/engine/EventBus';
 import { getStaffSession, getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
@@ -1064,24 +1065,31 @@ export default function DealerTablet() {
     setQuickCallBusy(reason);
     try {
       const vid = resolveVenueId();
-      const res = await commanderFetch('/api/commander/floor-calls', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          venue_id: vid,
-          table_number: parseInt(tableNumber, 10),
-          reason,
-          description: `${label} Requested At Table ${tableNumber}`,
-          priority: reason === 'chip_fill' ? 'high' : 'normal',
-          called_by: 'dealer'
-        })
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success !== false) {
+      const wr = await resilientWrite(
+        '/api/commander/floor-calls',
+        {
+          method: 'POST',
+          body: {
+            venue_id: vid,
+            table_number: parseInt(tableNumber, 10),
+            reason,
+            description: `${label} Requested At Table ${tableNumber}`,
+            priority: reason === 'chip_fill' ? 'high' : 'normal',
+            called_by: 'dealer',
+          },
+        },
+        {
+          actionType: 'floor_call',
+          label: `${label} — Table ${tableNumber}`,
+        }
+      );
+      if (wr.queuedOffline) {
+        setToast({ type: 'success', text: `Offline — ${label} Queued For Auto-Sync` });
+      } else if (wr.ok) {
         broadcastChange('floor_calls');
         setToast({ type: 'success', text: `${label} Dispatched To Table ${tableNumber}` });
       } else {
-        setToast({ type: 'error', text: apiMessage(json, `${label} Request Failed`) });
+        setToast({ type: 'error', text: wr.error || `${label} Request Failed` });
       }
     } catch {
       setToast({ type: 'error', text: 'Network Error — Try Again' });

@@ -25,6 +25,9 @@ import InlineStyle from '../../../../src/components/commander/shared/InlineStyle
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
 import { playSoundPack } from '../../../../src/lib/commander/soundEngine';
 import { announceCustom } from '../../../../src/lib/commander/paAnnouncer';
+import { loadDisplayPrefs, saveDisplayPrefs, buildDisplayContainerStyle } from '../../../../src/lib/commander/displayPrefs';
+import { announceBlindLevelChange } from '../../../../src/lib/commander/offlineBlindAudio';
+import DisplayAccessibilityBar from '../../../../src/components/commander/displays/DisplayAccessibilityBar';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -248,6 +251,10 @@ export default function ClockDisplay() {
   const [loadError, setLoadError] = useState(null);
   const [seconds, setSeconds] = useState(null);
   const [showControls, setShowControls] = useState(false);
+  const [displayPrefs, setDisplayPrefs] = useState(() => loadDisplayPrefs('clock-display'));
+  const handleDisplayPrefsChange = useCallback((next) => {
+    setDisplayPrefs(saveDisplayPrefs(next, 'clock-display'));
+  }, []);
   const [actionLoading, setActionLoading] = useState(false);
   const [preset, setPreset] = useState(null);
   const [activeScreen, setActiveScreen] = useState(SCREENS.CLOCK);
@@ -1043,6 +1050,7 @@ export default function ClockDisplay() {
         style={{
           ...S.container,
           ...bgStyle,
+          ...buildDisplayContainerStyle(displayPrefs, 0),
           color: theme.text,
           transform: `translate(${burnInOffset.x}px, ${burnInOffset.y}px)`
         }}
@@ -1249,6 +1257,19 @@ export default function ClockDisplay() {
               >
                 {showQr ? 'QR: On' : 'QR: Off'}
               </button>
+              <DisplayAccessibilityBar
+                prefs={displayPrefs}
+                onChange={handleDisplayPrefsChange}
+                voiceEnabled={effectiveVoiceOn}
+                onToggleVoice={() => {
+                  const next = !effectiveVoiceOn;
+                  setVoiceOverride(next);
+                  if (next && currentRow) {
+                    announceBlindLevelChange(currentRow, { voiceEnabled: true, muted: effectiveMuted });
+                  }
+                }}
+                showVoiceToggle={true}
+              />
             </div>
           </div>
         )}

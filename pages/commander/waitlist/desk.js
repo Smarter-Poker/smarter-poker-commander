@@ -22,6 +22,8 @@ import {
 import dynamic from 'next/dynamic';
 import { getVenueId, getStaffData, getStaffSession } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
+import { pushUndoAction } from '../../../src/lib/commander/undoBus';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { titleCase } from '../../../src/lib/commander/formatters';
 import { lighten, darken } from '../../../src/lib/commander/colorUtils';
@@ -727,6 +729,35 @@ export default function WaitlistDesk() {
       }
       setWaitlists(prev => prev.filter(e => e.id !== entry.id));
       busEmit.screenShake('light');
+      pushUndoAction({
+        label: `Removed ${titleCase(entry.player_name)} From ${String(entry.game_type || 'Waitlist').toUpperCase()} ${entry.stakes || ''}`.trim(),
+        detail: 'Tap Undo Within 15s To Restore To Waitlist',
+        onUndo: async () => {
+          const staffData = getStaffData();
+          const restore = await resilientWrite(
+            '/api/commander/waitlist',
+            {
+              method: 'POST',
+              body: {
+                venue_id: entry.venue_id || staffData?.venue_id,
+                player_name: entry.player_name,
+                game_type: entry.game_type || 'NLH',
+                stakes: entry.stakes || '$1/$3',
+                player_phone: entry.player_phone || null,
+                signup_method: entry.signup_method || 'walk_in',
+                notes: entry.notes || 'Restored via 15s Desk Undo',
+              },
+            },
+            { actionType: 'waitlist_join', label: `Restore ${entry.player_name}` }
+          );
+          if (restore.ok) {
+            await fetchData();
+            broadcastChange('waitlist');
+            return true;
+          }
+          return false;
+        },
+      });
       await fetchData();
       broadcastChange('waitlist');
     } catch (err) {
@@ -811,21 +842,32 @@ export default function WaitlistDesk() {
         const parsed = parseGameLabel(label || 'NLH $1/$3');
         const gameType = parsed.gameType || 'NLH';
         const stakes = parsed.stakes || '$1/$3';
-        const res = await commanderFetch('/api/commander/waitlist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
-          body: JSON.stringify({
-            venue_id: staffData?.venue_id,
-            player_name: playerData.player_name,
-            game_type: gameType,
-            stakes,
-            player_phone: playerData.phone || null,
-            signup_method: playerData.signup_method || 'walk_in',
-            notes: playerData.notes || null
-          })
-        });
-        const json = await res.json().catch(() => ({}));
-        return { ok: res.ok && json.success, label, error: extractApiError(json, `Failed (${res.status})`) };
+        const wr = await resilientWrite(
+          '/api/commander/waitlist',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-idempotency-key': genIdempotencyKey() },
+            body: {
+              venue_id: staffData?.venue_id,
+              player_name: playerData.player_name,
+              game_type: gameType,
+              stakes,
+              player_phone: playerData.phone || null,
+              signup_method: playerData.signup_method || 'walk_in',
+              notes: playerData.notes || null,
+            },
+          },
+          {
+            actionType: 'waitlist_join',
+            label: `Add ${playerData.player_name} (${gameType} ${stakes})`,
+          }
+        );
+        return {
+          ok: wr.ok,
+          queuedOffline: wr.queuedOffline,
+          label,
+          error: wr.error || 'Failed To Add Player',
+        };
       }));
 
       const added = results.filter(r => r.ok);

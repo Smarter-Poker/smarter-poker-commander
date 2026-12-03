@@ -34,6 +34,7 @@ import useDebounce from '../../src/hooks/useDebounce';
 import useVenueTimeZone from '../../src/hooks/useVenueTimeZone';
 import { getStaffData, getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch } from '../../src/lib/commander/commanderFetch';
+import { resilientWrite } from '../../src/lib/commander/resilientWrite';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { browserTimeZone, businessDateKey } from '../../src/lib/commander/businessDate';
 import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
@@ -926,20 +927,33 @@ export default function Cashier() {
     setActionLoading(true);
     try {
       const playerName = selectedPlayer?.player_name || 'Walk-Up';
-      const res = await commanderFetch('/api/commander/cashier', {
-        method: 'POST',
-        headers: buildStaffOverrideHeaders(staff),
-        body: JSON.stringify({
-          venue_id: venueId,
-          player_name: playerName,
-          type: 'buy_in',
-          amount: amt,
-          payment_method: payMethod,
-          override_staff_session: staff?.sig ? staff : undefined,
-        }),
-      });
-      const json = await readJson(res);
-      if (res.ok && json?.success) {
+      const wr = await resilientWrite(
+        '/api/commander/cashier',
+        {
+          method: 'POST',
+          headers: buildStaffOverrideHeaders(staff),
+          body: {
+            venue_id: venueId,
+            player_name: playerName,
+            type: 'buy_in',
+            amount: amt,
+            payment_method: payMethod,
+            override_staff_session: staff?.sig ? staff : undefined,
+          },
+        },
+        {
+          actionType: 'cashier_tx',
+          label: `Buy-In ${formatCurrency(amt)} (${playerName})`,
+        }
+      );
+      if (wr.queuedOffline) {
+        setShowBuyIn(false);
+        setMessage({ type: 'warning', text: `Offline — Buy-In (${formatCurrency(amt)}, ${playerName}) Queued For Auto-Sync` });
+        return;
+      }
+      const res = wr.res;
+      const json = wr.data;
+      if (wr.ok && json?.success) {
         const saved = apiData(json);
         const { printThermalReceipt } = await loadCashierUtils();
         setMessage({ type: 'success', text: `Buy-In Recorded, ${formatCurrency(amt)}, ${playerName}` });

@@ -11,6 +11,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
+import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
 
 let _supabase = null;
 function getSupabase() {
@@ -171,7 +172,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [venueRes, gamesRes, waitlistRes, tournamentsRes] = await Promise.all([
+    const [venueRes, gamesRes, waitlistRes, tournamentsRes, tablesRes, sessionsRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, timezone')
@@ -179,7 +180,7 @@ export default async function handler(req, res) {
         .maybeSingle(),
       supabase
         .from('commander_games')
-        .select('id, game_type, stakes, status, current_players, max_players')
+        .select('id, table_id, game_type, stakes, status, current_players, max_players')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'running'])
         .limit(100),
@@ -187,7 +188,7 @@ export default async function handler(req, res) {
         .from('commander_waitlist')
         .select('id, game_type, stakes, status')
         .eq('venue_id', venueId)
-        .eq('status', 'waiting')
+        .in('status', ['waiting', 'called'])
         .limit(500),
       supabase
         .from('commander_tournaments')
@@ -197,12 +198,26 @@ export default async function handler(req, res) {
         .gte('scheduled_start', lookbackIso)
         .order('scheduled_start', { ascending: true })
         .limit(10),
+      supabase
+        .from('commander_tables')
+        .select('id, table_number, status, game_type, stakes, max_seats, mode')
+        .eq('venue_id', venueId)
+        .eq('status', 'in_use')
+        .limit(150),
+      supabase
+        .from('commander_table_sessions')
+        .select('id, table_number, status')
+        .eq('venue_id', venueId)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .limit(500),
     ]);
 
     const { data: venue, error: venueError } = venueRes;
     const { data: games, error: gamesError } = gamesRes;
     const { data: waitlist, error: waitlistError } = waitlistRes;
     const { data: tournaments, error: tournamentsError } = tournamentsRes;
+    const { data: activeTables, error: tablesError } = tablesRes;
+    const { data: activeSessions, error: sessionsError } = sessionsRes;
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
@@ -216,10 +231,17 @@ export default async function handler(req, res) {
     if (tournamentsError) {
       console.warn('[public/venue-live-snapshot] Tournaments query warning:', tournamentsError?.message || tournamentsError);
     }
+    if (tablesError) {
+      console.warn('[public/venue-live-snapshot] Tables query warning:', tablesError?.message || tablesError);
+    }
+    if (sessionsError) {
+      console.warn('[public/venue-live-snapshot] Sessions query warning:', sessionsError?.message || sessionsError);
+    }
 
+    const liveGames = mergeLiveTablesWithGames(activeTables || [], activeSessions || [], games || []);
     const snapshot = buildVenueLiveSnapshot({
       venue,
-      games: games || [],
+      games: liveGames,
       waitlist: waitlist || [],
       tournaments: tournaments || [],
     });

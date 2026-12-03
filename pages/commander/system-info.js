@@ -4,9 +4,15 @@
  * TC equivalent: "System Information" tile - version, diagnostics, Realtime probe, Display/Print fleet & Support Export
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import Link from 'next/link';
 import SEOHead from '../../src/components/seo/SEOHead';
+
+const SystemSecurityOpsPanel = dynamic(
+  () => import('../../src/components/commander/ops/SystemSecurityOpsPanel'),
+  { ssr: false }
+);
 import {
   Server, Database, Wifi, Shield, Clock, RefreshCw, RotateCw,
   CheckCircle, XCircle, AlertTriangle, Loader2, HelpCircle, Activity,
@@ -951,6 +957,9 @@ export default function SystemInfoPage() {
                     </div>
                   </section>
                 )}
+
+                {/* First-Party Telemetry, Daily Regulatory Packet ZIP & Device Kill Switch */}
+                <SystemSecurityOpsPanel />
 
                 {/* Support */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">

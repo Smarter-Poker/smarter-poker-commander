@@ -12,6 +12,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { lookupOutcome, sendLookupFailure } from '../../../src/lib/commander/publicLookup';
+import { mergeLiveTablesWithGames } from '../../../src/lib/commander/liveFloorSource';
 
 let _supabase = null;
 function getSupabase() {
@@ -334,7 +335,7 @@ export default async function handler(req, res) {
     const supabase = getSupabase();
     const lookbackIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes] = await Promise.all([
+    const [venueRes, gamesRes, waitlistRes, tournamentsRes, promotionsRes, tablesRes, settingsRes, sessionsRes] = await Promise.all([
       supabase
         .from('poker_venues')
         .select('id, name, city, state, logo_url, timezone')
@@ -351,7 +352,7 @@ export default async function handler(req, res) {
         .from('commander_waitlist')
         .select('id, game_type, stakes, status, estimated_wait_minutes')
         .eq('venue_id', venueId)
-        .eq('status', 'waiting')
+        .in('status', ['waiting', 'called'])
         .limit(500),
       supabase
         .from('commander_tournaments')
@@ -370,7 +371,7 @@ export default async function handler(req, res) {
         .limit(25),
       supabase
         .from('commander_tables')
-        .select('id, table_number, status')
+        .select('id, table_number, status, game_type, stakes, max_seats, mode')
         .eq('venue_id', venueId)
         .limit(200),
       supabase
@@ -378,6 +379,12 @@ export default async function handler(req, res) {
         .select('desk_customization')
         .eq('venue_id', venueId)
         .maybeSingle(),
+      supabase
+        .from('commander_table_sessions')
+        .select('id, table_number, status')
+        .eq('venue_id', venueId)
+        .in('status', ['active', 'paused', 'meal_break'])
+        .limit(500),
     ]);
 
     const { data: venue, error: venueError } = venueRes;
@@ -387,6 +394,7 @@ export default async function handler(req, res) {
     const { data: promotions, error: promotionsError } = promotionsRes;
     const { data: tables, error: tablesError } = tablesRes;
     const { data: settingsRow, error: settingsError } = settingsRes;
+    const { data: activeSessions, error: sessionsError } = sessionsRes;
 
     const outcome = lookupOutcome({ error: venueError, record: venue, noun: 'Venue' });
     if (sendLookupFailure(res, outcome)) return;
@@ -409,12 +417,17 @@ export default async function handler(req, res) {
     if (settingsError) {
       console.warn('[public/embed-feed] Settings query warning:', settingsError?.message || settingsError);
     }
+    if (sessionsError) {
+      console.warn('[public/embed-feed] Sessions query warning:', sessionsError?.message || sessionsError);
+    }
+
+    const liveGames = mergeLiveTablesWithGames(tables || [], activeSessions || [], games || []);
 
     const rawTableHouseRules = settingsRow?.desk_customization?.tc_config?.table_house_rules || {};
 
     const payload = sanitizePublicEmbedPayload({
       venue,
-      games: games || [],
+      games: liveGames,
       waitlist: waitlist || [],
       tournaments: tournaments || [],
       promotions: promotions || [],
