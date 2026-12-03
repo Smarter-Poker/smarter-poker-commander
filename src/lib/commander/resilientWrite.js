@@ -182,13 +182,31 @@ export async function resilientWrite(url, init = {}, meta = {}) {
       const errMsg =
         typeof json?.error === 'string'
           ? json.error
-          : json?.error?.message || 'Conflict — Record Was Updated By Another Device';
+          : json?.error?.message || 'Conflict: Record Was Updated By Another Device';
+      const serverState = json?.server_state || json?.data || null;
+      if (meta.recordConflict !== false) {
+        try {
+          const { addConflict } = await import('./conflictBus');
+          addConflict({
+            url,
+            method,
+            label: meta.label || `${method} ${url}`,
+            actionType: meta.actionType || 'generic_mutation',
+            entityKey: meta.entityKey || null,
+            localPayload: parseBodyForQueue(init.body),
+            serverState,
+            error: errMsg,
+          });
+        } catch {
+          // conflict bus recording is non-blocking
+        }
+      }
       return {
         ok: false,
         status: 409,
         queuedOffline: false,
         conflict: true,
-        serverState: json?.server_state || json?.data || null,
+        serverState,
         data: json,
         res,
         error: errMsg,

@@ -440,6 +440,7 @@ export async function sendWebPushToVenue(supabase, {
   venueId,
   scope = null,
   playerIds = null,
+  excludePlayerIds = null,
   payload = {},
   options = {},
 } = {}) {
@@ -451,6 +452,9 @@ export async function sendWebPushToVenue(supabase, {
       return { sent: 0, skipped: 'no_venue' };
     }
 
+    const excludedSet = new Set(
+      Array.isArray(excludePlayerIds) ? excludePlayerIds.map((id) => String(id)) : []
+    );
     const targets = [];
     const seenEndpoints = new Set();
 
@@ -469,6 +473,7 @@ export async function sendWebPushToVenue(supabase, {
           for (const s of subs) {
             if (!s?.endpoint) continue;
             if (scope && s.scope !== scope) continue;
+            if (s.player_id && excludedSet.has(String(s.player_id))) continue;
             if (!seenEndpoints.has(s.endpoint)) {
               seenEndpoints.add(s.endpoint);
               targets.push({
@@ -491,7 +496,11 @@ export async function sendWebPushToVenue(supabase, {
       .limit(500);
 
     if (Array.isArray(playerIds) && playerIds.length > 0) {
-      tableQuery = tableQuery.in('user_id', playerIds);
+      const allowedIds = playerIds.filter((id) => !excludedSet.has(String(id)));
+      if (allowedIds.length === 0) {
+        return { sent: 0, failed: 0, expired_removed: 0, excluded_filtered: playerIds.length };
+      }
+      tableQuery = tableQuery.in('user_id', allowedIds);
     } else {
       tableQuery = tableQuery.eq('venue_id', venueId);
     }
@@ -501,6 +510,7 @@ export async function sendWebPushToVenue(supabase, {
       console.warn('[webPushSender] Venue table lookup warning:', rowsErr.message || rowsErr);
     } else if (Array.isArray(rows)) {
       for (const r of rows) {
+        if (r.user_id && excludedSet.has(String(r.user_id))) continue;
         const norm = normalizeTableSub(r);
         if (norm && !seenEndpoints.has(norm.endpoint)) {
           seenEndpoints.add(norm.endpoint);

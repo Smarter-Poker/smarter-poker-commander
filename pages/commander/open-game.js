@@ -8,6 +8,7 @@
  *    and One-Tap "Open Game & Call Top Players" workflow.
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
@@ -24,6 +25,11 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { resilientWrite } from '../../src/lib/commander/resilientWrite';
 import { normalizeSdColor } from '../../src/lib/commander/sdPalette';
 import { apiData, asArray, apiError } from '../../src/lib/commander/apiShape';
+
+const InterestTriggerBanner = dynamic(
+  () => import('../../src/components/commander/games/InterestTriggerBanner'),
+  { ssr: false }
+);
 
 const FALLBACK_GAME_TYPES = [
   { type: 'NLH', name: "No Limit Hold'em", color: '#1981EC', stakesList: ['$1/$2', '$1/$3', '$2/$5', '$5/$10', '$10/$25'] },
@@ -524,6 +530,7 @@ export default function OpenGame() {
           {/* STEP 1: Select Game + Stakes */}
           {step === 1 && (
             <>
+              <InterestTriggerBanner onGameLaunched={() => fetchRoomState()} />
               {/* Live Interest Lists Quick-Pick Strip */}
               {interestLists.length > 0 && (
                 <div className="bg-[#0A1829] border border-[#31A24C]/40 rounded-2xl p-4 space-y-2.5">

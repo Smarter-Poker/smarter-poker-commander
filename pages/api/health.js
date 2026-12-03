@@ -103,6 +103,8 @@ export default async function handler(req, res) {
     request_id: reqId,
     environment: process.env.VERCEL_ENV ?? process.env.NODE_ENV ?? 'development',
     timestamp: new Date().toISOString(),
+    // Presence only: never expose VAPID key values.
+    webpush_configured: Boolean(process.env.VAPID_PRIVATE_KEY && process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
     // Presence only: never expose authentication secret values.
     auth: {
       staff_session_secret: Boolean(
