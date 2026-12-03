@@ -212,3 +212,108 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+const DEFAULT_PUSH_ICON = '/images/commander/icons/mg-floor-map.png';
+
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try {
+      payload = event.data.json() || {};
+    } catch {
+      try {
+        const text = event.data.text();
+        payload = text ? { body: text } : {};
+      } catch {
+        payload = {};
+      }
+    }
+  }
+
+  const title =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim()
+      : 'Club Commander Alert';
+  const body =
+    typeof payload.body === 'string' && payload.body.trim()
+      ? payload.body.trim()
+      : typeof payload.message === 'string' && payload.message.trim()
+        ? payload.message.trim()
+        : 'You Have A New Poker Room Update.';
+  const icon =
+    typeof payload.icon === 'string' && payload.icon.trim()
+      ? payload.icon.trim()
+      : DEFAULT_PUSH_ICON;
+  const badge =
+    typeof payload.badge === 'string' && payload.badge.trim()
+      ? payload.badge.trim()
+      : DEFAULT_PUSH_ICON;
+  const tag =
+    typeof payload.tag === 'string' && payload.tag.trim()
+      ? payload.tag.trim()
+      : 'commander-alert';
+  const targetUrl =
+    payload.data && typeof payload.data.url === 'string' && payload.data.url.trim()
+      ? payload.data.url.trim()
+      : typeof payload.url === 'string' && payload.url.trim()
+        ? payload.url.trim()
+        : '/commander';
+
+  const options = {
+    body,
+    icon,
+    badge,
+    tag,
+    renotify: Boolean(payload.renotify),
+    requireInteraction: Boolean(payload.requireInteraction),
+    data: {
+      ...(payload.data && typeof payload.data === 'object' ? payload.data : {}),
+      url: targetUrl,
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const rawUrl =
+    event.notification &&
+    event.notification.data &&
+    typeof event.notification.data.url === 'string' &&
+    event.notification.data.url.trim()
+      ? event.notification.data.url.trim()
+      : '/commander';
+
+  let resolvedUrl;
+  try {
+    resolvedUrl = new URL(rawUrl, self.location.origin).href;
+  } catch {
+    resolvedUrl = new URL('/commander', self.location.origin).href;
+  }
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((windowClients) => {
+        for (const client of windowClients) {
+          if (client.url === resolvedUrl && 'focus' in client) {
+            return client.focus();
+          }
+        }
+        for (const client of windowClients) {
+          if (client.url && client.url.startsWith(self.location.origin) && 'focus' in client) {
+            if ('navigate' in client && typeof client.navigate === 'function') {
+              return client.navigate(resolvedUrl).then((navigated) => (navigated ? navigated.focus() : client.focus()));
+            }
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(resolvedUrl);
+        }
+        return undefined;
+      })
+  );
+});

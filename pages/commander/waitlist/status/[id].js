@@ -28,7 +28,7 @@ import { apiData } from '../../../../src/lib/commander/apiShape';
 import { getCommanderLang, setCommanderLang, SUPPORTED_LANGS, LANG_LABELS, t } from '../../../../src/lib/commander/i18n';
 import { subscribeToCommanderPush } from '../../../../src/lib/commander/webPushClient';
 
-const HOLD_DURATION_SEC = 10 * 60;
+const HOLD_DURATION_SEC = 15 * 60;
 
 function formatGameHeader(gameType, stakes) {
   const g = String(gameType || 'Cash Game').toUpperCase();
@@ -125,6 +125,8 @@ export default function WaitlistStatus() {
   const [passRequested, setPassRequested] = useState(false);
   const [passOpen, setPassOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [reliability, setReliability] = useState(null);
+  const [extendedOnce, setExtendedOnce] = useState(false);
   const [lang, setLang] = useState('en');
   const prevStatusRef = useRef(null);
 
@@ -331,17 +333,37 @@ export default function WaitlistStatus() {
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch(`/api/commander/waitlist/${id}/self-action`, {
+      const res = await fetch('/api/commander/waitlist/checkin', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           venue_id: entry.venue_id,
-          action: 'on_my_way',
+          waitlist_id: id,
+          action: 'extend',
         }),
       });
       const json = await res.json().catch(() => ({}));
+      const resultData = apiData(json);
+      if (resultData?.reliability) setReliability(resultData.reliability);
+      if (res.status === 409) {
+        setExtendedOnce(true);
+        setNotice({
+          type: 'info',
+          text: extractErr(json, 'Arrival Extension Already Used Once For This Entry.'),
+        });
+        return;
+      }
       if (res.ok && json?.success) {
-        const resultData = apiData(json);
+        // Also record legacy self-action arrival hold marker (non-blocking)
+        fetch(`/api/commander/waitlist/${id}/self-action`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            venue_id: entry.venue_id,
+            action: 'on_my_way',
+          }),
+        }).catch(() => {});
+        setExtendedOnce(true);
         const serverExpiryMs = resultData?.hold_expires_at ? Date.parse(resultData.hold_expires_at) : Number.NaN;
         const expiresAt = Number.isFinite(serverExpiryMs) && serverExpiryMs > Date.now()
           ? serverExpiryMs
@@ -356,7 +378,7 @@ export default function WaitlistStatus() {
         }
         setNotice({
           type: 'success',
-          text: 'On My Way Confirmed! 10-Minute Arrival Hold Is Active With The Front Desk.',
+          text: 'On My Way (+15m) Confirmed! 15-Minute Arrival Hold Is Active With The Front Desk.',
         });
         await fetchStatus();
         return;
@@ -422,24 +444,49 @@ export default function WaitlistStatus() {
       const token = getToken();
       if (token) headers.Authorization = `Bearer ${token}`;
 
-      const res = await fetch('/api/commander/waitlist/arrive', {
+      let coords = null;
+      if (typeof navigator !== 'undefined' && navigator.geolocation?.getCurrentPosition) {
+        coords = await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 }
+          );
+        });
+      }
+
+      const payload = {
+        venue_id: entry.venue_id,
+        waitlist_id: entry.id,
+        action: 'checkin',
+        ...(coords || { qr_token: `SMARTER-CHECKIN-${entry.venue_id}` }),
+      };
+
+      const res = await fetch('/api/commander/waitlist/checkin', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ venue_id: entry.venue_id, waitlist_id: entry.id })
+        body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => ({}));
-      if (res.status === 401) {
-        setNotice({
-          type: 'info',
-          text: 'Please Confirm Arrival At The Front Desk Or Sign In To Smarter.Poker.'
-        });
-        return;
-      }
+      const resultData = apiData(json);
+      if (resultData?.reliability) setReliability(resultData.reliability);
       if (!res.ok || !json.success) {
         setNotice({ type: 'error', text: extractErr(json, 'Could Not Check In') });
         return;
       }
-      setNotice({ type: 'success', text: 'Checked In! The Floor Knows You Have Arrived.' });
+      if (token) {
+        fetch('/api/commander/waitlist/arrive', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ venue_id: entry.venue_id, waitlist_id: entry.id }),
+        }).catch(() => {});
+      }
+      setNotice({
+        type: 'success',
+        text: resultData?.method === 'gps'
+          ? 'GPS Check-In Verified! The Floor Knows You Have Arrived.'
+          : 'Checked In! The Floor Knows You Have Arrived.',
+      });
       await fetchStatus();
     } catch {
       setNotice({ type: 'error', text: 'Connection Error. Please Try Again.' });
@@ -570,6 +617,11 @@ export default function WaitlistStatus() {
                   <Navigation className="w-3.5 h-3.5" /> Arrival Hold: {formatCallCountdown(holdRemainingSec)}
                 </span>
               )}
+              {reliability && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-xs font-semibold text-[#86DAFF]">
+                  <ShieldCheck className="w-3.5 h-3.5" /> {reliability.label} ({reliability.show_rate_pct}%)
+                </span>
+              )}
             </div>
           </div>
 
@@ -669,7 +721,7 @@ export default function WaitlistStatus() {
                 </div>
                 <div>
                   <p className="text-sm font-bold text-white">On My Way Hold Active</p>
-                  <p className="text-xs text-[#BDD0E2]">10-Minute Arrival Hold Window</p>
+                  <p className="text-xs text-[#BDD0E2]">15-Minute Arrival Hold Window</p>
                 </div>
               </div>
               <div className="text-right">
@@ -689,7 +741,7 @@ export default function WaitlistStatus() {
                 <button
                   type="button"
                   onClick={handleOnMyWay}
-                  disabled={actionBusy !== ''}
+                  disabled={actionBusy !== '' || extendedOnce}
                   className={`py-3 px-3 rounded-xl text-xs font-bold flex flex-col items-center justify-center gap-1.5 border transition-colors disabled:opacity-50 ${
                     hasActiveHold
                       ? 'bg-[#22D3EE]/15 border-[#22D3EE] text-[#22D3EE]'
@@ -701,7 +753,7 @@ export default function WaitlistStatus() {
                   ) : (
                     <Navigation className="w-4 h-4" />
                   )}
-                  <span>{hasActiveHold ? `Hold Active (${formatCallCountdown(holdRemainingSec)})` : 'On My Way (10 Min Hold)'}</span>
+                  <span>{hasActiveHold ? `Hold Active (${formatCallCountdown(holdRemainingSec)})` : 'On My Way (+15m)'}</span>
                 </button>
 
                 <button
@@ -731,7 +783,7 @@ export default function WaitlistStatus() {
                   className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-base font-semibold active:bg-[#07377E] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {actionBusy === 'arrive' ? <Loader2 className="w-5 h-5 animate-spin" /> : <UserCheck className="w-5 h-5" />}
-                  {t(lang, 'imHereCheckIn', "I'm Here · Check In")}
+                  {t(lang, 'imHereCheckIn', "I'm Here — Check In")}
                 </button>
               )}
 

@@ -19,6 +19,11 @@ import { businessDateKey } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
+import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
+import {
+  evaluateW2GTournamentPayout,
+  evaluateTournamentPayoutCompliance,
+} from '../../../../src/lib/commander/complianceGuard';
 
 /**
  * Non-blocking Automated ITM Payout Cage-Window Slip Dispatch.
@@ -959,11 +964,21 @@ async function handlePayout(req, res, tournamentId, staff) {
       });
     }
 
+    const singleCompliance = evaluateW2GTournamentPayout({
+      grossPayout: amount,
+      buyIn: entry?.total_invested ?? tournament?.buyin_amount ?? 0,
+      playerName: entry?.player_name || 'Player',
+      playerId: player_id,
+      entryId: entry?.id || targetEntryId,
+      position: place,
+    });
+
     return res.status(200).json({
       success: true,
       data: {
         entry,
         payout_slips_dispatched: payoutSlipsDispatched,
+        compliance_flags: singleCompliance.w2g_required ? [singleCompliance] : [],
         // Surfaced so the cage screen can stop the player at the window
         // instead of discovering the form after they have left.
         w2g: taxResult ? {
@@ -1334,6 +1349,31 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
       });
     }
 
+    // Non-blocking closed-loop social feed milestone publish on finalized payouts
+    if (!dealOnly && !explicitClear && results.length > 0 && tournament?.venue_id) {
+      try {
+        const winner = results.find((r) => Number(r?.finish_position || r?.payout_position) === 1) || null;
+        await publishVenueSocialEvent(getSupabase(), {
+          venueId: tournament.venue_id,
+          eventType: 'tournament_milestone',
+          data: {
+            tournament_id: tournamentId,
+            tournament_name: tournament.name || 'Tournament',
+            milestone: 'payouts_finalized',
+            prize_pool: payoutsTotal || Number(tournament.actual_prizepool || 0),
+            champion_name: winner?.player_name || null,
+          },
+        });
+      } catch (spErr) {
+        console.warn('[payout] social auto-post warning:', spErr?.message || spErr);
+      }
+    }
+
+    const bulkCompliance = evaluateTournamentPayoutCompliance(
+      results,
+      Number(tournament?.buyin_amount) || 0
+    );
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1349,6 +1389,7 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         rounding_remainder: roundingRemainder,
         rounding_adjustments: roundingAdjustments,
         w2g_events: w2gEvents,
+        compliance_flags: bulkCompliance.flagged,
         payout_slips_dispatched: payoutSlipsDispatched,
         message: poolErr
           ? 'Payout Rows Saved, But Updating The Tournament Prize Pool Summary Failed.'

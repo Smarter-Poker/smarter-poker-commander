@@ -26,6 +26,7 @@ import {
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
 // @smarter-poker/commander-shared) that resolved to undefined at runtime and
@@ -1106,6 +1107,25 @@ async function handleClockAction(req, res, tournamentId, staff) {
       // checkAndExecuteAutoBreak internally checks if re-entry period is over.
       // If it is and a table can break, it executes the break and returns receipt data.
       autoBreakResult = await checkAndExecuteAutoBreak(tournamentId, updated);
+    }
+
+    // Non-blocking social feed milestone auto-publish on final_table / end
+    if ((action === 'final_table' || action === 'end') && updated?.venue_id) {
+      try {
+        await publishVenueSocialEvent(getSupabase(), {
+          venueId: updated.venue_id,
+          eventType: 'tournament_milestone',
+          data: {
+            tournament_id: tournamentId,
+            tournament_name: updated.name || tournament.name || 'Tournament',
+            milestone: action === 'end' ? 'completed' : 'final_table',
+            prize_pool: Number(updated.actual_prizepool || tournament.actual_prizepool || tournament.guaranteed_pool || 0),
+            players_remaining: Number(updated.players_remaining || tournament.players_remaining || 0),
+          },
+        });
+      } catch (spErr) {
+        console.warn('[clock.js] social auto-post warning:', spErr?.message || spErr);
+      }
     }
 
     // Audit log

@@ -11,6 +11,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 
 let _supabase = null;
 function getSupabase() {
@@ -258,11 +259,30 @@ async function updateHighHand(req, res, id, staff) {
       }
 
       const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
+      // Non-blocking PII-redacted social feed auto-publish
+      let socialPost = null;
+      try {
+        socialPost = await publishVenueSocialEvent(getSupabase(), {
+          venueId: existing.venue_id,
+          eventType: 'high_hand_winner',
+          data: {
+            high_hand_id: existing.id,
+            player_name: enriched.player_name || existing.player_name || 'Player',
+            prize_amount: Number.isFinite(finalPrize) ? finalPrize : 0,
+            hand_description: enriched.hand_description || enriched.hand_rank || 'High Hand',
+            table_number: enriched.table_number || existing.table_number || null,
+          },
+        });
+      } catch (spErr) {
+        console.warn('[high-hands/id] social auto-post warning:', spErr?.message || spErr);
+      }
+
       return res.status(200).json({
         success: true,
         high_hand: enriched,
         award: createdAward,
-        data: { high_hand: enriched, award: createdAward },
+        social_post: socialPost,
+        data: { high_hand: enriched, award: createdAward, social_post: socialPost },
         message: 'High Hand Marked Paid',
       });
     } else {

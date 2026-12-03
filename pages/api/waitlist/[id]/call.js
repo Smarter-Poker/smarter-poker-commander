@@ -7,6 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
+import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -327,6 +328,33 @@ export default async function handler(req, res) {
         }
       }
 
+      // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
+      let webPushSent = 0;
+      if (notify_push) {
+        try {
+          const wpRes = await sendWebPushToPlayer(getSupabase(), {
+            venueId: entry.venue_id,
+            playerId: entry.player_id || null,
+            waitlistEntryId: entry.id,
+            payload: {
+              title: isRecall ? 'Seat Reminder' : 'Seat Available',
+              body: notificationMessage,
+              tag: `waitlist-call-${entry.id}`,
+              requireInteraction: true,
+              data: {
+                url: `/commander/waitlist/status/${entry.id}`,
+                type: 'seat_ready',
+                waitlist_id: entry.id,
+                venue_id: entry.venue_id,
+              },
+            },
+          });
+          webPushSent = wpRes?.sent || 0;
+        } catch (wpErr) {
+          console.warn('[waitlist/[id]/call] webpush warning:', wpErr?.message || wpErr);
+        }
+      }
+
       // Audit log
       try {
         await logAction(AuditActions.WAITLIST_CALL, {
@@ -352,7 +380,8 @@ export default async function handler(req, res) {
           call_count: nextCallCount,
           timeout_minutes: timeoutMinutes,
           ...(resolvedTableNumber !== null ? { table_number: resolvedTableNumber } : {}),
-          notifications_sent: notifications.length
+          notifications_sent: notifications.length + webPushSent,
+          web_push_sent: webPushSent
         }
       });
     } catch (error) {

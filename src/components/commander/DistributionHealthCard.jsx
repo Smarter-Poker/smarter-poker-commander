@@ -1,0 +1,323 @@
+/**
+ * Self-Serve Distribution Health, Atomic Club Page Sync & Fill-This-Table Panel
+ * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
+ */
+import { useState, useEffect, useCallback } from 'react';
+import {
+  Globe, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink,
+  Megaphone, Loader2, Code, Users,
+} from 'lucide-react';
+import { commanderFetch } from '../../lib/commander/commanderFetch';
+import { apiData } from '../../lib/commander/apiShape';
+
+export default function DistributionHealthCard() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [copiedEmbed, setCopiedEmbed] = useState(false);
+  const [notice, setNotice] = useState(null);
+
+  // Fill-This-Table quick composer
+  const [gameType, setGameType] = useState('NLH');
+  const [stakes, setStakes] = useState('1/3');
+  const [playersNeeded, setPlayersNeeded] = useState(3);
+  const [blastNote, setBlastNote] = useState('');
+  const [sendingBlast, setSendingBlast] = useState(false);
+
+  const loadHealth = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await commanderFetch('/api/commander/distribution/health');
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success) {
+        setData(apiData(json));
+      } else {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Load Distribution Health' });
+      }
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Loading Distribution Health' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHealth();
+  }, [loadHealth]);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/distribution/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Sync Venue Distribution' });
+        return;
+      }
+      setNotice({ type: 'success', text: 'Venue Enabled On Poker Near Me & Club Page Synced!' });
+      await loadHealth();
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Syncing Distribution' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleCopyEmbed = async () => {
+    const html = data?.embed?.html || '';
+    if (!html) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(html);
+        setCopiedEmbed(true);
+        setTimeout(() => setCopiedEmbed(false), 2500);
+        setNotice({ type: 'success', text: 'Embed Widget HTML Copied To Clipboard!' });
+      }
+    } catch {
+      setNotice({ type: 'error', text: 'Unable To Copy Embed Code Automatically' });
+    }
+  };
+
+  const handleFillTableBlast = async (e) => {
+    e.preventDefault();
+    if (!stakes.trim() || !gameType.trim()) return;
+    setSendingBlast(true);
+    setNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/broadcasts/fill-table', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          game_type: gameType.trim(),
+          stakes: stakes.trim(),
+          players_needed: Number(playersNeeded) || 2,
+          note: blastNote.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Send Fill-This-Table Alert' });
+        return;
+      }
+      const result = apiData(json);
+      setBlastNote('');
+      setNotice({
+        type: 'success',
+        text: `Alert Sent: ${result.headline || 'Fill-This-Table Broadcast Live!'}`,
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Sending Fill-This-Table Alert' });
+    } finally {
+      setSendingBlast(false);
+    }
+  };
+
+  const score = Number(data?.health?.score) || 0;
+  const status = data?.health?.status || 'not_synced';
+  const checks = Array.isArray(data?.health?.checks) ? data.health.checks : [];
+
+  return (
+    <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
+      <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 bg-[#1981EC]/15 rounded-lg flex items-center justify-center">
+            <Globe className="w-5 h-5 text-[#86DAFF]" />
+          </div>
+          <div>
+            <h2 className="font-semibold text-white">Distribution &amp; Visibility Health</h2>
+            <p className="text-xs text-[#BDD0E2]">
+              Poker Near Me Listing, Club Social Feed &amp; Website Embed Widget
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span
+            className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+              status === 'healthy'
+                ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                : 'bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40'
+            }`}
+          >
+            {loading ? 'Checking...' : `${score}% Ready`}
+          </span>
+          <button
+            type="button"
+            onClick={handleSync}
+            disabled={syncing || loading}
+            className="px-3.5 py-2 rounded-xl bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            Sync Now
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`mx-4 mt-4 rounded-xl px-3.5 py-2.5 text-xs font-medium border ${
+            notice.type === 'success'
+              ? 'bg-[#31A24C]/15 border-[#31A24C]/40 text-[#31A24C]'
+              : 'bg-[#2A0A0A] border-[#EF4444]/40 text-[#EF4444]'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      <div className="p-4 space-y-4">
+        {/* Health Checklist */}
+        {checks.length > 0 && (
+          <div className="grid sm:grid-cols-2 gap-2">
+            {checks.map((c) => (
+              <div
+                key={c.key}
+                className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#040D18] border border-[#2A4560] text-xs"
+              >
+                <span className="text-[#F2F7FF] font-medium">{c.label}</span>
+                {c.passed ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#31A24C] shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0" />
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Canonical Links & Follower Stats */}
+        {data && (
+          <div className="grid sm:grid-cols-3 gap-2.5">
+            <a
+              href={data.venue?.poker_near_me_url || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+            >
+              <div>
+                <p className="text-xs font-semibold text-white">Poker Near Me</p>
+                <p className="text-[11px] text-[#9FB3C8] truncate">{data.venue?.poker_near_me_url || 'Not Linked'}</p>
+              </div>
+              <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+            </a>
+
+            <a
+              href={data.social_page?.url || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+            >
+              <div>
+                <p className="text-xs font-semibold text-white">Club Social Page</p>
+                <p className="text-[11px] text-[#9FB3C8] truncate">
+                  {data.social_page?.url || 'Click Sync Now To Provision'}
+                </p>
+              </div>
+              <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+            </a>
+
+            <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
+              <div>
+                <p className="text-xs font-semibold text-white">Club Followers</p>
+                <p className="text-sm font-bold text-[#86DAFF]">
+                  {(data.social_page?.follower_count ?? 0).toLocaleString()}
+                </p>
+              </div>
+              <Users className="w-4 h-4 text-[#22D3EE]" />
+            </div>
+          </div>
+        )}
+
+        {/* Ready-To-Copy Website Embed Widget */}
+        {data?.embed?.html && (
+          <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <Code className="w-4 h-4 text-[#86DAFF]" /> Live Floor Embed Widget HTML
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyEmbed}
+                className="px-3 py-1.5 rounded-lg bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5"
+              >
+                {copiedEmbed ? <Check className="w-3.5 h-3.5 text-[#31A24C]" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedEmbed ? 'Copied' : 'Copy Embed Code'}
+              </button>
+            </div>
+            <pre className="text-[11px] font-mono text-[#BDD0E2] overflow-x-auto whitespace-pre-wrap break-all bg-[#0A1829] p-2.5 rounded-lg border border-[#2A4560]">
+              {data.embed.html}
+            </pre>
+          </div>
+        )}
+
+        {/* Fill-This-Table Instant Composer */}
+        <form onSubmit={handleFillTableBlast} className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3.5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Megaphone className="w-4 h-4 text-[#22D3EE]" />
+            <h3 className="text-xs font-bold text-white uppercase tracking-wide">Fill-This-Table Instant Broadcast</h3>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Stakes</label>
+              <input
+                type="text"
+                value={stakes}
+                onChange={(e) => setStakes(e.target.value)}
+                placeholder="1/3"
+                className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Game Type</label>
+              <select
+                value={gameType}
+                onChange={(e) => setGameType(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+              >
+                <option value="NLH">NLH</option>
+                <option value="PLO">PLO</option>
+                <option value="PLO5">PLO5</option>
+                <option value="MIXED">Mixed</option>
+                <option value="LIMIT">Limit</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#9FB3C8] mb-1">Players Needed</label>
+              <input
+                type="number"
+                min={1}
+                max={9}
+                value={playersNeeded}
+                onChange={(e) => setPlayersNeeded(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+                required
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={blastNote}
+              onChange={(e) => setBlastNote(e.target.value)}
+              placeholder="Optional Note (E.G. High Hand Active Now)"
+              className="flex-1 min-w-[200px] px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-xs text-white"
+            />
+            <button
+              type="submit"
+              disabled={sendingBlast}
+              className="px-4 py-2 rounded-lg bg-[#31A24C] hover:bg-[#31A24C]/90 text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {sendingBlast ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
+              Broadcast Alert
+            </button>
+          </div>
+        </form>
+      </div>
+    </section>
+  );
+}

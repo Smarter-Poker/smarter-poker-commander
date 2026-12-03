@@ -1,0 +1,227 @@
+/**
+ * Self-Serve Distribution & Visibility Health API
+ * GET /api/commander/distribution/health
+ *
+ * Inspects a venue's live `poker_venues` record, linked `social_pages` Club Page,
+ * active live floor snapshot, and builds canonical Poker Near Me + Club Page
+ * links plus ready-to-copy embed widget HTML.
+ *
+ * Auth: STAFF (`guardStaff` + venue scoping)
+ */
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+export function buildEmbedWidgetHtml(slug, venueName = 'Poker Room') {
+  const safeSlug = String(slug || '').replace(/[^a-z0-9-]/gi, '').toLowerCase();
+  const safeTitle = String(venueName || 'Poker Room').replace(/["<>]/g, '');
+  if (!safeSlug) return '';
+  return `<iframe src="https://smarter.poker/embed/club/${safeSlug}" title="${safeTitle} Live Floor & Waitlist" width="100%" height="640" style="border:0;border-radius:16px;overflow:hidden;" loading="lazy"></iframe>`;
+}
+
+export function evaluateDistributionHealth({ venue, socialPage, activeGamesCount = 0, waitlistCount = 0 }) {
+  const lat = Number(venue?.latitude ?? venue?.lat);
+  const lng = Number(venue?.longitude ?? venue?.lng);
+  const hasCoordinates = Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0);
+  const commanderEnabled = Boolean(venue?.commander_enabled);
+  const hasSocialPage = Boolean(socialPage?.id);
+  const socialSlug = String(socialPage?.slug || venue?.slug || '').trim();
+  const hasCanonicalSlug = Boolean(socialSlug);
+  const socialPagePublic = Boolean(socialPage?.is_public);
+  const hasActiveFloor = activeGamesCount > 0 || waitlistCount > 0;
+
+  const checks = [
+    { key: 'commander_enabled', label: 'Commander Enabled On Poker Near Me', passed: commanderEnabled, weight: 30 },
+    { key: 'has_coordinates', label: 'GPS Coordinates Verified', passed: hasCoordinates, weight: 20 },
+    { key: 'has_social_page', label: 'Club Social Page Provisioned', passed: hasSocialPage, weight: 25 },
+    { key: 'social_page_public', label: 'Club Social Page Public', passed: hasSocialPage && socialPagePublic, weight: 15 },
+    { key: 'has_canonical_slug', label: 'Canonical Club Page URL Slug', passed: hasCanonicalSlug, weight: 10 },
+  ];
+
+  const score = checks.reduce((sum, c) => sum + (c.passed ? c.weight : 0), 0);
+  const status = score >= 90 ? 'healthy' : score >= 50 ? 'needs_attention' : 'not_synced';
+
+  return {
+    score,
+    status,
+    checks,
+    has_coordinates: hasCoordinates,
+    has_active_floor: hasActiveFloor,
+    canonical_slug: socialSlug || null,
+    poker_near_me_url: venue?.id ? `/hub/venues/${venue.id}` : null,
+    social_page_url: socialSlug ? `/hub/social-pages/${socialSlug}` : null,
+    embed_url: socialSlug ? `https://smarter.poker/embed/club/${socialSlug}` : null,
+    embed_html: socialSlug ? buildEmbedWidgetHtml(socialSlug, venue?.name) : '',
+  };
+}
+
+// Auth: STAFF - requires valid staff session
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const timer = createServerTimer(res);
+
+  try {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', ['GET']);
+      timer.flush();
+      return res.status(405).json({
+        success: false,
+        error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' },
+      });
+    }
+
+    if (!applyRateLimit(req, res, LIMITS.read)) return;
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const requestedVenueId = req.query?.venue_id ?? staff.venue_id;
+    const venueId = Number(requestedVenueId);
+    if (!Number.isInteger(venueId) || venueId <= 0) {
+      timer.flush();
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Valid Venue Context Is Required' },
+      });
+    }
+
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+    const supabase = getSupabase();
+
+    const [venueRes, socialRes, gamesRes, tablesRes, waitlistRes] = await timer.time('db', () =>
+      Promise.all([
+        supabase
+          .from('poker_venues')
+          .select('id, name, city, state, venue_type, commander_enabled, lat, latitude, lng, longitude, slug, follower_count, social_hub_page_id, social_hub_page_url')
+          .eq('id', venueId)
+          .maybeSingle(),
+        supabase
+          .from('social_pages')
+          .select('id, name, slug, is_public, is_verified, follower_count, post_count, linked_venue_id, updated_at')
+          .eq('linked_venue_id', String(venueId))
+          .limit(1),
+        supabase
+          .from('commander_games')
+          .select('id, game_type, stakes, current_players, max_players, status')
+          .eq('venue_id', venueId)
+          .in('status', ['running', 'waiting', 'active'])
+          .limit(100),
+        supabase
+          .from('commander_tables')
+          .select('id, table_number, status')
+          .eq('venue_id', venueId)
+          .limit(200),
+        supabase
+          .from('commander_waitlist')
+          .select('id, status')
+          .eq('venue_id', venueId)
+          .in('status', ['waiting', 'called'])
+          .limit(500),
+      ])
+    );
+
+    if (venueRes.error) {
+      console.error('[distribution/health] Venue lookup error:', venueRes.error.message || venueRes.error);
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Venue Record' },
+      });
+    }
+
+    if (!venueRes.data) {
+      timer.flush();
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Venue Not Found' },
+      });
+    }
+
+    if (socialRes.error) console.warn('[distribution/health] Social page lookup warning:', socialRes.error.message || socialRes.error);
+    if (gamesRes.error) console.warn('[distribution/health] Games lookup warning:', gamesRes.error.message || gamesRes.error);
+    if (tablesRes.error) console.warn('[distribution/health] Tables lookup warning:', tablesRes.error.message || tablesRes.error);
+    if (waitlistRes.error) console.warn('[distribution/health] Waitlist lookup warning:', waitlistRes.error.message || waitlistRes.error);
+
+    const venue = venueRes.data;
+    const socialPage = Array.isArray(socialRes.data) ? (socialRes.data[0] || null) : null;
+    const activeGames = Array.isArray(gamesRes.data) ? gamesRes.data : [];
+    const tables = Array.isArray(tablesRes.data) ? tablesRes.data : [];
+    const activeWaitlist = Array.isArray(waitlistRes.data) ? waitlistRes.data : [];
+
+    const health = evaluateDistributionHealth({
+      venue,
+      socialPage,
+      activeGamesCount: activeGames.length,
+      waitlistCount: activeWaitlist.length,
+    });
+
+    timer.flush();
+    return res.status(200).json({
+      success: true,
+      data: {
+        venue: {
+          id: venue.id,
+          name: venue.name,
+          city: venue.city,
+          state: venue.state,
+          venue_type: venue.venue_type,
+          commander_enabled: Boolean(venue.commander_enabled),
+          latitude: venue.latitude ?? venue.lat ?? null,
+          longitude: venue.longitude ?? venue.lng ?? null,
+          slug: venue.slug || null,
+          poker_near_me_url: health.poker_near_me_url,
+        },
+        social_page: socialPage
+          ? {
+              id: socialPage.id,
+              name: socialPage.name,
+              slug: socialPage.slug,
+              is_public: Boolean(socialPage.is_public),
+              is_verified: Boolean(socialPage.is_verified),
+              follower_count: Number(socialPage.follower_count) || 0,
+              post_count: Number(socialPage.post_count) || 0,
+              url: health.social_page_url,
+            }
+          : null,
+        floor: {
+          total_tables: tables.length,
+          active_tables: tables.filter((t) => t.status === 'in_use').length,
+          active_games: activeGames.length,
+          waitlist_count: activeWaitlist.length,
+          live: health.has_active_floor,
+        },
+        health: {
+          score: health.score,
+          status: health.status,
+          checks: health.checks,
+        },
+        embed: {
+          slug: health.canonical_slug,
+          url: health.embed_url,
+          html: health.embed_html,
+        },
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[distribution/health] Error reporting failed:', _loggingErr?.message || _loggingErr); }
+    timer.flush();
+    return res.status(500).json({
+      success: false,
+      error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' },
+    });
+  }
+}

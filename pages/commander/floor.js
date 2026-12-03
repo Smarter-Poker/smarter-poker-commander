@@ -42,6 +42,10 @@ const TableDemandAdvisorPanel = dynamic(
   () => import('../../src/components/commander/floor/TableDemandAdvisorPanel'),
   { ssr: false }
 );
+const TableBalanceAdvisorDrawer = dynamic(
+  () => import('../../src/components/commander/floor/TableBalanceAdvisorDrawer'),
+  { ssr: false }
+);
 
 const STATUS_CONFIG = {
   in_use: { color: '#31A24C', glow: '0 0 12px rgba(49,162,76,0.45)', label: 'Active' },
@@ -119,6 +123,7 @@ export default function FloorMap() {
   const [zoom, setZoom] = useState(1);
   const [heatmapMode, setHeatmapMode] = useState('normal');
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  const [showBalanceAdvisor, setShowBalanceAdvisor] = useState(false);
 
   // Minute-precision hydration-safe clock (avoids 1s full-canvas re-renders)
   const [now] = useClientNow({ intervalMs: 15000 });
@@ -655,6 +660,26 @@ export default function FloorMap() {
 
             <button
               type="button"
+              onClick={() => setShowBalanceAdvisor((v) => !v)}
+              aria-expanded={showBalanceAdvisor}
+              aria-label="Toggle Table Balance Advisor"
+              style={{
+                ...btnStyle,
+                width: 'auto',
+                padding: '0 10px',
+                gap: 5,
+                background: showBalanceAdvisor ? 'rgba(34,211,238,0.18)' : '#0A1829',
+                border: `1px solid ${showBalanceAdvisor ? '#22D3EE' : '#2A4560'}`,
+                color: showBalanceAdvisor ? '#22D3EE' : '#86DAFF',
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              Balance
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowDemandAdvisor((v) => !v)}
               aria-expanded={showDemandAdvisor}
               aria-label="Toggle Demand Advisor"
@@ -720,6 +745,16 @@ export default function FloorMap() {
               venueId={venueId}
               compact
               onClose={() => setShowDemandAdvisor(false)}
+            />
+          </div>
+        )}
+
+        {/* Lazy-Loaded Cash Must-Move & Table Balance Advisor */}
+        {showBalanceAdvisor && venueId && (
+          <div style={{ padding: '10px 16px', background: '#040D18', borderBottom: '1px solid #2A4560', flexShrink: 0 }}>
+            <TableBalanceAdvisorDrawer
+              venueId={venueId}
+              onClose={() => setShowBalanceAdvisor(false)}
             />
           </div>
         )}

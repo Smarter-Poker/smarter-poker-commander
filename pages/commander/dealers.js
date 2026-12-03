@@ -35,6 +35,10 @@ const DealerFairnessOptimizerPanel = dynamic(
   () => import('../../src/components/commander/dealers/DealerFairnessOptimizerPanel'),
   { ssr: false }
 );
+const DealerRotationSchedulePanel = dynamic(
+  () => import('../../src/components/commander/dealers/DealerRotationSchedulePanel'),
+  { ssr: false }
+);
 
 const PUSH_THRESHOLD = 30;
 const PUSH_WARNING = 25;
@@ -1035,6 +1039,7 @@ export default function DealersPage() {
               }}
             />
           )}
+          {venueId && <DealerRotationSchedulePanel venueId={venueId} />}
           {loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll()} />
           ) : activeTab === 'dealers' ? (

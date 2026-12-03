@@ -16,6 +16,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { createServerTimer, redactRecordPii } from '../../../src/lib/commander/concurrencyAndSchema';
 import { buildZipArchive } from '../../../src/lib/commander/zipBuilder';
+import { buildComplianceSummary } from '../../../src/lib/commander/complianceGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -155,6 +156,13 @@ export default async function handler(req, res) {
       },
     };
 
+    const complianceThresholds = buildComplianceSummary({
+      venueId,
+      businessDate: requestedDate,
+      cashTransactions: activeCash,
+      tournamentPayouts: [],
+    });
+
     const files = [
       { name: '01-eod-summary.json', content: JSON.stringify(eodSummary, null, 2) },
       { name: '02-cash-transactions.json', content: JSON.stringify(cashRows, null, 2) },
@@ -162,6 +170,7 @@ export default async function handler(req, res) {
       { name: '04-cage-vault-markers.json', content: JSON.stringify({ vault_state: vaultSnapshot, markers }, null, 2) },
       { name: '05-audit-trail.json', content: JSON.stringify(auditRows, null, 2) },
       { name: '06-incidents.json', content: JSON.stringify(incidents, null, 2) },
+      { name: 'compliance-thresholds.json', content: JSON.stringify(complianceThresholds, null, 2) },
     ];
 
     const manifestHashes = files.map((f) => ({
@@ -201,6 +210,7 @@ export default async function handler(req, res) {
         manifest,
         eod_summary: eodSummary,
         title31_flags: title31Flags,
+        compliance_thresholds: complianceThresholds,
         audit_events_count: auditRows.length,
       },
     });
