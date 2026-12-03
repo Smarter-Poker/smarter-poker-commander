@@ -163,16 +163,31 @@ export default async function handler(req, res) {
     }
 
     let resolvedDealerName = dealerName;
-    if (dealerId && !resolvedDealerName) {
+    if (dealerId) {
+      // Always verify dealer ownership against the staff member's venue (fail closed),
+      // even when dealer_name is also supplied in the request body.
       const { data: dRow, error: dErr } = await supabase
         .from('commander_dealers')
         .select('id, name, venue_id')
         .eq('id', dealerId)
         .maybeSingle();
       if (dErr) {
-        console.warn('[dealers/rotation] Dealer lookup warning:', dErr.message || dErr);
-      } else if (dRow) {
-        if (denyCrossVenue(res, staff, dRow, 'Dealer')) return;
+        console.error('[dealers/rotation] Dealer lookup error:', dErr.message || dErr);
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Dealer Record' },
+        });
+      }
+      if (!dRow) {
+        timer.flush();
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Dealer Not Found' },
+        });
+      }
+      if (denyCrossVenue(res, staff, dRow, 'Dealer')) return;
+      if (!resolvedDealerName) {
         resolvedDealerName = dRow.name || 'Dealer';
       }
     }

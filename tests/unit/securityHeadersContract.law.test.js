@@ -54,30 +54,36 @@ describe('Commander security headers, SW origin guard, and WebPush non-hang cont
     expect(waitlistStatusSrc).toContain('navigator.geolocation');
 
     const headerRules = await nextConfig.headers();
-    const commanderRule = headerRules.find((r) => r.source === '/commander/:path*');
-    expect(commanderRule, '/commander/:path* header rule must exist').toBeTruthy();
+    const commanderRules = headerRules.filter((r) => r.source.startsWith('/commander'));
+    expect(commanderRules.length, 'Commander page header rules must exist').toBeGreaterThan(0);
 
-    const permHeader = commanderRule.headers.find((h) => h.key === 'Permissions-Policy');
-    expect(permHeader, 'Permissions-Policy header must exist').toBeTruthy();
-    expect(permHeader.value).toContain('geolocation=(self)');
-    expect(permHeader.value).not.toMatch(/geolocation=\(\)/);
-    expect(permHeader.value).toContain('camera=(self)');
+    for (const commanderRule of commanderRules) {
+      const permHeader = commanderRule.headers.find((h) => h.key === 'Permissions-Policy');
+      expect(permHeader, `Permissions-Policy header must exist on ${commanderRule.source}`).toBeTruthy();
+      expect(permHeader.value).toContain('geolocation=(self)');
+      expect(permHeader.value).not.toMatch(/geolocation=\(\)/);
+      expect(permHeader.value).toContain('camera=(self)');
+    }
   });
 
   it('Content-Security-Policy permits Tesseract/ZXing WASM & blob workers, Stripe iframes, and clock audio', async () => {
     const headerRules = await nextConfig.headers();
-    const commanderRule = headerRules.find((r) => r.source === '/commander/:path*');
-    const cspHeader = commanderRule.headers.find((h) => h.key === 'Content-Security-Policy');
-    expect(cspHeader, 'Content-Security-Policy header must exist').toBeTruthy();
+    const commanderRules = headerRules.filter((r) => r.source.startsWith('/commander'));
+    expect(commanderRules.length, 'Commander page header rules must exist').toBeGreaterThan(0);
 
-    const directives = parseCspDirectives(cspHeader.value);
-    expect(directives.get('script-src')).toContain("'wasm-unsafe-eval'");
-    expect(directives.get('worker-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
-    expect(directives.get('connect-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'data:']));
-    expect(directives.get('frame-src')).toEqual(
-      expect.arrayContaining(['https://js.stripe.com', 'https://hooks.stripe.com']),
-    );
-    expect(directives.get('media-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'data:']));
+    for (const commanderRule of commanderRules) {
+      const cspHeader = commanderRule.headers.find((h) => h.key === 'Content-Security-Policy');
+      expect(cspHeader, `Content-Security-Policy header must exist on ${commanderRule.source}`).toBeTruthy();
+
+      const directives = parseCspDirectives(cspHeader.value);
+      expect(directives.get('script-src')).toContain("'wasm-unsafe-eval'");
+      expect(directives.get('worker-src')).toEqual(expect.arrayContaining(["'self'", 'blob:']));
+      expect(directives.get('connect-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'data:']));
+      expect(directives.get('frame-src')).toEqual(
+        expect.arrayContaining(['https://js.stripe.com', 'https://hooks.stripe.com']),
+      );
+      expect(directives.get('media-src')).toEqual(expect.arrayContaining(["'self'", 'blob:', 'data:']));
+    }
   });
 
   it('pages/_app.js guards /sw.js registration against World Hub proxy hostnames', () => {

@@ -207,10 +207,19 @@ export default async function handler(req, res) {
       ])
     );
 
-    if (waitlistRes.error) console.warn('[analytics/room-intelligence] Waitlist query warning:', waitlistRes.error.message);
+    if (waitlistRes.error || tablesRes.error || gamesRes.error) {
+      console.error('[analytics/room-intelligence] Core floor queries failed:', {
+        waitlist: waitlistRes.error?.message,
+        tables: tablesRes.error?.message,
+        games: gamesRes.error?.message,
+      });
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Room Intelligence Data' },
+      });
+    }
     if (historyRes.error) console.warn('[analytics/room-intelligence] History query warning:', historyRes.error.message);
-    if (tablesRes.error) console.warn('[analytics/room-intelligence] Tables query warning:', tablesRes.error.message);
-    if (gamesRes.error) console.warn('[analytics/room-intelligence] Games query warning:', gamesRes.error.message);
     if (seatsRes.error) console.warn('[analytics/room-intelligence] Seats query warning:', seatsRes.error.message);
 
     const intelligence = computeRoomIntelligence({
