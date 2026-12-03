@@ -8,6 +8,7 @@ import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
+import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -43,7 +44,8 @@ async function sendTwilioSMS(to, message) {
         body: new URLSearchParams({
           To: to,
           From: fromNumber,
-          Body: message
+          Body: message,
+          StatusCallback: smsStatusCallbackUrl()
         })
       }
     );
@@ -245,7 +247,9 @@ export default async function handler(req, res) {
           if (!smsError && smsNotification) {
             notifications.push(smsNotification);
 
-            const smsResult = await sendTwilioSMS(entry.player_phone, notificationMessage);
+            const smsResult = (await isSmsNumberSuppressed(getSupabase(), entry.player_phone))
+              ? { success: false, suppressed: true, error: 'number refused by the carrier (suppressed)' }
+              : await sendTwilioSMS(entry.player_phone, notificationMessage);
 
             const { error: smsUpdErr } = await getSupabase()
               .from('commander_notifications')

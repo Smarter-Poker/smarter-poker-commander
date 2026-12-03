@@ -14,6 +14,7 @@
 import crypto from 'crypto';
 import twilio from 'twilio';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})$/;
@@ -116,6 +117,7 @@ export default async function handler(req, res) {
         body: `Your Smarter.Poker Commander verification code is: ${verificationCode}. It expires in 10 minutes.`,
         from: fromNumber,
         to: formattedPhone,
+        statusCallback: smsStatusCallbackUrl(),
       });
 
       return res.status(200).json({ hash: tokenHash, expires_in_seconds: SMS_CODE_TTL_MS / 1000 });

@@ -2261,6 +2261,14 @@
     }
   },
   "rpcs": {
+    "approve_home_game_rsvp": {
+      "params": [
+        "p_rsvp_id",
+        "p_caller_user_id",
+        "p_approve",
+        "p_note"
+      ]
+    },
     "broadcast_to_home_group_roster": {
       "params": [
         "p_group_id",
@@ -2411,6 +2419,11 @@
         "p_identifier_type"
       ]
     },
+    "fn_sms_number_is_suppressed": {
+      "params": [
+        "p_phone"
+      ]
+    },
     "fn_staff_pin_taken": {
       "params": [
         "p_venue_id",
@@ -2445,6 +2458,13 @@
     "increment_table_hands": {
       "params": [
         "p_table_id"
+      ]
+    },
+    "invite_to_home_group": {
+      "params": [
+        "p_group_id",
+        "p_caller_user_id",
+        "p_invitee_user_id"
       ]
     },
     "issue_manual_comp": {
@@ -2518,21 +2538,6 @@
       "params": [
         "p_user_id",
         "p_pin_hash"
-      ]
-    },
-    "approve_home_game_rsvp": {
-      "params": [
-        "p_rsvp_id",
-        "p_caller_user_id",
-        "p_approve",
-        "p_note"
-      ]
-    },
-    "invite_to_home_group": {
-      "params": [
-        "p_group_id",
-        "p_caller_user_id",
-        "p_invitee_user_id"
       ]
     }
   },

@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { addDaysToKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
+import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 
 let _supabase = null;
 function getSupabase() {
@@ -182,13 +183,14 @@ export default async function handler(req, res) {
 
         if (wantSms && member.phone && smsClient && twilioFrom) {
           const phone = normalizePhone(member.phone);
-          if (phone) {
+          if (phone && !(await isSmsNumberSuppressed(getSupabase(), phone))) {
             memberAttempted = true;
             try {
               await smsClient.messages.create({
                 body: message,
                 to: phone,
                 from: twilioFrom,
+                statusCallback: smsStatusCallbackUrl(),
               });
               sentSms += 1;
               memberNotified = true;

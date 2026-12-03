@@ -38,26 +38,100 @@ async function getClient() {
 }
 
 /**
+ * Twilio delivery-receipt callback URL so permanent carrier refusals
+ * (30004, 30005, 30006, 21211, 21610, 21614) always trigger DB suppression
+ * and registry scrubbing via /api/webhooks/twilio/sms-status.
+ */
+export function smsStatusCallbackUrl() {
+  if (process.env.TWILIO_STATUS_CALLBACK_URL) {
+    return process.env.TWILIO_STATUS_CALLBACK_URL;
+  }
+  const base = (process.env.NEXT_PUBLIC_SITE_URL || 'https://smarter.poker').replace(/\/+$/, '');
+  return `${base}/api/webhooks/twilio/sms-status`;
+}
+
+/**
+ * Checks public.fn_sms_number_is_suppressed(p_phone) against
+ * smarter_private.sms_suppressed_numbers before dialing Twilio.
+ * Fails open only when DB credentials are unavailable or unreachable.
+ */
+export async function isSmsNumberSuppressed(phone, options = {}) {
+  const formattedPhone = formatPhoneNumber(phone);
+  if (!formattedPhone) return false;
+
+  if (options.sb && typeof options.sb.rpc === 'function') {
+    try {
+      const { data, error } = await options.sb.rpc('fn_sms_number_is_suppressed', {
+        p_phone: formattedPhone,
+      });
+      if (!error) return data === true;
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (!supabaseUrl || !serviceKey || typeof fetchImpl !== 'function') {
+    return false;
+  }
+
+  try {
+    const res = await fetchImpl(
+      `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/rpc/fn_sms_number_is_suppressed`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ p_phone: formattedPhone }),
+        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(5000) : undefined,
+      },
+    );
+    if (!res.ok) return false;
+    const data = await res.json();
+    return data === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Send an SMS message
  */
-export async function sendSMS(to, body) {
-  const client = await getClient();
+export async function sendSMS(to, body, options = {}) {
+  const formattedPhone = formatPhoneNumber(to);
+  if (!formattedPhone) {
+    return { success: false, reason: 'Invalid phone number' };
+  }
+
+  const suppressed = typeof options.isSuppressed === 'function'
+    ? await options.isSuppressed(formattedPhone)
+    : await isSmsNumberSuppressed(formattedPhone, options);
+  if (suppressed) {
+    return {
+      success: false,
+      suppressed: true,
+      reason: 'Recipient number is permanently carrier-suppressed',
+    };
+  }
+
+  const client = options.client || (await getClient());
   if (!client) {
     console.debug('[SMS MOCK]', to, body);
     return { success: false, reason: 'Twilio not configured' };
   }
 
   try {
-    // Format phone number if needed
-    const formattedPhone = formatPhoneNumber(to);
-    if (!formattedPhone) {
-      return { success: false, reason: 'Invalid phone number' };
-    }
-
     const message = await client.messages.create({
       body,
-      from: process.env.TWILIO_PHONE_NUMBER,
-      to: formattedPhone
+      from: options.from || process.env.TWILIO_PHONE_NUMBER,
+      to: formattedPhone,
+      statusCallback: options.statusCallback || smsStatusCallbackUrl(),
     });
 
     return {
