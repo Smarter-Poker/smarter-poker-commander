@@ -31,6 +31,33 @@ export function isWebPushSupported() {
   );
 }
 
+export function isCommanderServiceWorkerHost(hostname = typeof window !== 'undefined' ? window.location?.hostname : '') {
+  const host = String(hostname || '').trim().toLowerCase();
+  return host !== 'smarter.poker' && host !== 'www.smarter.poker';
+}
+
+async function resolveServiceWorkerRegistration(timeoutMs = 3000) {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  if (typeof navigator.serviceWorker.getRegistration === 'function') {
+    const existing = await navigator.serviceWorker.getRegistration().catch(() => null);
+    if (existing?.pushManager) return existing;
+  }
+  const readyPromise = navigator.serviceWorker.ready;
+  if (!readyPromise || typeof readyPromise.then !== 'function') return null;
+
+  let timer = null;
+  try {
+    return await Promise.race([
+      readyPromise,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), Math.max(25, Number(timeoutMs) || 3000));
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /**
  * Requests permission and registers a native PushManager subscription with
  * `/api/commander/notifications/push-subscribe`.
@@ -41,6 +68,7 @@ export async function subscribeToCommanderPush({
   waitlistEntryId = null,
   headers = {},
   fetchImpl = typeof fetch === 'function' ? fetch : null,
+  swReadyTimeoutMs = 3000,
 } = {}) {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return { ok: false, mode: 'unsupported', error: 'Browser Notifications Are Not Supported On This Device' };
@@ -55,7 +83,7 @@ export async function subscribeToCommanderPush({
   }
 
   const vapidPublicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '').trim();
-  if (!isWebPushSupported() || !vapidPublicKey || typeof fetchImpl !== 'function') {
+  if (!isWebPushSupported() || !vapidPublicKey || typeof fetchImpl !== 'function' || !isCommanderServiceWorkerHost()) {
     return {
       ok: true,
       mode: 'browser_notification_only',
@@ -64,7 +92,17 @@ export async function subscribeToCommanderPush({
   }
 
   try {
-    const registration = await navigator.serviceWorker.ready;
+    // Bounded wait: per the W3C SW spec, `navigator.serviceWorker.ready` never
+    // settles when no Service Worker controls the page, which would otherwise
+    // freeze the opt-in UI indefinitely.
+    const registration = await resolveServiceWorkerRegistration(swReadyTimeoutMs);
+    if (!registration?.pushManager) {
+      return {
+        ok: true,
+        mode: 'browser_notification_only',
+        warning: 'Push Service Worker Not Active Yet; Using Local Alerts',
+      };
+    }
     let subscription = await registration.pushManager.getSubscription();
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({

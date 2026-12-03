@@ -44,7 +44,8 @@ async function findSquadByCode(code) {
 
 export default async function handler(req, res) {
   try {
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 

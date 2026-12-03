@@ -185,16 +185,19 @@ const nextConfig = {
     const version = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8);
     const cspPolicy = [
       "default-src 'self' https://commander.smarter.poker https://smarter.poker",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
+      "worker-src 'self' blob: https://commander.smarter.poker",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://commander.smarter.poker https://smarter.poker",
       "font-src 'self' data: https://fonts.gstatic.com https://commander.smarter.poker",
       "img-src 'self' data: blob: https:",
-      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com",
+      "media-src 'self' data: blob: https://commander.smarter.poker https://smarter.poker",
+      "connect-src 'self' blob: data: https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com",
+      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://commander.smarter.poker https://smarter.poker",
       "frame-ancestors 'self' https://smarter.poker https://*.smarter.poker",
       "base-uri 'self'",
       "form-action 'self' https://commander.smarter.poker https://smarter.poker",
     ].join('; ');
-    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(), payment=(self)';
+    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(self), payment=(self)';
 
     return [
       {

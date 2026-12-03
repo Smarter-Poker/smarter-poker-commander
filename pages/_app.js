@@ -102,13 +102,18 @@ export default function CommanderApp({ Component, pageProps }) {
     document.body.classList.add('smarterdesign', 'cmd-sd', rajdhani.variable);
   }, []);
 
-  // Register PWA Service Worker in production for offline shell recovery & static asset caching.
+  // Register Commander PWA Service Worker ONLY on Commander's own origin.
+  // When accessed through World Hub (`smarter.poker/commander/*`), `/sw.js`
+  // belongs to World Hub's Workbox worker — registering it here would collide
+  // with World Hub's SW lifecycle rather than installing Commander's `public/sw.js`.
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
       'serviceWorker' in navigator &&
       process.env.NODE_ENV === 'production'
     ) {
+      const host = String(window.location?.hostname || '').toLowerCase();
+      if (host === 'smarter.poker' || host === 'www.smarter.poker') return;
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
   }, []);

@@ -53,6 +53,25 @@ describe('Expand-and-contract migration column-safety law', () => {
     expect(unsafe[1].kind).toBe('RENAME COLUMN');
   });
 
+  it('catches multi-clause DROP COLUMN and narrowing ALTER COLUMN TYPE (including numeric(p,s) with commas) while allowing widening types', () => {
+    const ops = extractDestructiveColumnOps(`
+      ALTER TABLE public.poker_venues
+        DROP COLUMN IF EXISTS hours,
+        DROP COLUMN hours_weekday,
+        ALTER COLUMN phone TYPE varchar(12),
+        ALTER COLUMN latitude SET DATA TYPE numeric(10, 2),
+        ALTER COLUMN about TYPE text,
+        ALTER COLUMN id TYPE bigint;
+    `);
+    expect(ops.map((o) => `${o.kind}:${o.table}.${o.column}`)).toEqual([
+      'DROP COLUMN:poker_venues.hours',
+      'DROP COLUMN:poker_venues.hours_weekday',
+      'NARROW COLUMN TYPE:poker_venues.phone',
+      'NARROW COLUMN TYPE:poker_venues.latitude',
+    ]);
+    expect(ops[3].toType).toBe('numeric(10, 2)');
+  });
+
   it('allows additive migrations and drops of unreferenced columns', () => {
     const sourceFiles = [
       {
