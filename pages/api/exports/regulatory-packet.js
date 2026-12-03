@@ -68,7 +68,7 @@ export default async function handler(req, res) {
     const format = String(req.query?.format || 'json').trim().toLowerCase();
     const range = businessDayRange(requestedDate, timeZone);
 
-    const [cashRes, auditRes, settingsRes, incidentRes] = await timer.time('db', () =>
+    const [cashRes, auditRes, settingsRes, incidentRes, tournamentsRes] = await timer.time('db', () =>
       Promise.all([
         supabase
           .from('commander_cash_transactions')
@@ -98,8 +98,71 @@ export default async function handler(req, res) {
           .gte('created_at', range.start)
           .lt('created_at', range.end)
           .limit(200),
+        supabase
+          .from('commander_tournaments')
+          .select('id, name, buyin_amount')
+          .eq('venue_id', venueId)
+          .limit(500),
       ])
     );
+
+    if (cashRes.error || auditRes.error || settingsRes.error || incidentRes.error || tournamentsRes.error) {
+      console.error('[regulatory-packet] Core compliance query failed:', {
+        cash: cashRes.error?.message,
+        audit: auditRes.error?.message,
+        settings: settingsRes.error?.message,
+        incidents: incidentRes.error?.message,
+        tournaments: tournamentsRes.error?.message,
+      });
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DATABASE_ERROR', message: 'Failed To Load Regulatory Compliance Records' },
+      });
+    }
+
+    const venueTournaments = Array.isArray(tournamentsRes.data) ? tournamentsRes.data : [];
+    const tournamentMap = new Map(venueTournaments.map((t) => [t.id, t]));
+    let tournamentPayoutRows = [];
+
+    if (venueTournaments.length > 0) {
+      const tournamentIds = venueTournaments.map((t) => t.id);
+      const { data: paidEntries, error: payoutsErr } = await timer.time('db_w2g', () =>
+        supabase
+          .from('commander_tournament_entries')
+          .select('id, tournament_id, player_id, player_name, finish_position, payout_position, payout_amount, total_invested, paid_at, eliminated_at, payout_status')
+          .in('tournament_id', tournamentIds)
+          .gt('payout_amount', 0)
+          .limit(2000)
+      );
+
+      if (payoutsErr) {
+        console.error('[regulatory-packet] Tournament payouts query failed:', payoutsErr.message || payoutsErr);
+        timer.flush();
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Load Tournament Payout Records' },
+        });
+      }
+
+      const rangeStartMs = Date.parse(range.start);
+      const rangeEndMs = Date.parse(range.end);
+      tournamentPayoutRows = (paidEntries || [])
+        .filter((row) => {
+          if (String(row?.payout_status || '').toLowerCase() === 'voided') return false;
+          const eventTs = Date.parse(row?.paid_at || row?.eliminated_at || '');
+          return Number.isFinite(eventTs) && eventTs >= rangeStartMs && eventTs < rangeEndMs;
+        })
+        .map((row) => {
+          const tourney = tournamentMap.get(row.tournament_id);
+          return redactRecordPii({
+            ...row,
+            tournament_name: tourney?.name || null,
+            buy_in: row.total_invested ?? tourney?.buyin_amount ?? 0,
+            finish_position: row.finish_position ?? row.payout_position ?? null,
+          });
+        });
+    }
 
     const cashRows = (cashRes.data || []).map((r) => redactRecordPii(r));
     const activeCash = cashRows.filter((r) => !r.voided_at && r.type !== 'void');
@@ -136,6 +199,13 @@ export default async function handler(req, res) {
     const auditRows = auditRes.data || [];
     const incidents = incidentRes.data || [];
 
+    const complianceThresholds = buildComplianceSummary({
+      venueId,
+      businessDate: requestedDate,
+      cashTransactions: activeCash,
+      tournamentPayouts: tournamentPayoutRows,
+    });
+
     const eodSummary = {
       venue_id: venueId,
       business_date: requestedDate,
@@ -151,17 +221,11 @@ export default async function handler(req, res) {
         net_drop_usd: Math.round((totalBuyIns - totalCashOuts) * 100) / 100,
         title31_mtl_count: title31Flags.filter((f) => f.filing_level === 'MTL_LOG').length,
         title31_ctr_count: title31Flags.filter((f) => f.filing_level === 'CTR_REQUIRED').length,
+        w2g_flagged_count: complianceThresholds.w2g.w2g_flagged_count,
         audit_events_count: auditRows.length,
         incidents_count: incidents.length,
       },
     };
-
-    const complianceThresholds = buildComplianceSummary({
-      venueId,
-      businessDate: requestedDate,
-      cashTransactions: activeCash,
-      tournamentPayouts: [],
-    });
 
     const files = [
       { name: '01-eod-summary.json', content: JSON.stringify(eodSummary, null, 2) },
@@ -170,6 +234,7 @@ export default async function handler(req, res) {
       { name: '04-cage-vault-markers.json', content: JSON.stringify({ vault_state: vaultSnapshot, markers }, null, 2) },
       { name: '05-audit-trail.json', content: JSON.stringify(auditRows, null, 2) },
       { name: '06-incidents.json', content: JSON.stringify(incidents, null, 2) },
+      { name: '07-tournament-payouts-w2g.json', content: JSON.stringify(tournamentPayoutRows, null, 2) },
       { name: 'compliance-thresholds.json', content: JSON.stringify(complianceThresholds, null, 2) },
     ];
 

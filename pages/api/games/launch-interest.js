@@ -136,7 +136,7 @@ export default async function handler(req, res) {
         started_at: nowIso,
       })
       .select('id, venue_id, table_id, game_type, stakes, max_players, status')
-      .single();
+      .maybeSingle();
 
     if (gameErr || !createdGame) {
       timer.flush();
@@ -153,10 +153,24 @@ export default async function handler(req, res) {
         game_type: game_type.toLowerCase(),
         stakes,
       })
-      .eq('id', tableRow.id);
+      .eq('id', tableRow.id)
+      .eq('venue_id', venueId);
 
     if (tblUpdateErr) {
-      console.error('[launch-interest] table status update failed', tblUpdateErr.message);
+      console.error('[launch-interest] table status update failed — rolling back created game', tblUpdateErr.message);
+      const { error: rollbackErr } = await supabase
+        .from('commander_games')
+        .delete()
+        .eq('id', createdGame.id)
+        .eq('venue_id', venueId);
+      if (rollbackErr) {
+        console.error('[launch-interest] rollback delete failed', rollbackErr.message);
+      }
+      timer.flush();
+      return res.status(500).json({
+        success: false,
+        error: { code: 'DB_ERROR', message: 'Failed To Reserve Table — Game Launch Rolled Back' },
+      });
     }
 
     // Promote up to `max_players` waiting interest-list entries to `called`
@@ -171,7 +185,11 @@ export default async function handler(req, res) {
       .limit(max_players);
 
     const calledPlayers = [];
-    if (!waitErr && Array.isArray(waitingRows) && waitingRows.length > 0) {
+    let waitlistWarning = null;
+    if (waitErr) {
+      console.warn('[launch-interest] waitlist lookup warning:', waitErr.message || waitErr);
+      waitlistWarning = 'Table Opened, But Interest List Could Not Be Queried';
+    } else if (Array.isArray(waitingRows) && waitingRows.length > 0) {
       const ids = waitingRows.map((w) => w.id);
       const { error: callErr } = await supabase
         .from('commander_waitlist')
@@ -179,9 +197,13 @@ export default async function handler(req, res) {
           status: 'called',
           last_called_at: nowIso,
         })
-        .in('id', ids);
+        .in('id', ids)
+        .eq('venue_id', venueId);
 
-      if (!callErr) {
+      if (callErr) {
+        console.warn('[launch-interest] waitlist bulk call warning:', callErr.message || callErr);
+        waitlistWarning = 'Table Opened, But Calling Waiting Players Failed';
+      } else {
         for (const w of waitingRows) {
           calledPlayers.push({
             id: w.id,
@@ -192,19 +214,27 @@ export default async function handler(req, res) {
       }
     }
 
-    await logAction({
-      venueId,
-      staff,
-      action: 'interest_list_table_launched',
-      entityType: 'game',
-      entityId: createdGame.id,
-      metadata: {
-        table_number: tableRow.table_number,
-        game_type: createdGame.game_type,
-        stakes: createdGame.stakes,
-        called_count: calledPlayers.length,
-      },
-    }).catch(() => {});
+    try {
+      await logAction(
+        { action: 'interest_list_table_launched', category: 'game' },
+        {
+          venueId,
+          staffId: staff.id,
+          targetType: 'commander_games',
+          targetId: String(createdGame.id),
+          targetName: `Table ${tableRow.table_number} ${createdGame.stakes} ${createdGame.game_type}`,
+          metadata: {
+            table_number: tableRow.table_number,
+            game_type: createdGame.game_type,
+            stakes: createdGame.stakes,
+            called_count: calledPlayers.length,
+          },
+          req,
+        }
+      );
+    } catch (auditErr) {
+      console.warn('[launch-interest] audit log warning:', auditErr?.message || auditErr);
+    }
 
     const socialPublish = await publishVenueSocialEvent(supabase, {
       venueId,
@@ -226,6 +256,7 @@ export default async function handler(req, res) {
         called_count: calledPlayers.length,
         called_players: calledPlayers,
         social_post: socialPublish,
+        ...(waitlistWarning ? { waitlist_warning: waitlistWarning } : {}),
       },
     };
     if (idempotencyKey) {

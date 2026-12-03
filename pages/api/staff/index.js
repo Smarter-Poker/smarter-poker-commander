@@ -356,7 +356,7 @@ async function handlePost(req, res) {
     }
 
     if (authResult.staff) {
-      await logAction(AuditActions.STAFF_CREATE, {
+      await logAction(AuditActions.STAFF_ADD, {
         venueId: venue_id,
         staffId: authResult.staff.id,
         targetId: staff.id,

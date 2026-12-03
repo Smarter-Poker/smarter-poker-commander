@@ -118,7 +118,8 @@ async function handleGet(req, res, staff, user) {
 
 async function handlePost(req, res, staff, user) {
   try {
-    let { venue_id, player_id, player_name } = req.body;
+    const safeBody = req.body && typeof req.body === 'object' ? req.body : {};
+    let { venue_id, player_id, player_name } = safeBody;
     // 2026-07-25 audit fix: allow authenticated player self-check-in when there
     // is no staff session (World Hub posts {venue_id, check_in_type:'self_service'}
     // with a Bearer token). Player identity comes from the verified token only.

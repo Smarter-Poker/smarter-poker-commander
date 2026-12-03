@@ -190,15 +190,24 @@ export default async function handler(req, res) {
     }
 
     const updatedAt = new Date().toISOString();
-    const { error: writeErr } = await timer.time('db_write', () =>
-      supabase
+    const { data: updatedRow, error: writeErr } = await timer.time('db_write', () => {
+      let query = supabase
         .from('commander_tournaments')
         .update({
           settings: { ...existingSettings, mystery_bounty: nextConfig },
           updated_at: updatedAt,
         })
         .eq('id', tournament.id)
-    );
+        .eq('venue_id', tournament.venue_id);
+
+      // Atomic SQL Compare-And-Swap prevents concurrent TDs from double-drawing
+      // the same envelope snapshot when two requests pass JS checkExpectedUpdatedAt together.
+      if (tournament.updated_at) {
+        query = query.eq('updated_at', tournament.updated_at);
+      }
+
+      return query.select('id, updated_at').maybeSingle();
+    });
 
     if (writeErr) {
       console.error('[mystery-bounty] update failed', { tournamentId, code: writeErr.code });
@@ -209,16 +218,39 @@ export default async function handler(req, res) {
       });
     }
 
-    await logAction({
-      venueId: tournament.venue_id,
-      staff,
-      action: action === 'draw' ? 'mystery_bounty_draw' : 'mystery_bounty_configure',
-      entityType: 'tournament',
-      entityId: tournament.id,
-      metadata: drawRecord
-        ? { winner_name: drawRecord.winner_name, amount_usd: drawRecord.amount_usd, tier_id: drawRecord.tier_id }
-        : { tier_count: nextConfig.tiers.length },
-    }).catch(() => {});
+    if (!updatedRow) {
+      timer.flush();
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'CONFLICT',
+          message: 'Mystery Bounty Pool Was Updated By Another Device — Please Refresh And Retry',
+        },
+        server_state: summarizeMysteryBountyPool(currentConfig),
+      });
+    }
+
+    try {
+      await logAction(
+        {
+          action: action === 'draw' ? 'mystery_bounty_draw' : 'mystery_bounty_configure',
+          category: 'tournament',
+        },
+        {
+          venueId: tournament.venue_id,
+          staffId: staff.id,
+          targetType: 'commander_tournaments',
+          targetId: String(tournament.id),
+          targetName: tournament.name || 'Tournament',
+          metadata: drawRecord
+            ? { winner_name: drawRecord.winner_name, amount_usd: drawRecord.amount_usd, tier_id: drawRecord.tier_id }
+            : { tier_count: nextConfig.tiers.length },
+          req,
+        }
+      );
+    } catch (auditErr) {
+      console.warn('[mystery-bounty] audit log warning:', auditErr?.message || auditErr);
+    }
 
     const payload = {
       success: true,

@@ -192,33 +192,55 @@ export default function DistributionHealthCard() {
         {/* Canonical Links & Follower Stats */}
         {data && (
           <div className="grid sm:grid-cols-3 gap-2.5">
-            <a
-              href={data.venue?.poker_near_me_url || '#'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
-            >
-              <div>
-                <p className="text-xs font-semibold text-white">Poker Near Me</p>
-                <p className="text-[11px] text-[#9FB3C8] truncate">{data.venue?.poker_near_me_url || 'Not Linked'}</p>
+            {data.venue?.poker_near_me_url ? (
+              <a
+                href={data.venue.poker_near_me_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Poker Near Me</p>
+                  <p className="text-[11px] text-[#9FB3C8] truncate">{data.venue.poker_near_me_url}</p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+              </a>
+            ) : (
+              <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between opacity-75">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Poker Near Me</p>
+                  <p className="text-[11px] text-[#9FB3C8] truncate">Not Linked Yet</p>
+                </div>
               </div>
-              <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
-            </a>
+            )}
 
-            <a
-              href={data.social_page?.url || '#'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
-            >
-              <div>
-                <p className="text-xs font-semibold text-white">Club Social Page</p>
-                <p className="text-[11px] text-[#9FB3C8] truncate">
-                  {data.social_page?.url || 'Click Sync Now To Provision'}
-                </p>
-              </div>
-              <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
-            </a>
+            {data.social_page?.url ? (
+              <a
+                href={data.social_page.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Club Social Page</p>
+                  <p className="text-[11px] text-[#9FB3C8] truncate">{data.social_page.url}</p>
+                </div>
+                <ExternalLink className="w-4 h-4 text-[#86DAFF] shrink-0" />
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={syncing}
+                className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] hover:border-[#86DAFF]/50 transition-colors flex items-center justify-between text-left disabled:opacity-50"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Club Social Page</p>
+                  <p className="text-[11px] text-[#86DAFF] truncate">Click Sync Now To Provision</p>
+                </div>
+                <RefreshCw className={`w-4 h-4 text-[#86DAFF] shrink-0 ${syncing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
 
             <div className="p-3 rounded-xl bg-[#040D18] border border-[#2A4560] flex items-center justify-between">
               <div>

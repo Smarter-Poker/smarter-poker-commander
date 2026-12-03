@@ -314,7 +314,7 @@ async function handleDelete(req, res, id) {
     }
 
     if (authResult.staff) {
-      await logAction(AuditActions.STAFF_DELETE, {
+      await logAction(AuditActions.STAFF_REMOVE, {
         venueId: target.venue_id,
         staffId: authResult.staff.id,
         targetId: id,

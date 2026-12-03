@@ -197,18 +197,26 @@ export default async function handler(req, res) {
       });
     }
 
-    await logAction({
-      venueId,
-      staff,
-      action: `device_${action}`,
-      entityType: 'device',
-      entityId: targetDevice.device_id,
-      metadata: {
-        device_name: targetDevice.device_name,
-        status: targetDevice.status,
-        reason: targetDevice.revoke_reason || null,
-      },
-    }).catch(() => {});
+    try {
+      await logAction(
+        { action: `device_${action}`, category: 'settings' },
+        {
+          venueId,
+          staffId: staff.id,
+          targetType: 'commander_device',
+          targetId: String(targetDevice.device_id),
+          targetName: targetDevice.device_name,
+          metadata: {
+            device_name: targetDevice.device_name,
+            status: targetDevice.status,
+            reason: targetDevice.revoke_reason || null,
+          },
+          req,
+        }
+      );
+    } catch (auditErr) {
+      console.warn('[devices/revoke] audit log warning:', auditErr?.message || auditErr);
+    }
 
     timer.flush();
     return res.status(200).json({

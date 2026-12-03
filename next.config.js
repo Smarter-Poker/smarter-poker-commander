@@ -183,18 +183,42 @@ const nextConfig = {
   },
   async headers() {
     const version = (process.env.VERCEL_GIT_COMMIT_SHA || 'local').substring(0, 8);
-    const cspPolicy = [
+    const sharedCspDirectives = [
       "default-src 'self' https://commander.smarter.poker https://smarter.poker",
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://commander.smarter.poker https://smarter.poker https://js.stripe.com",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://commander.smarter.poker https://smarter.poker",
       "font-src 'self' data: https://fonts.gstatic.com https://commander.smarter.poker",
       "img-src 'self' data: blob: https:",
       "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://commander.smarter.poker https://smarter.poker https://api.stripe.com",
-      "frame-ancestors 'self' https://smarter.poker https://*.smarter.poker",
       "base-uri 'self'",
       "form-action 'self' https://commander.smarter.poker https://smarter.poker",
+    ];
+    const strictCspPolicy = [
+      ...sharedCspDirectives,
+      "frame-ancestors 'self' https://smarter.poker https://*.smarter.poker",
     ].join('; ');
-    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(), payment=(self)';
+    // Public embed board (/commander/displays/embed) is intentionally framed on
+    // external poker room websites (copyable <iframe> snippet on /commander/qr-code).
+    const embedCspPolicy = [
+      ...sharedCspDirectives,
+      "frame-ancestors 'self' https: http:",
+    ].join('; ');
+    // Geolocation MUST be `(self)` so Wave T Haversine GPS waitlist check-in on
+    // /commander/waitlist/status/[id] can call navigator.geolocation.getCurrentPosition.
+    const permissionsPolicy = 'camera=(self), microphone=(self), usb=(self), serial=(self), geolocation=(self), payment=(self)';
+
+    const strictPageHeaders = [
+      { key: 'Content-Security-Policy', value: strictCspPolicy },
+      { key: 'Permissions-Policy', value: permissionsPolicy },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+    ];
+    const embedPageHeaders = [
+      { key: 'Content-Security-Policy', value: embedCspPolicy },
+      { key: 'Permissions-Policy', value: permissionsPolicy },
+      { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+      { key: 'X-Content-Type-Options', value: 'nosniff' },
+    ];
 
     return [
       {
@@ -205,13 +229,20 @@ const nextConfig = {
         ],
       },
       {
-        source: '/commander/:path*',
-        headers: [
-          { key: 'Content-Security-Policy', value: cspPolicy },
-          { key: 'Permissions-Policy', value: permissionsPolicy },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-        ],
+        source: '/commander',
+        headers: strictPageHeaders,
+      },
+      {
+        source: '/commander/:path((?!displays/embed(?:/|$)).*)',
+        headers: strictPageHeaders,
+      },
+      {
+        source: '/commander/displays/embed',
+        headers: embedPageHeaders,
+      },
+      {
+        source: '/commander/displays/embed/:path*',
+        headers: embedPageHeaders,
       },
     ];
   },
