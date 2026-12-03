@@ -3,12 +3,18 @@
  * Lazy-loaded inside /commander/system-info via next/dynamic({ ssr: false }).
  */
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Globe, CheckCircle2, AlertTriangle, RefreshCw, Copy, Check, ExternalLink,
-  Megaphone, Loader2, Code, Users,
+  Megaphone, Loader2, Code, Users, Bell, Calendar, FlaskConical,
 } from 'lucide-react';
 import { commanderFetch } from '../../lib/commander/commanderFetch';
 import { apiData } from '../../lib/commander/apiShape';
+
+const SandboxPreviewModal = dynamic(
+  () => import('./SandboxPreviewModal'),
+  { ssr: false }
+);
 
 export default function DistributionHealthCard() {
   const [data, setData] = useState(null);
@@ -23,6 +29,14 @@ export default function DistributionHealthCard() {
   const [playersNeeded, setPlayersNeeded] = useState(3);
   const [blastNote, setBlastNote] = useState('');
   const [sendingBlast, setSendingBlast] = useState(false);
+
+  // Wave V: Live VAPID diagnostics + Test Push + Weekly Recap + 60s Sandbox
+  const [vapidConfigured, setVapidConfigured] = useState(null);
+  const [testingPush, setTestingPush] = useState(false);
+  const [recapPreview, setRecapPreview] = useState(null);
+  const [loadingRecap, setLoadingRecap] = useState(false);
+  const [publishingRecap, setPublishingRecap] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
 
   const loadHealth = useCallback(async () => {
     setLoading(true);
@@ -43,7 +57,91 @@ export default function DistributionHealthCard() {
 
   useEffect(() => {
     loadHealth();
+    let active = true;
+    fetch('/api/commander/health')
+      .then((r) => r.json())
+      .then((j) => {
+        if (active && typeof j?.webpush_configured === 'boolean') {
+          setVapidConfigured(j.webpush_configured);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [loadHealth]);
+
+  const handleTestPush = async () => {
+    setTestingPush(true);
+    setNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/notifications/test-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Run Test Push' });
+        return;
+      }
+      if (typeof json.webpush_configured === 'boolean') {
+        setVapidConfigured(json.webpush_configured);
+      }
+      setNotice({
+        type: json.webpush_configured ? 'success' : 'error',
+        text:
+          json.message ||
+          (json.sent > 0
+            ? `Test Push Sent To ${json.sent} Device`
+            : `WebPush Status: ${json.reason || 'Ready'}`),
+      });
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Sending Test Push' });
+    } finally {
+      setTestingPush(false);
+    }
+  };
+
+  const handlePreviewRecap = async () => {
+    setLoadingRecap(true);
+    setNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/broadcasts/weekly-recap');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Load Weekly Recap Preview' });
+        return;
+      }
+      setRecapPreview(apiData(json));
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Loading Weekly Recap' });
+    } finally {
+      setLoadingRecap(false);
+    }
+  };
+
+  const handlePublishRecap = async () => {
+    setPublishingRecap(true);
+    setNotice(null);
+    try {
+      const res = await commanderFetch('/api/commander/broadcasts/weekly-recap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ week_key: recapPreview?.week_key || undefined }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setNotice({ type: 'error', text: json?.error?.message || 'Could Not Publish Weekly Recap' });
+        return;
+      }
+      setNotice({ type: 'success', text: json.message || 'Weekly Room Recap Published!' });
+    } catch {
+      setNotice({ type: 'error', text: 'Connection Error Publishing Weekly Recap' });
+    } finally {
+      setPublishingRecap(false);
+    }
+  };
 
   const handleSync = async () => {
     setSyncing(true);
@@ -339,7 +437,92 @@ export default function DistributionHealthCard() {
             </button>
           </div>
         </form>
+        {/* WebPush VAPID Diagnostics, Weekly Recap Publisher & 60-Second Sandbox */}
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Bell className="w-4 h-4 text-[#86DAFF]" />
+              <h3 className="text-xs font-bold text-white uppercase tracking-wide">
+                WebPush VAPID, Weekly Recap &amp; Guided Sandbox
+              </h3>
+              <span
+                className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                  vapidConfigured === true
+                    ? 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                    : vapidConfigured === false
+                      ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
+                      : 'bg-[#132A42] text-[#9FB3C8] border border-[#445E77]'
+                }`}
+              >
+                {vapidConfigured === true
+                  ? 'VAPID Configured'
+                  : vapidConfigured === false
+                    ? 'VAPID Not Configured'
+                    : 'Checking VAPID...'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleTestPush}
+              disabled={testingPush}
+              className="px-3.5 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#1981EC] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {testingPush ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Bell className="w-3.5 h-3.5" />}
+              Send Test Push
+            </button>
+            <button
+              type="button"
+              onClick={handlePreviewRecap}
+              disabled={loadingRecap}
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-[#86DAFF] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              {loadingRecap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
+              Preview &amp; Publish Weekly Recap
+            </button>
+            <button
+              type="button"
+              onClick={() => setSandboxOpen(true)}
+              className="px-3.5 py-2 rounded-lg bg-[#132A42] hover:bg-[#22D3EE]/20 border border-[#22D3EE]/50 text-[#22D3EE] text-xs font-bold flex items-center gap-1.5"
+            >
+              <FlaskConical className="w-3.5 h-3.5" />
+              Launch 60-Second Sandbox
+            </button>
+          </div>
+
+          {recapPreview && (
+            <div className="rounded-lg bg-[#0A1829] border border-[#2A4560] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-white">
+                  Weekly Recap Preview ({recapPreview.week_key})
+                </span>
+                <button
+                  type="button"
+                  onClick={handlePublishRecap}
+                  disabled={publishingRecap}
+                  className="px-3 py-1.5 rounded-lg bg-[#31A24C] hover:bg-[#28883F] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {publishingRecap ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
+                  Publish Recap Now
+                </button>
+              </div>
+              <pre className="text-xs font-mono text-[#BDD0E2] whitespace-pre-wrap break-words">
+                {recapPreview.preview_copy}
+              </pre>
+            </div>
+          )}
+        </div>
       </div>
+
+      {sandboxOpen && (
+        <SandboxPreviewModal
+          isOpen={sandboxOpen}
+          onClose={() => setSandboxOpen(false)}
+          venueName={data?.venue?.name || 'Demo Poker Room'}
+        />
+      )}
     </section>
   );
 }

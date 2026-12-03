@@ -35,6 +35,10 @@ const RulebookLookupModal = dynamic(
   () => import('../ops/RulebookLookupModal'),
   { ssr: false }
 );
+const ConflictResolutionDrawer = dynamic(
+  () => import('../ConflictResolutionDrawer'),
+  { ssr: false }
+);
 import {
   getPendingOfflineActions,
   listIdbMutations,
@@ -1234,6 +1238,8 @@ export default function CommanderPowerHost() {
           </span>
         </div>
       )}
+      {/* Lazy-Loaded Offline Conflict Resolution Drawer */}
+      <ConflictResolutionDrawer />
     </>
   );
 }

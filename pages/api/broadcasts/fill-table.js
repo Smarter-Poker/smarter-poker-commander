@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
 import { sendWebPushToVenue } from '../../../src/lib/commander/webPushSender';
+import { getExcludedPlayerIdsForVenue } from '../../../src/lib/commander/selfExclusionGuard';
 import {
   createServerTimer,
   validateRequestBody,
@@ -99,6 +100,8 @@ export default async function handler(req, res) {
     const playerWord = players_needed === 1 ? 'Player' : 'Players';
     const headline = `Need ${players_needed} ${playerWord} To Start ${gameLabel}!`;
 
+    const excludedPlayerIds = await getExcludedPlayerIdsForVenue(supabase, venueId);
+
     const [socialResult, pushResult] = await Promise.all([
       publishVenueSocialEvent(supabase, {
         venueId,
@@ -115,8 +118,9 @@ export default async function handler(req, res) {
       }),
       sendWebPushToVenue(supabase, {
         venueId,
+        excludePlayerIds: excludedPlayerIds,
         payload: {
-          title: `${venueName} — Fill This Table`,
+          title: `${venueName} - Fill This Table`,
           body: note ? `${headline} ${note}` : headline,
           tag: `fill-table-${venueId}-${stakes}-${game_type}`,
           data: {

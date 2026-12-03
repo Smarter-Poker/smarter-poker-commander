@@ -1,0 +1,164 @@
+/**
+ * Multi-Venue / Charity Operator Roll-Up Panel
+ * Lazy-loaded inside /commander/analytics via next/dynamic({ ssr: false }).
+ */
+import { useState, useEffect, useCallback } from 'react';
+import { Building2, RefreshCw, ShieldAlert, Table2, Users, DollarSign, Loader2 } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData } from '../../../lib/commander/apiShape';
+
+export default function MultiVenueRollupPanel() {
+  const [rollup, setRollup] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const loadRollup = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await commanderFetch('/api/commander/analytics/multi-venue-rollup');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.success) {
+        setError(json?.error?.message || 'Failed To Load Multi-Venue Roll-Up');
+        return;
+      }
+      setRollup(apiData(json));
+    } catch {
+      setError('Connection Error Loading Multi-Venue Roll-Up');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRollup();
+  }, [loadRollup]);
+
+  const totals = rollup?.totals || {
+    venue_count: 0,
+    open_tables: 0,
+    active_waitlist: 0,
+    shift_dealer_downs: 0,
+    recent_payouts_total: 0,
+    w2g_pending_flags: 0,
+    ctr_flags: 0,
+  };
+  const venues = Array.isArray(rollup?.venues) ? rollup.venues : [];
+
+  return (
+    <section className="cmd-panel p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#1981EC]/15 flex items-center justify-center">
+            <Building2 className="w-5 h-5 text-[#86DAFF]" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-white">Multi-Venue Operator Roll-Up</h2>
+            <p className="text-xs text-[#BDD0E2]">
+              Live Tables, Waitlists, Dealer Downs, Payouts, And W-2G / CTR Compliance Across Rooms
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={loadRollup}
+          disabled={loading}
+          className="px-3.5 py-2 rounded-xl bg-[#132A42] hover:bg-[#1981EC]/30 border border-[#445E77] text-xs font-semibold text-[#86DAFF] flex items-center gap-1.5 disabled:opacity-50"
+        >
+          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          Refresh Roll-Up
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-xl px-3.5 py-2.5 bg-[#2A0A0A] border border-[#EF4444]/40 text-xs font-semibold text-[#EF4444]">
+          {error}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
+          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
+            <Table2 className="w-3.5 h-3.5 text-[#86DAFF]" /> Open Tables
+          </div>
+          <p className="text-xl font-bold text-white mt-1">{totals.open_tables}</p>
+        </div>
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
+          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
+            <Users className="w-3.5 h-3.5 text-[#22D3EE]" /> Active Waitlist
+          </div>
+          <p className="text-xl font-bold text-white mt-1">{totals.active_waitlist}</p>
+        </div>
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
+          <div className="text-xs text-[#9FB3C8]">Shift Dealer Downs</div>
+          <p className="text-xl font-bold text-white mt-1">{totals.shift_dealer_downs}</p>
+        </div>
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
+          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
+            <DollarSign className="w-3.5 h-3.5 text-[#31A24C]" /> 24h Payouts
+          </div>
+          <p className="text-xl font-bold text-white mt-1">
+            ${Math.round(totals.recent_payouts_total || 0).toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-xl bg-[#040D18] border border-[#2A4560] p-3">
+          <div className="flex items-center gap-1.5 text-xs text-[#9FB3C8]">
+            <ShieldAlert className="w-3.5 h-3.5 text-[#EF4444]" /> W-2G / CTR Flags
+          </div>
+          <p className="text-xl font-bold text-white mt-1">
+            {(totals.w2g_pending_flags || 0) + (totals.ctr_flags || 0)}
+          </p>
+        </div>
+      </div>
+
+      {venues.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#2A4560] text-[#9FB3C8]">
+                <th className="py-2 pr-3 font-semibold">Venue</th>
+                <th className="py-2 px-3 font-semibold">Open Tables</th>
+                <th className="py-2 px-3 font-semibold">Waitlist</th>
+                <th className="py-2 px-3 font-semibold">Dealer Downs</th>
+                <th className="py-2 px-3 font-semibold">24h Payouts</th>
+                <th className="py-2 pl-3 font-semibold">Compliance Flags</th>
+              </tr>
+            </thead>
+            <tbody>
+              {venues.map((v) => {
+                const flags = (v.w2g_pending_flags || 0) + (v.ctr_flags || 0);
+                return (
+                  <tr key={v.venue_id} className="border-b border-[#2A4560]/50 text-[#F2F7FF]">
+                    <td className="py-2.5 pr-3 font-semibold">
+                      {v.name}
+                      {v.city ? (
+                        <span className="ml-1.5 text-xs font-normal text-[#9FB3C8]">
+                          ({v.city}{v.state ? `, ${v.state}` : ''})
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="py-2.5 px-3">{v.open_tables} / {v.total_tables}</td>
+                    <td className="py-2.5 px-3">{v.active_waitlist}</td>
+                    <td className="py-2.5 px-3">{v.shift_dealer_downs}</td>
+                    <td className="py-2.5 px-3">${Math.round(v.recent_payouts_total || 0).toLocaleString()}</td>
+                    <td className="py-2.5 pl-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                          flags > 0
+                            ? 'bg-[#EF4444]/15 text-[#EF4444] border border-[#EF4444]/40'
+                            : 'bg-[#31A24C]/15 text-[#31A24C] border border-[#31A24C]/40'
+                        }`}
+                      >
+                        {flags > 0 ? `${flags} Pending` : 'Clear'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
