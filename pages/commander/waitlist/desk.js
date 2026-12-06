@@ -45,6 +45,7 @@ const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/w
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
+const TableRuleTagsDrawer = dynamic(() => import('../../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -226,6 +227,7 @@ export default function WaitlistDesk() {
   const [showTableChanges, setShowTableChanges] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showFairnessAudit, setShowFairnessAudit] = useState(false);
+  const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
@@ -1344,6 +1346,19 @@ export default function WaitlistDesk() {
             </button>
             <button
               type="button"
+              onClick={() => setShowRuleTagsDrawer(true)}
+              style={{
+                ...makeBtn(c),
+                background: showRuleTagsDrawer ? '#0C55C0' : '#0F2236',
+                border: `2px solid ${showRuleTagsDrawer ? '#22D3EE' : c.borderColor}`,
+                color: '#86DAFF',
+                fontSize: '13px', padding: '7px 12px',
+              }}
+            >
+              Rule Tags
+            </button>
+            <button
+              type="button"
               onClick={() => setShowFairnessAudit(true)}
               style={{
                 ...makeBtn(c),
@@ -2111,6 +2126,13 @@ export default function WaitlistDesk() {
         )}
 
         {/* ═══ LAZY-LOADED WAITLIST FAIRNESS & ANTI-BUMP AUDIT DRAWER ═══ */}
+        {showRuleTagsDrawer && (
+          <TableRuleTagsDrawer
+            open={showRuleTagsDrawer}
+            onClose={() => setShowRuleTagsDrawer(false)}
+            venueId={venueId}
+          />
+        )}
         {showFairnessAudit && (
           <WaitlistFairnessDrawer
             isOpen={showFairnessAudit}

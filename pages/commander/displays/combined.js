@@ -7,6 +7,11 @@
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+
+const RoomBoardTickerStrip = dynamic(
+  () => import('../../../src/components/commander/displays/RoomBoardTickerStrip'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import { Trophy, Clock, Users, Loader2, QrCode, Pause, AlertTriangle } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
@@ -348,6 +353,8 @@ export default function CombinedDisplay() {
             {formatClientTime(now, { hour: 'numeric', minute: '2-digit', second: '2-digit' })}
           </span>
         </div>
+
+        {venueId && <RoomBoardTickerStrip venueId={venueId} />}
 
         {/* Panel Grid */}
         <div className={`flex-1 grid ${gridClass} gap-px bg-white/10 overflow-hidden min-h-0`}>

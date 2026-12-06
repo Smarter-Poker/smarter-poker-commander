@@ -27,6 +27,7 @@ const AddTableModal = dynamic(() => import('../../src/components/commander/table
 const PrivateTableBookingModal = dynamic(() => import('../../src/components/commander/tables/PrivateTableBookingModal'), { ssr: false });
 const TablesSecondaryModals = dynamic(() => import('../../src/components/commander/tables/TablesSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
+const TableRuleTagsDrawer = dynamic(() => import('../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 // Seat badges scale with the seat box; 1050px is its width on a 1280px desktop.
 const sp = seatScale(1050);
@@ -95,6 +96,7 @@ export default function CommanderTablesPage() {
   useEffect(() => { busEmit.sessionStart('commander-tables'); }, []);
   const [staff, setStaff] = useState(null);
   const [venueId, setVenueId] = useState(null);
+  const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [venue, setVenue] = useState(null);
   const [tables, setTables] = useState([]);
   const [games, setGames] = useState([]);
@@ -638,6 +640,13 @@ export default function CommanderTablesPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setShowRuleTagsDrawer(true)}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#86DAFF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #22D3EE', cursor: 'pointer' }}
+              >
+                Rule Tags
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowPrivateBookingModal(true)}
                 style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '0 14px', minHeight: 44, background: '#132240', color: '#86DAFF', fontWeight: 600, fontSize: '13px', borderRadius: '8px', border: '1px solid #445E77', cursor: 'pointer' }}
               >
@@ -654,6 +663,13 @@ export default function CommanderTablesPage() {
 
           <main style={{ maxWidth: '1400px', margin: '0 auto', padding: '16px' }}>
 
+            {showRuleTagsDrawer && venueId && (
+              <TableRuleTagsDrawer
+                open={showRuleTagsDrawer}
+                onClose={() => setShowRuleTagsDrawer(false)}
+                venueId={venueId}
+              />
+            )}
             {/* Lazy-Loaded Smart Table-Starter Demand Advisor */}
             {showDemandAdvisor && venueId && (
               <div style={{ marginBottom: 16 }}>

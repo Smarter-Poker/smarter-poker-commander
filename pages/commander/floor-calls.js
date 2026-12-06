@@ -56,6 +56,10 @@ const ShiftHandoverPanel = dynamic(
   () => import('../../src/components/commander/floor/ShiftHandoverPanel'),
   { ssr: false }
 );
+const ServiceRequestsDispatchPanel = dynamic(
+  () => import('../../src/components/commander/floor/ServiceRequestsDispatchPanel'),
+  { ssr: false }
+);
 
 /* ─── Constants ──────────────────────────────────────────────── */
 
@@ -734,6 +738,11 @@ export default function FloorCalls() {
             {/* ━━━ TYPED FLOOR DISPATCH REQUESTS (CHIP RUNNER / F&B / SEAT CHANGE / TRANSFER) ━━━ */}
             {(tab === 'active' || tab === 'runner') && venueId && (
               <FloorRequestsPanel onNotify={setToast} />
+            )}
+
+            {/* ━━━ TABLE SERVICE REQUESTS DISPATCH (LAZY-LOADED) ━━━ */}
+            {venueId && (
+              <ServiceRequestsDispatchPanel venueId={venueId} />
             )}
 
             {/* ━━━ SHIFT HANDOVER BRIEF & FLOOR INCIDENT LOG (LAZY-LOADED) ━━━ */}

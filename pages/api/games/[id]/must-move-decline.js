@@ -1,0 +1,191 @@
+/**
+ * Must-Move Decline & Auto-Promote Enforcement API
+ * POST /api/commander/games/:id/must-move-decline
+ *
+ * When the longest-seated player in a Must-Move feeder game declines an open
+ * seat in the main game, this endpoint:
+ *  1. Records the decline in `commander_audit_logs`
+ *  2. Optionally flags/pauses the declining seat (`action: 'lock_seat' | 'back_of_queue' | 'cash_out'`)
+ *  3. Computes and returns the auto-promoted NEXT longest-seated player in the feeder game
+ *
+ * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
+ */
+import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const VALID_POLICIES = new Set(['lock_seat', 'back_of_queue', 'cash_out']);
+
+/**
+ * Pure helper: orders seated players in a feeder table by `seated_at` ascending (longest seated first),
+ * moves a declined seat to the back or excludes it if locked/cashed out, and returns the next candidate.
+ */
+export function resolveMustMoveDeclineQueue(seats = [], declinedSeatId, policy = 'lock_seat') {
+  const active = (Array.isArray(seats) ? seats : [])
+    .filter((s) => s && String(s.status || 'seated').toLowerCase() === 'seated')
+    .sort((a, b) => {
+      const aMs = a.seated_at ? new Date(a.seated_at).getTime() : 0;
+      const bMs = b.seated_at ? new Date(b.seated_at).getTime() : 0;
+      if (aMs !== bMs) return aMs - bMs;
+      return (Number(a.seat_number) || 0) - (Number(b.seat_number) || 0);
+    });
+
+  const declined = active.find(
+    (s) => String(s.id) === String(declinedSeatId) || Number(s.seat_number) === Number(declinedSeatId)
+  ) || null;
+
+  const remaining = active.filter((s) => s !== declined);
+  const queue = policy === 'back_of_queue' && declined ? [...remaining, declined] : remaining;
+
+  return {
+    declined,
+    next_candidate: queue[0] || null,
+    ordered_queue: queue,
+  };
+}
+
+// Auth: STAFF - requires valid staff session scoped to venue
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const gameId = req.query.id;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { seat_id, seat_number, player_name, policy: rawPolicy, reason } = body;
+
+    if (!gameId) {
+      return res.status(400).json({ success: false, error: 'Game ID Is Required' });
+    }
+    if (!seat_id && !seat_number) {
+      return res.status(400).json({ success: false, error: 'Seat ID Or Seat Number Is Required' });
+    }
+
+    const policy = VALID_POLICIES.has(String(rawPolicy || '').toLowerCase())
+      ? String(rawPolicy).toLowerCase()
+      : 'lock_seat';
+
+    const supabase = getSupabase();
+
+    const { data: game, error: gameErr } = await supabase
+      .from('commander_games')
+      .select('id, venue_id, table_id, game_type, stakes, is_must_move, parent_game_id, status')
+      .eq('id', gameId)
+      .maybeSingle();
+
+    if (gameErr) throw gameErr;
+    if (!game) {
+      return res.status(404).json({ success: false, error: 'Game Not Found' });
+    }
+    if (denyCrossVenue(res, staff, game, 'Must-Move Game')) return;
+
+    const { data: seats, error: seatsErr } = await supabase
+      .from('commander_seats')
+      .select('id, game_id, seat_number, player_id, player_name, status, seated_at')
+      .eq('game_id', game.id)
+      .eq('status', 'seated')
+      .order('seated_at', { ascending: true })
+      .limit(20);
+
+    if (seatsErr) throw seatsErr;
+
+    const targetKey = seat_id || seat_number;
+    const { declined, next_candidate, ordered_queue } = resolveMustMoveDeclineQueue(
+      seats || [],
+      targetKey,
+      policy
+    );
+
+    const nowIso = new Date().toISOString();
+
+    if (declined && declined.id) {
+      if (policy === 'back_of_queue') {
+        await supabase
+          .from('commander_seats')
+          .update({ seated_at: nowIso })
+          .eq('id', declined.id)
+          .eq('game_id', game.id);
+      } else if (policy === 'cash_out') {
+        await supabase
+          .from('commander_seats')
+          .update({ status: 'empty', away_since: null })
+          .eq('id', declined.id)
+          .eq('game_id', game.id);
+      } else if (policy === 'lock_seat') {
+        await supabase
+          .from('commander_seats')
+          .update({ status: 'away', away_since: nowIso })
+          .eq('id', declined.id)
+          .eq('game_id', game.id);
+      }
+    }
+
+    // Record immutable audit entry
+    try {
+      await supabase.from('commander_audit_logs').insert({
+        venue_id: game.venue_id,
+        action: `must_move_declined_${policy}`,
+        target_type: 'commander_games',
+        target_id: String(game.id),
+        target_name: declined?.player_name || player_name || `Seat ${seat_number || '?'}`,
+        actor_type: 'staff',
+        actor_name: (staff && staff !== true && staff.display_name) || 'Floor Staff',
+        metadata: {
+          game_id: game.id,
+          parent_game_id: game.parent_game_id,
+          declined_seat_id: declined?.id || seat_id || null,
+          declined_seat_number: declined?.seat_number || seat_number || null,
+          policy,
+          reason: typeof reason === 'string' ? reason.trim().slice(0, 200) : '',
+          next_candidate_seat_number: next_candidate?.seat_number || null,
+          next_candidate_name: next_candidate?.player_name || null,
+        },
+      });
+    } catch { /* non-fatal */ }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        game_id: game.id,
+        policy,
+        declined_player: declined?.player_name || player_name || null,
+        declined_seat_number: declined?.seat_number || seat_number || null,
+        next_candidate: next_candidate
+          ? {
+              seat_id: next_candidate.id,
+              seat_number: next_candidate.seat_number,
+              player_name: next_candidate.player_name,
+              seated_at: next_candidate.seated_at,
+            }
+          : null,
+        remaining_queue_count: ordered_queue.length,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch { /* non-fatal */ }
+    console.warn('[API Error /games/[id]/must-move-decline]', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Failed To Record Must-Move Decline' });
+    }
+  }
+}
