@@ -45,6 +45,17 @@ const POWER_HOST_EXCLUDED_ROUTES = new Set([
   '/commander/tournaments/[id]/structure-display',
 ]);
 
+// Live-update relay for every Commander screen that knows its venue, including
+// TVs, tablets and kiosks (which the power host is deliberately kept off).
+const VenuePushBridge = dynamic(
+  () => import('../src/components/commander/shared/VenuePushBridge'),
+  { ssr: false }
+);
+const VENUE_PUSH_EXCLUDED_ROUTES = new Set(['/commander/login', '/commander/register', '/commander/install', '/commander/downloads']);
+function shouldMountVenuePush(pathname) {
+  return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
+}
+
 function shouldMountPowerHost(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
   if (pathname.startsWith('/commander/displays/')) return false;
@@ -128,6 +139,7 @@ export default function CommanderApp({ Component, pageProps }) {
           {needsAppHeader && <CommanderImageHeader />}
           <Component {...pageProps} />
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
+          {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
         </div>
       </PageHeaderSlotContext.Provider>
     </PageHelpHost>
