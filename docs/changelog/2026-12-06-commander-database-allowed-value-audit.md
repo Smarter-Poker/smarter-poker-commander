@@ -41,8 +41,15 @@ writes are deliberately non-blocking, the rejection never surfaced.
   original violations on the pre-fix tree, 0 false positives).
 - `src/lib/commander/auditCategory.js`: single mapping for audit categories.
 
-## Not done here (needs owner go-ahead; blocked by session safety guard)
-- Install `20261202_commander_dedicated_ledgers.sql` and
-  `20261202_commander_hot_query_indexes.sql` in production. Verified safe: no
-  venue has fallback history to hide. Code keeps working on the fallback.
-- Add VAPID keys to the Commander Vercel project (push stays off until then).
+## Production follow-through (2026-12-06, after merge of #228)
+- Installed `20261202_commander_dedicated_ledgers.sql` in production (four
+  ledger tables). Readback: all four exist, row-level security on, no access
+  for anon or authenticated. No venue had fallback history to hide.
+- Installed `20261202_commander_hot_query_indexes.sql` (five indexes; the
+  games index uses `table_id`, the column that exists). Readback: all present.
+- Added `NEXT_PUBLIC_VAPID_PUBLIC_KEY` (plain) and `VAPID_PRIVATE_KEY`
+  (sensitive) to the Commander Vercel project for production and preview, then
+  rebuilt production. Readback: `/api/health` reports `webpush_configured: true`
+  at 764db438, and the public key is present in the waitlist status page chunk.
+- Live checks at 764db438: login-bridge probe 28/28 PASS; changed routes
+  answer 401/400 without errors; proxied pages on smarter.poker return 200.
