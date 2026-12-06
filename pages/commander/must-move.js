@@ -288,6 +288,41 @@ export default function MustMoveManager() {
     }
   };
 
+  // Record a player declining a Must-Move seat, apply lock/back-of-queue policy, and surface next player
+  const declineMustMove = async (mustMoveGameId, seatId, playerName, policy = 'lock_seat') => {
+    if (moveLoading || !seatId) return;
+    setMoveLoading(mustMoveGameId);
+    try {
+      const res = await commanderFetch(`/api/commander/games/${encodeURIComponent(mustMoveGameId)}/must-move-decline`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seat_id: seatId, player_name: playerName, policy }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) {
+        setMessage({ type: 'error', text: extractApiError(json, `Failed To Record Decline (${res.status})`) });
+        return;
+      }
+      const nextCandidate = apiData(json)?.next_candidate;
+      const nextName = nextCandidate?.player_name;
+      setMessage({
+        type: 'success',
+        text: nextName
+          ? `Decline Recorded — Next Must-Move: ${nextName} (Seat ${nextCandidate.seat_number})`
+          : 'Must-Move Decline Recorded & Seat Updated',
+      });
+      setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
+      await fetchData(undefined, true);
+      broadcastChange('games');
+      broadcastChange('tables');
+    } catch (err) {
+      console.warn(err);
+      setMessage({ type: 'error', text: 'Network Error Recording Must-Move Decline' });
+    } finally {
+      setMoveLoading(null);
+    }
+  };
+
   const groups = Array.isArray(data?.must_move_groups) ? data.must_move_groups : [];
   const singles = Array.isArray(data?.single_games) ? data.single_games : [];
   const moveAlerts = Array.isArray(data?.move_alerts) ? data.move_alerts : [];
@@ -754,6 +789,20 @@ export default function MustMoveManager() {
                                       ? `Table ${targetGame?.table_number ?? '?'} Full`
                                       : 'No Players To Move'}
                                 </button>
+                                {chosenSeatId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => declineMustMove(game.id, chosenSeatId, chosenPlayer?.player_name || 'Player', 'lock_seat')}
+                                    disabled={moveLoading === game.id}
+                                    style={{
+                                      width: '100%', marginTop: 6, padding: '8px 10px', borderRadius: 8, fontSize: 11, fontWeight: 700,
+                                      cursor: 'pointer', background: 'rgba(239,68,68,0.14)', color: '#FCA5A5',
+                                      border: '1px solid rgba(239,68,68,0.45)', opacity: moveLoading === game.id ? 0.6 : 1
+                                    }}
+                                  >
+                                    Declined Move — Lock Seat &amp; Advance Next
+                                  </button>
+                                )}
 
                                 {/* Secondary Controls: Promote Main + Unlink */}
                                 <div style={{ display: 'flex', gap: 6 }}>

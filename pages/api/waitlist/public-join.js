@@ -10,6 +10,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
+import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -30,7 +31,31 @@ const supabaseAnon = createClient(
 );
 
 const AVERAGE_WAIT_PER_POSITION = 15;
-const WEB_EXPIRY_MINUTES = 60; // Auto-delete after 1 hour
+const WEB_EXPIRY_MINUTES = 60; // Default remote call-in window (overridden by venue call_timeout_minutes)
+const MAX_MULTI_GAME_BATCH = 5;
+
+export function normalizePublicJoinGames(body = {}) {
+    const rawGames = Array.isArray(body.games) ? body.games : null;
+    if (rawGames && rawGames.length > 0) {
+        const seen = new Set();
+        const out = [];
+        for (const item of rawGames) {
+            if (!item || typeof item !== 'object') continue;
+            const gt = String(item.game_type || '').trim().toLowerCase();
+            const st = String(item.stakes || '').trim();
+            if (!gt || !st) continue;
+            const key = `${gt}|${normalizeStakes(st)}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({ game_type: gt, stakes: st });
+            if (out.length >= MAX_MULTI_GAME_BATCH) break;
+        }
+        return out;
+    }
+    const gt = String(body.game_type || '').trim().toLowerCase();
+    const st = String(body.stakes || '').trim();
+    return gt && st ? [{ game_type: gt, stakes: st }] : [];
+}
 
 function normalizeStakes(stakes) {
     return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
@@ -78,11 +103,11 @@ export default async function handler(req, res) {
       }
 
       try {
-          const { venue_id, game_type: rawGameType, stakes, player_phone, player_name } = req.body || {};
-          const game_type = (rawGameType || '').toLowerCase();
+          const { venue_id, player_phone, player_name } = req.body || {};
+          const requestedGames = normalizePublicJoinGames(req.body || {});
 
           // Validation
-          if (!venue_id || !game_type || !stakes) {
+          if (!venue_id || requestedGames.length === 0) {
               return res.status(400).json({
                   success: false,
                   error: { code: 'VALIDATION_ERROR', message: 'Venue ID, Game Type, And Stakes Are Required' }
@@ -90,11 +115,26 @@ export default async function handler(req, res) {
           }
 
           // Verify venue exists and has Commander enabled
-          const { data: venue, error: venueError } = await getSupabase()
-              .from('poker_venues')
-              .select('id, commander_enabled, name')
-              .eq('id', venue_id)
-              .maybeSingle();
+          const [{ data: venue, error: venueError }, { data: venueSettings, error: venueSettingsError }] = await Promise.all([
+              getSupabase()
+                  .from('poker_venues')
+                  .select('id, commander_enabled, name')
+                  .eq('id', venue_id)
+                  .maybeSingle(),
+              getSupabase()
+                  .from('commander_venue_settings')
+                  .select('call_timeout_minutes')
+                  .eq('venue_id', venue_id)
+                  .maybeSingle(),
+          ]);
+          if (venueSettingsError) {
+              console.warn('[waitlist/public-join] venue settings lookup warning:', venueSettingsError.message || venueSettingsError);
+          }
+
+          const callInWindowMinutes = Math.min(
+              180,
+              Math.max(15, Number(venueSettings?.call_timeout_minutes) || WEB_EXPIRY_MINUTES)
+          );
 
           if (venueError || !venue) {
               return res.status(404).json({
@@ -110,9 +150,9 @@ export default async function handler(req, res) {
               });
           }
 
-          // ═══ Auto-delete expired web entries (>1 hour, not checked in) ═══
+          // ═══ Auto-delete expired web entries (> callInWindowMinutes, not checked in) ═══
           try {
-              const expiryTime = new Date(Date.now() - WEB_EXPIRY_MINUTES * 60 * 1000).toISOString();
+              const expiryTime = new Date(Date.now() - callInWindowMinutes * 60 * 1000).toISOString();
               const { error: cleanupErr } = await getSupabase()
                   .from('commander_waitlist')
                   .delete()
@@ -126,14 +166,36 @@ export default async function handler(req, res) {
               console.warn('Waitlist cleanup warning:', cleanupErr);
           }
 
-          const normTargetStakes = normalizeStakes(stakes);
+          // Get player's display name and phone from profile
+          const { data: profile, error: profileErr } = await getSupabase()
+              .from('profiles')
+              .select('display_name, full_name, phone')
+              .eq('id', user.id)
+              .maybeSingle();
+          if (profileErr) console.warn('Public waitlist profile lookup warning:', profileErr?.message || profileErr);
 
-          // Check if player already on this waitlist using normalized stakes
+          const playerName = player_name || profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'Web Player';
+          const playerPhone = player_phone || profile?.phone || user.phone || null;
+
+          // Responsible-gaming self-exclusion enforcement before adding to any list
+          const excl = await checkPlayerSelfExclusion(getSupabase(), {
+              venueId: venue_id,
+              playerId: user.id,
+              playerPhone,
+              playerEmail: user.email || null,
+          });
+          if (excl && excl.excluded) {
+              return res.status(403).json({
+                  success: false,
+                  error: { code: 'SELF_EXCLUDED', message: excl.reason || 'Player Is Currently Self-Excluded' }
+              });
+          }
+
+          // Fetch existing active waitlist rows for this player at this venue once
           const { data: existingRows, error: existingErr } = await getSupabase()
               .from('commander_waitlist')
-              .select('id, stakes')
+              .select('id, game_type, stakes')
               .eq('venue_id', venue_id)
-              .ilike('game_type', game_type)
               .eq('player_id', user.id)
               .in('status', ['waiting', 'called']);
 
@@ -145,94 +207,109 @@ export default async function handler(req, res) {
               });
           }
 
-          const existing = (existingRows || []).find(r => normalizeStakes(r.stakes) === normTargetStakes);
-          if (existing) {
+          const joinedEntries = [];
+          const skippedDuplicates = [];
+          const callInExpiresAt = new Date(Date.now() + callInWindowMinutes * 60 * 1000).toISOString();
+
+          for (const target of requestedGames) {
+              const { game_type, stakes } = target;
+              const normTargetStakes = normalizeStakes(stakes);
+              const existing = (existingRows || []).find(
+                  (r) =>
+                      String(r.game_type || '').toLowerCase() === game_type &&
+                      normalizeStakes(r.stakes) === normTargetStakes
+              );
+              if (existing) {
+                  skippedDuplicates.push({ game_type, stakes, existing_id: existing.id });
+                  continue;
+              }
+
+              const [{ data: positionResult, error: positionError }, { data: sameGameRows, error: sameGameErr }] = await Promise.all([
+                  getSupabase().rpc('get_next_waitlist_position', {
+                      p_venue_id: venue_id,
+                      p_game_type: game_type,
+                      p_stakes: stakes
+                  }),
+                  getSupabase()
+                      .from('commander_waitlist')
+                      .select('position, stakes')
+                      .eq('venue_id', venue_id)
+                      .ilike('game_type', game_type)
+                      .in('status', ['waiting', 'called'])
+              ]);
+
+              const rpcPos = (!positionError && Number.isFinite(Number(positionResult)) && Number(positionResult) > 0)
+                  ? Number(positionResult)
+                  : 1;
+              let normNextPos = 1;
+              if (sameGameErr) {
+                  console.warn('Public waitlist position scan warning:', sameGameErr?.message || sameGameErr);
+              } else {
+                  const matchedList = (sameGameRows || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
+                  if (matchedList.length > 0) {
+                      normNextPos = Math.max(...matchedList.map(r => Number(r.position) || 0)) + 1;
+                  }
+              }
+              const position = Math.max(rpcPos, normNextPos);
+              const estimated_wait_minutes = position * AVERAGE_WAIT_PER_POSITION;
+
+              const { data: venueGames, error: gamesErr } = await getSupabase()
+                  .from('commander_games')
+                  .select('id, stakes')
+                  .eq('venue_id', venue_id)
+                  .ilike('game_type', game_type)
+                  .in('status', ['waiting', 'running'])
+                  .order('created_at', { ascending: true });
+              if (gamesErr) console.warn('Public waitlist active game lookup warning:', gamesErr?.message || gamesErr);
+
+              const activeGame = (venueGames || []).find(g => normalizeStakes(g.stakes) === normTargetStakes) || null;
+
+              const { data: insertedEntry, error: insertError } = await getSupabase()
+                  .from('commander_waitlist')
+                  .insert({
+                      venue_id,
+                      game_id: activeGame?.id || null,
+                      game_type,
+                      stakes,
+                      player_id: user.id,
+                      player_name: playerName,
+                      player_phone: playerPhone,
+                      position,
+                      signup_method: 'web',
+                      status: 'waiting',
+                      estimated_wait_minutes
+                  })
+                  .select()
+                  .maybeSingle();
+
+              if (insertError) {
+                  console.warn('Public waitlist join insert error:', insertError);
+                  if (requestedGames.length === 1) {
+                      return res.status(500).json({
+                          success: false,
+                          error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
+                      });
+                  }
+                  continue;
+              }
+              joinedEntries.push({
+                  entry: insertedEntry,
+                  position,
+                  estimated_wait: estimated_wait_minutes,
+              });
+          }
+
+          if (joinedEntries.length === 0) {
               return res.status(400).json({
                   success: false,
                   error: { code: 'ALREADY_ON_WAITLIST', message: 'You Are Already On This Waitlist' }
               });
           }
 
-          // Get player's display name and phone from profile
-          const { data: profile, error: profileErr } = await getSupabase()
-              .from('profiles')
-              .select('display_name, full_name, phone')
-              .eq('id', user.id)
-              .maybeSingle();
-          if (profileErr) console.warn('Public waitlist profile lookup warning:', profileErr?.message || profileErr);
-
-          const playerName = player_name || profile?.display_name || profile?.full_name || user.email?.split('@')[0] || 'Web Player';
-          // Phone priority: request body > profiles table > Supabase auth user.phone
-          const playerPhone = player_phone || profile?.phone || user.phone || null;
-
-          // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
-          const [{ data: positionResult, error: positionError }, { data: sameGameRows, error: sameGameErr }] = await Promise.all([
-              getSupabase().rpc('get_next_waitlist_position', {
-                  p_venue_id: venue_id,
-                  p_game_type: game_type,
-                  p_stakes: stakes
-              }),
-              getSupabase()
-                  .from('commander_waitlist')
-                  .select('position, stakes')
-                  .eq('venue_id', venue_id)
-                  .ilike('game_type', game_type)
-                  .in('status', ['waiting', 'called'])
-          ]);
-
-          const rpcPos = (!positionError && Number.isFinite(Number(positionResult)) && Number(positionResult) > 0)
-              ? Number(positionResult)
-              : 1;
-          let normNextPos = 1;
-          if (sameGameErr) {
-              console.warn('Public waitlist position scan warning:', sameGameErr?.message || sameGameErr);
-          } else {
-              const matchedList = (sameGameRows || []).filter(r => normalizeStakes(r.stakes) === normTargetStakes);
-              if (matchedList.length > 0) {
-                  normNextPos = Math.max(...matchedList.map(r => Number(r.position) || 0)) + 1;
-              }
-          }
-          const position = Math.max(rpcPos, normNextPos);
-          const estimated_wait_minutes = position * AVERAGE_WAIT_PER_POSITION;
-
-          // Find matching active game using normalized stakes
-          const { data: venueGames, error: gamesErr } = await getSupabase()
-              .from('commander_games')
-              .select('id, stakes')
-              .eq('venue_id', venue_id)
-              .ilike('game_type', game_type)
-              .in('status', ['waiting', 'running'])
-              .order('created_at', { ascending: true });
-          if (gamesErr) console.warn('Public waitlist active game lookup warning:', gamesErr?.message || gamesErr);
-
-          const activeGame = (venueGames || []).find(g => normalizeStakes(g.stakes) === normTargetStakes) || null;
-
-          // Insert waitlist entry
-          const { data: entry, error: insertError } = await getSupabase()
-              .from('commander_waitlist')
-              .insert({
-                  venue_id,
-                  game_id: activeGame?.id || null,
-                  game_type,
-                  stakes,
-                  player_id: user.id,
-                  player_name: playerName,
-                  player_phone: playerPhone,
-                  position,
-                  signup_method: 'web',
-                  status: 'waiting',
-                  estimated_wait_minutes
-              })
-              .select()
-              .maybeSingle();
-
-          if (insertError) {
-              console.warn('Public waitlist join insert error:', insertError);
-              return res.status(500).json({
-                  success: false,
-                  error: { code: 'DATABASE_ERROR', message: 'Failed To Join Waitlist' }
-              });
-          }
+          const primary = joinedEntries[0];
+          const entry = primary.entry;
+          const position = primary.position;
+          const estimated_wait_minutes = primary.estimated_wait;
 
           // ═══ Upsert into commander_members for kiosk lookup ═══
           // The kiosk searches commander_members by name/phone, not commander_waitlist.
@@ -307,9 +384,13 @@ export default async function handler(req, res) {
               success: true,
               data: {
                   entry,
+                  entries: joinedEntries.map((j) => j.entry),
+                  skipped_duplicates: skippedDuplicates,
                   position,
                   estimated_wait: estimated_wait_minutes,
-                  check_in_deadline: new Date(Date.now() + WEB_EXPIRY_MINUTES * 60 * 1000).toISOString()
+                  call_in_window_minutes: callInWindowMinutes,
+                  call_in_expires_at: callInExpiresAt,
+                  check_in_deadline: callInExpiresAt
               }
           });
       } catch (error) {

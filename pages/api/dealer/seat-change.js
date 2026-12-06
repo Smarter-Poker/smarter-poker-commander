@@ -1,0 +1,226 @@
+/**
+ * Dealer Table-Tablet Seat-Change & Table-Change Request API
+ * POST /api/commander/dealer/seat-change
+ *
+ * Lets a dealer at a Table Tablet put a seated player onto the venue's live
+ * Seat-Change Button or Table-Change Board in ONE tap, writing into the exact
+ * `commander_venue_settings.desk_customization.tc_config.table_changes` queue
+ * consumed by `/api/commander/waitlist/table-changes` and the Waitlist Desk.
+ *
+ * Body: {
+ *   venue_id,
+ *   from_table: number,
+ *   from_seat?: number,
+ *   player_name: string,
+ *   player_id?: string,
+ *   request_kind: 'seat_change' | 'table_change',
+ *   target_table?: 'any' | number,
+ *   seat_preference?: 'any' | 'end_seats' | 'middle' | number,
+ *   notes?: string
+ * }
+ *
+ * Auth: STAFF (`guardStaff` + `denyCrossVenue`)
+ */
+import crypto from 'crypto';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { reportApiError } from '../../../src/lib/apiErrorHandler';
+
+let _supabase = null;
+function getSupabase() {
+  if (!_supabase) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    _supabase = createClient(url, key);
+  }
+  return _supabase;
+}
+
+const VALID_SEAT_PREFS = new Set(['any', 'end_seats', 'middle']);
+
+/**
+ * Pure builder for a Table-Change / Seat-Change request entry compatible with
+ * `pages/api/waitlist/table-changes.js`.
+ */
+export function buildDealerSeatChangeEntry({
+  from_table,
+  from_seat = null,
+  player_name,
+  player_id = null,
+  request_kind = 'seat_change',
+  target_table,
+  seat_preference = 'any',
+  notes = '',
+  staffName = 'Table Dealer',
+} = {}) {
+  const fromTableNum = Number(from_table);
+  const kind = String(request_kind || 'seat_change').toLowerCase() === 'table_change'
+    ? 'table_change'
+    : 'seat_change';
+
+  // For same-table Seat Change Button, target_table defaults to the player's current table
+  let resolvedTarget = 'any';
+  if (kind === 'seat_change') {
+    resolvedTarget = Number.isInteger(fromTableNum) && fromTableNum > 0 ? fromTableNum : 'any';
+  } else if (target_table !== undefined && target_table !== null && String(target_table).toLowerCase() !== 'any' && target_table !== '') {
+    const tNum = Number(target_table);
+    if (Number.isInteger(tNum) && tNum > 0) resolvedTarget = tNum;
+  }
+
+  let resolvedSeatPref = 'any';
+  const spStr = String(seat_preference ?? 'any').trim().toLowerCase();
+  if (VALID_SEAT_PREFS.has(spStr)) {
+    resolvedSeatPref = spStr;
+  } else {
+    const spNum = Number(seat_preference);
+    if (Number.isInteger(spNum) && spNum >= 1 && spNum <= 10) {
+      resolvedSeatPref = spNum;
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    id: `tc_${crypto.randomBytes(6).toString('hex')}`,
+    request_kind: kind,
+    player_id: player_id || null,
+    player_name: String(player_name || '').trim().slice(0, 80),
+    from_table: Number.isInteger(fromTableNum) && fromTableNum > 0 ? fromTableNum : null,
+    from_seat: Number.isInteger(Number(from_seat)) && Number(from_seat) > 0 ? Number(from_seat) : null,
+    target_table: resolvedTarget,
+    seat_preference: resolvedSeatPref,
+    notes: String(notes || '').trim().slice(0, 200),
+    source: 'table_tablet',
+    requested_by: staffName,
+    status: 'waiting',
+    created_at: nowIso,
+  };
+}
+
+// Auth: STAFF - table tablets present signed staff session scoped to venue
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store');
+
+  try {
+    if (!applyRateLimit(req, res, LIMITS.write)) return;
+
+    if (req.method !== 'POST') {
+      return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+    }
+
+    const staff = await guardStaff(req, res);
+    if (!staff) return;
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const venueId = body.venue_id || (staff && staff !== true ? staff.venue_id : null);
+    if (!venueId) {
+      return res.status(400).json({ success: false, error: 'Venue ID Is Required' });
+    }
+    if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Dealer Seat Change')) return;
+
+    const fromTable = Number(body.from_table);
+    const playerName = typeof body.player_name === 'string' ? body.player_name.trim() : '';
+    if (!Number.isInteger(fromTable) || fromTable <= 0) {
+      return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
+    }
+    if (!playerName) {
+      return res.status(400).json({ success: false, error: 'Player Name Is Required' });
+    }
+
+    const entry = buildDealerSeatChangeEntry({
+      ...body,
+      from_table: fromTable,
+      player_name: playerName,
+      staffName: (staff && staff !== true && staff.display_name) || 'Table Dealer',
+    });
+
+    const supabase = getSupabase();
+
+    const { data: settingsRow, error: fetchErr } = await supabase
+      .from('commander_venue_settings')
+      .select('venue_id, desk_customization')
+      .eq('venue_id', venueId)
+      .maybeSingle();
+
+    if (fetchErr) throw fetchErr;
+
+    const desk = settingsRow?.desk_customization && typeof settingsRow.desk_customization === 'object'
+      ? settingsRow.desk_customization
+      : {};
+    const tcConfig = desk.tc_config && typeof desk.tc_config === 'object' ? desk.tc_config : {};
+    const existingList = Array.isArray(tcConfig.table_changes) ? tcConfig.table_changes : [];
+
+    // Guard against duplicate active request for the exact same player + table + kind
+    const dup = existingList.find(
+      (r) =>
+        r &&
+        String(r.status || 'waiting').toLowerCase() === 'waiting' &&
+        String(r.player_name || '').toLowerCase() === entry.player_name.toLowerCase() &&
+        Number(r.from_table) === entry.from_table &&
+        String(r.request_kind || 'table_change') === entry.request_kind
+    );
+    if (dup) {
+      return res.status(200).json({
+        success: true,
+        duplicate: true,
+        data: { request: dup },
+      });
+    }
+
+    const nextList = [...existingList.slice(-199), entry];
+    const nextDesk = {
+      ...desk,
+      tc_config: {
+        ...tcConfig,
+        table_changes: nextList,
+      },
+    };
+
+    if (settingsRow) {
+      const { error: updErr } = await supabase
+        .from('commander_venue_settings')
+        .update({ desk_customization: nextDesk, updated_at: new Date().toISOString() })
+        .eq('venue_id', venueId);
+      if (updErr) throw updErr;
+    } else {
+      const { error: insErr } = await supabase
+        .from('commander_venue_settings')
+        .insert({ venue_id: venueId, desk_customization: nextDesk });
+      if (insErr) throw insErr;
+    }
+
+    try {
+      await supabase.from('commander_audit_logs').insert({
+        venue_id: venueId,
+        actor_type: 'staff',
+        actor_name: entry.requested_by,
+        action: entry.request_kind === 'seat_change' ? 'dealer_seat_change_requested' : 'dealer_table_change_requested',
+        action_category: 'waitlist',
+        target_type: 'table_change_request',
+        target_id: entry.id,
+        target_name: entry.player_name,
+        metadata: {
+          from_table: entry.from_table,
+          from_seat: entry.from_seat,
+          target_table: entry.target_table,
+          seat_preference: entry.seat_preference,
+        },
+      });
+    } catch { /* audit log non-fatal */ }
+
+    return res.status(201).json({
+      success: true,
+      data: {
+        request: entry,
+        queue_position: nextList.filter((r) => String(r.status || 'waiting').toLowerCase() === 'waiting').length,
+      },
+    });
+  } catch (err) {
+    try { reportApiError(err, req); } catch { /* non-fatal */ }
+    console.warn('[API Error /dealer/seat-change]', err?.message || err);
+    if (!res.headersSent) {
+      return res.status(500).json({ success: false, error: 'Failed To Submit Seat Change Request' });
+    }
+  }
+}

@@ -10,6 +10,11 @@
  */
 import { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+
+const CloseDayTokePoolCard = dynamic(
+  () => import('../../src/components/commander/reports/CloseDayTokePoolCard'),
+  { ssr: false }
+);
 import { busEmit } from '../../src/engine/EventBus';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -1679,6 +1684,7 @@ export default function CloseDay() {
               </div>
             )}
           </div>
+          {venueId && <CloseDayTokePoolCard venueId={venueId} />}
         </div>
       </div>
 

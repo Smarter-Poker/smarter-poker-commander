@@ -7,6 +7,11 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
+
+const RoomBoardTickerStrip = dynamic(
+  () => import('../../../src/components/commander/displays/RoomBoardTickerStrip'),
+  { ssr: false }
+);
 import { useRouter } from 'next/router';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import useCommanderSync from '../../../src/lib/commander/useCommanderSync';
@@ -394,6 +399,7 @@ export default function WaitlistDisplay() {
         }}
       >
         {/* TOP BAR */}
+        {venueId && <RoomBoardTickerStrip venueId={venueId} />}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 18px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor, gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '0 0 auto' }}>
             {isPreview && (

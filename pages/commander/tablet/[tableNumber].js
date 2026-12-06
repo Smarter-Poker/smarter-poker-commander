@@ -35,6 +35,10 @@ const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
     { ssr: false }
 );
+const TabletFloorToolsBar = dynamic(
+    () => import('../../../src/components/commander/tablet/TabletFloorToolsBar'),
+    { ssr: false }
+);
 
 const sp = seatScale(1100);
 
@@ -865,6 +869,16 @@ export default function TabletDisplay() {
             </Head>
 
             <div style={fullScreenStyle}>
+                <div style={{ position: 'relative', zIndex: 30 }}>
+                    <TabletFloorToolsBar
+                        venueId={venue || table?.venue_id || getVenueId()}
+                        tableNumber={tableNum}
+                        sessions={players}
+                        onSessionUpdated={() => {
+                            try { broadcastChange('sessions'); } catch { /* non-fatal */ }
+                        }}
+                    />
+                </div>
                 {/* Top-Left Compact Table House Rules Toggle Chips */}
                 <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {

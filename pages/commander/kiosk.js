@@ -10,7 +10,13 @@
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
+
+const KioskTournamentPanel = dynamic(
+  () => import('../../src/components/commander/kiosk/KioskTournamentPanel'),
+  { ssr: false }
+);
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   UserCheck, Users, Search, Phone, ChevronRight, Loader2, CheckCircle2,
@@ -1364,6 +1370,18 @@ export default function MembershipKiosk() {
                   <Plus size={28} aria-hidden="true" /> {t(lang, 'newMember', 'New Member')}
                 </button>
               </div>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic();
+                    setMode('tournaments');
+                  }}
+                  className="w-full py-3.5 px-4 rounded-xl text-sm font-bold border bg-[#0A1829] border-[#22D3EE]/60 text-[#86DAFF] hover:bg-[#132A42] inline-flex items-center justify-center gap-2 transition-colors"
+                >
+                  Tournament Self-Registration
+                </button>
+              </div>
               {nfcSupported && (
                 <div className="mt-4">
                   <button
@@ -1388,6 +1406,16 @@ export default function MembershipKiosk() {
                 </div>
               )}
             </section>
+          </div>
+        )}
+
+        {/* ===== KIOSK TOURNAMENT SELF-REGISTRATION ===== */}
+        {mode === 'tournaments' && (
+          <div className="w-full max-w-3xl px-6 py-8">
+            <KioskTournamentPanel
+              venueId={venueId}
+              onBack={() => setMode('home')}
+            />
           </div>
         )}
 
