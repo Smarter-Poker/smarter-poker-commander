@@ -169,6 +169,7 @@ export default async function handler(req, res) {
       noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: table.venue_id,
         action: 'table_rule_tags_updated',
+        action_category: 'table',
         target_type: 'commander_tables',
         target_id: String(table.id),
         actor_type: 'staff',

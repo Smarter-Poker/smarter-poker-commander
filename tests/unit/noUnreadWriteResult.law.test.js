@@ -130,3 +130,18 @@ describe('waitlist self-service needs the holder link, not just the id', async (
     expect(src).not.toMatch(/\bid:\s*entry\.id\b/);
   });
 });
+
+describe('must-move decline works on real seat rows', async () => {
+  const { resolveMustMoveDeclineQueue } = await import('../../pages/api/games/[id]/must-move-decline.js');
+  it("treats the stored 'occupied' status as a seated player", () => {
+    const seats = [
+      { id: 'a', seat_number: 2, status: 'occupied', seated_at: '2026-12-06T01:00:00Z', player_name: 'First In' },
+      { id: 'b', seat_number: 4, status: 'occupied', seated_at: '2026-12-06T02:00:00Z', player_name: 'Second In' },
+      { id: 'c', seat_number: 6, status: 'empty', seated_at: null },
+    ];
+    const r = resolveMustMoveDeclineQueue(seats, 2, 'back_of_queue');
+    expect(r.declined?.player_name).toBe('First In');
+    expect(r.next_candidate?.player_name).toBe('Second In');
+    expect(r.ordered_queue.map((s) => s.id)).toEqual(['b', 'a']);
+  });
+});
