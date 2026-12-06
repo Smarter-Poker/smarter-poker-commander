@@ -27,6 +27,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -191,7 +192,7 @@ export default async function handler(req, res) {
     }
 
     try {
-      await supabase.from('commander_audit_logs').insert({
+      noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: venueId,
         actor_type: 'staff',
         actor_name: entry.requested_by,
@@ -206,7 +207,7 @@ export default async function handler(req, res) {
           target_table: entry.target_table,
           seat_preference: entry.seat_preference,
         },
-      });
+      }), 'dealer/seat-change:commander_audit_logs.insert');
     } catch { /* audit log non-fatal */ }
 
     return res.status(201).json({

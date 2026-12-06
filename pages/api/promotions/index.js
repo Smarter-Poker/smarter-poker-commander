@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -372,11 +373,11 @@ async function listPromotions(req, res, staff) {
       .map(p => p.id);
 
     if (expiredIds.length > 0) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_promotions')
         // The database allows 'completed' (not 'expired') for a promotion past its end date.
         .update({ status: 'completed', is_active: false, updated_at: new Date().toISOString() })
-        .in('id', expiredIds);
+        .in('id', expiredIds), 'promotions/index:commander_promotions.update');
       data.forEach(p => {
         if (expiredIds.includes(p.id)) {
           p.status = 'completed';

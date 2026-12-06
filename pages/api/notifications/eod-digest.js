@@ -16,6 +16,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../../src/lib/c
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -284,7 +285,7 @@ export default async function handler(req, res) {
 
     // Always record immutable audit trail in commander_activity_log
     try {
-      await supabase.from('commander_activity_log').insert({
+      noteWrite(await supabase.from('commander_activity_log').insert({
         venue_id: venueId,
         event_type: 'eod_digest',
         message: channel === 'sms'
@@ -300,7 +301,7 @@ export default async function handler(req, res) {
           recipient_count: recipientPhones.length,
           summary: effectiveSummary,
         },
-      });
+      }), 'notifications/eod-digest:commander_activity_log.insert');
     } catch (logErr) {
       console.warn('[eod-digest] activity log insert warning:', logErr?.message || logErr);
     }

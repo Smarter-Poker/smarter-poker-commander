@@ -16,6 +16,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -27,7 +28,22 @@ function getSupabase() {
   return _supabase;
 }
 
-const REGISTERABLE_STATUSES = new Set(['scheduled', 'registering', 'running']);
+// Database statuses (CHECK on commander_tournaments.status). 'registration' is
+// the open-for-registration state; an earlier list used 'registering', which the
+// database never stores, so open tournaments were hidden from the kiosk.
+const REGISTERABLE_STATUSES = new Set(['scheduled', 'registration', 'running']);
+
+/** Play-level number (breaks skipped) for a zero-based blind structure index. */
+function playLevelNumber(blindStructure, currentLevelIdx) {
+  const rows = Array.isArray(blindStructure) ? blindStructure : [];
+  const idx = Number(currentLevelIdx) || 0;
+  if (rows.length === 0) return idx + 1;
+  let level = 0;
+  for (let i = 0; i <= idx && i < rows.length; i++) {
+    if (!rows[i]?.is_break) level += 1;
+  }
+  return level;
+}
 
 /**
  * Pure validator determining whether a tournament can accept a new kiosk registration.
@@ -40,8 +56,15 @@ export function evaluateTournamentKioskEligibility(tournament) {
   if (!REGISTERABLE_STATUSES.has(status)) {
     return { eligible: false, reason: 'Registration Is Closed For This Tournament' };
   }
-  if (status === 'running' && tournament.late_reg_open === false) {
-    return { eligible: false, reason: 'Late Registration Has Closed' };
+  if (status === 'running') {
+    // Same cutoff the staff registration route enforces: late registration is
+    // open while the current play level is within late_registration_levels.
+    // (The late_reg_open column is never maintained, so it cannot be trusted.)
+    const lateLevels = Number(tournament.late_registration_levels) || 0;
+    const playLevel = playLevelNumber(tournament.blind_structure, tournament.current_level);
+    if (playLevel > lateLevels) {
+      return { eligible: false, reason: 'Late Registration Has Closed' };
+    }
   }
   const maxEntries = Number(tournament.max_entries) || 0;
   const currentEntries = Number(tournament.current_entries) || 0;
@@ -87,10 +110,10 @@ export default async function handler(req, res) {
       const { data: tournaments, error } = await supabase
         .from('commander_tournaments')
         .select(
-          'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, current_entries, max_entries, late_reg_open, current_level, tournament_type, variant'
+          'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, guaranteed_pool, current_entries, max_entries, late_registration_levels, blind_structure, current_level, tournament_type, variant'
         )
         .eq('venue_id', venueId)
-        .in('status', ['scheduled', 'registering', 'running'])
+        .in('status', ['scheduled', 'registration', 'running'])
         .order('scheduled_start', { ascending: true })
         .limit(40);
 
@@ -115,7 +138,7 @@ export default async function handler(req, res) {
     const { data: tournament, error: tErr } = await supabase
       .from('commander_tournaments')
       .select(
-        'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, current_entries, max_entries, late_reg_open'
+        'id, venue_id, name, status, scheduled_start, buyin_amount, buyin_fee, starting_chips, current_entries, max_entries, late_registration_levels, blind_structure, current_level'
       )
       .eq('id', tournament_id)
       .maybeSingle();
@@ -227,11 +250,11 @@ export default async function handler(req, res) {
     if (insErr) throw insErr;
 
     // Increment current_entries safely
-    await supabase
+    noteWrite(await supabase
       .from('commander_tournaments')
       .update({ current_entries: (Number(tournament.current_entries) || 0) + 1 })
       .eq('id', tournament.id)
-      .eq('venue_id', tournament.venue_id);
+      .eq('venue_id', tournament.venue_id), 'kiosk/tournament-register:commander_tournaments.update');
 
     return res.status(201).json({
       success: true,

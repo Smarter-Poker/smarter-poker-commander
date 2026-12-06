@@ -22,6 +22,7 @@ import {
   mergeTagsIntoGameSettings,
   normalizeRuleTagList,
 } from '../../../src/lib/commander/tableRuleTags';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -155,17 +156,17 @@ export default async function handler(req, res) {
 
       if (activeGame) {
         const updatedSettings = mergeTagsIntoGameSettings(activeGame.settings, normalizedTags);
-        await supabase
+        noteWrite(await supabase
           .from('commander_games')
           .update({ settings: updatedSettings })
           .eq('id', activeGame.id)
-          .eq('venue_id', table.venue_id);
+          .eq('venue_id', table.venue_id), 'tables/tags:commander_games.update');
       }
     }
 
     // Best-effort audit log
     try {
-      await supabase.from('commander_audit_logs').insert({
+      noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: table.venue_id,
         action: 'table_rule_tags_updated',
         target_type: 'commander_tables',
@@ -176,7 +177,7 @@ export default async function handler(req, res) {
           table_number: table.table_number,
           rule_tags: normalizedTags.map((t) => t.label),
         },
-      });
+      }), 'tables/tags:commander_audit_logs.insert');
     } catch { /* audit log non-fatal */ }
 
     return res.status(200).json({

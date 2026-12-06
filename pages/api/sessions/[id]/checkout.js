@@ -8,6 +8,7 @@ import { captureException } from '../../../../src/lib/commander/errorMonitoring'
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -96,7 +97,7 @@ export default async function handler(req, res) {
 
       // Free any seats the player occupies
       if (session.player_id) {
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_seats')
           .update({
             status: 'empty',
@@ -105,7 +106,7 @@ export default async function handler(req, res) {
             seated_at: null
           })
           .eq('player_id', session.player_id)
-          .eq('status', 'occupied');
+          .eq('status', 'occupied'), 'sessions/[id]/checkout:commander_seats.update');
       }
 
       return res.status(200).json({

@@ -9,6 +9,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -197,12 +198,12 @@ async function updateLeaderboard(req, res, id, staff) {
         // Activating a season deactivates the venue's other active seasons, so
         // the awardTournamentPoints venue fallback stays unambiguous.
         if (updates.is_active === true) {
-            await getSupabase()
+            noteWrite(await getSupabase()
                 .from('commander_tournament_leaderboards')
                 .update({ is_active: false })
                 .eq('venue_id', existing.venue_id)
                 .eq('is_active', true)
-                .neq('id', id);
+                .neq('id', id), 'tournaments/leaderboards/[id]:commander_tournament_leaderboards.update');
         }
 
         const { data, error } = await getSupabase()

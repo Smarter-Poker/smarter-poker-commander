@@ -8,6 +8,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -302,13 +303,13 @@ async function handleDelete(req, res, gameId) {
 
       if (children && children.length > 0) {
         const nextParent = game.parent_game_id || null;
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_games')
           .update({
             is_must_move: !!nextParent,
             parent_game_id: nextParent
           })
-          .in('id', children.map(c => c.id));
+          .in('id', children.map(c => c.id)), 'games/[id]/must-move:commander_games.update');
       }
     } catch { /* child re-stitch non-blocking */ }
 

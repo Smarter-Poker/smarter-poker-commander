@@ -89,7 +89,7 @@ export default async function handler(req, res) {
               .from('commander_games')
               .select('id, table_id, game_type, stakes, status')
               .eq('venue_id', venue_id)
-              .in('status', ['waiting', 'running', 'active'])
+              .in('status', ['waiting', 'running'])
                   .limit(100)
 
           if (game_id) {

@@ -5,7 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -378,6 +378,8 @@ export default async function handler(req, res) {
         success: true,
         data: {
           entry,
+          // Capability for this entry's own status link (kiosk QR, printed ticket).
+          status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
           position,
           estimated_wait: estimated_wait_minutes
         }

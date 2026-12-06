@@ -145,7 +145,7 @@ export default async function handler(req, res) {
         .from('commander_games')
         .select('id, table_id, game_type, stakes, status, current_players, max_players, is_must_move, must_move_to, parent_game_id')
         .eq('venue_id', venueId)
-        .in('status', ['running', 'active', 'waiting'])
+        .in('status', ['running', 'waiting'])
         .limit(200),
       supabase
         .from('commander_table_seats')

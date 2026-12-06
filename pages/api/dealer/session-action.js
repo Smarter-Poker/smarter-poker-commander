@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -379,15 +380,15 @@ export default async function handler(req, res) {
 
                   const venueIdVal = session.venue_id;
                   // Clear old seat
-                  await getSupabase()
+                  noteWrite(await getSupabase()
                       .from('commander_table_seats')
                       .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
                       .eq('venue_id', venueIdVal)
                       .eq('table_number', fromTableNum)
-                      .eq('seat_number', parseInt(seat_number, 10));
+                      .eq('seat_number', parseInt(seat_number, 10)), 'dealer/session-action:commander_table_seats.update');
 
                   // Occupy new seat
-                  await getSupabase()
+                  noteWrite(await getSupabase()
                       .from('commander_table_seats')
                       .upsert({
                           venue_id: venueIdVal,
@@ -397,7 +398,7 @@ export default async function handler(req, res) {
                           player_name: session.player_name,
                           member_id: session.member_id,
                           seated_at: new Date().toISOString()
-                      }, { onConflict: 'venue_id,table_number,seat_number' });
+                      }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:commander_table_seats.upsert');
 
                   return res.status(200).json({
                       success: true,

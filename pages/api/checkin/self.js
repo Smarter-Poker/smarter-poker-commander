@@ -11,6 +11,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 
 let _supabase = null;
 function getSupabase() {
@@ -224,6 +225,7 @@ export default async function handler(req, res) {
         );
         waitlistEntries = mine.map(w => ({
           id: w.id,
+          status_token: signWaitlistSelfToken(w.id),
           game_type: w.game_type,
           stakes: w.stakes,
           status: w.status,

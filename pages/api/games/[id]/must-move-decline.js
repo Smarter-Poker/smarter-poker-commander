@@ -15,6 +15,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -103,7 +104,8 @@ export default async function handler(req, res) {
       .from('commander_seats')
       .select('id, game_id, seat_number, player_id, player_name, status, seated_at')
       .eq('game_id', game.id)
-      .eq('status', 'seated')
+      // 'occupied' is the database value for a seated player ('seated' is never stored).
+      .in('status', ['occupied', 'away'])
       .order('seated_at', { ascending: true })
       .limit(20);
 
@@ -120,29 +122,29 @@ export default async function handler(req, res) {
 
     if (declined && declined.id) {
       if (policy === 'back_of_queue') {
-        await supabase
+        noteWrite(await supabase
           .from('commander_seats')
           .update({ seated_at: nowIso })
           .eq('id', declined.id)
-          .eq('game_id', game.id);
+          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
       } else if (policy === 'cash_out') {
-        await supabase
+        noteWrite(await supabase
           .from('commander_seats')
           .update({ status: 'empty', away_since: null })
           .eq('id', declined.id)
-          .eq('game_id', game.id);
+          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
       } else if (policy === 'lock_seat') {
-        await supabase
+        noteWrite(await supabase
           .from('commander_seats')
           .update({ status: 'away', away_since: nowIso })
           .eq('id', declined.id)
-          .eq('game_id', game.id);
+          .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
       }
     }
 
     // Record immutable audit entry
     try {
-      await supabase.from('commander_audit_logs').insert({
+      noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: game.venue_id,
         action: `must_move_declined_${policy}`,
         target_type: 'commander_games',
@@ -160,7 +162,7 @@ export default async function handler(req, res) {
           next_candidate_seat_number: next_candidate?.seat_number || null,
           next_candidate_name: next_candidate?.player_name || null,
         },
-      });
+      }), 'games/[id]/must-move-decline:commander_audit_logs.insert');
     } catch { /* non-fatal */ }
 
     return res.status(200).json({

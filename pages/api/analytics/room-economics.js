@@ -197,7 +197,7 @@ async function handleGetRoomEconomics(req, res, sb, { venueId, timeZone, todayKe
       .from('commander_games')
       .select('id, venue_id, table_id, game_type, stakes, status, current_players, max_players, started_at, settings')
       .eq('venue_id', venueId)
-      .in('status', ['running', 'waiting', 'active']),
+      .in('status', ['running', 'waiting']),
     sb
       .from('commander_cash_transactions')
       .select('id, venue_id, type, amount, voided_at, created_at')

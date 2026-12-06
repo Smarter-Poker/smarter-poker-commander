@@ -438,13 +438,13 @@ describe('Wave 4C — Leaderboards P0 Fixes & P1 Upgrades', () => {
       },
     ];
     state.tables.commander_table_sessions = [
-      { id: 's1', venue_id: 42, member_id: 'p1', duration_minutes: 120, started_at: '2026-12-05T18:00:00Z', status: 'completed', game_type: 'NLH' },
-      { id: 's2', venue_id: 42, member_id: 'p1', duration_minutes: 150, started_at: '2026-12-06T18:00:00Z', status: 'completed', game_type: 'NLH' },
+      { id: 's1', venue_id: 42, member_id: 'p1', duration_minutes: 120, started_at: '2026-12-05T18:00:00Z', status: 'ended', game_type: 'NLH' },
+      { id: 's2', venue_id: 42, member_id: 'p1', duration_minutes: 150, started_at: '2026-12-06T18:00:00Z', status: 'ended', game_type: 'NLH' },
       // p2 only has 1 session / 1 hour -> should be filtered out by min_hours/min_sessions
-      { id: 's3', venue_id: 42, member_id: 'p2', duration_minutes: 60, started_at: '2026-12-06T18:00:00Z', status: 'completed', game_type: 'NLH' },
+      { id: 's3', venue_id: 42, member_id: 'p2', duration_minutes: 60, started_at: '2026-12-06T18:00:00Z', status: 'ended', game_type: 'NLH' },
       // p3 played PLO only -> should be filtered out by eligible_games: ['NLH']
-      { id: 's4', venue_id: 42, member_id: 'p3', duration_minutes: 300, started_at: '2026-12-06T18:00:00Z', status: 'completed', game_type: 'PLO' },
-      { id: 's5', venue_id: 42, member_id: 'p3', duration_minutes: 300, started_at: '2026-12-07T18:00:00Z', status: 'completed', game_type: 'PLO' },
+      { id: 's4', venue_id: 42, member_id: 'p3', duration_minutes: 300, started_at: '2026-12-06T18:00:00Z', status: 'ended', game_type: 'PLO' },
+      { id: 's5', venue_id: 42, member_id: 'p3', duration_minutes: 300, started_at: '2026-12-07T18:00:00Z', status: 'ended', game_type: 'PLO' },
     ];
 
     const res = mockRes();

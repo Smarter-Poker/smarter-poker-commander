@@ -23,6 +23,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -214,11 +215,11 @@ async function createLeaderboard(req, res, staff) {
         // Exactly one active season per venue keeps the awardTournamentPoints
         // fallback ("the venue's active leaderboard") unambiguous.
         if (active) {
-            await getSupabase()
+            noteWrite(await getSupabase()
                 .from('commander_tournament_leaderboards')
                 .update({ is_active: false })
                 .eq('venue_id', venueId)
-                .eq('is_active', true);
+                .eq('is_active', true), 'tournaments/leaderboards:commander_tournament_leaderboards.update');
         }
 
         const { data, error } = await getSupabase()

@@ -9,6 +9,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -198,10 +199,10 @@ async function deleteLeaderboard(req, res, id, staff) {
     }
 
     // Delete child entries first to avoid FK constraint violations
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_leaderboard_entries')
       .delete()
-      .eq('leaderboard_id', id);
+      .eq('leaderboard_id', id), 'leaderboards/[id]:commander_leaderboard_entries.delete');
 
     const { error } = await getSupabase()
       .from('commander_leaderboards')

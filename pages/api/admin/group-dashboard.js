@@ -282,7 +282,7 @@ export default async function handler(req, res) {
         .from('commander_tournaments')
         .select('id, venue_id, status, current_entries, players_remaining')
         .in('venue_id', venueIds)
-        .in('status', ['registering', 'running', 'paused', 'break'])
+        .in('status', ['registration', 'running', 'paused', 'final_table'])
         .limit(2000),
       supabase
         .from('commander_cash_transactions')

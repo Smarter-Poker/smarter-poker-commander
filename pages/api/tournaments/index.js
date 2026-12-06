@@ -79,7 +79,7 @@ async function listTournaments(req, res) {
           scheduled_start, status, current_entries, max_entries,
           poker_venues (id, name, city, state)
         `)
-        .in('status', ['scheduled', 'registration', 'running', 'paused', 'break', 'hand_for_hand', 'final_table'])
+        .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
         .gte('scheduled_start', since)
         .order('scheduled_start', { ascending: true })
         .limit(limit);

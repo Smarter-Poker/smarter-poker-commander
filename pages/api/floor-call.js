@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { guardWriteStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -120,11 +121,11 @@ export default async function handler(req, res) {
           });
         }
         // Resolve old stale call
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_floor_calls')
           .update({ status: 'resolved', responded_at: new Date().toISOString(), resolution: 'Auto-Expired' })
           .eq('id', existing[0].id)
-          .eq('venue_id', effectiveVenueId);
+          .eq('venue_id', effectiveVenueId), 'floor-call:commander_floor_calls.update');
       }
 
       const { data: call, error } = await getSupabase()

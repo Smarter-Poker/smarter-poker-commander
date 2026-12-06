@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
-  "generatedAt": "2026-12-02",
-  "tableCount": 103,
+  "generatedAt": "2026-12-06",
+  "tableCount": 107,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -16,7 +16,7 @@
       "message": "string",
       "metadata": "Json | null",
       "table_number": "number | null",
-      "venue_id": "string"
+      "venue_id": "number | null"
     },
     "commander_admin_pins": {
       "created_at": "string",
@@ -302,6 +302,16 @@
       "skill_level": "number | null",
       "user_id": "string | null",
       "venue_id": "number | null"
+    },
+    "commander_display_takeovers": {
+      "created_at": "string",
+      "created_by": "string | null",
+      "expires_at": "string",
+      "id": "string",
+      "message": "string",
+      "priority": "string",
+      "title": "string",
+      "venue_id": "number"
     },
     "commander_equipment_rental_orders": {
       "created_at": "string | null",
@@ -710,6 +720,17 @@
       "table_id": "string | null",
       "venue_id": "number | null"
     },
+    "commander_jackpot_ledger": {
+      "amount_cents": "number",
+      "balance_after_cents": "number",
+      "created_at": "string",
+      "created_by": "string | null",
+      "entry_type": "string",
+      "id": "string",
+      "notes": "string | null",
+      "pool_key": "string",
+      "venue_id": "number"
+    },
     "commander_leaderboard_entries": {
       "hours_played": "number | null",
       "id": "string",
@@ -939,6 +960,17 @@
       "venue_id": "number | null",
       "weekly_reports": "Json | null"
     },
+    "commander_player_boxes": {
+      "box_number": "string",
+      "deposit_balance_cents": "number",
+      "holder_name": "string",
+      "id": "string",
+      "member_id": "string | null",
+      "opened_at": "string",
+      "status": "string",
+      "updated_at": "string",
+      "venue_id": "number"
+    },
     "commander_player_preferences": {
       "auto_join_waitlist": "boolean | null",
       "created_at": "string | null",
@@ -964,7 +996,7 @@
       "reviewer_id": "string",
       "reviewer_type": "string",
       "sportsmanship": "number | null",
-      "venue_id": "string | null"
+      "venue_id": "number | null"
     },
     "commander_player_reputation_scores": {
       "communication_avg": "number | null",
@@ -1143,6 +1175,18 @@
       "updated_at": "string | null",
       "venue_id": "number | null"
     },
+    "commander_satellite_tickets": {
+      "holder_name": "string",
+      "id": "string",
+      "issued_at": "string",
+      "member_id": "string | null",
+      "redeemed_at": "string | null",
+      "source_tournament_id": "string | null",
+      "status": "string",
+      "target_tournament_id": "string | null",
+      "ticket_value_cents": "number",
+      "venue_id": "number"
+    },
     "commander_seat_preferences": {
       "away_from_tv": "boolean | null",
       "id": "string",
@@ -1152,7 +1196,7 @@
       "player_id": "string",
       "preferred_seats": "number[] | null",
       "updated_at": "string",
-      "venue_id": "string | null"
+      "venue_id": "number | null"
     },
     "commander_seats": {
       "away_since": "string | null",

@@ -76,14 +76,14 @@ async function handleGet(req, res, venueId) {
     .from('commander_games')
     .select('id, table_id, game_type, stakes, current_players, max_players, status, started_at')
     .eq('venue_id', venueId)
-    .in('status', ['waiting', 'running', 'active']);
+    .in('status', ['waiting', 'running']);
   if (gamesErr) console.warn('[table-assignments] games fetch warning:', gamesErr?.message || gamesErr);
 
   const { data: tournaments, error: tournErr } = await getSupabase()
     .from('commander_tournaments')
     .select('id, name, status, tournament_type, variant, buyin_amount, max_entries')
     .eq('venue_id', venueId)
-    .in('status', ['scheduled', 'registration', 'registering', 'running', 'paused', 'final_table', 'hand_for_hand', 'late_registration'])
+    .in('status', ['scheduled', 'registration', 'running', 'paused', 'final_table'])
     .order('created_at', { ascending: false });
   if (tournErr) console.warn('[table-assignments] tournaments fetch warning:', tournErr?.message || tournErr);
 
@@ -168,7 +168,7 @@ async function teardownTableCashState({ venueId, tableId, tableNumber, closedGam
     .update({ status: 'closed', closed_at: nowIso, current_players: 0 })
     .eq('table_id', tableId)
     .eq('venue_id', venueId)
-    .in('status', ['waiting', 'running', 'active']);
+    .in('status', ['waiting', 'running']);
   if (closeGameErr) {
     console.warn('[table-assignments] close games warning:', closeGameErr?.message || closeGameErr);
   }
@@ -289,7 +289,7 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
       .select('id, game_type, stakes, status')
       .eq('table_id', tableId)
       .eq('venue_id', venueId)
-      .in('status', ['waiting', 'running', 'active']);
+      .in('status', ['waiting', 'running']);
 
     if (existingGamesErr) {
       console.error('[table-assignments] Existing games lookup error:', existingGamesErr.message || existingGamesErr);
@@ -365,7 +365,7 @@ async function assignSingleTable({ tableId, mode, gameType, stakes, tournamentId
       .select('id')
       .eq('table_id', tableId)
       .eq('venue_id', venueId)
-      .in('status', ['waiting', 'running', 'active']);
+      .in('status', ['waiting', 'running']);
     if (openGamesErr) {
       console.error('[table-assignments] Open games lookup error:', openGamesErr.message || openGamesErr);
       return { status: 500, body: { success: false, error: { code: 'DATABASE_ERROR', message: 'Database Error' } } };
@@ -553,7 +553,7 @@ async function handleClose(req, res, venueId) {
     .select('id')
     .eq('table_id', table_id)
     .eq('venue_id', venueId)
-    .in('status', ['waiting', 'running', 'active']);
+    .in('status', ['waiting', 'running']);
 
   if (openGamesErr) {
     console.error('[table-assignments] Close open games lookup error:', openGamesErr.message || openGamesErr);

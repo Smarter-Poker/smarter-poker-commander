@@ -13,6 +13,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayRange } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore } from '../../../../src/lib/commander/handScore';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -460,7 +461,7 @@ async function calculateAllEntries(req, res, leaderboard) {
           .from('commander_table_sessions')
           .select('member_id, table_number, duration_minutes, started_at, ended_at, paused_at, total_paused_minutes, status')
           .eq('venue_id', leaderboard.venue_id)
-          .in('status', ['completed', 'ended', 'closed'])
+          .in('status', ['ended'])
           .range(offset, offset + PAGE_SIZE - 1);
         if (periodStart) tableSessQuery = tableSessQuery.gte('started_at', periodStart);
         if (periodEnd) tableSessQuery = tableSessQuery.lt('started_at', periodEnd);
@@ -590,10 +591,10 @@ async function calculateAllEntries(req, res, leaderboard) {
       ...(leaderboard.settings && typeof leaderboard.settings === 'object' ? leaderboard.settings : {}),
       last_calculated_at: nowIso,
     };
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_leaderboards')
       .update({ settings: nextSettings })
-      .eq('id', leaderboard.id);
+      .eq('id', leaderboard.id), 'leaderboards/[id]/entries:commander_leaderboards.update');
 
     return res.status(200).json({
       success: true,
@@ -630,9 +631,9 @@ async function updateRankings(leaderboardId) {
   if (!entries || entries.length === 0) return;
 
   for (let i = 0; i < entries.length; i++) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_leaderboard_entries')
       .update({ rank: i + 1 })
-      .eq('id', entries[i].id);
+      .eq('id', entries[i].id), 'leaderboards/[id]/entries:commander_leaderboard_entries.update');
   }
 }

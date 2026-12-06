@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -182,14 +183,14 @@ export default async function handler(req, res) {
     const nextVisits = (member.total_visits || 0) + 1;
 
     if (record_visit !== false) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_members')
         .update({
           last_visit: nowIso,
           total_visits: nextVisits,
           updated_at: nowIso,
         })
-        .eq('id', member.id);
+        .eq('id', member.id), 'members/scan:commander_members.update');
     }
 
     return res.status(200).json({

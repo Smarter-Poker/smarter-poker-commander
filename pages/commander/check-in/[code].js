@@ -213,7 +213,8 @@ export default function PlayerCheckIn() {
       const created = apiData(json);
       const entryId = created.entry?.id || created.id;
       if (entryId) {
-        router.push(`/commander/waitlist/status/${entryId}`);
+        const statusToken = created.status_token || null;
+        router.push(`/commander/waitlist/status/${entryId}${statusToken ? `?k=${statusToken}` : ''}`);
       } else {
         setJoinNotice({ type: 'success', text: `Joined ${formatGameLabel(game.game_type, game.stakes)} Waitlist!` });
         fetchMember();
@@ -423,7 +424,7 @@ export default function PlayerCheckIn() {
               <button
                 key={wl.id}
                 type="button"
-                onClick={() => router.push(`/commander/waitlist/status/${wl.id}`)}
+                onClick={() => router.push(`/commander/waitlist/status/${wl.id}${wl.status_token ? `?k=${wl.status_token}` : ''}`)}
                 className="w-full p-3 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-between text-left active:bg-[#1B3753]"
               >
                 <div>

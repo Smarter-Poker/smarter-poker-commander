@@ -26,6 +26,7 @@ import { businessDayStartISO } from '../../../../src/lib/commander/businessDate'
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   const rows = parseBlindStructure(blindStructure);
@@ -635,14 +636,14 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // --- Auto-Story: Registration ---
     if (player_id) {
       try {
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('social_stories')
           .insert({
             author_id: player_id,
             content: `Just Registered For ${tournament.name}! Let's Go!`,
             media_type: 'text',
             background_color: 'linear-gradient(135deg, #1981EC 0%, #0A5DC2 100%)'
-          });
+          }), 'tournaments/[id]/register:social_stories.insert');
       } catch (err) {
         console.warn('[register.js] Auto-story failed:', err.message);
       }

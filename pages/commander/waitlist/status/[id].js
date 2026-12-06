@@ -112,6 +112,8 @@ function resolveLiveStack(entry) {
 export default function WaitlistStatus() {
   const router = useRouter();
   const { id } = router.query;
+  // Capability from the holder's own link; required by the self-service actions.
+  const selfKey = typeof router.query.k === 'string' ? router.query.k : '';
   const [entry, setEntry] = useState(null);
   const [position, setPosition] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -340,6 +342,7 @@ export default function WaitlistStatus() {
           venue_id: entry.venue_id,
           waitlist_id: id,
           action: 'extend',
+          k: selfKey,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -361,6 +364,7 @@ export default function WaitlistStatus() {
           body: JSON.stringify({
             venue_id: entry.venue_id,
             action: 'on_my_way',
+            k: selfKey,
           }),
         }).catch(() => {});
         setExtendedOnce(true);
@@ -412,6 +416,7 @@ export default function WaitlistStatus() {
         body: JSON.stringify({
           venue_id: entry.venue_id,
           action: 'pass',
+          k: selfKey,
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -459,6 +464,7 @@ export default function WaitlistStatus() {
         venue_id: entry.venue_id,
         waitlist_id: entry.id,
         action: 'checkin',
+        k: selfKey,
         ...(coords || { qr_token: `SMARTER-CHECKIN-${entry.venue_id}` }),
       };
 

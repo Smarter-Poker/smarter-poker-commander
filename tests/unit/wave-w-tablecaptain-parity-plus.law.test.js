@@ -191,9 +191,16 @@ describe('Wave W: Dealer Seat-Change, Must-Move Decline, Kiosk Tournaments, Toke
   });
 
   it('enforces kiosk tournament eligibility and generates valid receipt codes', () => {
-    expect(evaluateTournamentKioskEligibility({ status: 'registering', current_entries: 10, max_entries: 50 }).eligible).toBe(true);
-    expect(evaluateTournamentKioskEligibility({ status: 'running', late_reg_open: false }).eligible).toBe(false);
-    expect(evaluateTournamentKioskEligibility({ status: 'registering', current_entries: 50, max_entries: 50 }).eligible).toBe(false);
+    expect(evaluateTournamentKioskEligibility({ status: 'registration', current_entries: 10, max_entries: 50 }).eligible).toBe(true);
+    // 'registering' is not a database status; it must not be treated as open.
+    expect(evaluateTournamentKioskEligibility({ status: 'registering', current_entries: 10, max_entries: 50 }).eligible).toBe(false);
+    const structure = [{ level: 1 }, { level: 2 }, { is_break: true }, { level: 3 }];
+    // Running, play level 2 of 2 late-registration levels: still open.
+    expect(evaluateTournamentKioskEligibility({ status: 'running', late_registration_levels: 2, current_level: 1, blind_structure: structure }).eligible).toBe(true);
+    // The break after level 2 does not close it; play level 3 does.
+    expect(evaluateTournamentKioskEligibility({ status: 'running', late_registration_levels: 2, current_level: 2, blind_structure: structure }).eligible).toBe(true);
+    expect(evaluateTournamentKioskEligibility({ status: 'running', late_registration_levels: 2, current_level: 3, blind_structure: structure }).eligible).toBe(false);
+    expect(evaluateTournamentKioskEligibility({ status: 'registration', current_entries: 50, max_entries: 50 }).eligible).toBe(false);
     expect(generateKioskReceiptCode('abc12345')).toMatch(/^K-ABC1-[A-F0-9]{6}$/);
   });
 

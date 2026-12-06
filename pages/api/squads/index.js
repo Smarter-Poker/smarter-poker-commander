@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -86,14 +87,14 @@ async function handleCreate(req, res, user) {
     if (error) throw error;
 
     // Add leader as first member
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_waitlist_group_members')
       .insert({
         group_id: squad.id,
         player_id: leader_id,
         is_leader: true,
         member_status: 'active'
-      });
+      }), 'squads/index:commander_waitlist_group_members.insert');
 
     // 2026-07-25 audit fix: insert invited members from the wizard (best-effort).
     if (Array.isArray(member_ids) && member_ids.length > 0) {
