@@ -8,6 +8,7 @@ import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -136,14 +137,14 @@ async function updateAward(req, res, promotionId, awardId, staff) {
         .maybeSingle();
       if (promoErr) console.error('[promotions/awards] promo totals lookup failed:', promoErr.message || promoErr);
       if (promo) {
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_promotions')
           .update({
             total_awarded: Math.max(0, Number(promo.total_awarded || 0) - 1),
             total_value_awarded: Math.max(0, Number(promo.total_value_awarded || 0) - Number(award.prize_value || 0)),
             updated_at: nowIso,
           })
-          .eq('id', promotionId);
+          .eq('id', promotionId), 'promotions/[id]/awards/[awardId]:commander_promotions.update');
       }
     }
 

@@ -33,6 +33,7 @@
  *
  * Changelog: docs/changelog/2026-12-02-commander-wave-q-forensic-root-cause-hardening.md
  */
+process.env.COMMANDER_STAFF_SESSION_SECRET = process.env.COMMANDER_STAFF_SESSION_SECRET || 'unit-test-staff-session-secret-0123456789abcdef';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
@@ -48,6 +49,8 @@ import {
   flushOfflineQueue,
   clearOfflineQueue,
 } from '../../src/lib/commander/offlineQueue.js';
+
+import { signWaitlistSelfToken } from '../../src/lib/commander/auth';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..', '..');
@@ -352,6 +355,8 @@ describe('LAW Q.2 — Every API Route Enforces try/catch AND Explicit req.method
 // ═════════════════════════════════════════════════════════════════════════════
 describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Companion & Table Tablet', () => {
   const VALID_UUID = '11111111-2222-4333-8444-555555555555';
+// Capability the holder's own status link carries (required since 2026-12-06).
+const SELF_KEY = signWaitlistSelfToken(VALID_UUID);
 
   it('POST /api/waitlist/[id]/self-action rejects non-POST (405), invalid UUID (400), invalid/mismatched venue_id (400/403), and seated entry (409)', async () => {
     const { default: handler } = await import('../../pages/api/waitlist/[id]/self-action.js');
@@ -396,7 +401,7 @@ describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Com
     });
     const resMismatch = mockRes();
     await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way' } },
+      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way', k: SELF_KEY } },
       resMismatch
     );
     expect(resMismatch.statusCode).toBe(403);
@@ -417,7 +422,7 @@ describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Com
     });
     const resSeated = mockRes();
     await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way' } },
+      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way', k: SELF_KEY } },
       resSeated
     );
     expect(resSeated.statusCode).toBe(409);
@@ -460,7 +465,7 @@ describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Com
 
     const res = mockRes();
     await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way' } },
+      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'on_my_way', k: SELF_KEY } },
       res
     );
 
@@ -516,7 +521,7 @@ describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Com
 
     const resPass1 = mockRes();
     await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'pass' } },
+      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'pass', k: SELF_KEY } },
       resPass1
     );
 
@@ -548,7 +553,7 @@ describe('LAW Q.3 — Real Persistence & Zero Fake Local Success on Waitlist Com
 
     const resPass3 = mockRes();
     await handler(
-      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'pass' } },
+      { method: 'POST', query: { id: VALID_UUID }, body: { venue_id: 100, action: 'pass', k: SELF_KEY } },
       resPass3
     );
 

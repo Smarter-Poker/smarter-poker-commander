@@ -8,7 +8,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { sendSeatNotification, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
 import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardWriteStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -164,7 +164,7 @@ export default async function handler(req, res) {
             tag: `waitlist-call-${entry.id}`,
             requireInteraction: true,
             data: {
-              url: `/commander/waitlist/status/${entry.id}`,
+              url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
               type: 'seat_ready',
               waitlist_id: entry.id,
               venue_id: entry.venue_id,

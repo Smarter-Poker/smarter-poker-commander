@@ -14,6 +14,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -234,10 +235,10 @@ async function createExport(req, res, staff) {
 async function processExport(exportId) {
   const sb = getSupabase();
   try {
-    await sb
+    noteWrite(await sb
       .from('commander_export_jobs')
       .update({ status: 'processing', started_at: new Date().toISOString() })
-      .eq('id', exportId);
+      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
 
     const { data: job, error: jobErr } = await sb
       .from('commander_export_jobs')
@@ -378,7 +379,7 @@ async function processExport(exportId) {
     const mimeType = isJson ? 'application/json' : 'text/csv';
     const fileUrl = `data:${mimeType};base64,${Buffer.from(fileContent, 'utf8').toString('base64')}`;
 
-    await sb
+    noteWrite(await sb
       .from('commander_export_jobs')
       .update({
         status: 'completed',
@@ -389,17 +390,17 @@ async function processExport(exportId) {
         progress: 100,
         error_message: null,
       })
-      .eq('id', exportId);
+      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
   } catch (error) {
     try { reportApiError(error); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Process export error:', error);
-    await sb
+    noteWrite(await sb
       .from('commander_export_jobs')
       .update({
         status: 'failed',
         error_message: error?.message || 'Export Processing Failed',
       })
-      .eq('id', exportId);
+      .eq('id', exportId), 'exports/index:commander_export_jobs.update');
   }
 }
 

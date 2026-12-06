@@ -245,6 +245,10 @@ async function createHighHand(req, res, staff) {
     }
 
     const normalizedRank = normalizeHandRank(hand_rank);
+    if (normalizedRank === null) {
+      // hand_rank is NOT NULL in the database; reject here instead of a 500.
+      return res.status(400).json({ success: false, error: 'A Recognized Hand Rank Is Required' });
+    }
     const parsedTable = table_number !== undefined && table_number !== null && String(table_number).trim() !== ''
       ? parseInt(table_number, 10)
       : null;
@@ -269,6 +273,8 @@ async function createHighHand(req, res, staff) {
     if (auto_verify) {
       insertData.verified_by = staff.id || null;
       insertData.verified_at = new Date().toISOString();
+      insertData.verified = true;
+      insertData.status = 'verified';
     }
 
     const { data: highHand, error } = await getSupabase()

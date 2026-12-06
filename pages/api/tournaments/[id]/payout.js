@@ -858,8 +858,9 @@ async function handlePayout(req, res, tournamentId, staff) {
 
   // amount may legitimately be 0 (e.g. a voided payout correction); only
   // reject missing/non-numeric/negative values.
-  if (!player_id || !place || !Number.isFinite(amount) || amount < 0) {
-    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'player_id, place, And A Non-Negative amount Required' } });
+  // A walk-in entry has no player account, so entry_id alone must identify it.
+  if ((!player_id && !req.body?.entry_id) || !place || !Number.isFinite(amount) || amount < 0) {
+    return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'player_id Or entry_id, place, And A Non-Negative amount Required' } });
   }
 
   try {

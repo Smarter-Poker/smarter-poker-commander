@@ -10,6 +10,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -197,11 +198,11 @@ async function createRate(req, res, staff) {
     const cleanType = VALID_RATE_TYPES.includes(rate_type) ? rate_type : 'hourly';
 
     if (is_default) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_comp_rates')
         .update({ is_default: false })
         .eq('venue_id', venueId)
-        .eq('rate_type', cleanType);
+        .eq('rate_type', cleanType), 'comps/rates:commander_comp_rates.update');
     }
 
     const { data: rate, error } = await getSupabase()
@@ -294,12 +295,12 @@ async function updateRate(req, res, staff) {
     }
 
     if (updates.is_default === true) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_comp_rates')
         .update({ is_default: false })
         .eq('venue_id', venueId)
         .eq('rate_type', updates.rate_type || existing.rate_type)
-        .neq('id', rateId);
+        .neq('id', rateId), 'comps/rates:commander_comp_rates.update');
     }
 
     const { data: updated, error } = await getSupabase()

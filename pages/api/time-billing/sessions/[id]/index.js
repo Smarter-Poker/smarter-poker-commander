@@ -44,6 +44,10 @@ export default async function handler(req, res) {
       .maybeSingle();
 
     if (fetchErr) {
+      // A malformed id is the caller's mistake, not a server fault.
+      if (fetchErr.code === '22P02') {
+        return res.status(400).json({ success: false, error: 'Invalid Session ID' });
+      }
       console.warn('Time session fetch error:', fetchErr);
       return res.status(500).json({ success: false, error: 'Internal Server Error' });
     }

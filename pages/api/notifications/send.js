@@ -13,6 +13,7 @@ import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -267,13 +268,13 @@ export default async function handler(req, res) {
         }
         if (denyCrossVenue(res, staff, existing, 'Notification')) return;
 
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_notifications')
           .update({
             status: 'pending',
             metadata: { ...(existing.metadata || {}), retried_at: new Date().toISOString(), error: null }
           })
-          .eq('id', existing.id);
+          .eq('id', existing.id), 'notifications/send:commander_notifications.update');
 
         await processNotification(existing, existing.channel || 'in_app', existing.metadata?.phone || null);
 
@@ -543,23 +544,23 @@ async function processNotification(notification, channel, phone) {
     }
   } catch (error) {
     console.warn(`Error processing ${channel} notification:`, error);
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: error?.message || 'Dispatch Failed' }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: error?.message || 'Dispatch Failed' };
   }
 }
 
 async function sendSmsNotification(notification, phone) {
   if (!isSmsConfigured() && !isTwilioConfigured()) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({ status: 'pending' })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'pending', error: 'SMS Provider Not Configured' };
   }
 
@@ -591,60 +592,60 @@ async function sendSmsNotification(notification, phone) {
   }
 
   if (!toPhone) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: 'No Phone Number Available' }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: 'No Phone Number Available' };
   }
 
   try {
     const normalizedPhone = normalizePhoneNumber(toPhone);
     if (!normalizedPhone) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'failed',
           metadata: { ...(notification.metadata || {}), error: 'Invalid Phone Number Format' }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: false, status: 'failed', error: 'Invalid Phone Number Format' };
     }
 
     const smsResult = await twilioSendSMS(normalizedPhone, notification.message);
 
     if (smsResult.success) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'sent',
           sent_at: new Date().toISOString(),
           metadata: { ...(notification.metadata || {}), message_sid: smsResult.messageId }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: true, status: 'sent' };
     } else {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'failed',
           metadata: { ...(notification.metadata || {}), error: smsResult.reason }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: false, status: 'failed', error: smsResult.reason || 'SMS Send Failed' };
     }
   } catch (error) {
     console.warn('Twilio SMS error:', error);
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: error.message || 'SMS Send Failed' };
   }
 }
@@ -654,13 +655,13 @@ async function sendEmailNotification(notification) {
   const fromEmail = process.env.RESEND_FROM_EMAIL || 'notifications@smarter.poker';
 
   if (!resendApiKey) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'pending',
         metadata: { ...(notification.metadata || {}), email_pending: true }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'pending', error: 'Email Provider Not Configured' };
   }
 
@@ -678,13 +679,13 @@ async function sendEmailNotification(notification) {
   }
 
   if (!toEmail) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: 'No Email Address Available' }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: 'No Email Address Available' };
   }
 
@@ -723,55 +724,55 @@ async function sendEmailNotification(notification) {
     const result = await response.json();
 
     if (result.id) {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'sent',
           sent_at: new Date().toISOString(),
           metadata: { ...(notification.metadata || {}), resend_id: result.id }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: true, status: 'sent' };
     } else {
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'failed',
           metadata: { ...(notification.metadata || {}), error: result.message || 'Email Send Failed' }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: false, status: 'failed', error: result.message || 'Email Send Failed' };
     }
   } catch (error) {
     console.warn('Resend email error:', error);
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: error.message || 'Email Send Failed' };
   }
 }
 
 async function sendPushNotification(notification) {
   if (!isOneSignalConfigured()) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({ status: 'pending' })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'pending', error: 'Push Provider Not Configured' };
   }
 
   if (!notification.player_id) {
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: 'No Player Account For Push' }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: 'No Player Account For Push' };
   }
 
@@ -813,34 +814,34 @@ async function sendPushNotification(notification) {
       const result = await response.json();
 
       if (result.id) {
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_notifications')
           .update({
             status: 'sent',
             sent_at: new Date().toISOString(),
             metadata: { ...(notification.metadata || {}), onesignal_id: result.id }
           })
-          .eq('id', notification.id);
+          .eq('id', notification.id), 'notifications/send:commander_notifications.update');
         return { ok: true, status: 'sent' };
       } else {
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_notifications')
           .update({
             status: 'failed',
             metadata: { ...(notification.metadata || {}), error: result.errors?.[0] || 'No Recipients' }
           })
-          .eq('id', notification.id);
+          .eq('id', notification.id), 'notifications/send:commander_notifications.update');
         return { ok: false, status: 'failed', error: result.errors?.[0] || 'No Recipients' };
       }
     } catch (error) {
       console.warn('OneSignal push error:', error);
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'failed',
           metadata: { ...(notification.metadata || {}), error: error.message }
         })
-        .eq('id', notification.id);
+        .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: false, status: 'failed', error: error.message || 'Push Send Failed' };
     }
   }
@@ -877,7 +878,7 @@ async function sendPushNotification(notification) {
     if (!response.ok) throw new Error(`Request failed (${response.status})`);
     const result = await response.json();
 
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: result.id ? 'sent' : 'failed',
@@ -889,20 +890,20 @@ async function sendPushNotification(notification) {
           ...(result.id ? {} : { error: result.errors?.[0] || 'Push Send Failed' })
         }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return result.id
       ? { ok: true, status: 'sent' }
       : { ok: false, status: 'failed', error: result.errors?.[0] || 'Push Send Failed' };
   } catch (error) {
     try { reportApiError(error, null); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('OneSignal push error:', error);
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
         status: 'failed',
         metadata: { ...(notification.metadata || {}), error: error.message }
       })
-      .eq('id', notification.id);
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
     return { ok: false, status: 'failed', error: error.message || 'Push Send Failed' };
   }
 }

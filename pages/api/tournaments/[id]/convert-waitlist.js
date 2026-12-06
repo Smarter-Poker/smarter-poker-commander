@@ -28,6 +28,7 @@ import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { registerPlayerForTournament } from './register';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -217,7 +218,7 @@ export default async function handler(req, res) {
       // Non-critical: keeps the room's wait-time reporting honest about how
       // long this player waited before the conversion.
       try {
-        await getSupabase().from('commander_waitlist_history').insert({
+        noteWrite(await getSupabase().from('commander_waitlist_history').insert({
           venue_id: tournament.venue_id,
           player_id: row.player_id,
           game_type: row.game_type,
@@ -228,7 +229,7 @@ export default async function handler(req, res) {
           // They were not seated in the cash game they were waiting for.
           was_seated: false,
           signup_method: row.signup_method
-        });
+        }), 'tournaments/[id]/convert-waitlist:commander_waitlist_history.insert');
       } catch (histErr) { console.warn('[convert-waitlist] history insert failed:', histErr?.message || histErr); }
 
       const entry = result.body?.data?.entry || null;

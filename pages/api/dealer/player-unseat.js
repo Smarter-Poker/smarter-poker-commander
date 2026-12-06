@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -269,7 +270,7 @@ export default async function handler(req, res) {
 
           // Clear the seat
           try {
-              await getSupabase()
+              noteWrite(await getSupabase()
                   .from('commander_table_seats')
                   .update({
                       status: 'empty',
@@ -279,7 +280,7 @@ export default async function handler(req, res) {
                   })
                   .eq('venue_id', session.venue_id)
                   .eq('table_number', session.table_number)
-                  .eq('seat_number', session.seat_number);
+                  .eq('seat_number', session.seat_number), 'dealer/player-unseat:commander_table_seats.update');
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);
           }

@@ -13,6 +13,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -213,7 +214,7 @@ export default async function handler(req, res) {
       if (visitError) console.warn('Visit tracking error:', visitError);
 
       // Update table seat status
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_table_seats')
         .upsert({
           venue_id: member.venue_id,
@@ -223,16 +224,16 @@ export default async function handler(req, res) {
           player_name: `${member.first_name} ${member.last_name}`.trim(),
           member_id: member.id,
           seated_at: new Date().toISOString()
-        }, { onConflict: 'venue_id,table_number,seat_number' });
+        }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/seat:commander_table_seats.upsert');
 
       // Log check-in
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('commander_checkins')
         .insert({
           member_id: member.id,
           venue_id: member.venue_id,
           checked_in_at: new Date().toISOString()
-        });
+        }), 'dealer/seat:commander_checkins.insert');
 
       return res.status(200).json({
         success: true,

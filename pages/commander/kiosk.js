@@ -1059,6 +1059,7 @@ export default function MembershipKiosk() {
             const payload = apiData(json);
             firstCreated = {
               id: payload.entry?.id || payload.id || null,
+              statusToken: payload.status_token || null,
               position: payload.position ?? payload.entry?.position ?? null,
               estimatedWait: payload.estimated_wait ?? payload.entry?.estimated_wait_minutes ?? null
             };
@@ -1077,6 +1078,7 @@ export default function MembershipKiosk() {
           position: firstCreated?.position || null,
           estimatedWait: firstCreated?.estimatedWait || null,
           statusId: firstCreated?.id || null,
+          statusToken: firstCreated?.statusToken || null,
           smsSent: joinPhone.replace(/\D/g, '').length >= 10
         });
         setSuccessMsg(`${titleCase(joinName.trim())} Added To Waitlist!\n${gameList}`);
@@ -1257,7 +1259,7 @@ export default function MembershipKiosk() {
 
   const displayVenueName = venueName || (clubName && clubName !== 'Poker Room' ? clubName : '');
   const statusQrUrl = successMeta?.statusId && origin
-    ? `${origin}/commander/waitlist/status/${successMeta.statusId}`
+    ? `${origin}/commander/waitlist/status/${successMeta.statusId}${successMeta.statusToken ? `?k=${successMeta.statusToken}` : ''}`
     : '';
   const statusQrImg = statusQrUrl
     ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&data=${encodeURIComponent(statusQrUrl)}`

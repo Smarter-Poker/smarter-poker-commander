@@ -8,6 +8,7 @@ import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -213,11 +214,11 @@ export default async function handler(req, res) {
         // Ensure table stays rolled back to available if anything ever pre-marked it
         if (table_id && priorTableState) {
           try {
-            await getSupabase()
+            noteWrite(await getSupabase()
               .from('commander_tables')
               .update(priorTableState)
               .eq('id', table_id)
-              .eq('venue_id', effectiveVenueId);
+              .eq('venue_id', effectiveVenueId), 'games/index:commander_tables.update');
           } catch (rbErr) {
             console.warn('Commander table rollback error:', rbErr?.message || rbErr);
           }
@@ -286,17 +287,17 @@ export default async function handler(req, res) {
         console.warn('Commander seat initialization failed, rolling back table and game:', seatsErr);
         try {
           if (table_id && priorTableState) {
-            await getSupabase()
+            noteWrite(await getSupabase()
               .from('commander_tables')
               .update(priorTableState)
               .eq('id', table_id)
-              .eq('venue_id', effectiveVenueId);
+              .eq('venue_id', effectiveVenueId), 'games/index:commander_tables.update');
           }
-          await getSupabase()
+          noteWrite(await getSupabase()
             .from('commander_games')
             .update({ status: 'closed', closed_at: new Date().toISOString() })
             .eq('id', game.id)
-            .eq('venue_id', effectiveVenueId);
+            .eq('venue_id', effectiveVenueId), 'games/index:commander_games.update');
         } catch (rbErr) {
           console.warn('Commander rollback error:', rbErr?.message || rbErr);
         }

@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -313,18 +314,18 @@ export default async function handler(req, res) {
           // atomically by commander_claim_member_time_minutes above (and only
           // for time-billed tables - tournaments still deduct nothing). These
           // columns are not money and are left as a plain update.
-          await getSupabase()
+          noteWrite(await getSupabase()
               .from('commander_members')
               .update({
                   last_visit: new Date().toISOString(),
                   total_visits: (member.total_visits || 0) + 1,
                   updated_at: new Date().toISOString()
               })
-              .eq('id', member.id);
+              .eq('id', member.id), 'dealer/player-scan-in:commander_members.update');
 
           // ── 8. Update table seat status ──
           try {
-              await getSupabase()
+              noteWrite(await getSupabase()
                   .from('commander_table_seats')
                   .upsert({
                       venue_id: resolvedVenueId,
@@ -334,20 +335,20 @@ export default async function handler(req, res) {
                       player_name: playerName,
                       member_id: member.id,
                       seated_at: new Date().toISOString()
-                  }, { onConflict: 'venue_id,table_number,seat_number' });
+                  }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/player-scan-in:commander_table_seats.upsert');
           } catch (e) {
               console.warn('Seat upsert failed (non-fatal):', e.message);
           }
 
           // ── 9. Log check-in ──
           try {
-              await getSupabase()
+              noteWrite(await getSupabase()
                   .from('commander_checkins')
                   .insert({
                       member_id: member.id,
                       venue_id: resolvedVenueId,
                       checked_in_at: new Date().toISOString()
-                  });
+                  }), 'dealer/player-scan-in:commander_checkins.insert');
           } catch (e) {
               console.warn('Check-in log failed (non-fatal):', e.message);
           }

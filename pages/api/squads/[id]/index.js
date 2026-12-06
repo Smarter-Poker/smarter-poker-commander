@@ -7,6 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -143,16 +144,16 @@ async function handleDelete(req, res, id, user) {
     }
 
     // Delete members first
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_waitlist_group_members')
       .delete()
-      .eq('group_id', id);
+      .eq('group_id', id), 'squads/[id]/index:commander_waitlist_group_members.delete');
 
     // Delete squad
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_waitlist_groups')
       .delete()
-      .eq('id', id);
+      .eq('id', id), 'squads/[id]/index:commander_waitlist_groups.delete');
 
     return res.status(200).json({
       success: true,

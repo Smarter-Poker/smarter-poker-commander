@@ -87,7 +87,7 @@ async function loadVenueFairnessContext(sb, venueId, todayStartIso) {
       .from('commander_games')
       .select('id, table_id, game_type, stakes, status')
       .eq('venue_id', venueId)
-      .in('status', ['running', 'waiting', 'active']),
+      .in('status', ['running', 'waiting']),
   ]);
 
   if (dealersRes.error) {

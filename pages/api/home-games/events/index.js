@@ -9,6 +9,7 @@ import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { addDaysToKey, businessDateKey, venueTimeZone } from '../../../../src/lib/commander/businessDate';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -254,14 +255,14 @@ async function createEvent(req, res) {
     if (error) throw error;
 
     // Auto-RSVP host as yes
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_home_rsvps')
       .insert({
         game_id: event.id,
         user_id: user.id,
         response: 'yes',
         is_confirmed: true
-      });
+      }), 'home-games/events/index:commander_home_rsvps.insert');
 
     return res.status(201).json({ event });
   } catch (error) {

@@ -330,6 +330,37 @@ async function forceCloseRoom(req, res, staff) {
     if (wlErr) throw wlErr;
     counts.waitlist_cleared = (clearedWaitlist || []).length;
 
+    // 4b. Empty every seat on the games just closed. A closed game with an
+    // 'occupied' seat reads as a seated player on the next business day.
+    const closedGameIds = (closedGames || []).map((g) => g.id);
+    if (closedGameIds.length > 0) {
+      const { error: seatsErr } = await supabase
+        .from('commander_seats')
+        .update({ status: 'empty', player_id: null, player_name: null, buyin_amount: null, seated_at: null })
+        .in('game_id', closedGameIds)
+        .neq('status', 'empty');
+      if (seatsErr) throw seatsErr;
+    }
+
+    // 4c. End open dealer downs and return those dealers to the string. Left
+    // open, a down keeps accruing minutes overnight and the dealer starts the
+    // next day shown as dealing at a table with no game.
+    const { data: endedDowns, error: downsErr } = await supabase
+      .from('commander_dealer_rotations')
+      .update({ ended_at: nowIso })
+      .eq('venue_id', venueId)
+      .is('ended_at', null)
+      .select('id');
+    if (downsErr) throw downsErr;
+    counts.dealer_downs_ended = (endedDowns || []).length;
+
+    const { error: dealersErr } = await supabase
+      .from('commander_dealers')
+      .update({ current_status: 'available', break_started_at: null })
+      .eq('venue_id', venueId)
+      .in('current_status', ['dealing', 'on_break']);
+    if (dealersErr) throw dealersErr;
+
     // 5. Optional: clock out remaining open time-clock entries
     if (clock_out_staff) {
       counts.staff_clocked_out = await performClockOutAll(supabase, venueId, now);
@@ -698,7 +729,7 @@ async function listCloses(req, res, staff) {
           .from('commander_tournaments')
           .select('id, name, status')
           .eq('venue_id', venueId)
-          .in('status', ['registration', 'running', 'paused', 'break', 'hand_for_hand', 'final_table'])
+          .in('status', ['registration', 'running', 'paused', 'final_table'])
           .limit(50),
         supabase
           .from('commander_member_comp_log')

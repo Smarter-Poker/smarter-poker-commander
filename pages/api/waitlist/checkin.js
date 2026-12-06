@@ -18,6 +18,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
+import { verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GEOFENCE_METERS = 400;
@@ -192,6 +193,15 @@ export default async function handler(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Action Must Be Checkin Or Extend' },
+      });
+    }
+
+    // The entry id alone is not authorization: public feeds publish it.
+    if (!verifyWaitlistSelfToken(waitlistId, typeof body.k === 'string' ? body.k.trim() : '')) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: { code: 'LINK_REQUIRED', message: 'Open Your Waitlist Link From The Kiosk Or Text Message To Do This' },
       });
     }
 

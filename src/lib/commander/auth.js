@@ -216,6 +216,46 @@ export function signStaffSession(payload) {
 }
 
 /**
+ * Waitlist self-service capability (2026-12-06).
+ *
+ * /waitlist/[id]/self-action and /waitlist/checkin are used by walk-in players
+ * who have no account, so they cannot require a login. Until now knowing the
+ * entry id was the whole authorization, and public waitlist feeds publish
+ * entry ids, so anyone could pass or check in another player's spot. The
+ * status link now carries this HMAC of the entry id (`?k=`), minted only into
+ * responses and messages addressed to the entry's own holder. It is derived
+ * from the one staff-session secret; it is not a second secret.
+ */
+export function signWaitlistSelfToken(entryId) {
+  let secret;
+  try {
+    secret = sessionSecret();
+  } catch {
+    // No signing secret (a build with no environment): mint nothing. The link
+    // then carries no capability and the self-service actions refuse it, which
+    // is the safe failure. Never fail the request that was only adding a link.
+    return '';
+  }
+  return crypto.createHmac('sha256', secret)
+    .update(`waitlist-self|${String(entryId)}`)
+    .digest('base64url')
+    .slice(0, 32);
+}
+
+export function verifyWaitlistSelfToken(entryId, token) {
+  if (!entryId || typeof token !== 'string' || token.length !== 32) return false;
+  try {
+    const minted = signWaitlistSelfToken(entryId);
+    if (!minted) return false;
+    const expected = Buffer.from(minted);
+    const given = Buffer.from(token);
+    return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Re-sign an OWNER session without touching the database.
  *
  * The full path (check-subscription) verifies the JWT with GoTrue and reads

@@ -7,6 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -204,12 +205,12 @@ export default async function handler(req, res) {
           console.error('[venues/reviews] rating recalculation lookup error:', allReviewsErr.message || allReviewsErr);
         } else if (allReviews && allReviews.length > 0) {
           const avgRating = allReviews.reduce((sum, r) => sum + r.overall_rating, 0) / allReviews.length;
-          await getSupabase()
+          noteWrite(await getSupabase()
             .from('poker_venues')
             .update({
               trust_score: parseFloat(avgRating.toFixed(1))
             })
-            .eq('id', id);
+            .eq('id', id), 'venues/[id]/reviews:poker_venues.update');
         }
 
         return res.status(201).json({

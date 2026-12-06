@@ -6,6 +6,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
+import { noteWrite } from '../../src/lib/commander/writeGuard';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 
@@ -158,7 +159,7 @@ export default async function handler(req, res) {
       try {
         if (createdVenue && venueId) {
           console.warn('[Rollback] Deleting orphaned venue:', venueId);
-          await getSupabase().from('poker_venues').delete().eq('id', venueId);
+          noteWrite(await getSupabase().from('poker_venues').delete().eq('id', venueId), 'create-subscription:poker_venues.delete');
         }
         if (createdUser && userId) {
           console.warn('[Rollback] Deleting orphaned user:', userId);
@@ -339,7 +340,7 @@ export default async function handler(req, res) {
       if (existingVenue) {
         venueId = existingVenue.id;
 
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('poker_venues')
           .update({
             claimed_by: userId,
@@ -357,7 +358,7 @@ export default async function handler(req, res) {
             onboarding_step: 5,
             ...(venueZip ? { zip: venueZip } : {}),
           })
-          .eq('id', venueId);
+          .eq('id', venueId), 'create-subscription:poker_venues.update');
       } else {
         const venueInsert = {
           name: clubInfo.name,
@@ -589,9 +590,9 @@ export default async function handler(req, res) {
           console.warn('[create-subscription] owner staff insert failed:', staffInsertError.message);
         }
       } else if (!existingStaff.linked_user_id) {
-        await getSupabase().from('commander_staff')
+        noteWrite(await getSupabase().from('commander_staff')
           .update({ linked_user_id: userId })
-          .eq('id', existingStaff.id);
+          .eq('id', existingStaff.id), 'create-subscription:commander_staff.update');
       }
 
       // ─── 5.5 Auto-provision tables ─────────────────────────────────
@@ -621,7 +622,7 @@ export default async function handler(req, res) {
             }
           }
           if (tablesToInsert.length > 0) {
-            await getSupabase().from('commander_tables').insert(tablesToInsert);
+            noteWrite(await getSupabase().from('commander_tables').insert(tablesToInsert), 'create-subscription:commander_tables.insert');
           }
         } catch (e) {
           console.warn('Table auto-provision error (non-critical):', e.message);

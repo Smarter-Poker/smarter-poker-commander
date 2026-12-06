@@ -30,6 +30,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { logAction } from '../../../../src/lib/commander/audit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -380,11 +381,11 @@ async function pushDealers(req, res, tournament, staff) {
       const dealerPatch = action === 'send_on_break'
         ? { current_status: nextStatus, break_started_at: new Date().toISOString() }
         : { current_status: nextStatus, break_started_at: null };
-      await supabase
+      noteWrite(await supabase
         .from('commander_dealers')
         .update(dealerPatch)
         .eq('id', current.dealer_id)
-        .eq('venue_id', tournament.venue_id);
+        .eq('venue_id', tournament.venue_id), 'tournaments/[id]/dealers:commander_dealers.update');
     }
     await logAction({ action: `tournament_dealer_${action}`, category: 'tournament' }, {
       venueId: tournament.venue_id,

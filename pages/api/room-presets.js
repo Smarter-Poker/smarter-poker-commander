@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { noteWrite } from '../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -350,26 +351,26 @@ export default async function handler(req, res) {
 
           // Mark room open when tables or tournaments launched
           if (results.games_opened > 0 || results.tournaments_created > 0) {
-            await supabase
+            noteWrite(await supabase
               .from('commander_venue_settings')
               .upsert({
                 venue_id: venueId,
                 room_open: true,
                 updated_at: new Date().toISOString(),
                 updated_by: staffUserId,
-              }, { onConflict: 'venue_id' });
+              }, { onConflict: 'venue_id' }), 'room-presets:commander_venue_settings.upsert');
           }
 
           // Update last_applied_at
-          await supabase
+          noteWrite(await supabase
             .from('commander_room_presets')
             .update({ last_applied_at: new Date().toISOString() })
             .eq('id', preset.id)
-            .eq('venue_id', venueId);
+            .eq('venue_id', venueId), 'room-presets:commander_room_presets.update');
 
           // Log it (non-fatal)
           try {
-            await supabase.from('commander_system_log').insert({
+            noteWrite(await supabase.from('commander_system_log').insert({
               venue_id: venueId,
               action: 'daily_preset_applied',
               details: {
@@ -379,7 +380,7 @@ export default async function handler(req, res) {
               },
               performed_by: staffUserId,
               performed_by_name: staffName,
-            });
+            }), 'room-presets:commander_system_log.insert');
           } catch (logErr) {
             console.warn('[room-presets] system log warning:', logErr?.message || logErr);
           }

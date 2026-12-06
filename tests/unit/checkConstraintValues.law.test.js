@@ -158,6 +158,48 @@ export function findViolations(src, file, checks = CHECKS) {
   return violations;
 }
 
+/**
+ * READ SIDE (added 2026-12-06 after the live floor run): a filter on a value
+ * the database never stores silently matches nothing. Found live: the kiosk
+ * listed tournaments `in ('scheduled','registering','running')` so every
+ * tournament open for 'registration' was hidden, and Must-Move Decline looked
+ * for seats `eq 'seated'` (stored as 'occupied') so it never found a player.
+ */
+const READ_ALLOWLIST = new Set([
+  // Legacy platform-admin lookup in the single auth authority; role 'admin'
+  // is not storable, the owner/manager branches beside it do the real work.
+  'commander_staff.role=admin',
+]);
+
+export function findFilterViolations(src, file, checks = CHECKS) {
+  const clean = stripComments(src);
+  const violations = [];
+  const fromRe = /\.from\(\s*['"]([a-z_0-9]+)['"]\s*\)/g;
+  let m;
+  while ((m = fromRe.exec(clean))) {
+    const table = m[1];
+    const cols = checks[table];
+    if (!cols) continue;
+    let end = clean.indexOf('.from(', m.index + 6);
+    if (end < 0) end = clean.length;
+    const semi = clean.indexOf(';', m.index);
+    if (semi > 0 && semi < end) end = semi;
+    const chain = clean.slice(m.index, end);
+    const filterRe = /\.(eq|neq|in)\(\s*['"]([a-z_]+)['"]\s*,\s*(\[[^\]]*\]|['"][^'"]*['"])/g;
+    let fm;
+    while ((fm = filterRe.exec(chain))) {
+      const allowed = cols[fm[2]];
+      if (!allowed) continue;
+      for (const v of fm[3].matchAll(/['"]([a-zA-Z_]+)['"]/g)) {
+        if (allowed.includes(v[1]) || READ_ALLOWLIST.has(`${table}.${fm[2]}=${v[1]}`)) continue;
+        const line = clean.slice(0, m.index).split('\n').length;
+        violations.push(`${file}:${line} ${table}.${fm[2]} ${fm[1]} '${v[1]}' (stored values: ${allowed.join(', ')})`);
+      }
+    }
+  }
+  return violations;
+}
+
 describe('Database allowed-value law', () => {
   it('the snapshot covers the constraints the 2026-12-06 defects violated', () => {
     expect(CHECKS.commander_table_sessions.status).toContain('ended');
@@ -197,5 +239,19 @@ describe('Database allowed-value law', () => {
     for (const accepted of AUDIT_DB_CATEGORIES) {
       expect(normalizeAuditCategory(accepted)).toBe(accepted);
     }
+  });
+
+  it('no query filters on a value the database never stores', () => {
+    const fixture = `sb.from('commander_seats').select('id').eq('game_id', g).eq('status', 'seated')`;
+    expect(findFilterViolations(fixture, 'fixture.js')).toHaveLength(1);
+    const ok = `sb.from('commander_tournaments').select('id').in('status', ['scheduled', 'registration', 'running'])`;
+    expect(findFilterViolations(ok, 'fixture.js')).toHaveLength(0);
+    const violations = [];
+    for (const dir of SOURCE_DIRS) {
+      for (const file of walk(join(ROOT, dir))) {
+        violations.push(...findFilterViolations(readFileSync(file, 'utf8'), relative(ROOT, file)));
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

@@ -13,6 +13,8 @@ import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -351,7 +353,7 @@ export default async function handler(req, res) {
                   if (!phoneLookupFailed && !memberByPhone) {
                       // Create new member record
                       const memberNum = `WEB-${Date.now().toString(36).toUpperCase().slice(-5)}`;
-                      await getSupabase().from('commander_members').insert({
+                      noteWrite(await getSupabase().from('commander_members').insert({
                           venue_id,
                           member_number: memberNum,
                           first_name: firstName,
@@ -361,21 +363,21 @@ export default async function handler(req, res) {
                           membership_status: 'active',
                           member_type: 'player',
                           notes: 'Auto-registered via web waitlist sign-up'
-                      });
+                      }), 'waitlist/public-join:commander_members.insert');
                   } else if (memberByPhone) {
                       // Update existing member's name if missing
-                      await getSupabase().from('commander_members')
+                      noteWrite(await getSupabase().from('commander_members')
                           .update({ first_name: firstName, last_name: lastName })
                           .eq('id', memberByPhone.id)
-                          .is('first_name', null);
+                          .is('first_name', null), 'waitlist/public-join:commander_members.update');
                   }
               } else {
                   // Update phone if member exists but phone is missing
                   if (playerPhone) {
-                      await getSupabase().from('commander_members')
+                      noteWrite(await getSupabase().from('commander_members')
                           .update({ phone: playerPhone })
                           .eq('id', existingMember.id)
-                          .is('phone', null);
+                          .is('phone', null), 'waitlist/public-join:commander_members.update');
                   }
               }
           } catch (memberErr) { console.warn('[App] Handled exception:', memberErr?.message || memberErr); }
@@ -384,6 +386,8 @@ export default async function handler(req, res) {
               success: true,
               data: {
                   entry,
+                  // Capability for the joiner's own status link.
+                  status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
                   entries: joinedEntries.map((j) => j.entry),
                   skipped_duplicates: skippedDuplicates,
                   position,

@@ -8,6 +8,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardUser } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -263,18 +264,18 @@ async function sendPushNotifications(groupId, announcement, targetAll, targetMem
       sent_at: new Date().toISOString()
     }));
 
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_notification_log')
-      .insert(notificationLogs);
+      .insert(notificationLogs), 'home-games/groups/[id]/announcements:commander_notification_log.insert');
 
     // Update announcement push count
-    await getSupabase()
+    noteWrite(await getSupabase()
       .from('commander_club_announcements')
       .update({
         push_sent: true,
         push_sent_count: subscriptions.length
       })
-      .eq('id', announcement.id);
+      .eq('id', announcement.id), 'home-games/groups/[id]/announcements:commander_club_announcements.update');
 
     // Send push via OneSignal
     const oneSignalAppId = process.env.ONESIGNAL_APP_ID;

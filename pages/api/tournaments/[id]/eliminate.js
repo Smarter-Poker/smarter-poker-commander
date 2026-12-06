@@ -24,6 +24,7 @@ import { isUniqueViolation, conflictError, conflictMessage } from '../../../../s
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor } from './payout';
 import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 
 let _supabase = null;
@@ -403,13 +404,13 @@ export default async function handler(req, res) {
           // event closed out with no first place is far harder to repair than
           // one left running for another tap of the button.
           if (!winnerWriteFailure) {
-            await getSupabase()
+            noteWrite(await getSupabase()
               .from('commander_tournaments')
               .update({
                 status: 'completed',
                 ended_at: new Date().toISOString()
               })
-              .eq('id', tournamentId);
+              .eq('id', tournamentId), 'tournaments/[id]/eliminate:commander_tournaments.update');
           }
         }
       }
@@ -446,7 +447,7 @@ export default async function handler(req, res) {
             // and restoring the busted player silently grows the field by one -
             // which then shifts every finish position the RPC hands out.
             try {
-              await getSupabase()
+              noteWrite(await getSupabase()
                 .from('commander_tournament_entries')
                 .update({
                   metadata: {
@@ -456,7 +457,7 @@ export default async function handler(req, res) {
                   }
                 })
                 .eq('id', promotedAlternate.id)
-                .eq('tournament_id', tournamentId);
+                .eq('tournament_id', tournamentId), 'tournaments/[id]/eliminate:commander_tournament_entries.update');
             } catch (stampErr) {
               // Non-fatal: the seat is already taken and the bust is recorded.
               console.warn('[eliminate] could not stamp promoted alternate:', stampErr?.message || stampErr);
@@ -654,7 +655,7 @@ async function createAutoStory(playerId, storyType, tournament, position, payout
   // reference of any kind to the tournament or the entry, so a bust reversed
   // thirty seconds later left "IN THE MONEY! Finished 5th" permanently on that
   // player's public feed with nothing able to retract it.
-  await getSupabase()
+  noteWrite(await getSupabase()
     .from('social_stories')
     .insert({
       author_id: playerId,
@@ -662,7 +663,7 @@ async function createAutoStory(playerId, storyType, tournament, position, payout
       media_type: 'text',
       background_color: gradients[storyType] || gradients.itm,
       link_url: `/commander/tournaments/${tournament.id}/public`
-    });
+    }), 'tournaments/[id]/eliminate:social_stories.insert');
 }
 
 function addOrdinalSuffix(n) {

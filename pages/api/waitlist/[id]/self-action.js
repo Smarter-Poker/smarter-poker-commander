@@ -15,6 +15,7 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { verifyWaitlistSelfToken } from '../../../../src/lib/commander/auth';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HOLD_MINUTES = 10;
@@ -71,6 +72,15 @@ export default async function handler(req, res) {
       return res.status(400).json({
         success: false,
         error: { code: 'VALIDATION_ERROR', message: 'Valid Self-Action Required' },
+      });
+    }
+
+    // The entry id alone is not authorization: public feeds publish it. The
+    // caller must hold the capability minted into the holder's own status link.
+    if (!verifyWaitlistSelfToken(entryId, typeof body.k === 'string' ? body.k.trim() : '')) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'LINK_REQUIRED', message: 'Open Your Waitlist Link From The Kiosk Or Text Message To Do This' },
       });
     }
 

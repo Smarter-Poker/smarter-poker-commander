@@ -8,6 +8,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyManagerSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -66,11 +67,11 @@ export default async function handler(req, res) {
         });
       }
 
-      await getSupabase()
+      noteWrite(await getSupabase()
         .from('staff_claim_tokens')
         .update({ expires_at: new Date().toISOString() })
         .eq('staff_id', staff_id)
-        .is('claimed_by', null);
+        .is('claimed_by', null), 'staff/generate-claim:staff_claim_tokens.update');
 
       const token = crypto.randomBytes(4).toString('hex').substring(0, 6).toUpperCase();
 

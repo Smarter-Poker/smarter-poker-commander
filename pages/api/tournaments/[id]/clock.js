@@ -27,6 +27,7 @@ import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
+import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
 // @smarter-poker/commander-shared) that resolved to undefined at runtime and
@@ -1066,20 +1067,20 @@ async function handleClockAction(req, res, tournamentId, staff) {
         // a guard. 'maintenance' is the real "table is out of play" state.
         // `status.is.null` is included because status is nullable and a bare
         // .neq skips nulls. Matches seat-draw.js and tournamentSeating.js.
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('commander_tables')
           .update({
             stakes: stakesStr
           })
           .eq('tournament_id', tournamentId)
-          .or('status.is.null,status.neq.maintenance');
+          .or('status.is.null,status.neq.maintenance'), 'tournaments/[id]/clock:commander_tables.update');
 
         // Push the new blinds to all active tables for this tournament (Club Arena legacy ecosystem)
         // NOTE: 'closed' IS a real status on the legacy `tables` table
         // (tables_status_check allows waiting/active/running/paused/closed), so
         // this predicate is deliberate and is NOT the same bug as the one above.
         // Do not "make it consistent" with the commander_tables filter.
-        await getSupabase()
+        noteWrite(await getSupabase()
           .from('tables')
           .update({
             small_blind: sb,
@@ -1087,7 +1088,7 @@ async function handleClockAction(req, res, tournamentId, staff) {
             stakes: stakesStr
           })
           .eq('tournament_id', tournamentId)
-          .neq('status', 'closed');
+          .neq('status', 'closed'), 'tournaments/[id]/clock:tables.update');
 
       }
     }

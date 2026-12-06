@@ -143,6 +143,9 @@ async function updateHighHand(req, res, id, staff) {
       updates = {
         verified_by: staff.id || null,
         verified_at: nowIso,
+        // Keep the status columns in step; other surfaces read them directly.
+        verified: true,
+        status: 'verified',
       };
       if (prize_amount !== undefined && prize_amount !== null && prize_amount !== '') {
         const parsedPrize = Number(prize_amount);
@@ -191,6 +194,8 @@ async function updateHighHand(req, res, id, staff) {
       const baseUpdates = {
         verified_by: existing.verified_by || staff.id || null,
         verified_at: existing.verified_at || nowIso,
+        verified: true,
+        status: 'paid',
       };
       if (Number.isFinite(finalPrize) && finalPrize >= 0) {
         baseUpdates.prize_amount = finalPrize;

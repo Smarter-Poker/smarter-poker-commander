@@ -22,6 +22,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDateKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -202,19 +203,19 @@ export default async function handler(req, res) {
           }
 
           // End any current dealer rotation for this table
-          await getSupabase()
+          noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
               .update({ ended_at: new Date().toISOString() })
               .eq('venue_id', venueId)
               .eq('table_number', tableNum)
-              .is('ended_at', null);
+              .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
           // Also end any current rotation for this dealer (if they were at another table)
-          await getSupabase()
+          noteWrite(await getSupabase()
               .from('commander_dealer_rotations')
               .update({ ended_at: new Date().toISOString() })
               .eq('dealer_id', dealerId)
-              .is('ended_at', null);
+              .is('ended_at', null), 'dealer/scan-in:commander_dealer_rotations.update');
 
           // Create new rotation assignment. rotation_date is the venue's
           // business date (the UTC date is tomorrow from 6 PM Central).
@@ -235,13 +236,13 @@ export default async function handler(req, res) {
           if (rotationError) throw rotationError;
 
           // Update member's last visit
-          await getSupabase()
+          noteWrite(await getSupabase()
               .from('commander_members')
               .update({
                   last_visit: new Date().toISOString(),
                   updated_at: new Date().toISOString()
               })
-              .eq('id', member.id);
+              .eq('id', member.id), 'dealer/scan-in:commander_members.update');
 
           return res.status(200).json({
               success: true,

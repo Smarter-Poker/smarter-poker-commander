@@ -13,6 +13,7 @@ import { guardWriteStaff } from '../../../src/lib/commander/auth';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { noteWrite } from '../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -108,10 +109,10 @@ export default async function handler(req, res) {
           }
 
           // 4. Update poker_venues.poker_tables count
-          await getSupabase()
+          noteWrite(await getSupabase()
               .from('poker_venues')
               .update({ poker_tables: count })
-              .eq('id', venue_id);
+              .eq('id', venue_id), 'tables/provision-tables:poker_venues.update');
 
           // Audit log
           if (_auth && _auth.id) {

@@ -3,9 +3,15 @@
  * Get all waitlists at a venue
  * Reference: API_REFERENCE.md - Waitlist section
  */
+import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+
+/** Stable, non-reversible list key for a waitlist entry. */
+export function publicEntryKey(entryId) {
+  return crypto.createHash('sha256').update(`waitlist-public:${entryId}`).digest('hex').slice(0, 16);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -102,7 +108,10 @@ export default async function handler(req, res) {
         }
         const group = waitlistMap[key];
         group.players.push({
-          id: entry.id,
+          // Never the real entry id: /waitlist/[id]/self-action and /waitlist/checkin
+          // act on whoever knows it, so a public feed must not hand it out.
+          // A one-way key keeps list rendering stable.
+          id: publicEntryKey(entry.id),
           position: group.players.length + 1,
           alias: publicAlias(entry.player_name),
           status: entry.status,
