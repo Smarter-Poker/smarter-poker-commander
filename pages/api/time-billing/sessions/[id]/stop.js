@@ -106,7 +106,7 @@ export default async function handler(req, res) {
       const { data: updated, error } = await getSupabase()
         .from('commander_table_sessions')
         .update({
-          status: 'completed',
+          status: 'ended',
           ended_at: endedAt.toISOString(),
           paused_at: null,
           total_paused_minutes: finalTotalPausedMinutes,

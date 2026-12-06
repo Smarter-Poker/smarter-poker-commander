@@ -18,6 +18,7 @@ import {
   computeRoomEconomics,
   buildWinBackCampaign,
 } from '../../../src/lib/commander/roomEconomics';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 let _supabase = null;
 function getSupabase() {
@@ -327,12 +328,14 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     actor_type: 'staff',
     actor_name: staff?.display_name || staff?.name || 'Floor Staff',
     action: 'vip_win_back_campaign_queued',
-    action_category: 'marketing',
+    action_category: normalizeAuditCategory('marketing'),
     target_type: 'win_back_campaign',
     target_id: `${venueId}:${todayKey}`,
     target_name: `VIP Win-Back Campaign (${todayKey})`,
-    status: 'queued',
+    status: 'success',
     metadata: {
+      category_detail: 'marketing',
+      delivery_status: 'queued',
       business_date: todayKey,
       timezone: timeZone,
       comp_offer_usd: campaign.comp_offer_usd,

@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "projectRef": "kuklfnapbkmacvwxktbh",
+  "generatedAt": "2026-12-06",
+  "source": "select conrelid::regclass, pg_get_constraintdef(oid) from pg_constraint where contype = 'c' and conrelid::regclass::text like 'commander_%' (enum-style IN-list checks only)",
+  "note": "Allowed literal values for CHECK-constrained text columns. A write outside these lists is rejected by Postgres. Regenerate from the live database when a migration changes a CHECK; never add a value here that the database does not accept.",
+  "tables": {
+    "commander_staff": { "role": ["owner", "manager", "dualrate", "floor", "brush", "cashier", "dealer", "security"] },
+    "commander_tables": { "status": ["available", "in_use", "reserved", "maintenance"] },
+    "commander_games": {
+      "status": ["waiting", "running", "breaking", "closed"],
+      "game_type": ["nlh", "plo", "plo5", "mixed", "limit", "stud", "razz", "other"]
+    },
+    "commander_waitlist": {
+      "status": ["waiting", "called", "seated", "passed", "removed"],
+      "signup_method": ["walk_in", "app", "phone", "kiosk", "web", "staff"]
+    },
+    "commander_seats": { "status": ["empty", "occupied", "reserved", "away"] },
+    "commander_notifications": {
+      "status": ["pending", "sent", "delivered", "failed"],
+      "notification_type": ["seat_available", "called_for_seat", "promotion", "custom", "tournament_starting", "seat_assignment", "level_up", "break", "break_ending", "final_table", "elimination", "itm", "winner"],
+      "channel": ["sms", "push", "email", "in_app"]
+    },
+    "commander_player_sessions": { "status": ["active", "completed", "abandoned"] },
+    "commander_service_requests": {
+      "status": ["pending", "acknowledged", "in_progress", "completed", "cancelled"],
+      "request_type": ["food", "drink", "chips", "table_change", "cashout", "floor", "other"]
+    },
+    "commander_tournaments": {
+      "status": ["scheduled", "registration", "running", "paused", "final_table", "completed", "cancelled"],
+      "tournament_type": ["freezeout", "rebuy", "bounty", "satellite", "shootout", "turbo", "hyper", "pko", "deepstack"]
+    },
+    "commander_tournament_entries": {
+      "payment_method": ["cash", "card", "credit", "comp", "chips", "transfer", "marker", "other"],
+      "payout_status": ["paid", "unpaid", "voided"],
+      "registration_method": ["app", "walk_in", "online", "transfer"],
+      "status": ["registered", "seated", "active", "eliminated", "winner", "bagged", "alternate", "cashed", "cancelled"]
+    },
+    "commander_home_groups": {
+      "frequency": ["weekly", "biweekly", "monthly", "irregular"],
+      "smoking_policy": ["smoking_ok", "outside_only", "non_smoking"]
+    },
+    "commander_home_members": {
+      "role": ["owner", "admin", "member"],
+      "status": ["pending", "approved", "declined", "banned"]
+    },
+    "commander_home_games": {
+      "structure": ["turbo", "standard", "deep", "bounty", "rebuy"],
+      "address_visible_to": ["all", "rsvp", "approved"],
+      "format": ["cash", "tournament"],
+      "status": ["draft", "scheduled", "confirmed", "in_progress", "completed", "cancelled"]
+    },
+    "commander_home_rsvps": { "response": ["yes", "maybe", "no", "waitlist"] },
+    "commander_club_announcements": {
+      "message_type": ["announcement", "game_reminder", "event", "update", "urgent"],
+      "status": ["draft", "scheduled", "sent", "cancelled"]
+    },
+    "commander_push_subscriptions": { "device_type": ["ios", "android", "web"] },
+    "commander_notification_log": {
+      "channel": ["push", "sms", "email", "in_app"],
+      "status": ["pending", "sent", "delivered", "failed", "read"]
+    },
+    "commander_promotions": {
+      "prize_type": ["cash", "chips", "freeroll", "merchandise", "points", "other"],
+      "promotion_type": ["high_hand", "bad_beat", "splash_pot", "happy_hour", "new_player", "referral", "loyalty", "tournament_bonus", "cash_back", "drawing", "other"],
+      "status": ["draft", "scheduled", "active", "paused", "completed", "cancelled"]
+    },
+    "commander_promotion_awards": { "status": ["pending", "approved", "paid", "void"] },
+    "commander_player_stats": { "loyalty_tier": ["bronze", "silver", "gold", "platinum", "diamond"] },
+    "commander_leaderboards": {
+      "status": ["upcoming", "active", "completed", "cancelled"],
+      "period_type": ["daily", "weekly", "monthly", "quarterly", "yearly", "custom"],
+      "leaderboard_type": ["hours_played", "sessions", "high_hand", "tournament_points", "referrals", "custom"]
+    },
+    "commander_comp_rates": { "rate_type": ["hourly", "buyin", "session", "tournament", "manual"] },
+    "commander_comp_transactions": { "transaction_type": ["earn", "redeem", "adjust", "expire", "transfer", "bonus"] },
+    "commander_comp_redemptions": {
+      "status": ["pending", "approved", "completed", "denied", "voided"],
+      "redemption_type": ["food", "merchandise", "tournament", "cash", "hotel", "other"]
+    },
+    "commander_audit_logs": {
+      "action_category": ["auth", "waitlist", "game", "table", "tournament", "player", "promotion", "comp", "settings", "staff", "export", "admin"],
+      "actor_type": ["user", "staff", "system", "api"],
+      "status": ["success", "failure", "warning"]
+    },
+    "commander_export_jobs": {
+      "export_type": ["players", "sessions", "waitlist", "tournaments", "analytics", "promotions", "comps", "audit_logs", "full_backup"],
+      "status": ["pending", "processing", "completed", "failed", "expired"],
+      "format": ["csv", "json", "xlsx"]
+    },
+    "commander_venue_posts": { "post_type": ["announcement", "promotion", "event", "update", "photo"] },
+    "commander_home_posts": {
+      "post_type": ["announcement", "game_recap", "photo", "update"],
+      "visible_to": ["public", "members"]
+    },
+    "commander_venue_photos": { "category": ["general", "poker_room", "tournament", "winner", "event", "high_hand"] },
+    "commander_high_hands": { "status": ["pending", "verified", "rejected", "paid"] },
+    "commander_leads": { "status": ["new", "contacted", "demo_scheduled", "converted", "lost"] },
+    "commander_onboarding_leads": { "status": ["new", "contacted", "demo_scheduled", "demo_completed", "negotiating", "signed", "setup", "live", "declined", "lost"] },
+    "commander_pilot_venues": { "status": ["active", "completed", "extended", "cancelled"] },
+    "commander_subscriptions": {
+      "tier": ["home_game", "charity", "club", "starter", "professional", "enterprise"],
+      "status": ["trialing", "active", "past_due", "canceled", "paused"]
+    },
+    "commander_members": {
+      "member_type": ["player", "employee", "admin"],
+      "membership_tier": ["standard", "gold", "platinum", "vip", "daily", "weekly", "monthly", "yearly"],
+      "membership_status": ["active", "suspended", "expired", "banned"]
+    },
+    "commander_floor_calls": { "priority": ["low", "normal", "high", "urgent"] },
+    "commander_cash_transactions": {
+      "type": ["buy_in", "cash_out", "add_on", "time_purchase", "membership", "void"],
+      "payment_method": ["cash", "card", "credit", "comp", "chips", "transfer", "marker", "other"]
+    },
+    "commander_shift_handoffs": { "status": ["pending", "acknowledged", "expired"] },
+    "commander_table_sessions": { "status": ["active", "ended", "expired", "removed", "paused", "meal_break"] },
+    "commander_freerolls": {
+      "qualification_period": ["daily", "weekly", "monthly", "season", "custom"],
+      "status": ["upcoming", "qualifying", "closed", "running", "completed", "cancelled"],
+      "qualification_type": ["cash_hours", "tournament_points", "custom", "open"]
+    },
+    "commander_home_seats": { "status": ["empty", "reserved", "seated", "away"] },
+    "commander_escrow_transactions": { "status": ["pending", "held", "released", "refunded", "failed", "cancelled"] },
+    "commander_print_jobs": {
+      "status": ["queued", "printing", "printed", "voided"],
+      "job_type": ["seat_change", "table_break", "buyin", "rebuy", "addon", "payout", "chip_race", "custom"]
+    }
+  }
+}

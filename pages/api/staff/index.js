@@ -307,7 +307,8 @@ async function handlePost(req, res) {
           id_state: id_state || null,
           id_expiry: id_expiry || null,
           photo_url: photo_url || null,
-          membership_tier: 'staff',
+          membership_tier: 'standard',
+          member_type: 'employee',
           membership_status: 'active',
           notes: `Staff member - ${role}`,
         })

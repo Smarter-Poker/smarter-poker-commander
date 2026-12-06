@@ -5,7 +5,7 @@
  * Inbound Twilio SMS webhook allowing waitlisted players to reply:
  *  - Y / YES / HERE / CHECKIN -> promote active `web` waitlist entry to `checked_in`
  *  - 15 / EXTEND / LATE       -> apply 1x +15m extension (rejects if already extended)
- *  - N / NO / DROP / CANCEL / LEAVE -> cancel active waitlist entry (`status: 'cancelled'`)
+ *  - N / NO / DROP / CANCEL / LEAVE -> cancel active waitlist entry (`status: 'removed'`)
  *  - STATUS / POS             -> reply with current queue position
  *
  * Auth: PUBLIC (Twilio HMAC-SHA1 X-Twilio-Signature validated via crypto.timingSafeEqual
@@ -289,7 +289,7 @@ export default async function handler(req, res) {
     if (parsed.command === 'cancel') {
       const { error: cancelErr } = await supabase
         .from('commander_waitlist')
-        .update({ status: 'cancelled' })
+        .update({ status: 'removed' })
         .eq('id', entry.id)
         .eq('venue_id', entry.venue_id);
 
@@ -306,7 +306,7 @@ export default async function handler(req, res) {
         useTwiml,
         200,
         `Removed You From The ${gameLabel} Waitlist. Hope To See You Next Session!`,
-        { command: 'cancel', entry_id: entry.id, status: 'cancelled' }
+        { command: 'cancel', entry_id: entry.id, status: 'removed' }
       );
     }
 

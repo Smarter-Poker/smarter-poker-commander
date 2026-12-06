@@ -235,7 +235,8 @@ describe('Time Billing APIs (TB-P0-1, MD-P0-1, TB-P0-3, TB-P1-1)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body.success).toBe(true);
-    expect(updatePayload.status).toBe('completed');
+    // 'ended' is the database-accepted terminal status (CHECK on commander_table_sessions.status).
+    expect(updatePayload.status).toBe('ended');
     expect(Number.isFinite(updatePayload.total_charge)).toBe(true);
     expect(updatePayload.rate_per_hour).toBe(12);
     // 119m elapsed - 30m paused = 89m billable -> 3 half-hours (1.5 hrs) * $12 = $18

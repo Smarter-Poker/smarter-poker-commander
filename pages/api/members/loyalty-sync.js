@@ -12,6 +12,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 const LOYALTY_TIERS = Object.freeze([
   { name: 'Bronze', minScore: 0 },
@@ -412,12 +413,13 @@ export default async function handler(req, res) {
       actor_type: 'staff',
       actor_name: actorName,
       action: auditAction,
-      action_category: 'member',
+      action_category: normalizeAuditCategory('member'),
       target_type: 'member_loyalty',
       target_id: String(member.id),
       target_name: memberFullName,
       status: 'success',
       metadata: {
+        category_detail: 'member',
         action,
         club_arena_handle: nextHandle,
         online_points: nextOnlinePoints,

@@ -253,7 +253,7 @@ async function forceCloseRoom(req, res, staff) {
           const { data: updatedPrepaid, error: prepaidErr } = await supabase
             .from('commander_table_sessions')
             .update({
-              status: 'completed',
+              status: 'ended',
               ended_at: nowIso,
               paused_at: null,
               total_paused_minutes: finalPaused,
@@ -301,7 +301,7 @@ async function forceCloseRoom(req, res, staff) {
       const { data: updatedSess, error: postPaidErr } = await supabase
         .from('commander_table_sessions')
         .update({
-          status: 'completed',
+          status: 'ended',
           ended_at: nowIso,
           paused_at: null,
           total_paused_minutes: finalPaused,
@@ -323,7 +323,7 @@ async function forceCloseRoom(req, res, staff) {
     // 4. Clear all active waitlist entries (waiting + called)
     const { data: clearedWaitlist, error: wlErr } = await supabase
       .from('commander_waitlist')
-      .update({ status: 'cancelled' })
+      .update({ status: 'removed' })
       .eq('venue_id', venueId)
       .in('status', ['waiting', 'called'])
       .select('id');

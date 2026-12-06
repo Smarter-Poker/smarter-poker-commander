@@ -316,7 +316,7 @@ export default async function handler(req, res) {
       const ids = matchedEntries.map((row) => row.id);
       const { error: cancelErr } = await supabase
         .from('commander_waitlist')
-        .update({ status: 'cancelled' })
+        .update({ status: 'removed' })
         .in('id', ids);
 
       if (cancelErr) {

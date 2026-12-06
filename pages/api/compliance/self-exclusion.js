@@ -17,6 +17,7 @@ import {
   stripSelfExclusionNoteTag,
   evaluateMemberExclusionRecord,
 } from '../../../src/lib/commander/selfExclusionGuard';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_EXCLUSION_TYPES = new Set(['cooling_off', 'self_exclusion', 'permanent', 'temporary']);
@@ -285,7 +286,7 @@ export default async function handler(req, res) {
       .insert({
         venue_id: venueId,
         action: action === 'set' ? 'self_exclusion_set' : 'self_exclusion_cleared',
-        action_category: 'compliance',
+        action_category: normalizeAuditCategory('compliance'),
         target_type: 'self_exclusion',
         target_id: playerId || memberId,
         target_name: exclusionType,
@@ -294,6 +295,7 @@ export default async function handler(req, res) {
         staff_id: resolvedStaffId,
         status: 'success',
         metadata: {
+          category_detail: 'compliance',
           action,
           player_id: playerId,
           member_id: memberId,

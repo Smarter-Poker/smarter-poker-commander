@@ -18,6 +18,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 export const VALID_COALITION_CATEGORIES = [
   'trespass',
@@ -205,10 +206,11 @@ async function writeCoalitionAudit(supabase, { venueId, staff, action, targetId,
       user_id: userId,
       actor_type: 'staff',
       action,
-      action_category: 'security',
+      action_category: normalizeAuditCategory('security'),
       target_type: 'coalition_alert',
       target_id: targetId ? String(targetId) : String(venueId),
       metadata: {
+        category_detail: 'security',
         ...metadata,
         staff_role: staff?.role || 'staff',
         pii_redacted: true,

@@ -374,11 +374,12 @@ async function listPromotions(req, res, staff) {
     if (expiredIds.length > 0) {
       await getSupabase()
         .from('commander_promotions')
-        .update({ status: 'expired', is_active: false, updated_at: new Date().toISOString() })
+        // The database allows 'completed' (not 'expired') for a promotion past its end date.
+        .update({ status: 'completed', is_active: false, updated_at: new Date().toISOString() })
         .in('id', expiredIds);
       data.forEach(p => {
         if (expiredIds.includes(p.id)) {
-          p.status = 'expired';
+          p.status = 'completed';
           p.is_active = false;
         }
       });

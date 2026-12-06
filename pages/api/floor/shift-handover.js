@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAutoPost';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 const VALID_CATEGORIES = new Set(['ruling', 'dispute', 'cage', 'equipment', 'security', 'handover_note']);
 const VALID_SEVERITIES = new Set(['low', 'normal', 'high', 'urgent']);
@@ -261,7 +262,7 @@ export default async function handler(req, res) {
       .insert({
         venue_id: venueId,
         action: 'shift_incident_logged',
-        action_category: 'floor',
+        action_category: normalizeAuditCategory('floor'),
         target_type: 'shift_incident',
         target_id: tableNumber ? `table-${tableNumber}` : `venue-${venueId}`,
         target_name: summary,
@@ -270,6 +271,7 @@ export default async function handler(req, res) {
         staff_id: resolvedStaffId,
         status: 'success',
         metadata: {
+          category_detail: 'floor',
           category,
           severity,
           table_number: tableNumber,

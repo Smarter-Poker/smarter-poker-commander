@@ -843,7 +843,7 @@ export default function PromotionsPage() {
       byType[t].value += Number(p.total_value_awarded) || 0;
     });
     const draftCount = promotions.filter(p => p.status === 'draft').length;
-    const expiredCount = promotions.filter(p => p.status === 'expired').length;
+    const expiredCount = promotions.filter(p => p.status === 'completed' || p.status === 'expired').length;
     const pausedCount = promotions.filter(p => p.status === 'paused').length;
     const avgPerAward = totalAwarded > 0 ? Math.round(totalValue / totalAwarded) : 0;
     return { totalAwarded, totalValue, activeCount, draftCount, expiredCount, pausedCount, total: promotions.length, byType, avgPerAward };

@@ -157,11 +157,12 @@ export default async function handler(req, res) {
           .insert({
             venue_id: orderVenueId,
             player_id: equipment.vendor_id,
-            notification_type: 'equipment_rental_request',
+            notification_type: 'custom', // 'equipment_rental_request' is not an allowed type; kept in metadata.kind
             channel: 'in_app',
             title: 'New Equipment Rental Request',
             message: `A venue wants to rent "${equipment.name}" from ${startDate} to ${endDate}`,
             metadata: {
+              kind: 'equipment_rental_request',
               order_id: order?.id,
               equipment_id: id,
               venue_id: orderVenueId,

@@ -399,7 +399,7 @@ export default async function handler(req, res) {
               if (matchingIds.length > 0) {
                 const { error: clearErr } = await getSupabase()
                   .from('commander_waitlist')
-                  .update({ status: 'cancelled' })
+                  .update({ status: 'removed' })
                   .eq('venue_id', entry.venue_id)
                   .in('id', matchingIds);
 
