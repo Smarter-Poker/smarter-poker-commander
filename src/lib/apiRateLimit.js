@@ -15,6 +15,7 @@
  */
 import crypto from 'crypto';
 import { signStaffSession } from './commander/auth';
+import { attachVenuePush } from './commander/venuePush';
 
 const MAX_STORE_ENTRIES = 10_000;
 const store = new Map();
@@ -189,6 +190,9 @@ export function applyRateLimit(req, res, opts = {}) {
     });
     return false;
   }
+  // Every mutating route passes through here, which makes it the one place to
+  // arrange the venue's live-update push (see commander/venuePush.js).
+  try { attachVenuePush(req, res); } catch { /* a push must never block a request */ }
   return true;
 }
 
