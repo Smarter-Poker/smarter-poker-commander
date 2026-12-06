@@ -13,6 +13,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 export const VALID_TICKET_TYPES = ['table_fill', 'table_credit', 'chip_runner'];
 export const VALID_FILL_STATUSES = [
@@ -236,10 +237,11 @@ async function logFillAudit(supabase, { venueId, staff, action, ticket, metadata
       user_id: userId,
       actor_type: 'staff',
       action,
-      action_category: 'cashier',
+      action_category: normalizeAuditCategory('cashier'),
       target_type: 'chip_fill_ticket',
       target_id: String(ticket.id),
       metadata: {
+        category_detail: 'cashier',
         ticket_number: ticket.ticket_number,
         ticket_type: ticket.ticket_type,
         table_number: ticket.table_number,

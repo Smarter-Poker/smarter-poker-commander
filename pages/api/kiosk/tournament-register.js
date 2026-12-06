@@ -208,11 +208,14 @@ export default async function handler(req, res) {
         player_name: resolvedName,
         player_phone: resolvedPhone || null,
         status: 'registered',
-        registration_method: 'kiosk',
+        // 'kiosk' is not an allowed registration_method in the database; the
+        // channel is kept in metadata.registration_channel instead.
+        registration_method: 'walk_in',
         registered_at: new Date().toISOString(),
         current_chips: Number(tournament.starting_chips) || 0,
         total_invested: totalBuyin,
         metadata: {
+          registration_channel: 'kiosk',
           kiosk_receipt_code: receiptCode,
           member_id: member_id || null,
           payment_pending_at_cage: true,

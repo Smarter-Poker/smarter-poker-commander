@@ -15,6 +15,7 @@ import {
   computeDealerFairnessMetrics,
   computeOptimalDealerPush,
 } from '../../../src/lib/commander/dealerFairness';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 let _supabase = null;
 function getSupabase() {
@@ -145,12 +146,13 @@ async function writeFairnessAuditLog(sb, { venueId, staff, businessDate, assignm
         actor_type: 'staff',
         actor_name: staff?.display_name || staff?.name || null,
         action: 'dealer_fairness_push_applied',
-        action_category: 'dealers',
+        action_category: normalizeAuditCategory('dealers'),
         target_type: 'dealer_rotation',
         target_id: String(venueId),
         target_name: `Fairness Push (${businessDate})`,
         status: 'success',
         metadata: {
+          category_detail: 'dealers',
           business_date: businessDate,
           applied_count: assignments.length,
           breaks_applied: breakDealerIds.length,

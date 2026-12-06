@@ -99,7 +99,7 @@ export default async function handler(req, res) {
         await getSupabase()
           .from('commander_seats')
           .update({
-            status: 'available',
+            status: 'empty',
             player_id: null,
             player_name: null,
             seated_at: null

@@ -27,6 +27,7 @@ import {
   evaluateMarkerRequest,
   computeMarkerAgeing,
 } from '../../../src/lib/commander/cageVault';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -169,11 +170,12 @@ async function logVaultAudit(
       actor_type: 'staff',
       actor_name: actorName,
       action,
-      action_category: 'cashier',
+      action_category: normalizeAuditCategory('cashier'),
       target_type: targetType,
       target_id: String(targetId),
       target_name: targetName || null,
       metadata: {
+        category_detail: 'cashier',
         ...metadata,
         staff_role: staff?.role || 'staff',
         previous_hash: previousHash,

@@ -114,11 +114,12 @@ export default async function handler(req, res) {
           .insert({
             venue_id: bookingVenueId,
             player_id: dealer.dealer_id,
-            notification_type: 'dealer_booking_request',
+            notification_type: 'custom', // 'dealer_booking_request' is not an allowed type; kept in metadata.kind
             channel: 'in_app',
             title: 'New Booking Request',
             message: `A venue wants to book you for ${bookedHours} hour${bookedHours > 1 ? 's' : ''} on ${date}${cleanStartTime ? ` at ${cleanStartTime}` : ''}`,
             metadata: {
+              kind: 'dealer_booking_request',
               booking_id: booking?.id,
               dealer_marketplace_id: id,
               venue_id: bookingVenueId,

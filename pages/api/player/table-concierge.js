@@ -25,6 +25,7 @@ import {
   estimateConciergeEtaMinutes,
   prioritizeConciergeQueue,
 } from '../../../src/lib/commander/tableConcierge';
+import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
 
 const MAX_QUEUE_ENTRIES = 100;
 const DEDUPE_WINDOW_MS = 60 * 1000;
@@ -133,10 +134,11 @@ async function writeConciergeAudit(supabase, { venueId, staff, action, requestId
       user_id: userId,
       actor_type: 'staff',
       action,
-      action_category: 'floor',
+      action_category: normalizeAuditCategory('floor'),
       target_type: 'table_concierge_request',
       target_id: String(requestId),
       metadata: {
+        category_detail: 'floor',
         ...metadata,
         staff_role: staff?.role || 'staff',
       },
