@@ -17,6 +17,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
+import { checkPlayerSelfExclusion } from '../../../src/lib/commander/selfExclusionGuard';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DEFAULT_GEOFENCE_METERS = 400;
@@ -234,6 +235,25 @@ export default async function handler(req, res) {
       return res.status(409).json({
         success: false,
         error: { code: 'INVALID_STATUS', message: 'Waitlist Entry Is No Longer Active' },
+      });
+    }
+
+    // Responsible Gaming Guardrail: block check-in / hold extension for self-excluded players
+    const exclusionCheck = await checkPlayerSelfExclusion(supabase, {
+      venueId,
+      playerId: entry.player_id || null,
+      playerPhone: entry.player_phone || null,
+    });
+    if (exclusionCheck.excluded) {
+      timer.flush();
+      return res.status(403).json({
+        success: false,
+        error: {
+          code: 'SELF_EXCLUDED',
+          message: 'Player Has An Active Self-Exclusion And Cannot Check In At This Time.',
+          exclusion_type: exclusionCheck.exclusion_type,
+          expires_at: exclusionCheck.expires_at,
+        },
       });
     }
 

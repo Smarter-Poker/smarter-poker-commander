@@ -1,0 +1,233 @@
+/**
+ * Player Self-Exclusion & Responsible Gaming Guardrail
+ *
+ * Server-side guardrail backed strictly by REAL installed Commander tables & columns:
+ *  1. `commander_self_exclusions` (`id, player_id, venue_id, exclusion_type, exclusion_status,
+ *     scope, reason, duration_days, expires_at, lifted_at, lifted_by, created_at`)
+ *  2. `commander_members` (`id, venue_id, first_name, last_name, phone, email,
+ *     membership_status, membership_active, notes`)
+ *
+ * Member-level exclusions are encoded via `membership_status` (`self_excluded` / `banned` / `suspended`)
+ * and/or a structured `[SELF_EXCLUSION:type=<type>;until=<ISO|permanent>]` tag inside `notes`.
+ */
+
+const EXCLUDED_MEMBER_STATUSES = new Set(['self_excluded', 'banned', 'suspended']);
+const NOTE_EXCLUSION_RE = /\[SELF_EXCLUSION:([^\]]+)\]/i;
+
+export function buildSelfExclusionNoteTag({ exclusionType = 'cooling_off', expiresAt = null } = {}) {
+  const safeType = String(exclusionType || 'cooling_off').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+  const safeUntil = expiresAt ? String(expiresAt).trim() : 'permanent';
+  return `[SELF_EXCLUSION:type=${safeType};until=${safeUntil}]`;
+}
+
+export function stripSelfExclusionNoteTag(notes) {
+  return String(notes || '').replace(NOTE_EXCLUSION_RE, '').replace(/\s+/g, ' ').trim();
+}
+
+export function parseSelfExclusionNoteTag(notes) {
+  const match = String(notes || '').match(NOTE_EXCLUSION_RE);
+  if (!match) return null;
+  const parts = {};
+  for (const seg of match[1].split(';')) {
+    const idx = seg.indexOf('=');
+    if (idx === -1) continue;
+    const k = seg.slice(0, idx).trim().toLowerCase();
+    const v = seg.slice(idx + 1).trim();
+    if (k) parts[k] = v;
+  }
+  const expiresAt = parts.until && parts.until !== 'permanent' ? parts.until : null;
+  return {
+    exclusion_type: parts.type || 'self_exclusion',
+    expires_at: expiresAt,
+  };
+}
+
+/**
+ * Pure evaluator for a `commander_members` row and/or `commander_self_exclusions` row.
+ */
+export function evaluateMemberExclusionRecord({ member = null, exclusionRow = null, nowMs = Date.now() } = {}) {
+  if (exclusionRow && !exclusionRow.lifted_at) {
+    const status = String(exclusionRow.exclusion_status || 'active').toLowerCase();
+    if (status !== 'lifted' && status !== 'expired' && status !== 'cancelled') {
+      const expMs = exclusionRow.expires_at ? new Date(exclusionRow.expires_at).getTime() : null;
+      if (!expMs || Number.isNaN(expMs) || expMs > nowMs) {
+        return {
+          excluded: true,
+          source: 'commander_self_exclusions',
+          exclusion_id: exclusionRow.id || null,
+          exclusion_type: exclusionRow.exclusion_type || 'self_exclusion',
+          scope: exclusionRow.scope || 'venue',
+          expires_at: exclusionRow.expires_at || null,
+          reason: exclusionRow.reason || 'Active Self-Exclusion On File',
+        };
+      }
+    }
+  }
+
+  if (member && typeof member === 'object') {
+    const parsedTag = parseSelfExclusionNoteTag(member.notes);
+    if (parsedTag) {
+      const expMs = parsedTag.expires_at ? new Date(parsedTag.expires_at).getTime() : null;
+      if (!expMs || Number.isNaN(expMs) || expMs > nowMs) {
+        return {
+          excluded: true,
+          source: 'commander_members_note',
+          member_id: member.id || null,
+          exclusion_type: parsedTag.exclusion_type,
+          scope: 'venue',
+          expires_at: parsedTag.expires_at,
+          reason: 'Active Responsible Gaming Cooling-Off Or Self-Exclusion',
+        };
+      }
+    }
+
+    const memberStatus = String(member.membership_status || '').trim().toLowerCase();
+    if (EXCLUDED_MEMBER_STATUSES.has(memberStatus)) {
+      return {
+        excluded: true,
+        source: 'commander_members_status',
+        member_id: member.id || null,
+        exclusion_type: memberStatus,
+        scope: 'venue',
+        expires_at: null,
+        reason: `Member Status Is ${memberStatus.replace(/_/g, ' ')}`,
+      };
+    }
+  }
+
+  return {
+    excluded: false,
+    source: null,
+    exclusion_type: null,
+    expires_at: null,
+    reason: null,
+  };
+}
+
+/**
+ * Checks whether a player/member is actively self-excluded or in cooling-off.
+ * Safe against partial identifiers (playerId, memberId, playerPhone, playerEmail).
+ */
+export async function checkPlayerSelfExclusion(
+  supabase,
+  { venueId = null, playerId = null, memberId = null, playerPhone = null, playerEmail = null } = {}
+) {
+  if (!supabase || (!playerId && !memberId && !playerPhone && !playerEmail)) {
+    return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
+  }
+
+  const nowMs = Date.now();
+
+  try {
+    // 1. Check `commander_self_exclusions` by playerId (venue or network scope)
+    if (playerId) {
+      let exQuery = supabase
+        .from('commander_self_exclusions')
+        .select('id, player_id, venue_id, exclusion_type, exclusion_status, scope, reason, expires_at, lifted_at')
+        .eq('player_id', playerId)
+        .is('lifted_at', null)
+        .limit(10);
+
+      const { data: exRows, error: exErr } = await exQuery;
+      if (exErr) {
+        console.warn('[selfExclusionGuard] Self-exclusions lookup warning:', exErr.message || exErr);
+      } else if (Array.isArray(exRows)) {
+        for (const row of exRows) {
+          const isNetwork = String(row.scope || '').toLowerCase() === 'network';
+          const matchesVenue = !venueId || !row.venue_id || String(row.venue_id) === String(venueId);
+          if (!isNetwork && !matchesVenue) continue;
+          const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+          if (verdict.excluded) return verdict;
+        }
+      }
+    }
+
+    // 2. Check `commander_members` by memberId, phone, or email within venue
+    if (venueId && (memberId || playerPhone || playerEmail)) {
+      let mQuery = supabase
+        .from('commander_members')
+        .select('id, venue_id, first_name, last_name, phone, email, membership_status, membership_active, notes')
+        .eq('venue_id', venueId)
+        .limit(5);
+
+      if (memberId) {
+        mQuery = mQuery.eq('id', memberId);
+      } else if (playerPhone) {
+        mQuery = mQuery.eq('phone', String(playerPhone).trim());
+      } else if (playerEmail) {
+        mQuery = mQuery.eq('email', String(playerEmail).trim());
+      }
+
+      const { data: memberRows, error: memberErr } = await mQuery;
+      if (memberErr) {
+        console.warn('[selfExclusionGuard] Member lookup warning:', memberErr.message || memberErr);
+      } else if (Array.isArray(memberRows)) {
+        for (const member of memberRows) {
+          const verdict = evaluateMemberExclusionRecord({ member, nowMs });
+          if (verdict.excluded) return verdict;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[selfExclusionGuard] Guard evaluation warning:', err?.message || err);
+  }
+
+  return { excluded: false, source: null, exclusion_type: null, expires_at: null, reason: null };
+}
+
+/**
+ * Queries active excluded player IDs for a venue (plus network-scoped exclusions)
+ * so promotional broadcasts/blasts exclude self-excluded players automatically.
+ */
+export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
+  if (!supabase || !venueId) return [];
+  const nowMs = Date.now();
+  try {
+    const { data: rows, error } = await supabase
+      .from('commander_self_exclusions')
+      .select('id, player_id, venue_id, exclusion_status, scope, expires_at, lifted_at')
+      .is('lifted_at', null)
+      .limit(500);
+
+    if (error) {
+      console.warn('[selfExclusionGuard] Venue exclusion list warning:', error.message || error);
+      return [];
+    }
+
+    const excludedIds = new Set();
+    for (const row of rows || []) {
+      if (!row?.player_id) continue;
+      const isNetwork = String(row.scope || '').toLowerCase() === 'network';
+      const matchesVenue = !row.venue_id || String(row.venue_id) === String(venueId);
+      if (!isNetwork && !matchesVenue) continue;
+      const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
+      if (verdict.excluded) excludedIds.add(String(row.player_id));
+    }
+    return Array.from(excludedIds);
+  } catch (err) {
+    console.warn('[selfExclusionGuard] getExcludedPlayerIdsForVenue warning:', err?.message || err);
+    return [];
+  }
+}
+
+export function filterExcludedPlayerIds(playerIds = [], excludedPlayerIds = []) {
+  const excludedSet = new Set((excludedPlayerIds || []).map((id) => String(id)));
+  const allowed = [];
+  const excluded = [];
+  for (const id of playerIds || []) {
+    const key = String(id);
+    if (excludedSet.has(key)) excluded.push(id);
+    else allowed.push(id);
+  }
+  return { allowedPlayerIds: allowed, excludedPlayerIds: excluded };
+}
+
+export default {
+  buildSelfExclusionNoteTag,
+  stripSelfExclusionNoteTag,
+  parseSelfExclusionNoteTag,
+  evaluateMemberExclusionRecord,
+  checkPlayerSelfExclusion,
+  getExcludedPlayerIdsForVenue,
+  filterExcludedPlayerIds,
+};

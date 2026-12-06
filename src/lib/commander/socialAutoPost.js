@@ -17,6 +17,7 @@ export const SUPPORTED_SOCIAL_EVENTS = Object.freeze([
   'high_hand_winner',
   'tournament_milestone',
   'fill_table_blast',
+  'weekly_recap',
 ]);
 
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -78,6 +79,8 @@ export function buildSocialEventKey(eventType, data = {}) {
       const bucket = data.dedup_bucket || Math.floor(Date.now() / (5 * 60 * 1000));
       return `fill_table_blast:${data.venue_id || 'v'}:${String(data.stakes || '').trim()}:${String(data.game_type || '').trim().toLowerCase()}:${bucket}`;
     }
+    case 'weekly_recap':
+      return `weekly_recap:${data.venue_id || 'v'}:${String(data.week_key || 'current').trim()}`;
     default:
       return `${type}:${data.id || Date.now()}`;
   }
@@ -185,6 +188,39 @@ export function formatSocialEventPost(eventType, data = {}) {
         milestone,
         prize_pool: prizePool || null,
         champion_display: champion,
+        auto_published: true,
+        published_at: nowIso,
+      },
+    };
+  }
+
+  if (type === 'weekly_recap') {
+    const tablesRun = Math.max(0, Number(data.tables_run) || 0);
+    const hhPaid = Math.max(0, Math.round(Number(data.high_hand_total_paid) || 0));
+    const peakDay = sanitizePublicNote(data.peak_day || '', 40);
+    const peakHour = sanitizePublicNote(data.peak_hour || '', 40);
+    const topStakes = sanitizePublicNote(data.top_stakes || '', 60);
+    const weekKey = sanitizePublicNote(data.week_key || '', 24);
+    const lines = [
+      venueName ? `WEEKLY ROOM RECAP: ${venueName}` : 'WEEKLY ROOM RECAP',
+      `Tables Run: ${tablesRun} | High Hand Prizes Paid: $${hhPaid.toLocaleString()}`,
+      peakDay ? `Peak Action: ${peakDay}${peakHour ? ` At ${peakHour}` : ''}` : null,
+      topStakes ? `Most Popular Stakes: ${topStakes}` : null,
+      'See Live Tables & Join The Waitlist On Smarter.Poker!',
+    ].filter(Boolean);
+
+    return {
+      content: lines.join('\n'),
+      content_type: 'event',
+      metadata: {
+        commander_event_type: 'weekly_recap',
+        commander_event_key: eventKey,
+        week_key: weekKey || null,
+        tables_run: tablesRun,
+        high_hand_total_paid: hhPaid,
+        peak_day: peakDay || null,
+        peak_hour: peakHour || null,
+        top_stakes: topStakes || null,
         auto_published: true,
         published_at: nowIso,
       },

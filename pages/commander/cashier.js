@@ -98,6 +98,10 @@ const CashierSecondaryModals = dynamic(
   () => import('../../src/components/commander/cashier/CashierSecondaryModals'),
   { ssr: false }
 );
+const ChipPreorderQueuePanel = dynamic(
+  () => import('../../src/components/commander/cashier/ChipPreorderQueuePanel'),
+  { ssr: false }
+);
 const CageComplianceDrawer = dynamic(
   () => import('../../src/components/commander/cashier/CageComplianceDrawer'),
   { ssr: false }
@@ -1687,6 +1691,11 @@ export default function Cashier() {
               refreshing={refreshing}
               onNavigateCloseDay={() => router.push('/commander/close-day')}
             />
+
+            {/* === PRE-ORDER CHIPS / DIGITAL REBUY QUEUE (Lazy-Loaded) === */}
+            <div className="mx-2 mb-2">
+              <ChipPreorderQueuePanel />
+            </div>
 
             {/* === PERSISTENT SELECTED PLAYER STRIP === */}
             <section

@@ -44,6 +44,7 @@ const TableChangeBoardPanel = dynamic(() => import('../../../src/components/comm
 const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/waitlist/DeskPowerPanel'), { ssr: false });
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
+const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
 
 const playSeatCall = () => {
   import('../../../src/lib/commander/soundEngine')
@@ -224,6 +225,7 @@ export default function WaitlistDesk() {
   const [addDefaultSource, setAddDefaultSource] = useState('walk_in');
   const [showTableChanges, setShowTableChanges] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
+  const [showFairnessAudit, setShowFairnessAudit] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
@@ -1342,6 +1344,19 @@ export default function WaitlistDesk() {
             </button>
             <button
               type="button"
+              onClick={() => setShowFairnessAudit(true)}
+              style={{
+                ...makeBtn(c),
+                background: showFairnessAudit ? '#0C55C0' : '#0F2236',
+                border: `2px solid ${showFairnessAudit ? '#22D3EE' : c.borderColor}`,
+                color: '#86DAFF',
+                fontSize: '13px', padding: '7px 12px',
+              }}
+            >
+              <CheckCircle size={15} /> Fairness Audit
+            </button>
+            <button
+              type="button"
               onClick={() => { setAddDefaultSource('walk_in'); setAddGameType(''); setShowAddWalkIn(true); }}
               style={{ ...makeBtn(c), fontSize: '13px', padding: '7px 14px' }}
             >
@@ -2092,6 +2107,14 @@ export default function WaitlistDesk() {
             custom={custom}
             defaultGame={addGameType}
             defaultSource={addDefaultSource}
+          />
+        )}
+
+        {/* ═══ LAZY-LOADED WAITLIST FAIRNESS & ANTI-BUMP AUDIT DRAWER ═══ */}
+        {showFairnessAudit && (
+          <WaitlistFairnessDrawer
+            isOpen={showFairnessAudit}
+            onClose={() => setShowFairnessAudit(false)}
           />
         )}
 

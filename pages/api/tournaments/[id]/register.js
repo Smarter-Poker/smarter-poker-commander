@@ -25,6 +25,7 @@ import { denyCrossVenue, isSameVenue } from '../../../../src/lib/commander/venue
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 
 function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   const rows = parseBlindStructure(blindStructure);
@@ -424,6 +425,26 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
           expires_at: exclusion.expires_at
         }
       });
+    }
+
+    // Secondary member/phone-level self-exclusion guardrail (catches walk-ins & member-status exclusions)
+    if (trimmedPhone || body?.member_id) {
+      const memberExclusion = await checkPlayerSelfExclusion(getSupabase(), {
+        venueId: tournament.venue_id,
+        memberId: body?.member_id || null,
+        playerPhone: trimmedPhone || null,
+      });
+      if (memberExclusion.excluded) {
+        return _result(403, {
+          success: false,
+          error: {
+            code: 'SELF_EXCLUDED',
+            message: 'You Have An Active Self-Exclusion And Cannot Register At This Time.',
+            exclusion_type: memberExclusion.exclusion_type,
+            expires_at: memberExclusion.expires_at,
+          },
+        });
+      }
     }
 
     const { data: limits } = limitsResult;
