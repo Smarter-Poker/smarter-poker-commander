@@ -10,6 +10,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Trophy, ArrowLeft, CheckCircle2, Loader2, Users, DollarSign } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
 
 export default function KioskTournamentPanel({ venueId, member = null, onBack }) {
   const [tournaments, setTournaments] = useState([]);
@@ -30,7 +31,8 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
       const res = await commanderFetch(`/api/commander/kiosk/tournament-register${q}`);
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
-        setTournaments(json.data?.tournaments || []);
+        const payload = apiData(json);
+        setTournaments(asArray(payload?.tournaments ?? payload));
         setError('');
       } else {
         setError(json?.error || 'Unable To Load Tournaments');
@@ -65,7 +67,10 @@ export default function KioskTournamentPanel({ venueId, member = null, onBack })
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success) {
-        setReceipt(json.data);
+        const payload = apiData(json);
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          setReceipt(payload);
+        }
       } else {
         setError(json?.error || 'Registration Could Not Be Completed');
       }
