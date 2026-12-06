@@ -35,7 +35,9 @@ const VALID_POLICIES = new Set(['lock_seat', 'back_of_queue', 'cash_out']);
  */
 export function resolveMustMoveDeclineQueue(seats = [], declinedSeatId, policy = 'lock_seat') {
   const active = (Array.isArray(seats) ? seats : [])
-    .filter((s) => s && String(s.status || 'seated').toLowerCase() === 'seated')
+    // commander_seats stores a seated player as 'occupied'. ('seated' was never a
+    // stored value, so this used to drop every real seat row.)
+    .filter((s) => s && ['occupied', 'seated'].includes(String(s.status || 'occupied').toLowerCase()))
     .sort((a, b) => {
       const aMs = a.seated_at ? new Date(a.seated_at).getTime() : 0;
       const bMs = b.seated_at ? new Date(b.seated_at).getTime() : 0;
@@ -105,7 +107,7 @@ export default async function handler(req, res) {
       .select('id, game_id, seat_number, player_id, player_name, status, seated_at')
       .eq('game_id', game.id)
       // 'occupied' is the database value for a seated player ('seated' is never stored).
-      .in('status', ['occupied', 'away'])
+      .eq('status', 'occupied')
       .order('seated_at', { ascending: true })
       .limit(20);
 
@@ -147,6 +149,7 @@ export default async function handler(req, res) {
       noteWrite(await supabase.from('commander_audit_logs').insert({
         venue_id: game.venue_id,
         action: `must_move_declined_${policy}`,
+        action_category: 'game',
         target_type: 'commander_games',
         target_id: String(game.id),
         target_name: declined?.player_name || player_name || `Seat ${seat_number || '?'}`,

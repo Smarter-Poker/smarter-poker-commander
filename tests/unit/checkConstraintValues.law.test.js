@@ -254,4 +254,25 @@ describe('Database allowed-value law', () => {
     }
     expect(violations).toEqual([]);
   });
+
+  it('every direct audit-log insert names its category (the column is NOT NULL)', () => {
+    const missing = [];
+    for (const dir of ['pages/api', 'src/lib']) {
+      for (const file of walk(join(ROOT, dir))) {
+        const src = stripComments(readFileSync(file, 'utf8'));
+        let i = 0;
+        while ((i = src.indexOf("from('commander_audit_logs')", i)) >= 0) {
+          const m = /^[^;]*?\.insert\(/.exec(src.slice(i, i + 400));
+          if (m) {
+            const arg = balancedArg(src, i + m[0].length - 1);
+            if (!/\baction_category\b/.test(arg)) {
+              missing.push(`${relative(ROOT, file)}:${src.slice(0, i).split('\n').length}`);
+            }
+          }
+          i += 10;
+        }
+      }
+    }
+    expect(missing).toEqual([]);
+  });
 });

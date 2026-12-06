@@ -58,3 +58,13 @@ sessions and clearing the waitlist, cage/vault/shift audit rows.
 - `commander_seats` is readable by any signed-in account (full names, buy-ins).
   The narrowing migration is written but was not applied: the database tool's
   confirmation prompt went unanswered.
+
+## Follow-up (same day, after #230 went live)
+Re-running the room on the new build, the write guard recorded its first
+hidden failure within minutes: Must-Move Decline's audit insert had no
+`action_category` (NOT NULL), so no decline was ever audited; the table rule
+tags audit had the same gap. Both fixed, and a law now requires every direct
+audit insert to name its category. Must-Move Decline's queue helper also
+filtered seat rows on `seated` in JavaScript (stored value: `occupied`), so it
+still resolved no player after the query fix; corrected with a unit test on
+real-shaped rows.
