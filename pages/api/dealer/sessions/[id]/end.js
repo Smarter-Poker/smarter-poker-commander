@@ -9,6 +9,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { releaseGameSeatForTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -179,6 +180,14 @@ export default async function handler(req, res) {
         .eq('seat_number', session.seat_number);
       if (seatClearErr) {
         console.error('[dealer/sessions/end] seat clear warning:', seatClearErr.message || seatClearErr);
+      }
+      const gameSeat = await releaseGameSeatForTableSeat(getSupabase(), {
+        venueId: session.venue_id,
+        tableNumber: session.table_number,
+        seatNumber: session.seat_number,
+      });
+      if (gameSeat.error) {
+        console.error('[dealer/sessions/end] game seat clear warning:', gameSeat.error.message || gameSeat.error);
       }
 
       return res.status(200).json({

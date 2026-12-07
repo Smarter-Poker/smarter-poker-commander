@@ -15,6 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { fetchSeatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -430,11 +431,25 @@ export default async function handler(req, res) {
               }));
           }
 
+          // 2c. Cash tables: players seated from the waitlist or the floor map
+          // hold a seat without a time-billing session. The tablet used to list
+          // session players only, so a full table read "0/9, every seat Open"
+          // on the dealer and player tablets (found 2026-12-06).
+          let seatOnlyPlayers = [];
+          if (!isTournamentTable && resolvedVenueId) {
+              const held = await fetchSeatOnlyPlayers(getSupabase(), {
+                  venueId: resolvedVenueId,
+                  tableNumber: tableNum,
+                  sessionPlayers: playersWithTime,
+              });
+              if (held.error) console.warn('[tablet-data] Table seats lookup failed:', held.error.message);
+              seatOnlyPlayers = held.players;
+          }
+
           // Merge: tournament players override sessions for tournament tables.
-          // For cash tables, tournamentPlayers is [] so playersWithTime stands alone.
           const allPlayers = tournamentPlayers.length > 0
               ? tournamentPlayers
-              : playersWithTime;
+              : [...playersWithTime, ...seatOnlyPlayers].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
 
           return res.status(200).json({
 

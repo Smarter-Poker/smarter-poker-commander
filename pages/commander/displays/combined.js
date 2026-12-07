@@ -6,6 +6,7 @@
  * Flagship Table Captain layout: ?layout=waitlist+high_hand+clock
  */
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { pickDisplayTournament, isTournamentOver } from '../../../src/lib/commander/displayTournament';
 import dynamic from 'next/dynamic';
 
 const RoomBoardTickerStrip = dynamic(
@@ -154,8 +155,7 @@ export default function CombinedDisplay() {
             if (tJson?.success) {
               const d = apiData(tJson);
               const list = asArray(d.tournaments).length > 0 ? asArray(d.tournaments) : asArray(tJson.data);
-              const active = list.find(t => ['running', 'paused', 'final_table', 'break'].includes(t.status))
-                || list.find(t => ['registration', 'registering'].includes(t.status));
+              const active = pickDisplayTournament(list);
               if (active?.id) {
                 tid = String(active.id);
                 setResolvedTournamentId(tid);
@@ -177,6 +177,13 @@ export default function CombinedDisplay() {
               const json = await res.json().catch(() => null);
               const parsed = normalizeClockPayload(json);
               if (parsed) {
+                // An auto-picked event that has finished gives the screen back
+                // so the next poll can pick tonight's event.
+                if (!queryTournament && isTournamentOver(parsed.tournament?.status)) {
+                  setResolvedTournamentId('');
+                  setClockData(null);
+                  return;
+                }
                 setClockData(parsed);
                 setClockSeconds(parsed.clock.timeRemaining);
               }

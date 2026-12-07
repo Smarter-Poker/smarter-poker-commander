@@ -11,6 +11,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { releaseGameSeatForTableSeat, occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -386,6 +387,20 @@ export default async function handler(req, res) {
                       .eq('venue_id', venueIdVal)
                       .eq('table_number', fromTableNum)
                       .eq('seat_number', parseInt(seat_number, 10)), 'dealer/session-action:commander_table_seats.update');
+                  const movedOut = await releaseGameSeatForTableSeat(getSupabase(), {
+                      venueId: venueIdVal,
+                      tableNumber: fromTableNum,
+                      seatNumber: parseInt(seat_number, 10),
+                  });
+                  noteWrite(movedOut, 'dealer/session-action:commander_seats.update', { venueId: venueIdVal });
+                  if (movedOut.previous?.[0]) {
+                      noteWrite(await occupyGameSeatForTableSeat(getSupabase(), {
+                          venueId: venueIdVal,
+                          tableNumber: targetTableNum,
+                          seatNumber: targetSeatNum,
+                          player: movedOut.previous[0],
+                      }), 'dealer/session-action:commander_seats.occupy', { venueId: venueIdVal });
+                  }
 
                   // Occupy new seat
                   noteWrite(await getSupabase()

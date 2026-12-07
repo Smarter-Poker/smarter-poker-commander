@@ -70,7 +70,7 @@ export default function RoomBoardTickerStrip({ venueId }) {
       {hasHighHand && (
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#10B981]/15 border border-[#10B981]/50 text-[#A7F3D0] font-bold">
           <Trophy className="w-3.5 h-3.5 text-[#10B981]" />
-          High Hand: {board.high_hand_leader.hand_rank || 'Active'}
+          High Hand: {board.high_hand_leader.hand_label || board.high_hand_leader.hand_rank || 'Active'}
           {board.high_hand_leader.prize_amount ? ` ($${Number(board.high_hand_leader.prize_amount).toLocaleString()})` : ''}
           {board.high_hand_leader.player_display ? ` — ${board.high_hand_leader.player_display}` : ''}
         </span>
