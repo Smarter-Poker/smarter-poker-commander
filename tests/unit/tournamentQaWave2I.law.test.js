@@ -233,3 +233,16 @@ describe('wave 2 live findings: bounty money', () => {
     expect(src).toMatch(/Choose The Table To Push A Dealer To\./);
   });
 });
+
+describe('wave 2 live findings: displays and English', () => {
+  it('a clock preset changed while the TV is on applies on the next poll', () => {
+    const src = read('pages/commander/tournaments/[id]/clock-display.js');
+    expect(src).toMatch(/presetRef\.current\?\.id !== presetId/);
+    expect(src).not.toMatch(/!presetRef\.current && presetId/);
+  });
+
+  it('the seat draw says "1 Table" and "1 Player"', () => {
+    const src = read('pages/api/tournaments/[id]/seat-draw.js');
+    expect(src).toMatch(/Player\$\{assignments\.length === 1 \? '' : 's'\} Seated Across \$\{tables\.length\} Table\$\{tables\.length === 1 \? '' : 's'\}/);
+  });
+});

@@ -417,6 +417,7 @@ export default function ClockDisplay() {
   }, [rotationEnabled, rotationScreens, rotationIntervalSec]);
 
   // Fetch clock preset
+  const loadingPresetRef = useRef(null);
   const fetchPreset = useCallback(async (presetId) => {
     try {
       const json = await commanderFetchJSON('/api/commander/clock-presets', {});
@@ -425,8 +426,12 @@ export default function ClockDisplay() {
         const found = list.find(p => p.id === presetId);
         // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
         if (found) setPreset(normalizeClockPreset(found));
+        else loadingPresetRef.current = null;
+      } else {
+        loadingPresetRef.current = null;
       }
     } catch (err) {
+      loadingPresetRef.current = null;
       console.warn(err);
     }
   }, []);
@@ -660,7 +665,11 @@ export default function ClockDisplay() {
 
       // Load preset if tournament has clock_preset_id and no ?preset query override (staff mode only)
       const presetId = presetQueryParam || tourney.clock_preset_id || tourney.settings?.clock_preset_id;
-      if (!publicFallbackUsed && !presetRef.current && presetId) {
+      // Wave 2: a preset chosen (or changed) while the TV is on now applies on
+      // the next poll. It used to load once, so a live clock kept the old look
+      // until somebody reloaded the screen.
+      if (!publicFallbackUsed && presetId && presetRef.current?.id !== presetId && loadingPresetRef.current !== presetId) {
+        loadingPresetRef.current = presetId;
         fetchPreset(presetId);
       }
     } catch (err) {

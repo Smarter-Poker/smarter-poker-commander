@@ -376,7 +376,7 @@ export default async function handler(req, res) {
         seat_collisions: collided,
         errors: errors.length > 0 ? errors : undefined,
         message: errors.length === 0
-          ? `Seat Draw Complete. ${assignments.length} Players Seated Across ${tables.length} Tables.`
+          ? `Seat Draw Complete. ${assignments.length} Player${assignments.length === 1 ? '' : 's'} Seated Across ${tables.length} Table${tables.length === 1 ? '' : 's'}.`
           : `Seat Draw Partially Applied. ${assignments.length - errors.length} Of ${assignments.length} Players Seated, ${errors.length} Failed${collided > 0 ? `, ${collided} Because The Seat Was Already Taken` : ''}. Fix Those Players, Then Run The Draw Again.`
       }
     });
