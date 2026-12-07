@@ -30,6 +30,7 @@ import LoadError from '../../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../../src/components/commander/shared/ConfirmModal';
 import { apiData, apiError, apiFailed, asArray, readJson } from '../../../src/lib/commander/apiShape';
 import { formatDateKey } from '../../../src/lib/commander/businessDate';
+import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 
 function formatSafeDate(raw) {
   if (!raw) return '--';
@@ -67,7 +68,7 @@ const TIER_LABELS = {
   monthly: 'Monthly',
   yearly: 'Yearly',
   vip: 'VIP',
-  standard: 'Standard',
+  standard: 'No Plan',
 };
 
 const STATUS_COLORS = {
@@ -128,7 +129,7 @@ function formatStatus(val) {
 }
 
 function formatTier(val) {
-  if (!val) return 'Standard';
+  if (!val) return 'No Plan';
   const k = String(val).toLowerCase();
   return TIER_LABELS[k] || k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
@@ -944,7 +945,7 @@ export default function MemberProfile() {
                               </div>
                               <p className="text-[11px] text-[#BDD0E2] mt-0.5">
                                 {tx.created_at ? new Date(tx.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
-                                {tx.notes ? ` — ${tx.notes}` : ''}
+                                {displayTxNotes(tx.notes) ? ` — ${displayTxNotes(tx.notes)}` : ''}
                               </p>
                             </div>
                             <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>

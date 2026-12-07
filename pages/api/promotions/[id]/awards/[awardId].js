@@ -9,6 +9,8 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../../src/lib/commander/promotionTotals';
+import { recordAwardCagePayout } from '../../../../../src/lib/commander/cageTags';
+import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -59,7 +61,7 @@ async function updateAward(req, res, promotionId, awardId, staff) {
   try {
     const { data: award, error: awardErr } = await getSupabase()
       .from('commander_promotion_awards')
-      .select('id, venue_id, status, prize_value, approved_at, approved_by, metadata')
+      .select('id, venue_id, status, prize_value, approved_at, approved_by, metadata, award_type, player_name, promotion_id')
       .eq('id', awardId)
       .eq('promotion_id', promotionId)
       .maybeSingle();
@@ -127,6 +129,19 @@ async function updateAward(req, res, promotionId, awardId, staff) {
       .maybeSingle();
 
     if (error) throw error;
+
+    if (action === 'pay') {
+      await recordAwardCagePayout(getSupabase(), { ...award, staffId: staff.id || null });
+    } else if (action === 'void' && award.status === 'paid') {
+      // Voiding a paid award voids its cage payout row too, so the drawer
+      // expects the prize money back (it was not paid after all).
+      noteWrite(await getSupabase()
+        .from('commander_cash_transactions')
+        .update({ voided_at: nowIso, voided_by: staff.id || null, void_reason: 'Promotion Award Voided' })
+        .eq('venue_id', award.venue_id)
+        .eq('idempotency_key', `promo-payout:award:${award.id}`)
+        .is('voided_at', null), 'awards:void-cage-payout', { venueId: award.venue_id });
+    }
 
     // Counters come from the award rows: the database trigger also adds on
     // pay, so adjusting them here by hand double counted (promotionTotals.js).

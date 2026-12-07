@@ -253,7 +253,7 @@ async function calculateDailyAnalytics(req, res, staff) {
         .lt('check_in_at', day.end)
         .limit(5000),
       sb.from('commander_table_sessions')
-        .select('id, member_id, table_number, started_at, ended_at, time_allocated_minutes, time_added_minutes, status')
+        .select('id, member_id, player_name, table_number, started_at, ended_at, time_allocated_minutes, time_added_minutes, status')
         .eq('venue_id', venue_id)
         .gte('started_at', day.start)
         .lt('started_at', day.end)
@@ -343,7 +343,10 @@ async function calculateDailyAnalytics(req, res, staff) {
     // If room primarily uses card-scan table sessions, enrich from commander_table_sessions
     let tableSessionMinutes = 0;
     for (const ts of tableSessions) {
+      // Walk-ins have no member row; count them by the name the desk typed so
+      // a room that bills walk-ins does not report zero players (QA 2026-12-07).
       if (ts.member_id) uniquePlayerSet.add(`m:${ts.member_id}`);
+      else if (String(ts.player_name || '').trim()) uniquePlayerSet.add(`w:${String(ts.player_name).trim().toLowerCase()}`);
       if (playerSessions.length === 0 && ts.started_at) {
         const parts = zonedParts(new Date(ts.started_at), timeZone);
         if (parts && parts.hour >= 0 && parts.hour < 24) hourCounts[parts.hour] += 1;
@@ -384,7 +387,8 @@ async function calculateDailyAnalytics(req, res, staff) {
       // with a [CHIP FILL] / [TABLE CREDIT] tag (pages/api/cashier.js); counting
       // them made a $1,000 fill read as a $1,000 cash-out (QA 2026-12-07).
       if (t.voided_at || t.type === 'void' || t.type === 'chip_fill' || t.type === 'table_credit') continue;
-      if (/^\[(CHIP FILL|TABLE CREDIT)\]/.test(String(t.notes || ''))) continue;
+      // Promotion prizes paid from the cage are not player cash-outs either.
+      if (/^\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]/.test(String(t.notes || ''))) continue;
       const amt = parseFloat(t.amount) || 0;
       if (t.type === 'time_purchase') timeRevenue += amt;
       else if (t.type === 'membership') membershipRevenue += amt;

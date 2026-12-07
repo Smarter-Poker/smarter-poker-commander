@@ -279,6 +279,10 @@ export default function CloseDay() {
         cash_in: asNumber(cage.cash_in, 0),
         card_in: asNumber(cage.card_in, 0),
         cash_out_cash: asNumber(cage.cash_out_cash, 0),
+        opening_bank: asNumber(cage.opening_bank, 0),
+        opening_bank_recorded: Boolean(cage.opening_bank_recorded),
+        total_promo_payouts: asNumber(cage.total_promo_payouts, 0),
+        promo_payout_count: asNumber(cage.promo_payout_count, 0),
       });
 
       setActiveTournaments(asArray(readiness.active_tournaments));
@@ -1238,8 +1242,26 @@ export default function CloseDay() {
 
                 {!blindMode ? (
                   <div className="bg-[#040D18] border border-[#2A4560] rounded-xl p-3.5 space-y-3">
+                    <div className="space-y-1 text-xs text-[#BDD0E2]">
+                      <div className="flex items-center justify-between">
+                        <span>Opening Bank{cageStats.opening_bank_recorded ? '' : ' (Not Recorded At Open Day)'}</span>
+                        <span className="text-[#F2F7FF]">{formatMoney(cageStats.opening_bank)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Cash In</span>
+                        <span className="text-[#F2F7FF]">{formatMoney(cageStats.cash_in)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Cash Paid Out</span>
+                        <span className="text-[#F2F7FF]">{formatMoney(-(cageStats.cash_out_cash || 0))}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>{`Promotion Payouts (${cageStats.promo_payout_count || 0})`}</span>
+                        <span className="text-[#F2F7FF]">{formatMoney(-(cageStats.total_promo_payouts || 0))}</span>
+                      </div>
+                    </div>
                     <div className="flex items-center justify-between text-sm">
-                      <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Cash In Minus Cash Out)</span>
+                      <span className="text-[#BDD0E2] font-medium">Expected Cash Drawer (Bank + Cash In - Cash Out - Payouts)</span>
                       <span className="text-white font-bold">{formatMoney(expectedDrawer)}</span>
                     </div>
 

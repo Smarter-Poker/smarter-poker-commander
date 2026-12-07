@@ -262,6 +262,7 @@ async function handleUpdate(req, res) {
     const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : true;
 
     let targetPlayerId = null;
+    let targetMemberId = null;
     let candidateIds = [];
 
     if (caller.mode === 'staff') {
@@ -292,6 +293,7 @@ async function handleUpdate(req, res) {
         });
       }
       targetPlayerId = resolved.canonicalId;
+      targetMemberId = resolved.member.id;
       candidateIds = resolved.candidateIds;
     } else {
       targetPlayerId = caller.user.id;
@@ -328,6 +330,9 @@ async function handleUpdate(req, res) {
       .from('commander_spending_limits')
       .upsert({
         player_id: targetPlayerId,
+        // Room members have no platform profile; the row is tied to the member
+        // (migration 20261207210000_commander_rg_rows_for_room_members.sql).
+        member_id: targetMemberId,
         ...parsed,
         enabled,
         updated_at: new Date().toISOString()

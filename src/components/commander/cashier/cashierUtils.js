@@ -52,7 +52,17 @@ export function resolveTxType(tx) {
   const notes = String(tx.notes || '');
   if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
   if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  if (notes.startsWith('[PROMO PAYOUT]')) return 'promo_payout';
   return tx.type || 'buy_in';
+}
+
+/** A ledger note as staff should read it: internal ids and kind tags removed. */
+export function displayTxNotes(notes) {
+  return String(notes || '')
+    .replace(/\s*\[(MEMBER|IDEM|PAID_BY|SRC):[^\]]*\]/gi, '')
+    .replace(/^\s*\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\]\s*/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 }
 
 const TX_META = {
@@ -104,6 +114,13 @@ const TX_META = {
     label: 'Table Credit',
     sign: '+',
     tone: 'cobalt',
+  },
+  promo_payout: {
+    title: 'Promotion Payout Receipt',
+    heading: 'PROMO PAYOUT',
+    label: 'Promotion Payout',
+    sign: '-',
+    tone: 'crimson',
   },
   void: {
     title: 'Void / Refund Receipt',
@@ -187,6 +204,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   const clientMemberships = sumType(['membership']);
   const clientChipFills = sumType(['chip_fill']);
   const clientTableCredits = sumType(['table_credit']);
+  const clientPromoPayouts = sumType(['promo_payout']);
   const clientVoidTotal = roundMoney(voided.reduce((acc, t) => acc + (parseFloat(t.amount) || 0), 0));
 
   let clientCashIn = 0;
@@ -194,6 +212,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   let clientCompIn = 0;
   let clientOtherIn = 0;
   let clientCashOutCash = 0;
+  let clientPromoPayoutCash = 0;
 
   for (const t of active) {
     const type = resolveTxType(t);
@@ -206,6 +225,8 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
       else clientOtherIn += amt;
     } else if (type === 'cash_out') {
       if (method === 'cash') clientCashOutCash += amt;
+    } else if (type === 'promo_payout') {
+      if (method === 'cash') clientPromoPayoutCash += amt;
     }
   }
 
@@ -218,6 +239,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   const memberships = s?.total_memberships !== undefined ? roundMoney(s.total_memberships) : clientMemberships;
   const chipFills = s?.total_chip_fills !== undefined ? roundMoney(s.total_chip_fills) : clientChipFills;
   const tableCredits = s?.total_table_credits !== undefined ? roundMoney(s.total_table_credits) : clientTableCredits;
+  const promoPayouts = s?.total_promo_payouts !== undefined ? roundMoney(s.total_promo_payouts) : clientPromoPayouts;
   const voidCount = s?.void_count !== undefined ? Number(s.void_count) || 0 : voided.length;
   const voidTotal = s?.void_total !== undefined ? roundMoney(s.void_total) : clientVoidTotal;
 
@@ -230,7 +252,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
   const bank = roundMoney(openingBank);
   const netCashFlow = s?.expected_cash_drawer !== undefined
     ? roundMoney(s.expected_cash_drawer)
-    : roundMoney(cashIn - cashOutCash);
+    : roundMoney(cashIn - cashOutCash - clientPromoPayoutCash);
 
   return {
     buyIns,
@@ -240,6 +262,7 @@ export function computeDrawerReconciliation(transactions = [], serverSummary = n
     memberships,
     chipFills,
     tableCredits,
+    promoPayouts,
     netTableChips: roundMoney(tableCredits - chipFills),
     voidCount,
     voidTotal,
@@ -295,8 +318,8 @@ export function buildThermalReceiptHtml(tx, options = {}) {
       extraRows.push(`<div class="row sm"><span>Expires:</span><span class="bold">${escapeHtml(tx.expires)}</span></div>`);
     }
   }
-  if (tx?.notes) {
-    extraRows.push(`<div class="row sm"><span>Notes:</span><span class="bold">${escapeHtml(tx.notes)}</span></div>`);
+  if (displayTxNotes(tx?.notes)) {
+    extraRows.push(`<div class="row sm"><span>Notes:</span><span class="bold">${escapeHtml(displayTxNotes(tx.notes))}</span></div>`);
   }
   if (tx?.voided_at && tx?.void_reason) {
     extraRows.push(`<div class="row sm"><span>Void Reason:</span><span class="bold">${escapeHtml(tx.void_reason)}</span></div>`);

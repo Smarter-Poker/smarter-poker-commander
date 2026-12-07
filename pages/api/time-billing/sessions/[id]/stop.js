@@ -10,6 +10,7 @@ import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -64,6 +65,8 @@ export default async function handler(req, res) {
       if (staff && staff !== true && denyCrossVenue(res, staff, session, 'Session')) {
         return;
       }
+      // No time billing writes into a business day Close Day has filed (O-6).
+      if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
 
       // Allow stopping active, paused, or meal_break sessions
       if (!['active', 'paused', 'meal_break'].includes(session.status)) {

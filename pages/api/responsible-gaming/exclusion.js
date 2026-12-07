@@ -10,6 +10,7 @@ import { guardStaff, guardManager, requireAuth } from '../../../src/lib/commande
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -40,6 +41,7 @@ function sanitizeId(raw) {
 
 function classifyExclusion(ex, nowMs) {
   if (ex.lifted_at || ex.exclusion_status === 'lifted') return 'lifted';
+  if (ex.exclusion_status === 'expired') return 'expired';
   if (ex.expires_at) {
     const expMs = new Date(ex.expires_at).getTime();
     if (Number.isFinite(expMs) && expMs <= nowMs) return 'expired';
@@ -113,7 +115,7 @@ async function handleList(req, res) {
       supabase
         .from('commander_self_exclusions')
         .select('*')
-        .or(`venue_id.eq.${safeVenueId},venue_id.is.null,scope.eq.network`)
+        .or(`venue_id.eq.${safeVenueId},scope.eq.network`)
         .order('created_at', { ascending: false })
         .limit(500),
       supabase
@@ -132,11 +134,10 @@ async function handleList(req, res) {
     if (membersCountRes.error) throw membersCountRes.error;
     if (bannedMembersRes.error) throw bannedMembersRes.error;
 
-    const rawExclusions = (exclusionsRes.data || []).filter((ex) => {
-      if (ex.venue_id === null || ex.venue_id === undefined) return true;
-      if (ex.scope === 'network') return true;
-      return String(ex.venue_id) === String(venueId);
-    });
+    // A row applies here when it is network-wide or names this room. A
+    // venue-scoped row with no room (seed rows from January) belongs to no
+    // room; it used to be shown and enforced in every room (QA 2026-12-07).
+    const rawExclusions = (exclusionsRes.data || []).filter((ex) => exclusionAppliesToVenue(ex, venueId));
 
     // 2. Resolve player names across commander_members (by id) and profiles.
     const playerIds = Array.from(new Set(rawExclusions.map((e) => e.player_id).filter(Boolean).map(String)));
@@ -352,7 +353,10 @@ async function handleCreate(req, res) {
         });
       }
 
-      const canonicalPlayerId = memberRecord?.user_id || memberRecord?.id || rawTargetId;
+      // A room member has no platform profile: the row is keyed by the member
+      // id (player_id) and tied to the member (member_id). See migration
+      // 20261207210000_commander_rg_rows_for_room_members.sql.
+      const canonicalPlayerId = memberRecord?.id || rawTargetId;
 
       let expires_at = null;
       if (!isPermanent) {
@@ -365,6 +369,7 @@ async function handleCreate(req, res) {
         .from('commander_self_exclusions')
         .insert({
           player_id: canonicalPlayerId,
+          member_id: memberRecord?.id || null,
           exclusion_type: exclusionType,
           scope,
           venue_id: scope === 'network' ? null : venueId,

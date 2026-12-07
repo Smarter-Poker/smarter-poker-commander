@@ -24,6 +24,7 @@ import {
 } from '../../src/lib/commander/apiShape';
 import { escapeCsvCell } from '../../src/lib/commander/reportExport';
 import { businessDateKey, addDaysToKey } from '../../src/lib/commander/businessDate';
+import { displayTxNotes } from '../../src/components/commander/cashier/cashierUtils';
 
 const LEDGER_TITLE = 'Arena Ledger';
 const LEDGER_SUMMARY =
@@ -127,7 +128,7 @@ function buildDetailPills(entry) {
   if (d.comp_category) pills.push(d.comp_category);
   if (d.action_category) pills.push(d.action_category);
   if (d.void_reason) pills.push(`Void: ${d.void_reason}`);
-  if (d.notes) pills.push(String(d.notes).slice(0, 60));
+  if (displayTxNotes(d.notes)) pills.push(displayTxNotes(d.notes).slice(0, 60));
   return pills;
 }
 

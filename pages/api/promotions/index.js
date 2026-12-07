@@ -12,6 +12,8 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
+import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
+import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 
 let _supabase = null;
 function getSupabase() {
@@ -286,8 +288,22 @@ async function handleJackpotMutation(req, res, staff) {
           });
         if (awardErr) {
           console.warn('[promotions] BBJ award insert warning:', awardErr.message || awardErr);
+        } else {
+          await recomputePromotionTotals(getSupabase(), body.promotion_id, 'promotions:bbj', resolvedVenueId);
         }
       }
+
+      // The jackpot is paid out of the cage: one cage row for the payout so
+      // the drawer reconciles (QA 2026-12-07: BBJ payouts left no cage row).
+      const cagePayout = await recordPromoPayout(getSupabase(), {
+        venueId: existing.venue_id,
+        amount: totalPayout,
+        playerName: String(body.loser_name || body.winner_name || 'Bad Beat Jackpot').trim(),
+        label: `Bad Beat Jackpot${body.table_number ? ` Table ${body.table_number}` : ''}`,
+        sourceKey: `bbj:${jackpot_id}:${Date.now()}`,
+        staffId: staff.id || null,
+        tableNumber: body.table_number,
+      });
 
       const split = {
         total_payout: totalPayout,
@@ -303,7 +319,8 @@ async function handleJackpotMutation(req, res, staff) {
         success: true,
         jackpot: updated,
         split,
-        data: { jackpot: updated, split },
+        cage_recorded: cagePayout.recorded,
+        data: { jackpot: updated, split, cage_recorded: cagePayout.recorded },
         message: `Jackpot Paid Out ($${totalPayout.toLocaleString()}) And Reset To $${resetAmount.toLocaleString()}`,
       });
     }

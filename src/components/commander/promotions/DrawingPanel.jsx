@@ -1,0 +1,313 @@
+/**
+ * Virtual Drawings panel (Promotions > Drawings tab).
+ * Table Captain parity, QA 2026-12-07 O-11. Entries per member (manual or
+ * earned from seat time), a fair cryptographic draw recorded with its seed,
+ * the time and who drew it, and the winner paid through the award Pay path
+ * (which records the cage payout).
+ */
+import { useState, useEffect, useCallback } from 'react';
+import { Ticket, Shuffle, Trash2, Loader2, Plus, Clock, DollarSign } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, asArray, readJson } from '../../../lib/commander/apiShape';
+
+function errText(json, fallback) {
+  const e = json?.error;
+  if (typeof e === 'string') return e;
+  return e?.message || fallback;
+}
+
+function money(n) {
+  const v = Number(n) || 0;
+  return `$${v.toLocaleString('en-US')}`;
+}
+
+export default function DrawingPanel({ promotions = [], venueId, canDraw = false, onChanged }) {
+  const drawings = promotions.filter((p) => p.promotion_type === 'drawing');
+  const [selectedId, setSelectedId] = useState('');
+  const [state, setState] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState([]);
+  const [walkInName, setWalkInName] = useState('');
+  const [tickets, setTickets] = useState('1');
+  const [awards, setAwards] = useState([]);
+
+  useEffect(() => {
+    if (!selectedId && drawings.length > 0) setSelectedId(drawings[0].id);
+  }, [drawings, selectedId]);
+
+  const load = useCallback(async () => {
+    if (!selectedId) return;
+    setLoading(true);
+    try {
+      const [res, awRes] = await Promise.all([
+        commanderFetch(`/api/commander/promotions/${selectedId}/drawing`),
+        commanderFetch(`/api/commander/promotions/${selectedId}/awards?limit=50`),
+      ]);
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) throw new Error(errText(json, 'Could Not Load The Drawing'));
+      setState(apiData(json));
+      const awJson = await readJson(awRes);
+      setAwards(awRes.ok ? asArray(apiData(awJson).awards) : []);
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2 || !venueId) { setResults([]); return undefined; }
+    const t = setTimeout(async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/members/search?q=${encodeURIComponent(q)}&limit=8&venue_id=${encodeURIComponent(venueId)}`);
+        const json = await readJson(res);
+        setResults(asArray(apiData(json)).filter((m) => !m._is_staff));
+      } catch { setResults([]); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [query, venueId]);
+
+  const act = async (action, body = {}, label = action) => {
+    setBusy(label);
+    setMsg(null);
+    try {
+      const res = await commanderFetch(`/api/commander/promotions/${selectedId}/drawing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...body }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) throw new Error(errText(json, 'Drawing Action Failed'));
+      setState(apiData(json));
+      setMsg({ ok: true, text: json.message || 'Saved' });
+      if (action === 'draw') { await load(); onChanged?.(); }
+      return true;
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+      return false;
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const payAward = async (awardId) => {
+    setBusy(`pay-${awardId}`);
+    setMsg(null);
+    try {
+      const res = await commanderFetch(`/api/commander/promotions/${selectedId}/awards/${awardId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pay' }),
+      });
+      const json = await readJson(res);
+      if (!res.ok || !json?.success) throw new Error(errText(json, 'Payout Failed'));
+      setMsg({ ok: true, text: 'Winner Paid And Recorded In The Cage' });
+      await load();
+      onChanged?.();
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+    } finally {
+      setBusy('');
+    }
+  };
+
+  if (drawings.length === 0) {
+    return (
+      <div className="cmd-panel p-6 text-center text-[#BDD0E2]">
+        <Ticket className="w-8 h-8 mx-auto mb-2 text-[#86DAFF]" aria-hidden="true" />
+        <p className="text-sm">No Drawing Promotions Yet. Create A Promotion With The Type Drawing To Run One Here.</p>
+      </div>
+    );
+  }
+
+  const awardById = Object.fromEntries(awards.map((a) => [a.id, a]));
+  const lastDraw = state?.draws?.[0] || null;
+
+  return (
+    <div className="space-y-4">
+      <div className="cmd-panel p-4 space-y-3">
+        <label htmlFor="drawing-select" className="block text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Drawing</label>
+        <select
+          id="drawing-select"
+          value={selectedId}
+          onChange={(e) => { setSelectedId(e.target.value); setState(null); setMsg(null); }}
+          className="w-full px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm"
+        >
+          {drawings.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        {state && (
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">{`${state.entries.length} ${state.entries.length === 1 ? 'Entry' : 'Entries'}`}</span>
+            <span className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">{`${state.total_tickets} ${state.total_tickets === 1 ? 'Ticket' : 'Tickets'}`}</span>
+            <span className="px-2.5 py-1 rounded-full bg-[#132A42] border border-[#445E77] text-[#F2F7FF]">{`Prize ${money(state.promotion?.prize_value)}`}</span>
+          </div>
+        )}
+      </div>
+
+      {msg && (
+        <div role={msg.ok ? 'status' : 'alert'} className={`rounded-xl p-3 text-sm border ${msg.ok ? 'bg-[#31A24C]/10 border-[#31A24C]/40 text-[#BBF7D0]' : 'bg-[#EF4444]/10 border-[#EF4444]/40 text-[#FCA5A5]'}`}>{msg.text}</div>
+      )}
+
+      {loading && !state ? (
+        <div className="flex justify-center py-8"><Loader2 className="w-8 h-8 animate-spin text-[#86DAFF]" /></div>
+      ) : state && (
+        <>
+          <div className="cmd-panel p-4 space-y-3">
+            <h3 className="text-sm font-bold text-[#F2F7FF]">Add Entries</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_96px] gap-2">
+              <input
+                aria-label="Search Member"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search Member By Name, Phone Or Member Number"
+                className="px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0]"
+              />
+              <input
+                aria-label="Tickets"
+                type="number"
+                min="1"
+                value={tickets}
+                onChange={(e) => setTickets(e.target.value)}
+                className="px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm"
+              />
+            </div>
+            {results.length > 0 && (
+              <ul className="space-y-1">
+                {results.map((m) => (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      disabled={!!busy}
+                      onClick={async () => { if (await act('add_entry', { member_id: m.id, tickets: Number(tickets) || 1 }, 'add')) { setQuery(''); setResults([]); } }}
+                      className="w-full min-h-[44px] text-left px-3 py-2 rounded-lg bg-[#0A1829] border border-[#445E77] text-sm text-[#F2F7FF] hover:border-[#1981EC] disabled:opacity-50"
+                    >
+                      {`${m.first_name || ''} ${m.last_name || ''}`.trim() || m.name || 'Member'}
+                      {m.member_number ? <span className="text-[#9FB3C8]">{` - ${m.member_number}`}</span> : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+              <input
+                aria-label="Walk-In Player Name"
+                value={walkInName}
+                onChange={(e) => setWalkInName(e.target.value)}
+                placeholder="Or Type A Walk-In Player Name"
+                className="px-3 py-2.5 bg-[#132A42] border border-[#5A7590] rounded-xl text-white text-sm placeholder-[#93A9C0]"
+              />
+              <button
+                type="button"
+                disabled={!!busy || !walkInName.trim()}
+                onClick={async () => { if (await act('add_entry', { player_name: walkInName.trim(), tickets: Number(tickets) || 1 }, 'add')) setWalkInName(''); }}
+                className="cmd-btn cmd-btn-secondary min-h-[44px] px-4 text-sm inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" /> Add Tickets
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={!!busy}
+                onClick={() => act('add_qualifying', {}, 'qualify')}
+                className="cmd-btn cmd-btn-secondary min-h-[44px] px-4 text-sm inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                {busy === 'qualify' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Clock className="w-4 h-4" aria-hidden="true" />}
+                Add Tickets From Seat Time
+              </button>
+              <span className="text-xs text-[#9FB3C8]">{`One Ticket Per ${state.hours_per_ticket} ${Number(state.hours_per_ticket) === 1 ? 'Hour' : 'Hours'} Played In The Drawing Window`}</span>
+            </div>
+          </div>
+
+          <div className="cmd-panel p-4">
+            <h3 className="text-sm font-bold text-[#F2F7FF] mb-2">Entries</h3>
+            {state.entries.length === 0 ? (
+              <p className="text-sm text-[#9FB3C8]">No Entries Yet.</p>
+            ) : (
+              <ul className="divide-y divide-[#2A4560]">
+                {state.entries.map((e) => (
+                  <li key={e.key} className="flex items-center justify-between gap-2 py-2">
+                    <div className="min-w-0">
+                      <p className="text-sm text-[#F2F7FF] truncate">{e.player_name}</p>
+                      <p className="text-xs text-[#9FB3C8]">{`${e.tickets} ${e.tickets === 1 ? 'Ticket' : 'Tickets'} (${e.manual_tickets || 0} Added, ${e.qualifying_tickets || 0} From Seat Time)${e.member_id ? '' : ' - Walk-In'}`}</p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${e.player_name}`}
+                      disabled={!!busy}
+                      onClick={() => act('remove_entry', { key: e.key }, `rm-${e.key}`)}
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#FCA5A5] hover:bg-[#EF4444]/10 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="cmd-panel p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[#F2F7FF]">Draw A Winner</h3>
+              <button
+                type="button"
+                disabled={!!busy || !canDraw || state.total_tickets === 0}
+                onClick={() => act('draw', {}, 'draw')}
+                className="min-h-[44px] px-4 rounded-xl bg-[#10B981] text-[#040D18] text-sm font-bold inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                {busy === 'draw' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Shuffle className="w-4 h-4" aria-hidden="true" />}
+                Draw Winner
+              </button>
+            </div>
+            {!canDraw && <p className="text-xs text-[#9FB3C8]">An Owner Or Manager Draws The Winner.</p>}
+            {lastDraw && (
+              <div className="rounded-xl border border-[#10B981]/40 bg-[#10B981]/10 p-4 text-center">
+                <p className="text-xs text-[#BDD0E2] uppercase tracking-wider">Latest Winner</p>
+                <p className="text-2xl font-bold text-[#F2F7FF] mt-1">{lastDraw.winner?.player_name}</p>
+                <p className="text-sm text-[#BDD0E2] mt-1">{`${money(lastDraw.prize_value)} - Ticket ${lastDraw.ticket_index + 1} Of ${lastDraw.total_tickets}`}</p>
+              </div>
+            )}
+            {state.draws.length > 0 && (
+              <ul className="divide-y divide-[#2A4560]">
+                {state.draws.map((d) => {
+                  const award = d.award_id ? awardById[d.award_id] : null;
+                  const paid = award?.status === 'paid';
+                  return (
+                    <li key={d.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm text-[#F2F7FF]">{`${d.winner?.player_name} - ${money(d.prize_value)}`}</p>
+                        <p className="text-[11px] text-[#9FB3C8] break-all">
+                          {`Drawn ${new Date(d.drawn_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })} By ${d.drawn_by_name} - Ticket ${d.ticket_index + 1} Of ${d.total_tickets} - Seed ${d.seed}`}
+                        </p>
+                      </div>
+                      {award && (paid ? (
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#31A24C]/15 text-[#31A24C] font-semibold">Paid</span>
+                      ) : award.status === 'void' ? (
+                        <span className="text-xs px-2.5 py-1 rounded-full bg-[#132A42] text-[#9FB3C8] font-semibold">Voided</span>
+                      ) : canDraw ? (
+                        <button
+                          type="button"
+                          disabled={!!busy}
+                          onClick={() => payAward(award.id)}
+                          className="min-h-[44px] px-3 rounded-xl bg-[#1981EC] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                        >
+                          <DollarSign className="w-4 h-4" aria-hidden="true" /> Pay Winner
+                        </button>
+                      ) : null)}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

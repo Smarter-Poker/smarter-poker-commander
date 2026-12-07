@@ -11,6 +11,7 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { CASH_TX_PAYMENT_METHODS } from '../../../../../src/lib/commander/paymentMethods';
+import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -105,6 +106,8 @@ export default async function handler(req, res) {
       if (denyCrossVenue(res, staff, session, 'Session')) {
         return;
       }
+      // No time billing writes into a business day Close Day has filed (O-6).
+      if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
 
       // Derive actor exclusively from verified staff session or signed override (never raw req.body)
       const resolvedActor = await resolveVerifiedActor(req, staff);

@@ -46,7 +46,7 @@ const TIER_LABELS = {
   monthly: 'Monthly',
   yearly: 'Yearly',
   vip: 'VIP',
-  standard: 'Standard',
+  standard: 'No Plan',
 };
 const STATUS_COLORS = {
   active: '#31A24C',
@@ -550,6 +550,7 @@ export default function MembersPage() {
                     className="px-3 py-2 bg-[#0A1829] border border-[#445E77] rounded-lg text-[#F2F7FF] text-sm"
                   >
                     <option value="">All Tiers</option>
+                    <option value="standard">No Plan</option>
                     <option value="daily">Daily</option>
                     <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>

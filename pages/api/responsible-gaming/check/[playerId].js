@@ -15,6 +15,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -39,10 +40,7 @@ function isExclusionActiveForVenue(exclusion, safeVenueId, nowMs) {
     const expMs = new Date(exclusion.expires_at).getTime();
     if (Number.isFinite(expMs) && expMs <= nowMs) return false;
   }
-  if (!safeVenueId) return true;
-  if (exclusion.venue_id === null || exclusion.venue_id === undefined) return true;
-  if (exclusion.scope === 'network') return true;
-  return String(exclusion.venue_id) === String(safeVenueId);
+  return exclusionAppliesToVenue(exclusion, safeVenueId || null);
 }
 
 // Auth: STAFF on EVERY method, reads included.

@@ -8,6 +8,8 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { exclusionAppliesToVenue } from '../../../../src/lib/commander/selfExclusionGuard';
+import { refuseIfDayClosed } from '../../../../src/lib/commander/closedDayGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -115,6 +117,8 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'POST') {
+        // No time billing writes into a business day Close Day has filed (O-6).
+        if (await refuseIfDayClosed(getSupabase(), res, staff.venue_id)) return;
         const {
           player_name,
           member_id,
@@ -183,8 +187,7 @@ export default async function handler(req, res) {
               const expMs = new Date(ex.expires_at).getTime();
               if (Number.isFinite(expMs) && expMs <= nowMs) return false;
             }
-            if (ex.venue_id === null || ex.venue_id === undefined || ex.scope === 'network') return true;
-            return String(ex.venue_id) === String(staff.venue_id);
+            return exclusionAppliesToVenue(ex, staff.venue_id);
           });
 
           if (hasActiveExclusion) {

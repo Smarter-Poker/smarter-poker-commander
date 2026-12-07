@@ -18,6 +18,7 @@ import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summa
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../src/lib/commander/tournamentMoney';
 import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
 
 let _supabase = null;
 function getSupabase() {
@@ -41,10 +42,11 @@ function classifyCashTxType(tx) {
   const notes = String(tx.notes || '');
   if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
   if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  if (notes.startsWith(PROMO_PAYOUT_PREFIX)) return 'promo_payout';
   return tx.type || 'buy_in';
 }
 
-function buildCageZReport(rows) {
+export function buildCageZReport(rows, openingBank = 0) {
   const normalized = (rows || []).map((tx) => ({
     ...tx,
     type: classifyCashTxType(tx),
@@ -58,6 +60,7 @@ function buildCageZReport(rows) {
   const cashOuts = active.filter((t) => t.type === 'cash_out');
   const chipFills = active.filter((t) => t.type === 'chip_fill');
   const tableCredits = active.filter((t) => t.type === 'table_credit');
+  const promoPayouts = active.filter((t) => t.type === 'promo_payout');
 
   const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
 
@@ -86,9 +89,18 @@ function buildCageZReport(rows) {
     if (method === 'cash') cashOutPaidCash += amt;
   }
 
+  let promoPayoutCash = 0;
+  for (const t of promoPayouts) {
+    if (String(t.payment_method || 'cash').toLowerCase() === 'cash') promoPayoutCash += parseFloat(t.amount) || 0;
+  }
+
   cashIn = roundMoney(cashIn);
   cashOutPaidCash = roundMoney(cashOutPaidCash);
-  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash);
+  promoPayoutCash = roundMoney(promoPayoutCash);
+  const bank = roundMoney(openingBank);
+  // The drawer starts the day with the opening bank recorded at Open Day
+  // (QA 2026-12-07: the bank was recorded and then never used).
+  const expectedCashDrawer = roundMoney(bank + cashIn - cashOutPaidCash - promoPayoutCash);
 
   return {
     total_buy_ins: totalBuyIns,
@@ -101,6 +113,10 @@ function buildCageZReport(rows) {
     total_chip_fills: sum(chipFills),
     total_table_credits: sum(tableCredits),
     net_drop: roundMoney(totalBuyIns - totalCashOuts),
+    total_promo_payouts: sum(promoPayouts),
+    promo_payout_count: promoPayouts.length,
+    promo_payout_cash: promoPayoutCash,
+    opening_bank: bank,
     void_count: voided.length,
     void_total: sum(voided),
     expected_cash_drawer: expectedCashDrawer,
@@ -109,6 +125,19 @@ function buildCageZReport(rows) {
     other_in: roundMoney(otherIn),
     cash_out_cash: cashOutPaidCash,
   };
+}
+
+/**
+ * The opening cage bank Open Day recorded for this business day, or null when
+ * the day was not opened through Open Day (then the drawer starts at $0).
+ */
+export const OPEN_GAME_STATUSES = ['running', 'breaking', 'waiting'];
+
+export function openingBankForDay(settingsRow, dayKey) {
+  const rec = settingsRow?.desk_customization?.tc_config?.last_open_day;
+  if (!rec || rec.business_date !== dayKey) return null;
+  const n = Number(rec.opening_bank);
+  return Number.isFinite(n) && n >= 0 ? roundMoney(n) : null;
 }
 
 // Auth: GET requires any authenticated staff; POST requires manager/owner role.
@@ -200,13 +229,14 @@ async function forceCloseRoom(req, res, staff) {
       console.warn('[close-day] Room snapshot skipped:', snapshotErr?.message || snapshotErr);
     }
 
-    // 1. Close all active games for this venue ('breaking' games are live too;
-    // they were left open by an old filter that named a status the table never had).
+    // 1. Close every open game for this venue: 'running', 'breaking' and
+    // 'waiting' (open with a list but not yet dealing). Leaving 'waiting'
+    // out reported "0 Games Closed" while a game was still open (QA 2026-12-07).
     const { data: closedGames, error: gamesErr } = await supabase
       .from('commander_games')
       .update({ status: 'closed', closed_at: nowIso })
       .eq('venue_id', venueId)
-      .in('status', ['running', 'breaking'])
+      .in('status', OPEN_GAME_STATUSES)
       .select('id');
     if (gamesErr) throw gamesErr;
     counts.games_closed = (closedGames || []).length;
@@ -864,7 +894,7 @@ async function listCloses(req, res, staff) {
           .limit(50),
         supabase
           .from('commander_venue_settings')
-          .select('room_open')
+          .select('room_open, desk_customization')
           .eq('venue_id', venueId)
           .maybeSingle(),
       ]);
@@ -885,7 +915,9 @@ async function listCloses(req, res, staff) {
         }
       }
 
-      const cage = buildCageZReport(cashRes.data || []);
+      const openingBank = openingBankForDay(settingsRes.data, todayKey);
+      const cage = buildCageZReport(cashRes.data || [], openingBank ?? 0);
+      cage.opening_bank_recorded = openingBank !== null;
 
       // Tournament fees & buy-ins (PIN-safe)
       const todayTourneys = tourneysTodayRes.data || [];

@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
+import { recordAwardCagePayout } from '../../../../src/lib/commander/cageTags';
 
 let _supabase = null;
 function getSupabase() {
@@ -180,6 +181,10 @@ async function createAward(req, res, promotionId, staff) {
       .maybeSingle();
 
     if (error) throw error;
+
+    if (status === 'paid' && award) {
+      await recordAwardCagePayout(getSupabase(), { ...award, staffId: staff.id || null });
+    }
 
     // Counters come from the award rows (see promotionTotals.js).
     await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards', promotion.venue_id);

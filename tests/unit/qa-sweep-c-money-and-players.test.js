@@ -126,7 +126,7 @@ describe('C-9 cage money is not readable by dealer sessions', () => {
 describe('C-10 analytics rollup ignores chip fills and table credits', () => {
   it('tagged chip movements are skipped before cash in/out is summed', () => {
     const s = src('pages/api/analytics/daily.js');
-    expect(s).toContain("/^\\[(CHIP FILL|TABLE CREDIT)\\]/");
+    expect(s).toContain("/^\\[(CHIP FILL|TABLE CREDIT|PROMO PAYOUT)\\]/");
   });
 });
 

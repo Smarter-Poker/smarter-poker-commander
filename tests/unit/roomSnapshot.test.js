@@ -82,7 +82,9 @@ describe('close day room snapshot', () => {
     const src = fs.readFileSync('pages/api/close-day.js', 'utf8');
     expect(src.indexOf('captureRoomSnapshot(supabase, venueId, nowIso)')).toBeGreaterThan(0);
     expect(src.indexOf('captureRoomSnapshot(supabase, venueId, nowIso)')).toBeLessThan(src.indexOf(".update({ status: 'closed', closed_at: nowIso })"));
-    expect(src).toMatch(/\.in\('status', \['running', 'breaking'\]\)\s*\.select\('id'\);\s*if \(gamesErr\)/);
+    // QA wave 2 E: 'waiting' games are open too (Force Close reported 0 closed).
+    expect(src).toMatch(/\.in\('status', OPEN_GAME_STATUSES\)\s*\.select\('id'\);\s*if \(gamesErr\)/);
+    expect(src).toContain("export const OPEN_GAME_STATUSES = ['running', 'breaking', 'waiting'];");
     expect(src).toMatch(/action === 'restore_room'/);
   });
 });

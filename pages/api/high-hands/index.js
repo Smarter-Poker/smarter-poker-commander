@@ -9,7 +9,8 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { businessDayRange, businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { businessDayRange } from '../../../src/lib/commander/businessDate';
+import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 
@@ -121,31 +122,11 @@ async function listHighHands(req, res, staff) {
 
     // Get current high hand scoped to the active interval (after last_period_closed_at / period_started_at,
     // floored at today's venue business day start) and excluding already-paid winning hands.
-    const todayStart = businessDayStartISO(new Date(), timeZone);
-    let intervalStart = todayStart;
-    try {
-      let promoQuery = getSupabase()
-        .from('commander_promotions')
-        .select('id, settings')
-        .eq('venue_id', resolvedVenueId)
-        .eq('promotion_type', 'high_hand')
-        .eq('status', 'active')
-        .limit(1);
-      if (promotion_id) {
-        promoQuery = getSupabase()
-          .from('commander_promotions')
-          .select('id, settings')
-          .eq('venue_id', resolvedVenueId)
-          .eq('id', promotion_id)
-          .limit(1);
-      }
-      const { data: activePromoRows } = await promoQuery;
-      const promoSettings = activePromoRows?.[0]?.settings;
-      const periodCutoff = promoSettings?.period_started_at || promoSettings?.last_period_closed_at || null;
-      if (periodCutoff && !Number.isNaN(new Date(periodCutoff).getTime()) && new Date(periodCutoff).getTime() > new Date(todayStart).getTime()) {
-        intervalStart = new Date(periodCutoff).toISOString();
-      }
-    } catch { /* fallback to business day start */ }
+    const intervalStart = await resolveHighHandIntervalStart(getSupabase(), {
+      venueId: resolvedVenueId,
+      promotionId: promotion_id || null,
+      timeZone,
+    });
 
     let verifiedQuery = getSupabase()
       .from('commander_high_hands')
@@ -159,8 +140,11 @@ async function listHighHands(req, res, staff) {
     const { data: verifiedToday, error: verifiedErr } = await verifiedQuery;
     if (verifiedErr) throw verifiedErr;
 
+    // Once a hand in this interval has been paid, the interval is awarded:
+    // Close Period must not pay the next-best hand as well (O-9).
+    const paidWinner = periodWinner(verifiedToday || []);
     const currentHigh = (verifiedToday || [])
-      .filter(h => !h.paid_at && !(typeof h.notes === 'string' && h.notes.includes('[PAID')))
+      .filter(h => !isPaidHighHand(h))
       .reduce((best, h) => {
         if (!best) return h;
         const hScore = comparableHandScore(h.hand_rank);
@@ -177,6 +161,8 @@ async function listHighHands(req, res, staff) {
       high_hands: enrichedList,
       current_high: enrichedCurrent,
       interval_start: intervalStart,
+      period_awarded: Boolean(paidWinner),
+      period_winner: enrichHighHandRow(paidWinner),
       total: count ?? enrichedList.length,
       limit,
       offset,
@@ -184,6 +170,8 @@ async function listHighHands(req, res, staff) {
         high_hands: enrichedList,
         current_high: enrichedCurrent,
         interval_start: intervalStart,
+        period_awarded: Boolean(paidWinner),
+        period_winner: enrichHighHandRow(paidWinner),
         total: count ?? enrichedList.length,
       },
     });

@@ -381,6 +381,7 @@ export default function HighHands() {
 
   const [highHands, setHighHands] = useState([]);
   const [currentHigh, setCurrentHigh] = useState(null);
+  const [periodWinner, setPeriodWinner] = useState(null);
   const [activePromo, setActivePromo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -461,6 +462,8 @@ export default function HighHands() {
         const cur = hhJson.current_high || hhData.current_high || null;
         setHighHands(list);
         setCurrentHigh(cur);
+        const awarded = Boolean(hhJson.period_awarded ?? hhData.period_awarded);
+        setPeriodWinner(awarded ? (hhJson.period_winner || hhData.period_winner || {}) : null);
       }
 
       if (promoJson) {
@@ -813,7 +816,42 @@ export default function HighHands() {
 
   // P1 Rollover Engine: Close Period & Award Winner OR Rollover Prize
   const handleClosePeriodAward = async () => {
-    if (!activePromo || !currentHigh) return;
+    if (!activePromo) return;
+    // The interval's winner was already paid from its row: close the period
+    // and start the next one without paying a second hand (O-9).
+    if (periodWinner) {
+      const ok = await requestConfirm({
+        title: 'Close Period',
+        message: `${periodWinner.player_name || 'The Winner'} Was Already Paid For This Period. Close It And Start The Next Interval?`,
+        confirmLabel: 'Close Period',
+      });
+      if (!ok) return;
+      setPeriodBusy(true);
+      try {
+        const closedAt = new Date().toISOString();
+        const promoRes = await commanderFetch(`/api/commander/promotions/${activePromo.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            settings: { ...promoSettings, current_rollover: 0, last_period_closed_at: closedAt, period_started_at: closedAt },
+          }),
+        });
+        if (!promoRes.ok) {
+          const pJson = await readJson(promoRes);
+          setMessage({ type: 'error', text: extractError(pJson, 'Failed To Close Period') });
+          return;
+        }
+        setMessage({ type: 'success', text: 'Period Closed. No Second Payout Was Made.' });
+        broadcastChange('settings');
+        fetchData();
+      } catch (err) {
+        setMessage({ type: 'error', text: err?.message || 'Failed To Close Period' });
+      } finally {
+        setPeriodBusy(false);
+      }
+      return;
+    }
+    if (!currentHigh) return;
     const awardAmount = activePrizePool > 0 ? activePrizePool : Number(currentHigh.prize_amount || 0);
     const ok = await requestConfirm({
       title: 'Close Period And Award Winner',
@@ -833,6 +871,7 @@ export default function HighHands() {
           action: 'pay',
           prize_amount: awardAmount > 0 ? awardAmount : undefined,
           promotion_id: activePromo.id,
+          close_period: true,
         }),
       });
       const payJson = await readJson(payRes);
@@ -1161,7 +1200,7 @@ export default function HighHands() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    {currentHigh && (
+                    {(currentHigh || periodWinner) && (
                       <button
                         type="button"
                         onClick={handleClosePeriodAward}
@@ -1169,7 +1208,7 @@ export default function HighHands() {
                         className="min-h-[44px] px-3.5 rounded-xl bg-[#10B981] text-[#040D18] text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <Trophy className="w-4 h-4" />
-                        Close Period And Award Winner
+                        {periodWinner ? 'Close Period (Winner Already Paid)' : 'Close Period And Award Winner'}
                       </button>
                     )}
                     <button

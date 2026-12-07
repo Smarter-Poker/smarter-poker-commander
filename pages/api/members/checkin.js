@@ -9,6 +9,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { exclusionAppliesToVenue } from '../../../src/lib/commander/selfExclusionGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -94,8 +95,7 @@ export default async function handler(req, res) {
           const expMs = new Date(ex.expires_at).getTime();
           if (Number.isFinite(expMs) && expMs <= nowMs) return false;
         }
-        if (ex.venue_id === null || ex.venue_id === undefined || ex.scope === 'network') return true;
-        return String(ex.venue_id) === String(currentMember.venue_id);
+        return exclusionAppliesToVenue(ex, currentMember.venue_id);
       });
 
       if (hasActiveExclusion) {

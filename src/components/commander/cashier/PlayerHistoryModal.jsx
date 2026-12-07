@@ -4,7 +4,7 @@
  */
 import { Users, Loader2, Receipt } from 'lucide-react';
 import { cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
-import { getTxDisplayMeta, resolveTxType, formatCurrency } from './cashierUtils';
+import { getTxDisplayMeta, resolveTxType, formatCurrency, displayTxNotes } from './cashierUtils';
 
 export default function PlayerHistoryModal({
   player,
@@ -68,7 +68,7 @@ export default function PlayerHistoryModal({
                   <div key={tx.id} className="bg-[#040D18] border border-[#445E77]/40 rounded-lg p-3 flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-[#F2F7FF] truncate">
-                        {tx.notes || meta.label}
+                        {displayTxNotes(tx.notes) || meta.label}
                       </p>
                       <p className="text-[10px] text-[#BDD0E2]">
                         {meta.label} • {cashTxPaymentMethodLabel(tx.payment_method || 'cash')} • {txDate.toLocaleDateString()} {txDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}

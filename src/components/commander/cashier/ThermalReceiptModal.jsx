@@ -14,6 +14,7 @@ import {
   resolveTxType,
   formatCurrency,
   printThermalReceipt,
+  displayTxNotes,
 } from './cashierUtils';
 
 export default function ThermalReceiptModal({ transaction, onClose, onPrintBlocked }) {
@@ -132,10 +133,10 @@ export default function ThermalReceiptModal({ transaction, onClose, onPrintBlock
                     <span className="font-bold">{merged.tier}</span>
                   </div>
                 )}
-                {merged.notes && (
+                {displayTxNotes(merged.notes) && (
                   <div className="flex justify-between gap-2">
                     <span>Notes:</span>
-                    <span className="font-bold text-right break-words max-w-[65%]">{merged.notes}</span>
+                    <span className="font-bold text-right break-words max-w-[65%]">{displayTxNotes(merged.notes)}</span>
                   </div>
                 )}
                 {merged.staff_name && (
