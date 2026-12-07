@@ -19,7 +19,8 @@ import { X, Users, Clock, Layout, Map, Bell, Trophy,
 import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
 import FloorCallAlert from './FloorCallAlert';
-import { canAccessRoute, getUpgradeTier, getTierConfig } from '../../../lib/commander/tierConfig';
+import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
+import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, isSensitiveRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { supabase } from '../../../lib/supabase';
@@ -249,6 +250,11 @@ export default function CommanderLayout({ children, title }) {
   const [clubPageId, setClubPageId] = useState(null); // Set when venue has an existing club page
   const [showUpgradeModal, setShowUpgradeModal] = useState(null); // null or { label, requiredTier }
   const [currentTier, setCurrentTier] = useState('home_game');
+  // False until this device has a recorded plan. A room whose plan is not
+  // recorded keeps every page (never lock a paying room out on a guess).
+  const [tierKnown, setTierKnown] = useState(false);
+  // Manager override active on this page (see lib/commander/staffOverride.js).
+  const [override, setOverride] = useState(null);
 
   // ── PIN SECURITY GATE STATE ──
   const [routeBlocked, setRouteBlocked] = useState(true); // Default BLOCKED until verified
@@ -353,7 +359,7 @@ export default function CommanderLayout({ children, title }) {
     } catch (e) { console.warn('[App] Handled exception:', e); }
     try {
       const sub = JSON.parse(localStorage.getItem('commander_subscription') || '{}');
-      if (sub.tier) setCurrentTier(sub.tier);
+      if (sub.tier) { setCurrentTier(sub.tier); setTierKnown(true); }
     } catch (e) { console.warn('[App] Handled exception:', e); }
     setStaffLoaded(true);
 
@@ -392,8 +398,14 @@ export default function CommanderLayout({ children, title }) {
     const role = staff.role;
     const hasAccess = canRoleAccessRoute(role, path);
     const sensitiveRoot = sensitiveRootFor(path);
-    const unlocked = sessionStorage.getItem(`pin_unlock_${path}`)
+    const liveOverride = readStaffOverride(path);
+    setOverride(liveOverride);
+    // A role that cannot open this page on its own is only let in while a
+    // manager override for this page is live; the old sessionStorage flag
+    // alone let the screen open with the terminal's own (refused) session.
+    const unlockFlag = sessionStorage.getItem(`pin_unlock_${path}`)
       || (sensitiveRoot ? sessionStorage.getItem(`pin_unlock_${sensitiveRoot}`) : null);
+    const unlocked = (hasAccess || liveOverride) ? unlockFlag : null;
     const sensitive = isSensitiveRoute(path);
 
     // Check if security gate is enabled (defaults to ON if not set)
@@ -416,7 +428,7 @@ export default function CommanderLayout({ children, title }) {
     }
 
     // For NON-sensitive routes: standard role-based check
-    if (hasAccess || unlocked === 'true') {
+    if (hasAccess || liveOverride) {
       setRouteBlocked(false);
       setGateGranted(true);
     } else {
@@ -426,6 +438,34 @@ export default function CommanderLayout({ children, title }) {
       setPinError('');
     }
   }, [staff, staffLoaded, router.asPath]);
+
+  // The override ends on time even if nobody touches the screen: drop it and
+  // reload, which puts the PIN gate back in front of the page.
+  useEffect(() => {
+    if (!override?.expires_at) return undefined;
+    const ms = Math.max(0, Number(override.expires_at) - Date.now());
+    const t = setTimeout(() => {
+      clearStaffOverride();
+      window.location.reload();
+    }, ms + 250);
+    return () => clearTimeout(t);
+  }, [override?.expires_at]);
+
+  const endOverride = () => {
+    clearStaffOverride();
+    window.location.reload();
+  };
+
+  // Plan lock on the PAGE, not only in the menu (2026-12-07 QA, D-13). A room
+  // with no recorded plan keeps every page.
+  const planFeature = NAV_ROUTE_FEATURES[router.pathname];
+  const planLocked = tierKnown && Boolean(planFeature) && !canAccessRoute(currentTier, router.pathname);
+  const planNames = planLocked
+    ? ['home_game', 'charity', 'club'].filter(t => hasFeature(t, planFeature)).map(t => getTierConfig(t)?.name).filter(Boolean)
+    : [];
+  const planPageLabel = (NAV_ITEMS.find(i => i.href === router.pathname) || {}).label
+    || String(title || '').split('|')[0].replace(/^Commander\s*-\s*/, '').trim()
+    || 'This Page';
 
   // Club Page creation reminder popup
   useEffect(() => {
@@ -606,7 +646,11 @@ export default function CommanderLayout({ children, title }) {
       const res = await fetch('/api/commander/staff/verify-pin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ venue_id: venueId, pin_code: pinInput }),
+        body: JSON.stringify({
+          venue_id: venueId,
+          pin_code: pinInput,
+          ...(canRoleAccessRoute(staff?.role, router.asPath.split('?')[0]) ? {} : { purpose: 'override' }),
+        }),
       });
       if (!res.ok) throw new Error(`Request Failed (${res.status})`);
       const data = await res.json();
@@ -632,9 +676,20 @@ export default function CommanderLayout({ children, title }) {
         sessionStorage.setItem(`pin_unlock_${path}`, 'true');
         const unlockedRoot = sensitiveRootFor(path);
         if (unlockedRoot) sessionStorage.setItem(`pin_unlock_${unlockedRoot}`, 'true');
+        setPinInput('');
+        if (!canRoleAccessRoute(staff?.role, path)) {
+          // Manager override at a lower-role terminal: this page's calls must
+          // go out as the verified manager, not as the terminal. Reload so the
+          // page reads its data again with that session from the start.
+          if (!saveStaffOverride(data.data.staff, path)) {
+            setPinError('Could Not Start The Override On This Device');
+            return;
+          }
+          window.location.reload();
+          return;
+        }
         setRouteBlocked(false);
         setGateGranted(true);
-        setPinInput('');
       } else {
         setPinError(`Access Denied - The ${verifiedRole} Role Does Not Have Permission For This Page`);
       }
@@ -651,7 +706,9 @@ export default function CommanderLayout({ children, title }) {
       setMenuOpen(false);
       router.push(item.href);
     } else {
-      const upgradeTo = getUpgradeTier(currentTier);
+      // Name the cheapest plan that includes the page (the old code named the
+      // room's CURRENT plan: "Dealers Requires The Home Game Plan").
+      const upgradeTo = getMinimumTier(NAV_ROUTE_FEATURES[item.href]);
       const upgradeConfig = upgradeTo ? getTierConfig(upgradeTo) : null;
       setShowUpgradeModal({
         label: item.label,
@@ -922,6 +979,27 @@ export default function CommanderLayout({ children, title }) {
           width: auto;
           display: block;
         }
+
+        /* ── MANAGER OVERRIDE BAR + PAGE PLAN LOCK (2026-12-07) ── */
+        .cmd-override-bar {
+          display: flex; align-items: center; justify-content: space-between; gap: 12px;
+          flex-wrap: wrap; margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px;
+          background: #0C2A4A; border: 1px solid #22D3EE; color: #F2F7FF;
+          font-size: 13px; font-weight: 700;
+        }
+        .cmd-override-end {
+          min-height: 36px; padding: 0 14px; border-radius: 10px; border: 1px solid #86DAFF;
+          background: #040D18; color: #F2F7FF; font-weight: 700; font-size: 13px; cursor: pointer;
+        }
+        .cmd-plan-lock { display: flex; justify-content: center; padding: 32px 16px 48px; }
+        .cmd-plan-lock__card { width: 100%; max-width: 440px; padding: 28px 24px; text-align: center; }
+        .cmd-plan-lock__icon {
+          width: 56px; height: 56px; border-radius: 14px; margin: 0 auto 14px;
+          display: flex; align-items: center; justify-content: center; background: #0C55C0;
+        }
+        .cmd-plan-lock__title { margin: 0 0 8px; font-size: 20px; font-weight: 800; color: #F2F7FF; }
+        .cmd-plan-lock__body { margin: 0 0 20px; font-size: 14px; line-height: 1.5; color: #BDD0E2; }
+        .cmd-plan-lock__actions { display: flex; flex-direction: column; gap: 10px; }
 
         /* ── PIN GATE MODAL ── */
         .cmd-pin-gate-overlay {
@@ -1540,7 +1618,33 @@ export default function CommanderLayout({ children, title }) {
             <CommanderEffectsProvider>
               {/* #SMARTERDESIGN page image header (2026-11-27), filled by the app. */}
               <PageHeaderSlot title={title} />
-              {children}
+              {override && (
+                <div className="cmd-override-bar" role="status">
+                  <span>
+                    Manager Override: {override.session?.display_name || 'Manager'}
+                    {' '}({String(override.session?.role || '').replace(/^./, c => c.toUpperCase())}) Until{' '}
+                    {new Date(override.expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                  </span>
+                  <button type="button" className="cmd-override-end" onClick={endOverride}>End Override</button>
+                </div>
+              )}
+              {planLocked ? (
+                <div className="cmd-plan-lock" data-plan-lock="">
+                  <div className="sd-panel cmd-plan-lock__card">
+                    <div className="cmd-plan-lock__icon" aria-hidden="true"><Crown size={28} color="#fff" /></div>
+                    <h2 className="cmd-plan-lock__title">{planPageLabel} Is Not In Your Plan</h2>
+                    <p className="cmd-plan-lock__body">
+                      {planNames.length
+                        ? <>{planPageLabel} Is Included In The <strong>{planNames.join(' And ')}</strong> {planNames.length > 1 ? 'Plans' : 'Plan'}. Change Your Plan In Plan &amp; Billing.</>
+                        : <>Change Your Plan In Plan &amp; Billing To Use {planPageLabel}.</>}
+                    </p>
+                    <div className="cmd-plan-lock__actions">
+                      <button type="button" className="sd-button sd-primary" onClick={() => router.push('/commander/settings#plan-billing')}>Plan &amp; Billing</button>
+                      <button type="button" className="sd-button" onClick={() => router.push('/commander/dashboard')}>Back To Dashboard</button>
+                    </div>
+                  </div>
+                </div>
+              ) : children}
             </CommanderEffectsProvider>
           </PushNotificationProvider>
         )}

@@ -118,10 +118,35 @@ const COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT = new Set([
   '/commander/waitlist/status/[id]',
 ]);
 
+// Screens the public or a table sees: kiosk, lobby, player/dealer tablets,
+// check-in and waitlist status links, tournament and room TV displays. They
+// get NO staff chrome and NO global site header - that header's menu reached
+// every staff page and Sign Out from a kiosk (2026-12-07 QA, A15).
+const PUBLIC_SCREEN_ROUTES = new Set([
+  '/commander/kiosk',
+  '/commander/lobby',
+  '/commander/check-in/[code]',
+  '/commander/waitlist/status/[id]',
+  '/commander/player/[tableNumber]',
+  '/commander/tablet/[tableNumber]',
+  '/commander/dealer/[tableNumber]',
+  '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
+]);
+export function isPublicScreenRoute(pathname) {
+  if (!pathname) return false;
+  // Every room TV under /commander/displays/ except the staff management page.
+  if (pathname.startsWith('/commander/displays/')) return true;
+  return PUBLIC_SCREEN_ROUTES.has(pathname);
+}
+
 export default function CommanderApp({ Component, pageProps }) {
   useEffect(() => installSingleFieldFocus(document), []);
   const router = useRouter();
-  const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname);
+  const needsAppHeader = COMMANDER_ROUTES_WITHOUT_SHARED_LAYOUT.has(router.pathname)
+    && !isPublicScreenRoute(router.pathname);
 
   // Report auth-flow failures (unhealable 401s, login/SSO completion errors)
   // to the local browser console with stable event names.

@@ -126,7 +126,7 @@ export default function BlindStructureEditor({
                 <div>
                     <p className="text-[11px] text-[#9FB3C8] uppercase tracking-wider">Levels / Breaks</p>
                     <p className="text-sm font-semibold text-white">
-                        {stats.playLevels} Levels, {stats.breakCount} Breaks
+                        {stats.playLevels} {stats.playLevels === 1 ? 'Level' : 'Levels'}, {stats.breakCount} {stats.breakCount === 1 ? 'Break' : 'Breaks'}
                     </p>
                 </div>
                 <div>

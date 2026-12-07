@@ -322,6 +322,16 @@ export default function ActivityFeed() {
         commanderFetch(`/api/commander/cashier?venue_id=${venueId}&date=${todayKey}&limit=40`).catch(() => null),
       ]);
 
+      // The activity log is the feed itself. When it is refused (403) or fails,
+      // say so; painting the other sources alone looked like a quiet room.
+      const primary = responses[0];
+      if (!primary || !primary.ok) {
+        const status = primary?.status;
+        setLoadError(status === 401 || status === 403
+          ? `You Do Not Have Access To The Activity Feed (${status})`
+          : (status ? `Could Not Load Activity Feed (${status})` : 'Could Not Load Activity Feed'));
+        return;
+      }
       const anyOk = responses.some(r => r && r.ok);
       if (!anyOk) {
         const firstStatus = responses.find(r => r)?.status;
