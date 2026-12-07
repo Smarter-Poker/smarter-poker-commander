@@ -56,3 +56,17 @@ describe('front door links', () => {
     }
   });
 });
+
+describe('dealer roster and toke payroll are manager actions', () => {
+  it('a dealer or cashier session cannot add, edit, delete dealers or finalize tokes', () => {
+    // Found live 2026-12-07: a dealer PIN session created a dealer, a cashier
+    // session deleted it, and floor, cashier and dealer each finalized a toke
+    // payroll run, all with 200.
+    const index = fs.readFileSync('pages/api/dealers/index.js', 'utf8');
+    const byId = fs.readFileSync('pages/api/dealers/[id].js', 'utf8');
+    const toke = fs.readFileSync('pages/api/dealers/toke-pool.js', 'utf8');
+    expect(index).toMatch(/req\.method !== 'GET' && denyUnlessRole\(res, staff, MANAGER_ROLES,/);
+    expect(byId).toMatch(/req\.method !== 'GET' && denyUnlessRole\(res, staff, MANAGER_ROLES,/);
+    expect(toke).toMatch(/denyUnlessRole\(res, staff, MANAGER_ROLES, 'Finalizing The Toke Pool'\)/);
+  });
+});
