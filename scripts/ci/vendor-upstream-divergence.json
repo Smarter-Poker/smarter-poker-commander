@@ -3,7 +3,7 @@
   "allowed": {
     "components/commander/shared/CommanderLayout.jsx": {
       "kind": "differs",
-      "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). Vendor-only since 2026-12-06: the Create Your Club Page reminder is offered on the dashboard to owner/manager/admin with a seven-day snooze (it opened over every screen for every role) - carry this upstream in the reconcile. Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
+      "reason": "upstream carries the #ClubButtons surface the hub uses; vendor does not ship club-buttons/. Vendor-only since 2026-11-28: the global header art is a <picture> with WebP sources (public/images/global-header/*.webp exist only in Commander; the hub has no WebP copy, so upstream keeps the plain PNG). The dashboard-only Club Page reminder (2026-12-06) is in both copies (upstream #106). Direction: reconcile by vendoring club-buttons, then UPSTREAM -> vendor, keeping the WebP <picture>.",
       "since": "2026-09-04"
     },
     "lib/gates/premiumFeatureGate.js": {
