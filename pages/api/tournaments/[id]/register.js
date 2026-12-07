@@ -496,11 +496,12 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
 
     let venueMemberId = null;
     if (body?.member_id) {
-      const { data: memberRow } = await getSupabase()
+      const { data: memberRow, error: memberErr } = await getSupabase()
         .from('commander_members')
         .select('id, venue_id')
         .eq('id', String(body.member_id))
         .maybeSingle();
+      if (memberErr) console.error('[tournaments/register] member lookup failed', memberErr.message || memberErr);
       if (memberRow && String(memberRow.venue_id) === String(tournament.venue_id)) venueMemberId = memberRow.id;
     }
 

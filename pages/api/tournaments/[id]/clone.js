@@ -170,11 +170,12 @@ export default async function handler(req, res) {
 
     let parentEvent = null;
     if (source.is_multi_day && source.parent_tournament_id) {
-      const { data: parentRow } = await getSupabase()
+      const { data: parentRow, error: parentErr } = await getSupabase()
         .from('commander_tournaments')
         .select('id, venue_id, scheduled_start')
         .eq('id', source.parent_tournament_id)
         .maybeSingle();
+      if (parentErr) console.error('[clone] Day 2 parent lookup error:', parentErr.message || parentErr);
       if (parentRow && String(parentRow.venue_id) === String(source.venue_id)) parentEvent = parentRow;
     }
 
