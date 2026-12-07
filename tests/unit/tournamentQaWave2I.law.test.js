@@ -112,3 +112,78 @@ describe('finish-position hardening: re-entered entries never hold a place', () 
     expect(sql).toMatch(/AND NOT EXISTS \(/);
   });
 });
+
+describe('B-24 a flight merge claims the tables the Day 2 field sits at', () => {
+  const src = read('pages/api/tournaments/[id]/merge-flights.js');
+  const start = src.indexOf('export function tablesToClaim(');
+  let depth = 0; let i = src.indexOf('{', start);
+  for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}') { depth--; if (depth === 0) break; } }
+  // eslint-disable-next-line no-new-func
+  const tablesToClaim = new Function(`${src.slice(start, i + 1).replace(/^export /, '')}; return tablesToClaim;`)();
+
+  it('takes free tables and tables held by the merged flights, never another live event or a running cash game', () => {
+    const room = [
+      { id: 'a', table_number: 1, tournament_id: 'day1a', mode: 'tournament', status: 'in_use' },
+      { id: 'b', table_number: 2, tournament_id: null, mode: 'tournament', status: 'available' },
+      { id: 'c', table_number: 3, tournament_id: 'other', mode: 'tournament', status: 'in_use' },
+      { id: 'd', table_number: 4, tournament_id: null, mode: 'cash', status: 'in_use' },
+      { id: 'e', table_number: 5, tournament_id: 'day2', mode: 'tournament', status: 'in_use' },
+    ];
+    const { claim, blocked } = tablesToClaim(room, [1, 2, 3, 4, 5], 'day2', ['day1a']);
+    expect(claim.map(t => t.table_number)).toEqual([1, 2]);
+    expect(blocked).toEqual([3, 4]);
+  });
+
+  it('both merge paths claim and report the tables', () => {
+    expect(src.match(/await claimDay2Tables\(/g).length).toBe(2);
+    expect(src.match(/tables_claimed: tableClaim\.claimed/g).length).toBe(2);
+  });
+});
+
+describe('B-26 the deal pop-up shows what the cage pays', () => {
+  it('the calculator rounds with the same function the API uses and sends the denomination', () => {
+    const page = read('pages/commander/td/[tournamentId]/payouts.js');
+    expect(page).toMatch(/import \{ roundPayoutsToDenomination \} from '..\/..\/..\/..\/src\/lib\/commander\/payoutRounding'/);
+    expect(page).toMatch(/amount: paidAmounts\[i\] \|\| 0/);
+    expect(page).toMatch(/denomination: dealDenomination/);
+    expect(read('pages/api/tournaments/[id]/payout.js')).toMatch(/from '..\/..\/..\/..\/src\/lib\/commander\/payoutRounding'/);
+  });
+
+  it('rounding a rounded deal again changes nothing, so Apply pays the printed numbers', async () => {
+    const { roundPayoutsToDenomination } = await import('../../src/lib/commander/payoutRounding');
+    const first = roundPayoutsToDenomination([3334, 3333, 3333], 10000, 5).amounts;
+    expect(first.reduce((a, b) => a + b, 0)).toBe(10000);
+    expect(first.slice(1).every(a => a % 5 === 0)).toBe(true);
+    expect(roundPayoutsToDenomination(first, 10000, 5).amounts).toEqual(first);
+  });
+});
+
+describe('B-07 balancing is refused while a table break is moving players', () => {
+  it('guards both handlers and disables the buttons', () => {
+    const src = read('pages/commander/td/[tournamentId]/tables.js');
+    expect(src).toMatch(/const tableBreakInProgress = actionLoading === 'break' \|\| breakExecuting;/);
+    expect(src.match(/if \(tableBreakInProgress\) \{/g).length).toBe(2);
+    expect(src.match(/tableBreakInProgress/g).length).toBeGreaterThanOrEqual(6);
+  });
+});
+
+describe('B-30 a manual break has a real countdown', () => {
+  it('start_break sets an end time, the server ends it, and the screens count it down', () => {
+    const api = read('pages/api/tournaments/[id]/clock.js');
+    expect(api).toMatch(/break_ends_at: breakEndsAt/);
+    expect(api).toMatch(/export async function endOverdueBreak/);
+    expect(api).toMatch(/breakSecondsLeft: breakSecondsLeft\(clockState, serverNowMs\)/);
+    expect(read('pages/api/tournaments/[id]/floor-view.js')).toMatch(/await endOverdueBreak\(tournament\)/);
+    expect(read('pages/commander/tournaments/[id]/clock-display.js')).toMatch(/manualBreakSeconds/);
+    expect(read('pages/commander/td/[tournamentId]/clock.js')).toMatch(/manualBreakSecondsLeft/);
+  });
+});
+
+describe('B-29 the cashier pays prizes from Results', () => {
+  it('the cashier gets a pay-only Results view with a way back to the cage', () => {
+    const src = read('pages/commander/td/[tournamentId]/results.js');
+    expect(src).toMatch(/\(getStaffData\(\) \|\| \{\}\)\.role === 'cashier'/);
+    expect(src).toMatch(/!isCompleted && !isCashier/);
+    expect(src).toMatch(/Back To Cashier/);
+  });
+});

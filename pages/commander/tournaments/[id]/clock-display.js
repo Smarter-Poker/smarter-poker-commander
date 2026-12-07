@@ -527,7 +527,8 @@ export default function ClockDisplay() {
               })),
             },
             alerts: {
-              on_break: Boolean(curBlind?.isBreak),
+              on_break: Boolean(curBlind?.isBreak) || Boolean(clockInfo.onBreak),
+              break_ends_at: clockInfo.breakEndsAt || null,
               hand_for_hand: false,
               final_table: mergedTourney.status === 'final_table',
             },
@@ -952,8 +953,14 @@ export default function ClockDisplay() {
   };
   const msgStyle = messageStyleMap[currentMessage?.type] || messageStyleMap.announcement;
 
-  const displaySeconds = seconds ?? clockState.remaining_seconds ?? 0;
   const isBreak = Boolean(alerts.on_break) || t.status === 'break';
+  // B-30 (2026-12-07): a manual break shows its own countdown instead of the
+  // frozen level timer, so the room can see when play resumes.
+  const manualBreakEndsMs = isBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
+  const manualBreakSeconds = Number.isFinite(manualBreakEndsMs) && effectiveNowMs
+    ? Math.max(0, Math.floor((manualBreakEndsMs - effectiveNowMs) / 1000))
+    : null;
+  const displaySeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
   const blindStructure = parseBlinds(t.blind_structure);
   const currentLevelIdx = clock.current_level || 0;
@@ -1359,13 +1366,13 @@ export default function ClockDisplay() {
               <div style={S.centerPanel}>
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
                   {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
-                  {isBreak && !isH4H && <div style={S.breakBanner}>BREAK</div>}
+                  {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
 
                   <div style={{ ...S.timer, color: theme.text, cursor: 'pointer' }} onClick={toggleControls}>
                     {formatClock(displaySeconds)}
                   </div>
 
-                  {clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) && (
+                  {clockState.status === 'paused' && manualBreakSeconds == null && !['scheduled', 'registration', 'registering'].includes(t.status) && (
                     <div style={S.pausedBanner}>PAUSED</div>
                   )}
                   {['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running' && (

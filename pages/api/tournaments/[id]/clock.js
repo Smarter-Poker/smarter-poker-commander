@@ -129,6 +129,9 @@ const CARRIED_CLOCK_FIELDS = [
   'current_message',
   'on_break',
   'break_started_at',
+  // B-30: a manual break has its own countdown.
+  'break_ends_at',
+  'break_minutes',
   // Final-table metadata written by final-table.js must survive subsequent clock actions.
   'final_table',
   'final_table_started_at',
@@ -294,6 +297,64 @@ export async function advanceOverdueLevel(tournament, nowMs = Date.now()) {
   }
 }
 
+/**
+ * B-30: length of a manual break in minutes. The request wins (1-120), else
+ * the first break row in the structure, else 10.
+ */
+export function manualBreakMinutes(requested, tournament) {
+  const asked = Math.floor(Number(requested));
+  if (Number.isFinite(asked) && asked >= 1) return Math.min(120, asked);
+  const structure = parseBlindStructure(tournament?.blind_structure);
+  const row = structure.find(b => b && (b.is_break || b.isBreak));
+  const fromStructure = Math.floor(Number(row?.duration ?? row?.duration_minutes));
+  if (Number.isFinite(fromStructure) && fromStructure >= 1) return Math.min(120, fromStructure);
+  return 10;
+}
+
+/** B-30: seconds left on a manual break, or null when there is none. */
+export function breakSecondsLeft(clockState, nowMs = Date.now()) {
+  if (!clockState?.on_break || !clockState.break_ends_at) return null;
+  const ends = new Date(clockState.break_ends_at).getTime();
+  if (!Number.isFinite(ends)) return null;
+  return Math.max(0, Math.floor((ends - nowMs) / 1000));
+}
+
+/** True when a manual break's countdown ran out more than the grace ago. */
+export function breakEndDue(clockState, nowMs = Date.now(), graceMs = SERVER_ADVANCE_GRACE_MS) {
+  if (!clockState?.on_break || !clockState.break_ends_at) return false;
+  const ends = new Date(clockState.break_ends_at).getTime();
+  return Number.isFinite(ends) && nowMs >= ends + graceMs;
+}
+
+/**
+ * Ends a manual break whose countdown is over, as the system, through the
+ * normal end_break action. Any clock read calls this (same idea as the level
+ * auto-advance), so the room resumes on time with no screen open.
+ */
+export async function endOverdueBreak(tournament, nowMs = Date.now()) {
+  if (!tournament?.id) return false;
+  const clockState = tournament.settings?.clock_state || null;
+  if (!breakEndDue(clockState, nowMs)) return false;
+  if (!claimServerAdvance(tournament.id, `break:${clockState.break_ends_at}`)) return false;
+  const capture = {
+    statusCode: 200, body: null, headersSent: false,
+    setHeader() { return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; this.headersSent = true; return this; },
+  };
+  try {
+    await handleClockAction(
+      { method: 'POST', headers: {}, query: { id: tournament.id }, body: { action: 'end_break', server_auto: true } },
+      capture, tournament.id,
+      { id: null, venue_id: tournament.venue_id, role: 'system', name: 'Break Timer' }
+    );
+    return capture.statusCode === 200 && capture.body?.success !== false;
+  } catch (err) {
+    console.warn('[clock.js] Server break end skipped:', err?.message || err);
+    return false;
+  }
+}
+
 // Auth: GET is PUBLIC (live clock page); POST clock actions require STAFF_WRITE.
 export default async function handler(req, res) {
   try {
@@ -434,6 +495,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
       }
     }
 
+    // B-30: a manual break whose countdown ran out ends here.
+    if (!alreadyAdvanced && await endOverdueBreak(tournament)) {
+      return getClockState(req, res, tournamentId, true);
+    }
+
     // Calculate time remaining in level anchored to a single server timestamp
     const serverNowMs = Date.now();
     let timeRemaining = 0;
@@ -567,7 +633,11 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
           isPaused: tournament.status === 'paused',
           timeRemaining: remainingSeconds, // in seconds
           levelDuration: (currentBlind?.duration ?? currentBlind?.duration_minutes ?? 0), // in minutes
-          levelStartedAt: clockState?.levelStartedAt
+          levelStartedAt: clockState?.levelStartedAt,
+          // B-30: manual break countdown for the displays.
+          onBreak: Boolean(clockState?.on_break),
+          breakEndsAt: clockState?.on_break ? (clockState.break_ends_at || null) : null,
+          breakSecondsLeft: breakSecondsLeft(clockState, serverNowMs)
         },
         // 2026-07-25 audit fix: expose the floor message stored in settings.clock_state
         // message.js stamps expires_at on every floor announcement, and this
@@ -1025,6 +1095,13 @@ async function handleClockAction(req, res, tournamentId, staff) {
           });
         }
         const breakNow = new Date().toISOString();
+        // B-30 (2026-12-07): Start Break used to only pause the clock, so the
+        // displays showed a frozen level timer and nobody knew when play
+        // resumed. A manual break now runs its own countdown (minutes from
+        // the request, else the structure's break length, else 10) and the
+        // clock resumes itself when it reaches zero.
+        const breakMinutes = manualBreakMinutes(req.body?.minutes ?? req.body?.break_minutes, tournament);
+        const breakEndsAt = new Date(Date.now() + breakMinutes * 60000).toISOString();
         if (isCurrentlyRunning) {
           updates = { status: 'paused' };
           clockState = {
@@ -1034,6 +1111,8 @@ async function handleClockAction(req, res, tournamentId, staff) {
             pausedDuration: clockState.pausedDuration || 0,
             on_break: true,
             break_started_at: breakNow,
+            break_minutes: breakMinutes,
+            break_ends_at: breakEndsAt,
             pre_break_status: tournament.status
           };
         } else {
@@ -1042,7 +1121,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
             ...clockState,
             isRunning: false,
             on_break: true,
-            break_started_at: clockState.break_started_at || breakNow
+            break_started_at: clockState.break_started_at || breakNow,
+            break_minutes: breakMinutes,
+            break_ends_at: breakEndsAt
           };
         }
         break;
@@ -1067,13 +1148,17 @@ async function handleClockAction(req, res, tournamentId, staff) {
             pausedDuration: (clockState.pausedDuration || 0) + (clockState.pausedAt ? Date.now() - new Date(clockState.pausedAt).getTime() : 0),
             on_break: false,
             break_started_at: null,
+            break_ends_at: null,
+            break_minutes: null,
             pre_break_status: null
           };
         } else {
           clockState = {
             ...clockState,
             on_break: false,
-            break_started_at: null
+            break_started_at: null,
+            break_ends_at: null,
+            break_minutes: null
           };
         }
         break;
@@ -1092,7 +1177,9 @@ async function handleClockAction(req, res, tournamentId, staff) {
         const updatedBreakField = {
           ...clockState,
           on_break: !isCurrentlyOnBreak,
-          break_started_at: !isCurrentlyOnBreak ? new Date().toISOString() : null
+          break_started_at: !isCurrentlyOnBreak ? new Date().toISOString() : null,
+          break_ends_at: null,
+          break_minutes: null
         };
         // Merge into clockState so it persists with the main settings write below
         clockState = updatedBreakField;

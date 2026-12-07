@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { calculateICM, calculateChipChop, formatPrize } from '../../../../src/lib/commander/icm-utils';
+import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 import CagePayoutsCard from '../../../../src/components/commander/tournaments/CagePayoutsCard';
 import { isEntryPaid, entryPayoutStatus } from '../../../../src/lib/commander/payoutPayments';
 import { assessW2G, entryTotalInvested, W2G_NET_THRESHOLD } from '../../../../src/lib/commander/taxEvents';
@@ -971,6 +972,21 @@ function DealCalculator({ tournamentId, tournamentName, tournamentInfo, calcData
         }
     }
 
+    // B-26 (2026-12-07): the cage pays in the room's notes, and Apply rounds
+    // the deal to them (remainder to 1st). The pop-up and the printed
+    // agreement used to show the unrounded split, so players signed numbers
+    // the cage then did not pay. The same rounding now runs here, before
+    // Apply, and the denomination is sent with the deal so both agree.
+    const dealDenomination = Math.max(1, Math.floor(Number(calcData?.denomination) || 1));
+    let paidAmounts = amounts.map((a, i) => (a || 0) + (i === 0 ? reserve : 0));
+    if (dealDenomination > 1 && paidAmounts.length > 0) {
+        const dealTotal = paidAmounts.reduce((s, a) => s + a, 0);
+        if (dealTotal > 0) paidAmounts = roundPayoutsToDenomination(paidAmounts, dealTotal, dealDenomination).amounts;
+    }
+    // Chop share shown per line: what the cage pays, less the 1st-place reserve
+    // shown separately on the leader's line.
+    amounts = paidAmounts.map((a, i) => a - (i === 0 ? reserve : 0));
+
     const canApply = n > 0 && money > 0 && !applying && players.every(p => p.entry_id);
 
     const printDealAgreement = () => {
@@ -1037,7 +1053,7 @@ td.date { width: 14%; }
   </thead>
   <tbody>${rowsHtml}</tbody>
 </table>
-<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} Reserved To Be Played Out For 1st Place` : ''}. All Payouts Are Subject To Room Denomination Rounding And Applicable IRS W-2G Tax Reporting Requirements.</p>
+<p class="terms">By Signing Above, Each Player Agrees To The Prize Pool Distribution Shown Above As Full And Final Settlement Of The Chopped Prize Pool${reserve > 0 ? `, With $${reserve.toLocaleString()} Reserved To Be Played Out For 1st Place` : ''}. ${dealDenomination > 1 ? `Amounts Are Already Rounded To $${dealDenomination.toLocaleString()} Notes And Are Exactly What The Cage Pays.` : 'Amounts Are Exactly What The Cage Pays.'} All Payouts Are Subject To Applicable IRS W-2G Tax Reporting Requirements.</p>
 <div class="td-sign">
   <div>Tournament Director Signature</div>
   <div>Floor / Cage Witness Signature</div>
@@ -1056,12 +1072,12 @@ td.date { width: 14%; }
                 entry_id: p.entry_id,
                 player_id: p.player_id,
                 position: i + 1,
-                amount: (amounts[i] || 0) + (i === 0 ? reserve : 0)
+                amount: paidAmounts[i] || 0
             }));
             const res = await commanderFetch(`/api/commander/tournaments/${tournamentId}/payout`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ payouts, deal_only: true })
+                body: JSON.stringify({ payouts, deal_only: true, denomination: dealDenomination })
             });
             const json = await readJson(res);
             if (res.ok && json?.success) {
@@ -1182,6 +1198,11 @@ td.date { width: 14%; }
                                 <span className="text-sm text-[#BDD0E2]">Total{reserve > 0 ? ' (Chop + Reserve)' : ''}</span>
                                 <span className="text-base font-bold text-white">${money.toLocaleString()}</span>
                             </div>
+                            <p className="text-xs text-[#9FB3C8] px-1">
+                                {dealDenomination > 1
+                                    ? `Rounded To $${dealDenomination.toLocaleString()} Notes. These Are The Exact Amounts The Cage Pays.`
+                                    : 'These Are The Exact Amounts The Cage Pays.'}
+                            </p>
 
                             {!players.every(p => p.entry_id) && (
                                 <p className="text-xs text-[#BDD0E2]">Entry Records Were Not Found For Every Player, So This Deal Can Be Calculated But Not Applied.</p>

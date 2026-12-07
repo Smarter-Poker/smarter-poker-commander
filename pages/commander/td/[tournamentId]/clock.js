@@ -11,6 +11,7 @@ import SEOHead from '../../../../src/components/seo/SEOHead';
 import CommanderLayout from '../../../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../../../src/components/commander/shared/LoadError';
 import useTournamentRealtime from '../../../../src/hooks/useTournamentRealtime';
+import useClientNow from '../../../../src/hooks/useClientNow';
 import { broadcastChange } from '../../../../src/lib/commander/useCommanderSync';
 import { Trophy, LayoutGrid, Users, Monitor, Play, Pause, SkipForward, SkipBack, Loader2, RefreshCw, Maximize, Minimize, Coffee, Hand, Star, Volume2, VolumeX, Plus, Minus, DollarSign, FileText, Square, Timer, UserPlus, Coins, Megaphone, Clock, RotateCcw, Keyboard, Layers, CheckCircle2, TrendingUp } from 'lucide-react';
 import { busEmit } from '../../../../src/engine/EventBus';
@@ -208,6 +209,8 @@ export default function TDClock() {
   const router = useRouter();
   const { tournamentId } = router.query;
   const [floor, setFloor] = useState(null);
+  // B-30: ticks the manual break countdown once a second.
+  const [nowMs] = useClientNow({ asNumber: true, intervalMs: 1000 });
   const [clockMeta, setClockMeta] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -866,6 +869,12 @@ export default function TDClock() {
   const breakRowMinutes = currentRow ? (currentRow.duration ?? currentRow.duration_minutes ?? 0) : 0;
   const manualBreak = !!alerts.on_break;
   const onBreak = manualBreak || rowIsBreak;
+  // B-30 (2026-12-07): a manual break runs its own countdown (alerts.break_ends_at)
+  // and the server resumes play when it reaches zero.
+  const manualBreakEndsMs = manualBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
+  const manualBreakSecondsLeft = Number.isFinite(manualBreakEndsMs) && nowMs
+    ? Math.max(0, Math.floor((manualBreakEndsMs - nowMs) / 1000))
+    : null;
   const breakSecondsLeft = clockSeconds ?? clockState.remaining_seconds ?? null;
   const isBba = Boolean(
     clockMeta?.is_bba ||
@@ -1042,10 +1051,20 @@ export default function TDClock() {
                     <p className="text-xs text-[#BDD0E2] truncate">
                       {rowIsBreak
                         ? `${currentRow?.label || 'Scheduled Break'}${breakRowMinutes > 0 ? `, ${breakRowMinutes} Min` : ''}`
-                        : 'Manual Break, Clock Paused'}
+                        : manualBreakSecondsLeft != null
+                          ? 'Manual Break, Play Resumes Automatically'
+                          : 'Manual Break, Clock Paused'}
                     </p>
                   </div>
-                  {rowIsBreak && (
+                  {manualBreak && manualBreakSecondsLeft != null && (
+                    <div className="text-right flex-shrink-0">
+                      <p className="text-3xl font-bold text-white tabular-nums leading-none">
+                        {formatClock(manualBreakSecondsLeft)}
+                      </p>
+                      <p className="text-[10px] text-[#BDD0E2] uppercase tracking-wider mt-1">Break Remaining</p>
+                    </div>
+                  )}
+                  {rowIsBreak && !manualBreak && (
                     <div className="text-right flex-shrink-0">
                       <p className="text-3xl font-bold text-white tabular-nums leading-none">
                         {formatClock(breakSecondsLeft)}

@@ -3,7 +3,7 @@
   "projectRef": "kuklfnapbkmacvwxktbh",
   "source": "supabase gen types typescript --project-id kuklfnapbkmacvwxktbh --schema public",
   "generatedAt": "2026-12-06",
-  "tableCount": 107,
+  "tableCount": 108,
   "tables": {
     "commander_activity_log": {
       "actor_id": "string | null",
@@ -736,7 +736,10 @@
       "id": "string",
       "last_updated": "string | null",
       "leaderboard_id": "string | null",
+      "member_id": "string | null",
       "player_id": "string | null",
+      "player_key": "string | null",
+      "player_name": "string | null",
       "points_earned": "number | null",
       "prize_paid": "boolean | null",
       "prize_position": "number | null",
@@ -776,13 +779,33 @@
       "status": "string | null",
       "visit_count": "number | null"
     },
+    "commander_league_event_results": {
+      "cashed": "boolean",
+      "created_at": "string",
+      "earnings": "number",
+      "finish_position": "number | null",
+      "id": "string",
+      "league_id": "string",
+      "member_id": "string | null",
+      "player_id": "string | null",
+      "player_key": "string",
+      "player_name": "string | null",
+      "points": "number",
+      "tournament_id": "string",
+      "updated_at": "string",
+      "venue_id": "number",
+      "won": "boolean"
+    },
     "commander_league_standings": {
       "cashes": "number | null",
       "earnings": "number | null",
       "events_played": "number | null",
       "id": "string",
       "league_id": "string | null",
+      "member_id": "string | null",
       "player_id": "string | null",
+      "player_key": "string | null",
+      "player_name": "string | null",
       "points": "number | null",
       "updated_at": "string | null",
       "wins": "number | null"

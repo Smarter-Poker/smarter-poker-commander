@@ -600,6 +600,14 @@ export default async function handler(req, res) {
       console.error('[merge-flights] Day 2 prize pool update failed', poolErr?.message || poolErr);
     }
 
+    // 7c. B-24: the tables the field now sits at belong to the Day 2.
+    let tableClaim = { claimed: [], blocked: [] };
+    try {
+      tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, sourceIds, staff);
+    } catch (claimErr) {
+      console.error('[merge-flights] Day 2 table claim failed', claimErr?.message || claimErr);
+    }
+
     // 8. Best-effort audit entry in commander_activity_log
     try {
       const actorName = staff.display_name || staff.email || 'Manager';
@@ -637,6 +645,8 @@ export default async function handler(req, res) {
         assignments,
         skipped_existing: skippedExisting,
         prize_pool: day2Pool,
+        tables_claimed: tableClaim.claimed,
+        tables_not_claimed: tableClaim.blocked,
       },
     });
   } catch (err) {
@@ -892,6 +902,14 @@ async function handleOnlineFlightImport({
   const tablesUsed = [...new Set(assignments.map((a) => a.table_number))].sort((a, b) => a - b);
   const totalChipsImported = assignments.reduce((sum, a) => sum + (Number(a.current_chips) || 0), 0);
 
+  // B-24: online qualifiers sit at real tables too; claim them for the Day 2.
+  let tableClaim = { claimed: [], blocked: [] };
+  try {
+    tableClaim = await claimDay2Tables(supabase, targetTournament, tablesUsed, [], staff);
+  } catch (claimErr) {
+    console.error('[merge-flights] online import table claim failed', claimErr?.message || claimErr);
+  }
+
   // Audit log entry in commander_audit_logs (live schema verified)
   try {
     const actorName = staff.display_name || staff.email || 'Manager';
@@ -932,10 +950,86 @@ async function handleOnlineFlightImport({
       total_chips_imported: totalChipsImported,
       skipped_existing: skippedExisting,
       tables_used: tablesUsed,
+      tables_claimed: tableClaim.claimed,
+      tables_not_claimed: tableClaim.blocked,
       assignments,
       mode: onlineMode,
     },
   });
+}
+
+/**
+ * B-24 (2026-12-07): the merge seated players at table numbers but never
+ * claimed those room tables for the Day 2, so the TD screen said "No Tables
+ * Assigned" with the whole field sitting at Table 1, and auto-break, balance
+ * and the table map all ignored them. Every table a merge seats players at is
+ * now claimed for the Day 2 when it is free, or still held by one of the
+ * flights being merged (their play is over). A table another live event or a
+ * running cash game holds is never taken; it is reported instead.
+ * Exported for the law test.
+ */
+export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = []) {
+  const wanted = new Set((tableNumbers || []).map(Number));
+  const sources = new Set((sourceIds || []).map(String));
+  const claim = [];
+  const blocked = [];
+  for (const t of roomTables || []) {
+    if (!wanted.has(Number(t.table_number))) continue;
+    if (t.tournament_id && String(t.tournament_id) === String(day2Id)) continue;
+    const heldBySource = t.tournament_id && sources.has(String(t.tournament_id));
+    const free = !t.tournament_id && t.mode !== 'cash' && (!t.status || t.status === 'available');
+    const idleCash = !t.tournament_id && t.mode === 'cash' && t.status === 'available';
+    if (heldBySource || free || idleCash) claim.push(t);
+    else blocked.push(Number(t.table_number));
+  }
+  return { claim, blocked };
+}
+
+async function claimDay2Tables(supabase, target, tableNumbers, sourceIds, staff) {
+  if (!tableNumbers || tableNumbers.length === 0) return { claimed: [], blocked: [] };
+  const { data: room, error } = await supabase
+    .from('commander_tables')
+    .select('id, table_number, mode, status, tournament_id')
+    .eq('venue_id', target.venue_id)
+    .in('table_number', tableNumbers)
+    .limit(300);
+  if (error) throw error;
+  const { claim, blocked } = tablesToClaim(room, tableNumbers, target.id, sourceIds);
+  const claimed = [];
+  const assignedAt = new Date().toISOString();
+  const assignedBy = /^[0-9a-f-]{36}$/i.test(String(staff?.id || '')) ? staff.id : null;
+  const guard = ['tournament_id.is.null', ...sourceIds.map((id) => `tournament_id.eq.${id}`)].join(',');
+  for (const t of claim) {
+    const { data, error: upErr } = await supabase
+      .from('commander_tables')
+      .update({
+        mode: 'tournament',
+        table_purpose: 'tournament',
+        tournament_id: target.id,
+        game_type: null,
+        stakes: null,
+        status: 'in_use',
+        assigned_at: assignedAt,
+        assigned_by: assignedBy,
+      })
+      .eq('id', t.id)
+      .eq('venue_id', target.venue_id)
+      .or(guard)
+      .select('table_number')
+      .maybeSingle();
+    if (upErr) {
+      console.error('[merge-flights] claiming table failed', { table: t.table_number, code: upErr.code, message: upErr.message });
+      blocked.push(Number(t.table_number));
+    } else if (data) {
+      claimed.push(Number(data.table_number));
+    } else {
+      blocked.push(Number(t.table_number));
+    }
+  }
+  // Table numbers with no row in the room at all cannot be claimed either.
+  const known = new Set((room || []).map((t) => Number(t.table_number)));
+  for (const n of tableNumbers) if (!known.has(Number(n))) blocked.push(Number(n));
+  return { claimed: claimed.sort((a, b) => a - b), blocked: [...new Set(blocked)].sort((a, b) => a - b) };
 }
 
 /**

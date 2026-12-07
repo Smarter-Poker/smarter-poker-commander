@@ -222,6 +222,7 @@ export default function TDTablesMap() {
         }
         setToast({ type: 'success', text: `Table ${autoBreak.break_table} Broken And Seat Cards Opened.` });
         setAutoBreak(null);
+        setBalanceSuggestion(null);
         await fetchFloor();
         broadcastChange('tournaments');
       } else {
@@ -310,7 +311,18 @@ export default function TDTablesMap() {
     }
   };
 
+  // B-07 (2026-12-07): Balance Tables could be pressed while a table break was
+  // still moving players, so the suggestion was built from half-moved seats.
+  // While a break runs (this screen's Break Table or the auto-break sheet)
+  // balancing is refused and its buttons are disabled; a suggestion read
+  // before a break is thrown away when the break finishes.
+  const tableBreakInProgress = actionLoading === 'break' || breakExecuting;
+
   const handleBalanceSuggest = async () => {
+    if (tableBreakInProgress) {
+      setToast({ type: 'error', text: 'A Table Break Is In Progress. Balance After It Finishes.' });
+      return;
+    }
     setBalanceLoading(true);
     setBalanceFailures([]);
     try {
@@ -339,6 +351,10 @@ export default function TDTablesMap() {
     const suggestion = balanceSuggestion;
     const proposed = suggestion?.moves || [];
     if (proposed.length === 0) return;
+    if (tableBreakInProgress) {
+      setToast({ type: 'error', text: 'A Table Break Is In Progress. Balance After It Finishes.' });
+      return;
+    }
     setBalanceExecuting(true);
     setBalanceFailures([]);
     try {
@@ -1044,7 +1060,7 @@ export default function TDTablesMap() {
             </div>
             <button
               onClick={handleBalanceSuggest}
-              disabled={balanceLoading || balanceExecuting}
+              disabled={balanceLoading || balanceExecuting || tableBreakInProgress}
               className="w-full py-3.5 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-50"
             >
               {balanceLoading
@@ -1083,7 +1099,7 @@ export default function TDTablesMap() {
           {!floor?.alerts?.imbalanced && (
             <button
               onClick={handleBalanceSuggest}
-              disabled={balanceLoading || balanceExecuting || tables.length < 2}
+              disabled={balanceLoading || balanceExecuting || tableBreakInProgress || tables.length < 2}
               className="w-full py-3.5 rounded-xl bg-[#0A1829] border border-[#445E77] text-[#F2F7FF] text-sm font-bold flex items-center justify-center gap-2 active:bg-[#132A42] transition-colors disabled:opacity-40"
             >
               {balanceLoading
@@ -1461,6 +1477,7 @@ export default function TDTablesMap() {
                               }
 
                               setSelectedTable(null);
+                              setBalanceSuggestion(null);
                               await fetchFloor();
                               broadcastChange('tournaments');
                             } catch (err) { console.warn(err); setToast({ type: 'error', text: 'Break Failed. Check Console.' }); }
@@ -1469,7 +1486,7 @@ export default function TDTablesMap() {
                           { confirmLabel: 'Break Table', variant: 'danger' }
                         );
                       }}
-                      disabled={actionLoading === 'break'}
+                      disabled={actionLoading === 'break' || balanceExecuting}
                       className="w-full py-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-[#EF4444] text-base font-semibold active:bg-[#EF4444]/20 disabled:opacity-50 flex items-center justify-center gap-2"
                     >
                       {actionLoading === 'break'
@@ -1616,7 +1633,7 @@ export default function TDTablesMap() {
                   Cancel
                 </button>
                 <button onClick={handleBalanceExecute}
-                  disabled={balanceExecuting || (balanceSuggestion.moves || []).length === 0}
+                  disabled={balanceExecuting || tableBreakInProgress || (balanceSuggestion.moves || []).length === 0}
                   className="flex-1 py-3.5 rounded-xl bg-[#0C55C0] text-white font-bold flex items-center justify-center gap-2 active:opacity-80 disabled:opacity-50">
                   {balanceExecuting
                     ? <><Loader2 className="w-4 h-4 animate-spin" /> Moving...</>

@@ -18,7 +18,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
-import { advanceOverdueLevel } from './clock';
+import { advanceOverdueLevel, endOverdueBreak } from './clock';
 
 let _supabase = null;
 function getSupabase() {
@@ -274,7 +274,8 @@ export default async function handler(req, res) {
 
       // A level nobody ended (no clock screen open) is ended here, so the
       // director working on Players or Payouts never sits at 0:00.
-      if (await advanceOverdueLevel(tournament)) {
+      // B-30: so is a manual break whose countdown ran out.
+      if (await endOverdueBreak(tournament) || await advanceOverdueLevel(tournament)) {
         const { data: fresh, error: freshErr } = await getSupabase()
           .from('commander_tournaments')
           .select('status, current_level, settings')
@@ -753,6 +754,8 @@ export default async function handler(req, res) {
             can_break_table: canBreakTable,
             hand_for_hand: clockState?.hand_for_hand || false,
             on_break: clockState?.on_break || false,
+            // B-30: manual break countdown (null for a structure break row).
+            break_ends_at: clockState?.on_break ? (clockState.break_ends_at || null) : null,
             final_table: tournament.status === 'final_table',
             seat_conflicts: seatConflicts
       };
