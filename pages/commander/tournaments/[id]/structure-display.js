@@ -216,7 +216,7 @@ export default function StructureDisplay() {
       <div className="structure-root h-screen bg-[#040D18] text-[#F2F7FF] font-['Inter'] select-none flex flex-col">
 
         {/* Header */}
-        <div className="bg-[#0C55C0] px-6 py-4 flex items-center justify-between gap-4 flex-shrink-0">
+        <div className="bg-[#0C55C0] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 flex-wrap">
               <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament Structure'}</h1>
@@ -262,14 +262,14 @@ export default function StructureDisplay() {
             >
               <Maximize2 className="w-4 h-4" />
             </button>
-            <p className="text-3xl font-mono font-bold tabular-nums text-white pl-2">
+            <p className="hidden sm:block text-3xl font-mono font-bold tabular-nums text-white pl-2">
               {formatClientTime(now, { hour: 'numeric', minute: '2-digit' })}
             </p>
           </div>
         </div>
 
         {/* Structure Table */}
-        <div className="structure-scroll flex-1 overflow-y-auto px-6 py-4">
+        <div className="structure-scroll flex-1 overflow-y-auto px-2 sm:px-6 py-4">
           {loadError ? (
             <div className="h-full flex flex-col items-center justify-center gap-4 text-center">
               <p className="text-2xl font-bold text-[#EF4444]">Structure Display Unavailable</p>
@@ -293,7 +293,7 @@ export default function StructureDisplay() {
           ) : (
             <>
               {/* Column headers */}
-              <div className="grid grid-cols-[72px_1fr_1fr_1fr_100px] gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold">
+              <div className="grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 px-4 py-2 text-sm text-[#BDD0E2] uppercase tracking-wider border-b border-[#445E77] sticky top-0 bg-[#040D18] z-10 font-bold">
                 <span>Level</span>
                 <span>Small Blind</span>
                 <span>Big Blind</span>
@@ -316,7 +316,7 @@ export default function StructureDisplay() {
                       <div
                         key={i}
                         ref={isCurrent ? currentRef : null}
-                        className={`grid grid-cols-[72px_1fr_100px] gap-4 items-center px-4 py-3 rounded-lg ${
+                        className={`grid grid-cols-[36px_1fr_52px] sm:grid-cols-[72px_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
                           isCurrent ? 'bg-[#22D3EE]/20 border-2 border-[#22D3EE] current-level' :
                           isPast ? 'opacity-35 bg-[#22D3EE]/5' : 'bg-[#22D3EE]/10 border border-[#22D3EE]/30'
                         }`}
@@ -340,7 +340,7 @@ export default function StructureDisplay() {
                     <div key={i} className="space-y-1">
                       <div
                         ref={isCurrent ? currentRef : null}
-                        className={`grid grid-cols-[72px_1fr_1fr_1fr_100px] gap-4 items-center px-4 py-3 rounded-lg ${
+                        className={`grid grid-cols-[36px_1fr_1fr_1fr_52px] sm:grid-cols-[72px_1fr_1fr_1fr_100px] gap-2 sm:gap-4 items-center px-4 py-3 rounded-lg ${
                           isCurrent ? 'bg-[#0C55C0]/25 border-2 border-[#1981EC] current-level text-white' :
                           isPast ? 'opacity-35 bg-[#0A1829]/50' :
                           isLateRegEnd ? 'bg-[#0A1829] border border-[#10B981]/60' : 'bg-[#0A1829] border border-[#445E77]/40'

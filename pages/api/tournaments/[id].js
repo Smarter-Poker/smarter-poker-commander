@@ -16,6 +16,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
+import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/tournamentRefunds';
 
 let _supabase = null;
 function getSupabase() {
@@ -406,6 +407,29 @@ async function cancelTournament(req, res, id, staff) {
 
     if (error) throw error;
 
+    // 2026-12-07 QA sweep (money): a cancel before play refunds every buy-in.
+    // See src/lib/commander/tournamentRefunds.js.
+    let refund = null;
+    if (isPreStart(existing.status)) {
+      try {
+        refund = await refundTournamentMoney(getSupabase(), {
+          tournamentId: id,
+          venueId: existing.venue_id,
+          staffId: staff.id,
+          reason: 'Tournament Cancelled Before Start'
+        });
+        const { error: entErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'Tournament cancelled, buy-in refunded' })
+          .eq('tournament_id', id)
+          .in('status', ['registered', 'alternate', 'seated']);
+        if (entErr) console.error('[tournaments/[id]] cancel: entry update failed', entErr.message || entErr);
+      } catch (refundErr) {
+        console.error('[tournaments/[id]] cancel: refund failed', refundErr?.message || refundErr);
+        refund = { error: 'Refund Not Recorded. Void The Buy-Ins From The Cashier Screen.' };
+      }
+    }
+
     // Audit log (guard: .maybeSingle() can return null even without error)
     await logAction({ action: 'cancel_tournament', category: 'tournament' }, {
       venueId: existing.venue_id,
@@ -416,7 +440,7 @@ async function cancelTournament(req, res, id, staff) {
       req
     });
 
-    return res.status(200).json({ success: true, data: { tournament, message: 'Tournament Cancelled' } });
+    return res.status(200).json({ success: true, data: { tournament, refund, message: 'Tournament Cancelled' } });
   } catch (error) {
       try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('Cancel tournament error:', error);

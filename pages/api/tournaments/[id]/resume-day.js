@@ -31,6 +31,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { rowConflict, countCollisions } from '../../../../src/lib/commander/dbErrors';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeating';
+import { resumedDayClockState } from '../../../../src/lib/commander/dayClock';
 
 let _supabase = null;
 function getSupabase() {
@@ -91,7 +92,7 @@ export default async function handler(req, res) {
 
     const { data: tournament, error: tErr } = await getSupabase()
       .from('commander_tournaments')
-      .select('id, venue_id, name, status, is_multi_day, total_days, current_day, flight_label, buyin_amount, day_end_chip_counts')
+      .select('id, venue_id, name, status, is_multi_day, total_days, current_day, flight_label, settings, buyin_amount, day_end_chip_counts')
       .eq('id', tournamentId)
       .maybeSingle();
 
@@ -406,6 +407,19 @@ export default async function handler(req, res) {
         status: 'running'
       })
       .eq('id', tournamentId);
+
+    // 2026-12-07 QA sweep: keep the level clock in step with the day. See
+    // src/lib/commander/dayClock.js for why.
+    {
+      const priorClock = (tournament.settings && tournament.settings.clock_state) || null;
+      const { error: clockErr } = await getSupabase().rpc('commander_clock_write', {
+        p_tournament_id: tournamentId,
+        p_clock_state: resumedDayClockState(priorClock, Date.now())
+      });
+      if (clockErr) {
+        console.error('[resume-day.js] clock state write failed', { tournamentId, code: clockErr.code, message: clockErr.message });
+      }
+    }
 
     if (tUpdateErr) {
       console.error('[resume-day] tournament update failed', {

@@ -125,3 +125,85 @@ describe('POY standings count events that were played', () => {
     expect(page).not.toMatch(/\$\{Number\(s\.events_played \|\| 0\)\} Events`/);
   });
 });
+
+describe('a bounty is only advertised where one is collected', () => {
+  it('the tournament list and template launcher gate the bounty on bounty or PKO formats', () => {
+    const page = read('pages/commander/tournaments/index.js');
+    expect(page).toMatch(/t\.bounty_amount > 0 && isBountyFormat\(t\.tournament_type\)/);
+    expect(page).toMatch(/bounty_amount: !isBountyFormat\(tpl\.tournament_type\) \? null/);
+    const fn = extractFunction(page, 'isBountyFormat');
+    expect(fn('pko')).toBe(true);
+    expect(fn('Bounty')).toBe(true);
+    expect(fn('rebuy')).toBe(false);
+  });
+});
+
+describe('the level clock stops with the day and restarts with the next one', () => {
+  it('freezes a running clock and resumes it with the same time left', async () => {
+    const { frozenDayClockState, resumedDayClockState } = await import('../../src/lib/commander/dayClock.js');
+    const start = Date.parse('2026-12-07T20:00:00Z');
+    const running = { isRunning: true, levelStartedAt: new Date(start).toISOString(), pausedDuration: 0, messages: ['keep'] };
+    const bagAt = start + 5 * 60000;
+    const frozen = frozenDayClockState(running, bagAt);
+    expect(frozen.isRunning).toBe(false);
+    expect(frozen.pausedAt).toBe(new Date(bagAt).toISOString());
+    expect(frozen.messages).toEqual(['keep']);
+    const nextDay = bagAt + 16 * 3600000;
+    const resumed = resumedDayClockState(frozen, nextDay);
+    expect(resumed.isRunning).toBe(true);
+    // elapsed in level when resumed = 5 minutes, as when the bags closed
+    expect(nextDay - start - resumed.pausedDuration).toBe(5 * 60000);
+  });
+  it('bag-and-tag and resume-day both write the clock', () => {
+    expect(read('pages/api/tournaments/[id]/bag-and-tag.js')).toMatch(/p_clock_state: frozenDayClockState\(priorClock/);
+    expect(read('pages/api/tournaments/[id]/resume-day.js')).toMatch(/p_clock_state: resumedDayClockState\(priorClock/);
+  });
+});
+
+describe('the Day 2 merge lists real flights', () => {
+  it('offers multi-day events, linked flights first, counted by entries (bagged players are not "remaining")', () => {
+    const src = read('src/components/commander/td/FlightMergeModal.jsx');
+    expect(src).toMatch(/others\.filter\(\(t\) => t\.is_multi_day\)/);
+    expect(src).not.toMatch(/flight\.players_remaining \?\? flight\.current_entries \?\? 0\} Players/);
+  });
+});
+
+describe('the Day 2 prize pool is what the flights collected (money)', () => {
+  it('sums every merged flight and direct Day 2 registrations', () => {
+    const src = read('pages/api/tournaments/[id]/merge-flights.js');
+    const day2PrizePool = extractFunction(src, 'day2PrizePool');
+    expect(day2PrizePool([7500, 6000], 0)).toBe(13500);
+    expect(day2PrizePool([600], 200)).toBe(800);
+    expect(src).toMatch(/day2Pool = await pinDay2PrizePool\(supabase, targetTournament, sourceIds\)/);
+    expect(src).toMatch(/actual_prizepool: pool, settings: \{ \.\.\.settings, merged_flight_ids: mergedIds \}/);
+  });
+});
+
+describe('money handed back before play is voided in the drawer (money)', () => {
+  it('cancel voids every live buy-in and add-on; unregister voids that player\'s latest buy-in', async () => {
+    const { pickRefundRows, isPreStart } = await import('../../src/lib/commander/tournamentRefunds.js');
+    const rows = [
+      { id: 1, type: 'buy_in', player_name: 'Amy', created_at: '2026-12-07T01:00:00Z' },
+      { id: 2, type: 'buy_in', player_name: 'Amy', created_at: '2026-12-07T02:00:00Z' },
+      { id: 3, type: 'buy_in', player_name: 'Ben', created_at: '2026-12-07T01:00:00Z', voided_at: '2026-12-07T03:00:00Z' },
+      { id: 4, type: 'add_on', player_name: 'Cy', created_at: '2026-12-07T01:00:00Z' },
+      { id: 5, type: 'cash_out', player_name: 'Cy', created_at: '2026-12-07T01:00:00Z' },
+    ];
+    expect(pickRefundRows(rows).map((r) => r.id)).toEqual([1, 2, 4]);
+    expect(pickRefundRows(rows, ' amy ').map((r) => r.id)).toEqual([2]);
+    expect(isPreStart('registration')).toBe(true);
+    expect(isPreStart('running')).toBe(false);
+  });
+  it('the cancel and unregister routes call it', () => {
+    expect(read('pages/api/tournaments/[id].js')).toMatch(/if \(isPreStart\(existing\.status\)\) \{\s*try \{\s*refund = await refundTournamentMoney/);
+    expect(read('pages/api/tournaments/[id]/entries.js')).toMatch(/isPreStart\(tournament\.status\)\) \{\s*try \{\s*refund = await refundTournamentMoney/);
+  });
+});
+
+describe('the structure display fits a phone', () => {
+  it('narrow columns and a wrapping header below the sm breakpoint', () => {
+    const src = read('pages/commander/tournaments/[id]/structure-display.js');
+    expect(src).toMatch(/grid-cols-\[36px_1fr_1fr_1fr_52px\] sm:grid-cols-\[72px_1fr_1fr_1fr_100px\]/);
+    expect(src).toMatch(/flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0/);
+  });
+});

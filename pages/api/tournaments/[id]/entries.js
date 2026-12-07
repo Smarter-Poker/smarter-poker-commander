@@ -18,6 +18,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
+import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
 
 function publicAlias(name) {
   const n = (name || '').trim();
@@ -555,6 +556,23 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
 
     if (error) throw error;
 
+    // 2026-12-07 QA sweep (money): a staff unregister before play hands the
+    // buy-in back, so the drawer row is voided with it.
+    let refund = null;
+    if (isAuthorizedStaff && entry.status !== 'cancelled' && isPreStart(tournament.status)) {
+      try {
+        refund = await refundTournamentMoney(getSupabase(), {
+          tournamentId,
+          venueId: tournament.venue_id,
+          playerName: entry.player_name,
+          staffId: auth.staff?.id || null,
+          reason: 'Registration Cancelled Before Start'
+        });
+      } catch (refundErr) {
+        console.error('[entries.js] unregister refund failed', refundErr?.message || refundErr);
+      }
+    }
+
     // A cancellation can free a spot in a previously full field. Promote the
     // longest-waiting alternate: before the start there are no tables yet, so
     // they simply become 'registered' and get a seat at the draw; during a
@@ -601,6 +619,7 @@ async function unregisterPlayer(req, res, tournamentId, auth = {}) {
     return res.status(200).json({
       success: true,
       message: 'Player Unregistered',
+      refund,
       promoted_alternate: promotedAlternate ? {
         entry_id: promotedAlternate.id,
         player_name: promotedAlternate.player_name,

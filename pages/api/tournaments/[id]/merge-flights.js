@@ -13,6 +13,7 @@ import { guardManager } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { collectedPrizePool } from './payout';
 
 let _supabase = null;
 function getSupabase() {
@@ -585,6 +586,20 @@ export default async function handler(req, res) {
 
     const tablesUsed = [...new Set(assignments.map((a) => a.table_number))].sort((a, b) => a - b);
 
+    // 7b. 2026-12-07 QA sweep (money): the Day 2 prize pool was computed from
+    // Day 2's own entry rows, i.e. (players who ADVANCED) x buy-in. Two
+    // 100-entry flights sending 20 players each paid out 40 buy-ins instead of
+    // 200. Every buy-in, rebuy and add-on was collected on the Day 1 flights,
+    // so the Day 2 pool is the sum of the merged flights' collected pools plus
+    // anything registered directly into Day 2, and it is pinned on
+    // actual_prizepool, which every payout path already reads first.
+    let day2Pool = null;
+    try {
+      day2Pool = await pinDay2PrizePool(supabase, targetTournament, sourceIds);
+    } catch (poolErr) {
+      console.error('[merge-flights] Day 2 prize pool update failed', poolErr?.message || poolErr);
+    }
+
     // 8. Best-effort audit entry in commander_activity_log
     try {
       const actorName = staff.display_name || staff.email || 'Manager';
@@ -621,6 +636,7 @@ export default async function handler(req, res) {
         tables_used: tablesUsed,
         assignments,
         skipped_existing: skippedExisting,
+        prize_pool: day2Pool,
       },
     });
   } catch (err) {
@@ -920,4 +936,61 @@ async function handleOnlineFlightImport({
       mode: onlineMode,
     },
   });
+}
+
+/**
+ * Sum of the collected prize pools of every Day 1 flight merged into this
+ * Day 2 (so far), plus Day 2's own direct registrations. Stored on
+ * actual_prizepool; the merged flight ids are kept in settings so a second
+ * merge (Day 1B after Day 1A) adds to the total instead of replacing it.
+ */
+export function day2PrizePool(flightPools, directPool) {
+  const sum = (flightPools || []).reduce((s, n) => s + Math.max(0, Number(n) || 0), 0);
+  return Math.round((sum + Math.max(0, Number(directPool) || 0)) * 100) / 100;
+}
+
+async function countsFor(supabase, tournamentId, onlyDirect) {
+  const { data, error } = await supabase
+    .from('commander_tournament_entries')
+    .select('status, rebuy_count, addon_taken, metadata')
+    .eq('tournament_id', tournamentId)
+    .neq('status', 'cancelled')
+    .limit(5000);
+  if (error) throw error;
+  const rows = (data || []).filter((e) => !onlyDirect || !(e.metadata && (e.metadata.merged_from_flights || e.metadata.merge_mode)));
+  return {
+    entries: rows.filter((e) => e.status !== 'alternate').length,
+    rebuys: rows.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0),
+    addons: rows.filter((e) => e.addon_taken).length,
+  };
+}
+
+async function pinDay2PrizePool(supabase, target, newSourceIds) {
+  const { data: day2, error: day2Err } = await supabase
+    .from('commander_tournaments')
+    .select('*')
+    .eq('id', target.id)
+    .maybeSingle();
+  if (day2Err || !day2) throw day2Err || new Error('Day 2 not found');
+  const settings = day2.settings && typeof day2.settings === 'object' ? day2.settings : {};
+  const mergedIds = [...new Set([...(Array.isArray(settings.merged_flight_ids) ? settings.merged_flight_ids : []), ...newSourceIds].map(String))];
+  const { data: flights, error: fErr } = await supabase
+    .from('commander_tournaments')
+    .select('*')
+    .in('id', mergedIds)
+    .eq('venue_id', day2.venue_id);
+  if (fErr) throw fErr;
+  const flightPools = [];
+  for (const f of flights || []) {
+    flightPools.push(collectedPrizePool(f, await countsFor(supabase, f.id, false)));
+  }
+  const directPool = collectedPrizePool(day2, await countsFor(supabase, day2.id, true));
+  const pool = day2PrizePool(flightPools, directPool);
+  const { error: upErr } = await supabase
+    .from('commander_tournaments')
+    .update({ actual_prizepool: pool, settings: { ...settings, merged_flight_ids: mergedIds } })
+    .eq('id', day2.id)
+    .eq('venue_id', day2.venue_id);
+  if (upErr) throw upErr;
+  return pool;
 }
