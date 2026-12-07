@@ -43,6 +43,7 @@ const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 const mockState = {
   staff: { id: 'staff-1', venue_id: 77, role: 'cashier', display_name: 'Morgan Cage' },
   fromImpl: null,
+  rpcImpl: null,
 };
 
 function makeQueryChain(resultOrFn) {
@@ -77,6 +78,7 @@ vi.mock('../../src/lib/supabaseServerClient', () => ({
       if (mockState.fromImpl) return mockState.fromImpl(table);
       return makeQueryChain({ data: [], error: null });
     },
+    rpc: async (name, args) => (mockState.rpcImpl ? mockState.rpcImpl(name, args) : { data: null, error: null }),
   }),
 }));
 
@@ -448,12 +450,23 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
   });
 
   it('POST /api/time-billing/sessions/[id]/stop awards idempotent auto-comps when auto_comp_rate > 0', async () => {
+    // A member's comps live on commander_members / commander_member_comp_log.
+    // The old path upserted the member id into commander_comp_balances, whose
+    // player_id is a profiles foreign key, so every member award was dropped
+    // (QA sweep C-2, 2026-12-07). The award now goes through
+    // commander_txn_award_comp with an idempotency key per session.
     const { default: handler } = await import('../../pages/api/time-billing/sessions/[id]/stop.js');
     const twoHoursAgo = new Date(Date.now() - 120 * 60000).toISOString();
-    let balanceUpserts = [];
-    let compTxInserts = [];
-    let alreadyAwarded = false;
+    const rpcCalls = [];
+    const seenKeys = new Set();
+    let profileTableWrites = 0;
 
+    mockState.rpcImpl = (name, args) => {
+      rpcCalls.push({ name, args });
+      const replayed = seenKeys.has(args.p_idempotency_key);
+      seenKeys.add(args.p_idempotency_key);
+      return { data: { replayed, member: { comp_balance: replayed ? 15 : 15 } }, error: null };
+    };
     mockState.fromImpl = (table) => {
       if (table === 'commander_table_sessions') {
         return makeQueryChain((calls) => {
@@ -480,25 +493,8 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
       if (table === 'commander_venue_settings') {
         return makeQueryChain({ data: { time_billing_rate: 12, auto_comp_rate: 2.5 }, error: null });
       }
-      if (table === 'commander_comp_transactions') {
-        return makeQueryChain((calls) => {
-          const ins = calls.find((c) => c[0] === 'insert');
-          if (ins) {
-            compTxInserts.push(ins[1]);
-            return { data: { id: 'comp-tx-1', ...ins[1] }, error: null };
-          }
-          return { data: alreadyAwarded ? { id: 'comp-tx-1' } : null, error: null };
-        });
-      }
-      if (table === 'commander_comp_balances') {
-        return makeQueryChain((calls) => {
-          const ups = calls.find((c) => c[0] === 'upsert');
-          if (ups) {
-            balanceUpserts.push(ups[1]);
-            return { data: ups[1], error: null };
-          }
-          return { data: { current_balance: 10, lifetime_earned: 50, lifetime_redeemed: 40 }, error: null };
-        });
+      if (table === 'commander_comp_balances' || table === 'commander_comp_transactions') {
+        profileTableWrites += 1;
       }
       return makeQueryChain({ data: null, error: null });
     };
@@ -507,18 +503,20 @@ describe('Wave A — Behavioral API Handlers (Title 31, Player Vault, Auto-Comp 
     await handler(call1.req, call1.res);
     expect(call1.res.statusCode).toBe(200);
     expect(call1.res.body.data.auto_comp_awarded).toBe(5);
-    expect(balanceUpserts).toHaveLength(1);
-    expect(balanceUpserts[0].current_balance).toBe(15);
-    expect(compTxInserts).toHaveLength(1);
-    expect(compTxInserts[0].description).toContain('[AUTO-COMP:sess-comp-1]');
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].name).toBe('commander_txn_award_comp');
+    expect(rpcCalls[0].args).toMatchObject({
+      p_member_id: 'mem-7', p_venue_id: 77, p_comp_delta: 5, p_earned_delta: 5,
+      p_type: 'auto_hourly', p_idempotency_key: 'auto-comp:sess-comp-1',
+    });
+    expect(profileTableWrites).toBe(0);
 
-    // Second invocation when existing [AUTO-COMP:sess-comp-1] row exists -> idempotent, never double-awards
-    alreadyAwarded = true;
+    // Second invocation replays the same key -> never double-awards
     const call2 = makeReqRes({ method: 'POST', query: { id: 'sess-comp-1' } });
     await handler(call2.req, call2.res);
     expect(call2.res.statusCode).toBe(200);
     expect(call2.res.body.data.auto_comp_awarded).toBe(0);
-    expect(compTxInserts).toHaveLength(1);
+    mockState.rpcImpl = null;
   });
 });
 

@@ -12,6 +12,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 
 let _supabase = null;
 function getSupabase() {
@@ -207,7 +208,7 @@ export default async function handler(req, res) {
 
     // Comps summary
     const compAwards = compTxns.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
-    const compVoids = compTxns.filter((c) => c.type === 'void');
+    const compVoids = compTxns.filter((c) => isCompAwardReversal(c));
     const compsIssued = roundMoney(compAwards.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
     const compsVoided = roundMoney(compVoids.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
     const compsNet = roundMoney(Math.max(0, compsIssued - compsVoided));

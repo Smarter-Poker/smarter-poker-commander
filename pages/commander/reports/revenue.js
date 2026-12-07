@@ -40,8 +40,18 @@ const COMP_CATEGORY_LABELS = {
   cash_bonus: 'Cash Bonus',
   promo_credit: 'Promo Credit',
   tournament_entry: 'Tournament Entry',
+  auto_hourly: 'Seat-Time Auto-Comp',
+  food_beverage: 'Food & Beverage',
+  merchandise: 'Merchandise',
   other: 'Other',
 };
+
+// Unknown category keys still read as words, never as raw snake_case.
+function compCategoryLabel(cat) {
+  if (COMP_CATEGORY_LABELS[cat]) return COMP_CATEGORY_LABELS[cat];
+  return String(cat || 'Other').split('_').filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
 
 function fmt(n) {
   return '$' + asNumber(n, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -471,7 +481,7 @@ export default function RevenueReport() {
                       .sort((a, b) => b[1] - a[1])
                       .map(([cat, amt]) => (
                         <div key={cat} className="flex items-center justify-between px-3 py-2 bg-[#132A42]/50 rounded-lg">
-                          <span className="text-sm text-[#F2F7FF]">{COMP_CATEGORY_LABELS[cat] || cat}</span>
+                          <span className="text-sm text-[#F2F7FF]">{compCategoryLabel(cat)}</span>
                           <span className="text-sm font-bold text-[#EF4444]">{fmt(amt)}</span>
                         </div>
                       ))}

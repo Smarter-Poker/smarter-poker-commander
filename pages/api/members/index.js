@@ -232,6 +232,9 @@ async function handleCreate(req, res, staff) {
   const trimmedFirst = String(first_name).trim();
   const trimmedLast = String(last_name).trim();
   const trimmedEmail = email ? String(email).trim() : null;
+  if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    return res.status(400).json({ success: false, error: 'Invalid Email Address' });
+  }
   const trimmedMemberNum = rawMemberNumber ? String(rawMemberNumber).trim() : '';
 
   try {

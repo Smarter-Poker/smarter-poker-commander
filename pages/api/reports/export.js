@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
+import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 
 let _supabase = null;
 function getSupabase() {
@@ -150,7 +151,7 @@ export default async function handler(req, res) {
       .filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type)
       .reduce((sum, c) => sum + Math.abs(parseFloat(c.amount) || 0), 0);
     const compsVoided = comps
-      .filter((c) => c.type === 'void')
+      .filter((c) => isCompAwardReversal(c))
       .reduce((sum, c) => sum + Math.abs(parseFloat(c.amount) || 0), 0);
     const totalComps = roundMoney(Math.max(0, compsIssued - compsVoided));
 

@@ -197,8 +197,18 @@ export function isVoidCashTransaction(tx) {
 
 export function computeZReportCashier(transactions) {
   const list = Array.isArray(transactions) ? transactions : [];
-  const voidTxns = list.filter(isVoidCashTransaction);
+  const voidRows = list.filter(isVoidCashTransaction);
   const active = list.filter((t) => !isVoidCashTransaction(t));
+  // A cashier void is two rows: the original stamped voided_at, and a 'void'
+  // audit row whose notes name it ("VOID - TX #<id>: ..."). Counting both
+  // reported one $200 void as two voids totalling $400 (QA sweep 2026-12-07).
+  // The audit row is only counted when its original is not in the list.
+  const voidedIds = new Set(list.filter((t) => t && t.voided_at && t.type !== 'void').map((t) => String(t.id)));
+  const voidTxns = voidRows.filter((t) => {
+    if (t.voided_at && t.type !== 'void') return true;
+    const ref = String(t.notes || '').match(/TX #([0-9a-f-]{8,})/i);
+    return !(ref && voidedIds.has(ref[1]));
+  });
 
   const timeTxns = active.filter((t) => t.type === 'time_purchase');
   const memberTxns = active.filter((t) => t.type === 'membership');

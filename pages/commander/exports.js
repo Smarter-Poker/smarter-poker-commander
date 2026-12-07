@@ -329,7 +329,10 @@ export default function ExportsHub() {
         tournament_fees: asNumber(revenue.tournament_fees, 0),
         comps_redeemed: asNumber(revenue.comps_awarded, 0),
         cage_variance: latestClose?.close_date === dateKey ? asNumber(latestTotals.cash_variance, 0) : 0,
-        total_cash_in: asNumber(cage.total_buy_ins, 0),
+        // Chip buy-ins only: time and membership sales are booked as revenue above.
+        total_cash_in: cage.buy_ins_only !== undefined && cage.buy_ins_only !== null
+          ? asNumber(cage.buy_ins_only, 0)
+          : Math.max(0, asNumber(cage.total_buy_ins, 0) - asNumber(revenue.time_revenue ?? cage.total_time_sales, 0) - asNumber(revenue.membership_revenue ?? cage.total_memberships, 0)),
         total_cash_out: asNumber(cage.total_cash_outs, 0),
       };
 

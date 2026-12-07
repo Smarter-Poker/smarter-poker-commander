@@ -16,6 +16,8 @@ import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatM
 import { noteWrite } from '../../src/lib/commander/writeGuard';
 import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summarizeSnapshot, SNAPSHOT_ACTION } from '../../src/lib/commander/roomSnapshot';
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../src/lib/commander/tournamentMoney';
+import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -121,6 +123,8 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const staff = await guardStaff(req, res);
       if (!staff) return;
+      // Z-report totals and cage counts: same audience as the cashier ledger.
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Close Day Reports')) return;
       return listCloses(req, res, staff);
     }
 
@@ -908,7 +912,7 @@ async function listCloses(req, res, staff) {
 
       const compRows = compsRes.data || [];
       const compAwards = compRows.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
-      const compVoids = compRows.filter((c) => c.type === 'void');
+      const compVoids = compRows.filter((c) => isCompAwardReversal(c));
       const compsAwarded = roundMoney(
         Math.max(
           0,

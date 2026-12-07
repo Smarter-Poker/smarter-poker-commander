@@ -17,6 +17,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -89,6 +90,9 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // The money ledger follows the cashier ledger's audience (pages/api/cashier.js):
+    // a dealer, brush or security session must not read cage totals here either.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Arena Ledger')) return;
 
     if (req.method !== 'GET') {
       return res.status(405).json({

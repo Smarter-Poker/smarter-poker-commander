@@ -246,6 +246,10 @@ export default async function handler(req, res) {
       }
 
       const email = raw.email ? String(raw.email).trim() : null;
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        errors.push({ row: rowNum, name: displayName, reason: 'Invalid Email Address', raw });
+        continue;
+      }
       const phone = raw.phone ? String(raw.phone).trim() : null;
       const memberNumberRaw = raw.member_number ? String(raw.member_number).trim() : '';
       const tier = raw.membership_tier ? String(raw.membership_tier).trim().toLowerCase() : 'daily';

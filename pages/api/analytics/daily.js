@@ -379,6 +379,12 @@ async function calculateDailyAnalytics(req, res, staff) {
     let cashBuyIns = 0;
     let cashOut = 0;
     for (const t of cashTxns) {
+      // Voided rows and table chip movements are not money in or out of the
+      // cage. Chip fills / table credits can be stored as cash_out / add_on
+      // with a [CHIP FILL] / [TABLE CREDIT] tag (pages/api/cashier.js); counting
+      // them made a $1,000 fill read as a $1,000 cash-out (QA 2026-12-07).
+      if (t.voided_at || t.type === 'void' || t.type === 'chip_fill' || t.type === 'table_credit') continue;
+      if (/^\[(CHIP FILL|TABLE CREDIT)\]/.test(String(t.notes || ''))) continue;
       const amt = parseFloat(t.amount) || 0;
       if (t.type === 'time_purchase') timeRevenue += amt;
       else if (t.type === 'membership') membershipRevenue += amt;

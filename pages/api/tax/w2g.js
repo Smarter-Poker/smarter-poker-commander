@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, isDateKey, yearOfKey } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -82,6 +83,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Winner tax records (names, amounts, withholding) are cage paperwork.
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Tax Records')) return;
 
     if (req.method === 'GET') return listTaxEvents(req, res, staff);
     if (req.method === 'POST') {

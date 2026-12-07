@@ -856,9 +856,16 @@ export default function CloseDay() {
     const varianceVal = srcTotals
       ? asNumber(srcTotals.cage_variance ?? srcTotals.cash_variance, 0)
       : (hasActualCash ? asNumber(cashVariance, 0) : 0);
-    const cashInVal = srcTotals
+    // Chips sold for cash. total_buy_ins also carries the day's time and
+    // membership sales, which the journal already books as house revenue;
+    // passing it here issued chip liability for money that never became chips.
+    const cageGrossIn = srcTotals
       ? asNumber(srcTotals.total_cash_in ?? srcTotals.total_buy_ins, 0)
       : asNumber(cageStats.total_buy_ins, 0);
+    const chipBuyIns = srcTotals ? srcTotals.buy_ins_only : cageStats.buy_ins_only;
+    const cashInVal = chipBuyIns !== undefined && chipBuyIns !== null
+      ? asNumber(chipBuyIns, 0)
+      : Math.max(0, Math.round((cageGrossIn - timeRev - membershipRev) * 100) / 100);
     const cashOutVal = srcTotals
       ? asNumber(srcTotals.total_cash_out ?? srcTotals.total_cash_outs, 0)
       : asNumber(cageStats.total_cash_outs, 0);
@@ -1215,7 +1222,7 @@ export default function CloseDay() {
 
                 {(!blindMode || blindSubmitted) ? (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <StatCard label={`Buy-Ins (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
+                    <StatCard label={`Buy-Ins & Sales (${cageStats.buy_in_count || 0})`} value={formatMoney(cageStats.total_buy_ins)} color="#31A24C" />
                     <StatCard label={`Cash-Outs (${cageStats.cash_out_count || 0})`} value={formatMoney(cageStats.total_cash_outs)} color="#EF4444" />
                     <StatCard label="Net Cage Drop" value={formatMoney(cageStats.net_drop)} color="#86DAFF" />
                     <StatCard label={`Voids (${cageStats.void_count || 0})`} value={formatMoney(cageStats.void_total)} color="#9FB3C8" />
@@ -1462,8 +1469,9 @@ export default function CloseDay() {
               </div>
 
               {/* Revenue Breakdown (PIN-safe) */}
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                 <StatCard label="Time Revenue" value={formatMoney(dayStats.time_revenue)} color="#31A24C" />
+                <StatCard label="Membership Revenue" value={formatMoney(dayStats.membership_revenue)} color="#5AA9FF" />
                 <StatCard label="Tournament Fees" value={formatMoney(dayStats.tournament_revenue)} color="#22D3EE" />
                 <StatCard label="Comps Awarded" value={formatMoney(dayStats.comps_awarded)} color="#EF4444" />
               </div>
