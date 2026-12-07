@@ -76,3 +76,12 @@ describe('every screen reads the server hold', () => {
     expect(pub).not.toMatch(/\.delete\(\)/);
   });
 });
+
+describe('online join uses the same hold', () => {
+  it('public-join expires on read and never hard-deletes', () => {
+    const src = fs.readFileSync('pages/api/waitlist/public-join.js', 'utf8');
+    expect(src).toMatch(/expireRemoteHolds\(getSupabase\(\), venue_id\)/);
+    expect(src).toMatch(/loadRemoteHoldMinutes\(/);
+    expect(src).not.toMatch(/\.delete\(\)/);
+  });
+});
