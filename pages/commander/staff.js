@@ -684,7 +684,8 @@ export default function CommanderStaffPage() {
                   aria-label="Search Staff"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
-                  className="cmd-input w-full pl-10 h-11 text-sm"
+                  className="cmd-input w-full h-11 text-sm"
+                  style={{ paddingLeft: '40px' }}
                 />
               </div>
 

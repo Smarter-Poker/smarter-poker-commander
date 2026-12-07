@@ -20,7 +20,7 @@ import CommanderErrorBoundary from './CommanderErrorBoundary';
 import PageHeaderSlot from './PageHeaderSlot';
 import FloorCallAlert from './FloorCallAlert';
 import { canAccessRoute, getUpgradeTier, getTierConfig } from '../../../lib/commander/tierConfig';
-import { canRoleAccessRoute, isSensitiveRoute } from '../../../lib/commander/roleAccess';
+import { canRoleAccessRoute, isSensitiveRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { supabase } from '../../../lib/supabase';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
@@ -361,7 +361,9 @@ export default function CommanderLayout({ children, title }) {
     }
     const role = staff.role;
     const hasAccess = canRoleAccessRoute(role, path);
-    const unlocked = sessionStorage.getItem(`pin_unlock_${path}`);
+    const sensitiveRoot = sensitiveRootFor(path);
+    const unlocked = sessionStorage.getItem(`pin_unlock_${path}`)
+      || (sensitiveRoot ? sessionStorage.getItem(`pin_unlock_${sensitiveRoot}`) : null);
     const sensitive = isSensitiveRoute(path);
 
     // Check if security gate is enabled (defaults to ON if not set)
@@ -598,6 +600,8 @@ export default function CommanderLayout({ children, title }) {
       if (canRoleAccessRoute(verifiedRole, path)) {
         // Grant access for this session
         sessionStorage.setItem(`pin_unlock_${path}`, 'true');
+        const unlockedRoot = sensitiveRootFor(path);
+        if (unlockedRoot) sessionStorage.setItem(`pin_unlock_${unlockedRoot}`, 'true');
         setRouteBlocked(false);
         setGateGranted(true);
         setPinInput('');

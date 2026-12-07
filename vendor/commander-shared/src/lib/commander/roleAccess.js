@@ -131,6 +131,16 @@ export function isSensitiveRoute(href) {
   return SENSITIVE_ROUTES.some(r => clean === r || clean.startsWith(r + '/'));
 }
 
+/**
+ * The sensitive section a path belongs to, or null. Unlocking a section with a
+ * PIN unlocks its sub-pages: a manager who unlocked Reports was asked for the
+ * PIN again on every individual report.
+ */
+export function sensitiveRootFor(href) {
+  const clean = String(href || '').split('?')[0];
+  return SENSITIVE_ROUTES.find(r => clean === r || clean.startsWith(r + '/')) || null;
+}
+
 // ── Role-Based Route Access Map ──
 // Each role maps to an array of allowed route prefixes.
 // Owner and manager get '*' (all routes).
