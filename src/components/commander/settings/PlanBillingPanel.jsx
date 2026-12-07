@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { CreditCard, Check, Loader2, ExternalLink, AlertTriangle } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
-import { apiData } from '../../../lib/commander/apiShape';
+import { apiData, asArray } from '../../../lib/commander/apiShape';
 
 const STATUS_TEXT = {
   active: 'Active',
@@ -47,6 +47,7 @@ export default function PlanBillingPanel() {
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Billing Could Not Be Loaded');
       const data = apiData(body);
+      if (typeof data.status !== 'string') throw new Error('Billing Could Not Be Loaded');
       setState(data);
       setChoice((c) => c || data.tier);
     } catch (err) {
@@ -73,6 +74,7 @@ export default function PlanBillingPanel() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok || !body.success) throw new Error(body?.error?.message || 'Payment Could Not Be Confirmed');
         const data = apiData(body);
+        if (typeof data.status !== 'string') throw new Error('Payment Could Not Be Confirmed');
         setState(data);
         setChoice(data.tier);
         setNotice(data.has_paid_plan
@@ -175,7 +177,7 @@ export default function PlanBillingPanel() {
                   </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Plans">
-                  {state.plans.map((p) => (
+                  {asArray(state.plans).map((p) => (
                     <button key={p.tier} type="button" role="radio" aria-checked={choice === p.tier} onClick={() => setChoice(p.tier)}
                       className={`text-left rounded-xl p-4 border transition-colors ${choice === p.tier ? 'border-[#1981EC] bg-[#0C55C0]/20' : 'border-[#445E77] bg-[#040D18]'}`}>
                       <div className="flex items-center justify-between">
