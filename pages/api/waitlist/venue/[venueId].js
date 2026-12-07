@@ -62,6 +62,19 @@ export default async function handler(req, res) {
     }
 
     try {
+      // A hidden (unlisted) room has no public waiting list: internal test rooms
+      // must never surface to players (2026-12-07 sweep).
+      const { data: listedVenue, error: venueErr } = await getSupabase()
+        .from('poker_venues')
+        .select('id')
+        .eq('id', venueId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (venueErr) throw venueErr;
+      if (!listedVenue) {
+        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } });
+      }
+
       // ═══ Auto-cleanup: delete expired web entries (>1 hour, not checked in) ═══
       try {
         const expiryTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();

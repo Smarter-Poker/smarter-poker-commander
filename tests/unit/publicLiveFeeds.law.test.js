@@ -20,4 +20,8 @@ describe('public live feeds', () => {
     const src = fs.readFileSync('pages/api/waitlist/venue/[venueId].js', 'utf8');
     expect(src).toMatch(/\.gte\('created_at', new Date\(Date\.now\(\) - 24 \* 60 \* 60 \* 1000\)\.toISOString\(\)\)/);
   });
+  it('a hidden room has no public waiting list', () => {
+    const src = fs.readFileSync('pages/api/waitlist/venue/[venueId].js', 'utf8');
+    expect(src).toMatch(/\.eq\('is_active', true\)\s*\.maybeSingle\(\);\s*if \(venueErr\) throw venueErr;\s*if \(!listedVenue\)/);
+  });
 });
