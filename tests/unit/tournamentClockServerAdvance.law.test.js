@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
-import { serverAdvanceDue } from '../../pages/api/tournaments/[id]/clock';
+import { serverAdvanceDue, nextLevelStartTime } from '../../pages/api/tournaments/[id]/clock';
 
 const START = Date.parse('2026-12-07T00:00:00Z');
 const TWENTY_MIN = 20 * 60 * 1000;
@@ -44,5 +44,20 @@ describe('tournament clock server advance law', () => {
     expect(clock).toMatch(/body: \{ action: 'next_level', from_level: fromLevel, server_auto: true \}/);
     expect(clock).toMatch(/await handleClockAction\(systemReq, capture, tournament\.id, systemStaff\)/);
     expect(floor).toMatch(/await advanceOverdueLevel\(tournament\)/);
+  });
+
+  it('the next level starts when the old one was due to end, not when the advance arrived', () => {
+    const due = START + TWENTY_MIN;
+    expect(nextLevelStartTime({ priorClockState: running, priorDurationMs: TWENTY_MIN, isRunning: true, nowMs: due + 12000 })).toBe(due);
+    const paused3 = { ...running, pausedDuration: 180000 };
+    expect(nextLevelStartTime({ priorClockState: paused3, priorDurationMs: TWENTY_MIN, isRunning: true, nowMs: due + 190000 })).toBe(due + 180000);
+  });
+
+  it('an early manual advance, a paused clock or a very late advance starts the level now', () => {
+    const due = START + TWENTY_MIN;
+    expect(nextLevelStartTime({ priorClockState: running, priorDurationMs: TWENTY_MIN, isRunning: true, nowMs: due - 60000 })).toBe(due - 60000);
+    expect(nextLevelStartTime({ priorClockState: running, priorDurationMs: TWENTY_MIN, isRunning: false, nowMs: due + 5000 })).toBe(due + 5000);
+    expect(nextLevelStartTime({ priorClockState: running, priorDurationMs: TWENTY_MIN, isRunning: true, nowMs: due + 3600000 })).toBe(due + 3600000);
+    expect(nextLevelStartTime({ priorClockState: null, priorDurationMs: TWENTY_MIN, isRunning: true, nowMs: 5 })).toBe(5);
   });
 });

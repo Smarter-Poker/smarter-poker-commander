@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -281,6 +282,7 @@ export default async function handler(req, res) {
         ? await guardStaff(req, res)
         : await guardWriteStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Chip Fills')) return;
 
     const venue_id =
       (req.method === 'GET' ? req.query?.venue_id : req.body?.venue_id) || staff.venue_id;

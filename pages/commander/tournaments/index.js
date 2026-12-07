@@ -23,6 +23,9 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import { apiData, asArray, apiFailed, readJson } from '../../../src/lib/commander/apiShape';
 import { businessDateKey, toDateTimeLocalValue } from '../../../src/lib/commander/businessDate';
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
+import dynamic from 'next/dynamic';
+
+const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 
 /* ─── Status Config ─────────────────────────────────────────── */
 const STATUS_CONFIG = {
@@ -154,6 +157,9 @@ export default function CommanderTournamentsPage() {
   const [venueId, setVenueId] = useState(null);
   const [venue, setVenue] = useState(null);
   const [tournaments, setTournaments] = useState([]);
+  // Set after mount so the server and first client render agree.
+  const [bannerNow, setBannerNow] = useState(0);
+  useEffect(() => { setBannerNow(Date.now()); }, [tournaments]);
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
@@ -613,6 +619,8 @@ export default function CommanderTournamentsPage() {
               <Sliders size={13} /> Launch TD
             </div>
           </button>
+
+          <UnfinishedEventsBanner tournaments={tournaments} nowMs={bannerNow} onOpen={(id) => router.push(`/commander/td/${id}`)} />
 
           {/* ── Stats Row (Always reflects full venue counts) ── */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
