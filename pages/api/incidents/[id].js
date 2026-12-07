@@ -4,6 +4,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, INCIDENT_ROLES } from '../../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -30,6 +32,8 @@ export default async function handler(req, res) {
     // IN-P0-6: Use guardStaff so PIN-terminal staff & unlinked owners are NEVER locked out!
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Same roles as the Incidents screen (cashier and dealer sessions refused).
+    if (denyUnlessRole(res, staff, INCIDENT_ROLES, 'Incident Reports')) return;
 
     const { id } = req.query;
     if (!id) {
@@ -282,6 +286,20 @@ async function handlePatch(req, res, id, staff) {
     }
 
     const [enriched] = await enrichIncidents(supabase, existing.venue_id, incident ? [incident] : []);
+    const statusWord = updates.incident_status === 'resolved' ? 'Resolved'
+      : updates.incident_status === 'open' ? 'Reopened' : 'Updated';
+    await recordStaffAction({
+      staff,
+      req,
+      category: 'incident',
+      action: statusWord.toLowerCase(),
+      targetType: 'commander_incidents',
+      targetId: id,
+      targetName: 'Incident',
+      changes: Object.keys(updates),
+      message: `Incident ${statusWord}`,
+      detail: String(incident?.description || '').slice(0, 200),
+    });
     return res.status(200).json({
       success: true,
       data: { incident: enriched || incident },

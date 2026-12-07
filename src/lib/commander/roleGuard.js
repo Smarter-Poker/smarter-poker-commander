@@ -12,6 +12,22 @@ export const SUPERVISOR_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor
 // Who may take or pay out cage money, and who may read cage records.
 export const CASHIER_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'cashier'];
 export const CASHIER_VIEW_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'];
+// Who works the waitlist desk (brush included: the desk is a brush screen).
+export const WAITLIST_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];
+// Who may read incident reports (security files and reads them).
+export const INCIDENT_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'security'];
+// Who may read time-billing sessions (the cage bills time; members pages show it).
+export const TIME_BILLING_VIEW_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'cashier'];
+// Who may read the high-hand board (staff screens and the room TVs they run).
+export const HIGH_HAND_VIEW_ROLES = ['owner', 'manager', 'admin', 'dualrate', 'floor', 'brush'];
+
+/**
+ * Pure role-to-route rule for the data routes above, so the server answers the
+ * same roles the screens do (2026-12-07, wave-2 role review D-4).
+ */
+export function isManagerRole(staff) {
+  return hasRole(staff, MANAGER_ROLES);
+}
 
 export function hasRole(staff, roles) {
   return (roles || []).includes(String(staff?.role || '').toLowerCase());

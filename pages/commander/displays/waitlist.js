@@ -32,6 +32,8 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+import { entrySource } from '../../../src/lib/commander/remoteHold';
+import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -107,6 +109,9 @@ export default function WaitlistDisplay() {
     return () => clearInterval(t);
   }, []);
 
+  const [showNames, setShowNames] = useState(true);
+  const [refreshMs, setRefreshMs] = useState(30000);
+
   // Fetch customization settings
   const fetchSettings = useCallback(async (signal) => {
     try {
@@ -114,6 +119,11 @@ export default function WaitlistDisplay() {
       const json = await commanderFetchJSON('/api/commander/settings', opts);
       if (json?.success && apiData(json).desk_customization) {
         setCustom(prev => ({ ...prev, ...normalizeSdColors(apiData(json).desk_customization, DESK_COLOR_KEYS) }));
+      }
+      if (json?.success) {
+        // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
+        setShowNames(apiData(json).show_player_names_on_display !== false);
+        setRefreshMs(displayRefreshMs(apiData(json).auto_refresh_interval));
       }
     } catch (err) {
       if (err?.name !== 'AbortError') { /* non-fatal */ }
@@ -228,9 +238,9 @@ export default function WaitlistDisplay() {
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchData(controller.signal);
-    }, 30000);
+    }, refreshMs);
     return () => { controller.abort(); clearInterval(interval); };
-  }, [venueId, fetchData]);
+  }, [venueId, fetchData, refreshMs]);
 
   useCommanderSync(venueId, () => fetchData(), { entities: ['waitlist', 'tables', 'games', 'settings'] });
 
@@ -547,10 +557,12 @@ export default function WaitlistDisplay() {
                     {entries.map((entry) => {
                       const isCalled = entry.status === 'called';
                       const hasApp = entry.signup_method === 'app';
-                      const isWeb = entry.signup_method === 'web';
+                      // Remote sign-ups (web, call-in, phone) hold their place
+                      // until hold_expires_at, set and enforced by the server.
+                      const isWeb = Boolean(entry.hold_expires_at) || entry.signup_method === 'web';
                       const isCheckedIn = !!entry.checked_in_at;
-                      const webMinutesLeft = isWeb && !isCheckedIn && entry.created_at && nowMs > 0
-                        ? Math.max(0, Math.ceil((new Date(entry.created_at).getTime() + 60 * 60 * 1000 - nowMs) / 60000))
+                      const webMinutesLeft = isWeb && !isCheckedIn && entry.hold_expires_at && nowMs > 0
+                        ? Math.max(0, Math.ceil((new Date(entry.hold_expires_at).getTime() - nowMs) / 60000))
                         : null;
                       const isExpired = webMinutesLeft !== null && webMinutesLeft <= 0;
                       const calledMinutesLeft = isCalled && entry.last_called_at && nowMs > 0
@@ -572,14 +584,14 @@ export default function WaitlistDisplay() {
                             {hasApp && <Smartphone size={16} color={c.accentColor} aria-hidden="true" />}
                             {isWeb && !isCheckedIn && (
                               <span style={{ fontSize: '12px', fontWeight: 800, color: '#fff', background: isExpired ? '#EF4444' : '#3B82F6', padding: '1px 6px', borderRadius: '4px', letterSpacing: '0.5px', lineHeight: '16px' }}>
-                                {isExpired ? 'EXPIRED' : 'WEB'}
+                                {isExpired ? 'EXPIRED' : ({ call_in: 'CALL-IN', phone: 'PHONE' }[entrySource(entry)] || 'WEB')}
                               </span>
                             )}
                             {isWeb && isCheckedIn && (
                               <CheckCircle size={15} style={{ color: '#10B981' }} aria-hidden="true" />
                             )}
                             <span style={{ fontSize: `${playerFontPx}px`, fontWeight: 700, letterSpacing: '0.3px', color: isCalled ? c.accentColor : isExpired ? '#EF4444' : c.textColor }}>
-                              {titleCase(entry.player_name)}
+                              {titleCase(displayPlayerName(entry.player_name, showNames))}
                             </span>
                             {isWeb && !isCheckedIn && webMinutesLeft !== null && !isExpired && (
                               <span style={{ fontSize: '13px', color: webMinutesLeft <= 10 ? '#22D3EE' : '#9FB3C8', fontWeight: 700 }}>

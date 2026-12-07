@@ -7,6 +7,7 @@ import { guardWriteStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { isSeedListing } from '../../../../../src/lib/commander/marketplaceSeed';
 
 let _supabase = null;
 function getSupabase() {
@@ -61,7 +62,7 @@ export default async function handler(req, res) {
         .eq('status', 'active')
         .maybeSingle();
 
-      if (dealerError || !dealer) {
+      if (dealerError || !dealer || isSeedListing(dealer.id)) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Dealer Not Found Or Unavailable' }
@@ -108,7 +109,8 @@ export default async function handler(req, res) {
       }
 
       // Best-effort notification to the dealer (non-fatal)
-      if (dealer.dealer_id) {
+      // Only the account that listed this dealer is notified (D-12).
+      if (dealer.dealer_id && !isSeedListing(dealer.id)) {
         const { error: notifError } = await getSupabase()
           .from('commander_notifications')
           .insert({

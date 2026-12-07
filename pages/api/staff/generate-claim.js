@@ -9,6 +9,7 @@ import { verifyManagerSession } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 
 let _supabase = null;
 function getSupabase() {
@@ -97,6 +98,14 @@ export default async function handler(req, res) {
         .eq('id', venue_id)
         .maybeSingle();
       if (venueErr) console.error('[staff/generate-claim] venue lookup failed:', venueErr.message || venueErr);
+
+      // The claim code itself is a credential: record that one was issued, never its value.
+      await recordStaffAction({
+        staff: authResult.staff, req, category: 'staff', action: 'claim_link',
+        targetType: 'commander_staff', targetId: staff.id, targetName: staff.display_name,
+        changes: { expires_at: claim.expires_at },
+        message: `Claim Link Issued For ${staff.display_name}`,
+      });
 
       return res.status(201).json({
         success: true,

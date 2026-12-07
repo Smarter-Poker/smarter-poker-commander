@@ -98,7 +98,12 @@ export default function SeatActionDrawer({
   const isTournament = (table?.mode || table?.table_purpose) === 'tournament' || Boolean(session?.is_tournament);
   const isOccupied = Boolean(session);
   const sessionId = session?.session_id || session?.id || null;
-  const sessionStatus = session?.session_status || session?.status || 'active';
+  // A seat row from the tables API (desk-seated player, no time-billing
+  // session) reads status 'occupied'; its away state is away_status.
+  const isUntimedSeat = Boolean(session?.is_untimed_seat || (session && !session.session_id && session.status === 'occupied'));
+  const sessionStatus = isUntimedSeat
+    ? (session?.away_status || (session?.session_status && session.session_status !== 'occupied' ? session.session_status : 'active'))
+    : (session?.session_status || session?.status || 'active');
 
   // Reset inline toggles when seat changes
   useEffect(() => {
@@ -258,7 +263,7 @@ export default function SeatActionDrawer({
     await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
   };
 
-  const handleSeatFromWaitlist = async (entry) => {
+  const handleSeatFromWaitlist = async (entry, { moveExisting = false } = {}) => {
     if (!entry?.id || tableNum == null) return;
     setBusy(true);
     setSeatingId(entry.id);
@@ -272,9 +277,20 @@ export default function SeatActionDrawer({
           table_id: table?.id,
           seat_number: seatNumber,
           clear_other_lists: true,
+          ...(moveExisting ? { move_existing: true } : {}),
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json?.error?.code === 'PLAYER_ALREADY_SEATED' && json.error.table_number
+        && !moveExisting && typeof requestConfirm === 'function') {
+        // One player, one seat (QA wave 2 A13): offer the move instead.
+        requestConfirm(
+          `${extractApiError(json, 'Player Is Already Seated')}. Move Them To Table ${tableNum} Seat ${seatNumber}?`,
+          () => handleSeatFromWaitlist(entry, { moveExisting: true }),
+          { confirmLabel: 'Move Player', cancelLabel: 'Cancel', variant: 'info' }
+        );
+        return;
+      }
       if (!res.ok || json.success === false) {
         emitError(extractApiError(json, 'Failed To Seat Player From Waitlist'));
         return;
@@ -609,8 +625,8 @@ export default function SeatActionDrawer({
               )}
             </div>
 
-            {/* Add Time */}
-            {!isTournament && (
+            {/* Add Time (time-billed seats only; a desk-seated player has no clock) */}
+            {!isTournament && !isUntimedSeat && (
               <div style={{ background: '#040D18', border: '1px solid #2A4560', borderRadius: 12, padding: 12 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: '#9FB3C8', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Clock size={13} color="#86DAFF" /> Add Time

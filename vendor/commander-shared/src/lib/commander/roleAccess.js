@@ -223,6 +223,10 @@ export function canRoleAccessRoute(role, href) {
   const routes = ROLE_ROUTE_ACCESS[role];
   if (!routes) return false;
   if (routes.includes('*')) return true;
+  // The cage pays tournament prizes from the TD Results screen (2026-12-07
+  // QA, B-29). Only that screen: the rest of /commander/td (eliminate, seat,
+  // chips) must stay closed to the cashier.
+  if (role === 'cashier' && /^\/commander\/td\/[^/]+\/results\/?$/.test(String(href).split('?')[0])) return true;
   return routes.some(r => href === r || href.startsWith(r + '/'));
 }
 

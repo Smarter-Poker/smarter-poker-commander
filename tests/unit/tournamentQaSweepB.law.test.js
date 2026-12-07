@@ -252,7 +252,8 @@ describe('only tournament directors direct a tournament (roles)', () => {
 });
 
 describe('the maintenance calendar leaves room above the Quick Jump toolbar', () => {
-  it('pads the bottom so the last event\'s buttons can be pressed', () => {
-    expect(read('pages/commander/tournament-maintenance.js')).toMatch(/px-4 pt-6 pb-24 space-y-4" data-maint-root/);
+  it('relies on the toolbar\'s own page-wide bottom reserve (wave 2), not a page patch', () => {
+    expect(read('pages/commander/tournament-maintenance.js')).toMatch(/px-4 py-6 space-y-4" data-maint-root/);
+    expect(read('src/components/commander/shared/CommanderPowerHost.jsx')).toMatch(/installDock\(document\)/);
   });
 });

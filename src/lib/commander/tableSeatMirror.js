@@ -93,11 +93,11 @@ export function seatOnlyPlayers(sessionPlayers, heldSeats, tableNum) {
       player_name: seat.player_name || 'Seated Player',
       table_number: tableNum,
       seat_number: seat.seat_number,
-      status: 'active',
-      session_status: 'active',
-      paused_at: null,
+      status: seat.away_status || 'active',
+      session_status: seat.away_status || 'active',
+      paused_at: seat.away_status ? (seat.away_since || null) : null,
       total_paused_minutes: 0,
-      missed_blinds: 0,
+      missed_blinds: Number(seat.missed_blinds) || 0,
       membership_tier: null,
       member_number: null,
       started_at: seat.seated_at || null,
@@ -118,7 +118,7 @@ export async function fetchSeatOnlyPlayers(supabase, { venueId, tableNumber, ses
   if (venueId == null || tableNumber == null) return { players: [], error: null };
   const { data, error } = await supabase
     .from('commander_table_seats')
-    .select('seat_number, player_name, member_id, seated_at')
+    .select('seat_number, player_name, member_id, seated_at, away_status, away_since, missed_blinds')
     .eq('venue_id', venueId)
     .eq('table_number', tableNumber)
     .eq('status', 'occupied')

@@ -7,7 +7,8 @@
  * - Lockout after 10 consecutive failures (5 min cooldown)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { DEFAULT_PERMISSIONS, signStaffSession } from '../../../src/lib/commander/auth';
+import { DEFAULT_PERMISSIONS, signStaffSession, STAFF_SESSION_TTLS } from '../../../src/lib/commander/auth';
+import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -98,6 +99,17 @@ async function recordVenueFailure(venueId) {
   }
 }
 
+/**
+ * A PIN session is valid for PIN_SESSION_TTL_MS after its session_ts. An
+ * override session is dated so that window closes OVERRIDE_TTL_MS from now.
+ */
+export function overrideSessionFields(now = Date.now()) {
+  return {
+    session_ts: now - STAFF_SESSION_TTLS.PIN_SESSION_TTL_MS + OVERRIDE_TTL_MS,
+    override: true,
+  };
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -113,6 +125,10 @@ export default async function handler(req, res) {
     try {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { venue_id, pin_code } = body;
+      // 'override': a manager PIN typed at a lower-role terminal to open one
+      // page. The session it returns is signed to expire OVERRIDE_TTL_MS from
+      // now (session_ts is inside the HMAC, so it cannot be extended).
+      const isOverride = body.purpose === 'override';
       if (!venue_id || !pin_code) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
       }
@@ -216,6 +232,7 @@ export default async function handler(req, res) {
             avatar_url: staff.profiles?.avatar_url || null,
             auth_type: 'pin',
             pin_verified: true,
+            ...(isOverride ? overrideSessionFields() : {}),
           }),
           permissions,
           venue,

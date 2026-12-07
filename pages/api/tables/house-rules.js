@@ -17,6 +17,13 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 export const TABLE_HOUSE_RULE_OPTIONS = {
+  // The dealer and table tablet chips (QA wave 2, 2026-12-07: every chip
+  // tap answered 400 because these keys were not accepted).
+  straddle: 'Straddle',
+  bomb_pots: 'Bomb Pots',
+  run_it_twice: 'Run It Twice',
+  kill_pot: 'Kill Pot',
+  no_chop: 'No Chop',
   mississippi_straddle: 'Mississippi Straddle',
   double_board_bomb_pot: 'Double-Board Bomb Pot',
   seven_two_game: '7-2 Bounty Game',
@@ -208,6 +215,13 @@ export default async function handler(req, res) {
 
     let nextRules;
     let toggledRule = null;
+
+    // The tablets send the chip state as a map ({ straddle: true, ... });
+    // the enabled keys of the map are the table's rule list.
+    const ruleMap = [body.rules, body.house_rules].find((r) => r && typeof r === 'object' && !Array.isArray(r));
+    if (!Array.isArray(body.rules) && !Array.isArray(body.active_rules) && ruleMap) {
+      body.rules = Object.entries(ruleMap).filter(([, on]) => on === true).map(([k]) => k);
+    }
 
     if (Array.isArray(body.rules) || Array.isArray(body.active_rules)) {
       const incoming = Array.isArray(body.rules) ? body.rules : body.active_rules;

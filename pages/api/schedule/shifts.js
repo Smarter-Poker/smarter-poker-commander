@@ -7,6 +7,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { verifyStaffSession, verifyManagerSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { addDaysToKey, diffDaysKeys, isDateKey } from '../../../src/lib/commander/businessDate';
@@ -259,6 +260,13 @@ async function handlePost(req, res) {
     if (error) throw error;
     if (!data) throw new Error('Failed to create shift');
 
+    await recordStaffAction({
+      staff: authResult.staff, req, category: 'schedule', action: 'shift_create',
+      targetType: 'commander_staff_shifts', targetId: data.id, targetName: data.staff_name,
+      changes: { shift_date: data.shift_date, start_time: data.start_time, end_time: data.end_time },
+      message: `Shift Scheduled: ${data.staff_name || 'Staff'} ${data.shift_date} ${data.start_time}-${data.end_time}`,
+    });
+
     return res.status(201).json({ success: true, data });
   } catch (err) {
     console.warn('[Schedule Shifts] POST error:', err);
@@ -358,6 +366,15 @@ async function handleCopyWeek(req, res, authResult, body) {
         .select();
       if (insertErr) throw insertErr;
       inserted = data || [];
+    }
+
+    if (inserted.length > 0) {
+      await recordStaffAction({
+        staff: authResult.staff, req, category: 'schedule', action: 'week_copy',
+        targetType: 'commander_staff_shifts', targetName: 'Week Schedule',
+        changes: { copied: inserted.length, skipped },
+        message: `Schedule Week Copied: ${inserted.length} Shift${inserted.length === 1 ? '' : 's'}`,
+      });
     }
 
     return res.status(201).json({
@@ -506,6 +523,13 @@ async function handlePatch(req, res) {
 
     if (updateErr) throw updateErr;
 
+    await recordStaffAction({
+      staff: authResult.staff, req, category: 'schedule', action: 'shift_update',
+      targetType: 'commander_staff_shifts', targetId: id, targetName: updated?.staff_name,
+      changes: updates,
+      message: `Shift Changed: ${updated?.staff_name || 'Staff'} ${updated?.shift_date || ''}`.trim(),
+    });
+
     return res.status(200).json({ success: true, data: updated });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -545,6 +569,13 @@ async function handleDelete(req, res) {
       .eq('venue_id', venue_id);
 
     if (error) throw error;
+
+    await recordStaffAction({
+      staff: authResult.staff, req, category: 'schedule', action: 'shift_delete',
+      targetType: 'commander_staff_shifts', targetId: id, targetName: 'Shift',
+      changes: { deleted: true },
+      message: 'Shift Removed From Schedule',
+    });
 
     return res.status(200).json({ success: true });
   } catch (err) {

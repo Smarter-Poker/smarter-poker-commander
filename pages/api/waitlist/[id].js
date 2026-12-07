@@ -6,11 +6,16 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { hasRole, denyUnlessRole, WAITLIST_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
+import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
+import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { HOLD_EXPIRED_NOTE, expireRemoteHolds, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
 function getSupabase() {
@@ -71,6 +76,18 @@ export default async function handler(req, res) {
             success: false,
             error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' }
           });
+        }
+
+        // Arrival hold for call-in / phone / web sign-ups, expired on read
+        // (QA wave 2 A24) so the player's status page agrees with the desk.
+        if (data.status === 'waiting' && !data.checked_in_at && data.venue_id) {
+          const { expiredIds, holdMinutes } = await expireRemoteHolds(getSupabase(), data.venue_id);
+          if (expiredIds.some((x) => String(x) === String(data.id))) {
+            data.status = 'passed';
+            data.hold_expired = true;
+          } else {
+            data.hold_expires_at = remoteHoldExpiresAt(data, holdMinutes);
+          }
         }
 
         const sessionResult = await verifyStaffSession(req);
@@ -161,6 +178,8 @@ export default async function handler(req, res) {
             last_called_at: data.last_called_at || data.last_called,
             estimated_wait_minutes: data.estimated_wait_minutes,
             call_timeout: callTimeoutMinutes,
+            hold_expires_at: data.hold_expires_at || null,
+            hold_expired: Boolean(data.hold_expired),
             can_self_leave: !data.player_id && ['waiting', 'called'].includes(data.status)
           },
           queue_position: queuePosition
@@ -194,7 +213,9 @@ export default async function handler(req, res) {
         let actingStaffId = null;
 
         const sessionResult = await verifyStaffSession(req);
-        if (sessionResult.staff && isSameVenue(sessionResult.staff, entry)) {
+        // Only desk roles remove names; a dealer or cashier session used to clear
+        // the waitlist through this route (wave-2 QA A14).
+        if (sessionResult.staff && isSameVenue(sessionResult.staff, entry) && hasRole(sessionResult.staff, WAITLIST_ROLES)) {
           authorized = true;
           actingStaffId = sessionResult.staff.id;
         }
@@ -291,12 +312,13 @@ export default async function handler(req, res) {
 
     // ── PATCH and other write methods: require staff auth ──────────
     const staff = await guardWriteStaff(req, res); if (!staff) return;
+    if (denyUnlessRole(res, staff, WAITLIST_ROLES, 'Changing The Waitlist')) return;
 
     if (req.method === 'PATCH') {
       try {
         const { data: target, error: targetErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('id, venue_id')
+          .select('id, venue_id, status, notes, checked_in_at')
           .eq('id', id)
           .maybeSingle();
 
@@ -360,6 +382,14 @@ export default async function handler(req, res) {
           });
         }
 
+        // Restoring a name whose arrival hold expired (QA wave 2 A24): the
+        // desk is vouching for the player, so the restore counts as checked
+        // in; otherwise the old join time would expire them again at once.
+        if (updates.status === 'waiting' && typeof target.notes === 'string' && target.notes.includes(HOLD_EXPIRED_NOTE)) {
+          if (updates.notes === undefined) updates.notes = target.notes.replace(HOLD_EXPIRED_NOTE, '').replace(/\s+/g, ' ').trim() || null;
+          if (updates.checked_in_at === undefined && !target.checked_in_at) updates.checked_in_at = new Date().toISOString();
+        }
+
         const { data, error } = await getSupabase()
           .from('commander_waitlist')
           .update(updates)
@@ -389,7 +419,30 @@ export default async function handler(req, res) {
           } catch { /* audit non-blocking */ }
         }
 
-        const responseBody = { success: true, data };
+        // Settings > SMS Timeout Template: a called player marked no-show gets
+        // the room's timeout text, if SMS is on (wave-2 QA D-8).
+        let timeoutSms = null;
+        if (data && String(body.status || '').toLowerCase() === 'no_show') {
+          try {
+            const st = await loadVenueSettings(data.venue_id, getSupabase());
+            const { data: venueRow, error: venueRowErr } = await getSupabase().from('poker_venues').select('name').eq('id', data.venue_id).maybeSingle();
+            if (venueRowErr) console.warn('[waitlist/[id]] venue name lookup warning:', venueRowErr.message || venueRowErr);
+            const plan = planTimeoutSms({
+              settings: st,
+              previousStatus: target.status,
+              nextStatus: 'no_show',
+              phone: data.player_phone,
+              venueName: venueRow?.name,
+            });
+            timeoutSms = plan.send && isTwilioConfigured()
+              ? await sendSMS(data.player_phone, plan.body)
+              : { success: false, reason: plan.reason || 'Twilio not configured' };
+          } catch (smsErr) {
+            console.warn('[waitlist/[id]] timeout SMS warning:', smsErr?.message || smsErr);
+          }
+        }
+
+        const responseBody = { success: true, data, ...(timeoutSms ? { timeout_sms_sent: Boolean(timeoutSms.success) } : {}) };
         return res.status(200).json(responseBody);
       } catch (err) {
         try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

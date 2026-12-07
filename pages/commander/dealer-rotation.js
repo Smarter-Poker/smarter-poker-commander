@@ -35,6 +35,7 @@ import { commanderFetch } from '../../src/lib/commander/commanderFetch';
 import { apiData, asArray, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../src/hooks/useClientNow';
+import { pickIncomingDealer } from '../../src/lib/commander/dealerString';
 
 const PUSH_THRESHOLD = 30; // minutes before Push Due crimson alert
 const PUSH_WARNING = 25;   // minutes before Push Soon cyan warning
@@ -384,15 +385,20 @@ export default function DealerRotation() {
   }, [rotations, dealers]);
 
   // Preview incoming dealer & outgoing-to-break dealer for Push String
+  // Same rule as the push-string panel and the server (pickIncomingDealer):
+  // the two used to name different dealers at the same moment (D-10).
   const nextIncomingDealer = useMemo(() => {
-    if (availableDealers.length > 0) return availableDealers[0];
     const lastTbl = orderedStringTables[orderedStringTables.length - 1];
     const lastDealer = getDealerOnTable(lastTbl);
-    const sortedBreak = [...breakDealers]
-      .filter(d => !lastDealer || String(d.id) !== String(lastDealer.id))
-      .sort((a, b) => new Date(a.break_started_at || 0).getTime() - new Date(b.break_started_at || 0).getTime());
-    return sortedBreak[0] || null;
-  }, [availableDealers, breakDealers, orderedStringTables, getDealerOnTable]);
+    const lastEnded = {};
+    for (const [id, st] of Object.entries(shiftStatsByDealer)) lastEnded[id] = st.lastEndedAt || 0;
+    return pickIncomingDealer({
+      dealers,
+      dealingIds: new Set(dealers.filter(d => getActiveRotation(d.id)).map(d => String(d.id))),
+      goingToBreakId: lastDealer?.id || null,
+      lastEnded,
+    });
+  }, [dealers, getActiveRotation, shiftStatsByDealer, orderedStringTables, getDealerOnTable]);
 
   const lastStringDealer = useMemo(() => {
     if (orderedStringTables.length === 0) return null;

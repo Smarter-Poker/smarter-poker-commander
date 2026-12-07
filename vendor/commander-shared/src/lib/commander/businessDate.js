@@ -153,14 +153,26 @@ export function isDateKey(value) {
   return utcMsToKey(t) === value;
 }
 
+/** Clamp a business-day rollover hour (0..23; 0 = midnight). */
+export function normalizeRolloverHour(hour) {
+  const n = Number(hour);
+  if (!Number.isFinite(n)) return 0;
+  const i = Math.trunc(n);
+  return i >= 0 && i <= 23 ? i : 0;
+}
+
 /**
  * The business date (YYYY-MM-DD) of `date` in `timeZone`.
- * Default: now, in America/Chicago. Returns null for an invalid date.
+ * When `rolloverHour` > 0 (e.g. 4 for a 4 AM rollover), local times before
+ * that hour still belong to the previous calendar day.
+ * Default: now, in America/Chicago, midnight rollover. Returns null for an invalid date.
  */
-export function businessDateKey(date = new Date(), timeZone = DEFAULT_TIME_ZONE) {
+export function businessDateKey(date = new Date(), timeZone = DEFAULT_TIME_ZONE, rolloverHour = 0) {
   const p = zonedParts(date, timeZone);
   if (!p) return null;
-  return keyFromYmd(p.year, p.month, p.day);
+  const key = keyFromYmd(p.year, p.month, p.day);
+  const rh = normalizeRolloverHour(rolloverHour);
+  return rh > 0 && p.hour < rh ? addDaysToKey(key, -1) : key;
 }
 
 function keyToUtcMs(key) {
@@ -270,26 +282,26 @@ export function zonedTimeToDate(key, timeZone, hours = 0, minutes = 0) {
   return new Date(wall - offBefore);
 }
 
-/** The instant the business day `key` begins at the venue (local midnight). */
-export function zonedDayStart(key, timeZone) {
-  return zonedTimeToDate(key, timeZone, 0, 0);
+/** The instant the business day `key` begins at the venue (default local midnight, or `rolloverHour`:00). */
+export function zonedDayStart(key, timeZone, rolloverHour = 0) {
+  return zonedTimeToDate(key, timeZone, normalizeRolloverHour(rolloverHour), 0);
 }
 
 /**
  * The business day `key` as a half-open instant range for timestamptz
  * queries: `.gte(col, start).lt(col, end)`. Both are ISO strings with `Z`.
- * Handles 23- and 25-hour DST days. Null for a bad key.
+ * Handles 23- and 25-hour DST days and custom `rolloverHour`. Null for a bad key.
  */
-export function businessDayRange(key, timeZone) {
-  const start = zonedDayStart(key, timeZone);
-  const end = zonedDayStart(addDaysToKey(key, 1), timeZone);
+export function businessDayRange(key, timeZone, rolloverHour = 0) {
+  const start = zonedDayStart(key, timeZone, rolloverHour);
+  const end = zonedDayStart(addDaysToKey(key, 1), timeZone, rolloverHour);
   if (!start || !end) return null;
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
 /** ISO instant the venue's current business day began. */
-export function businessDayStartISO(date = new Date(), timeZone = DEFAULT_TIME_ZONE) {
-  const start = zonedDayStart(businessDateKey(date, timeZone), timeZone);
+export function businessDayStartISO(date = new Date(), timeZone = DEFAULT_TIME_ZONE, rolloverHour = 0) {
+  const start = zonedDayStart(businessDateKey(date, timeZone, rolloverHour), timeZone, rolloverHour);
   return start ? start.toISOString() : null;
 }
 
@@ -309,7 +321,7 @@ export function toDateTimeLocalValue(value) {
  * Start of a report window ending now: 'today' is the venue's business day
  * start; 'week' / 'month' / 'quarter' are rolling windows. Returns ISO.
  */
-export function reportRangeStartISO(range, timeZone, now = new Date()) {
+export function reportRangeStartISO(range, timeZone, now = new Date(), rolloverHour = 0) {
   const d = new Date(now);
   switch (range) {
     case 'week': return new Date(d.getTime() - 7 * DAY_MS).toISOString();
@@ -317,6 +329,6 @@ export function reportRangeStartISO(range, timeZone, now = new Date()) {
     case 'quarter': d.setUTCMonth(d.getUTCMonth() - 3); return d.toISOString();
     case 'today':
     default:
-      return businessDayStartISO(now, timeZone);
+      return businessDayStartISO(now, timeZone, rolloverHour);
   }
 }

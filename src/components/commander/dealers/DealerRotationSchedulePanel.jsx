@@ -7,7 +7,7 @@ import { Clock, RefreshCw, RotateCw, Coffee, Loader2 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 
-export default function DealerRotationSchedulePanel({ venueId } = {}) {
+export default function DealerRotationSchedulePanel({ venueId, refreshKey = 0 } = {}) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,7 +33,7 @@ export default function DealerRotationSchedulePanel({ venueId } = {}) {
 
   useEffect(() => {
     loadSchedule();
-  }, [loadSchedule]);
+  }, [loadSchedule, refreshKey]);
 
   const currentSlots = asArray(data?.current_string?.slots);
   const pushes = asArray(data?.schedule?.pushes).slice(0, 4);

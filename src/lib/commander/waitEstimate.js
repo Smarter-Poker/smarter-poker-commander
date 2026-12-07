@@ -10,6 +10,8 @@
  * from the list for the same game, over the last thirty days. The typical gap
  * is the minutes per position. With too little history the old fifteen stands.
  */
+import { loadVenueSettings } from './venueSettings';
+
 export const DEFAULT_MINUTES_PER_POSITION = 15;
 const MIN_GAPS = 5;
 const MAX_GAP_MINUTES = 180; // a longer gap is the room being closed, not a slow list
@@ -69,7 +71,18 @@ export async function venueMinutesPerPosition(supabase, venueId, { gameType } = 
   } catch {
     value = null;
   }
-  const result = value ?? DEFAULT_MINUTES_PER_POSITION;
+  // Too little history: the room's own "Default Wait Per Player" setting, not a
+  // fixed fifteen (wave-2 QA D-8).
+  let fallback = DEFAULT_MINUTES_PER_POSITION;
+  if (value === null) {
+    try {
+      const st = await loadVenueSettings(venueId, supabase);
+      if (Number(st.default_wait_time_per_player) > 0) fallback = Number(st.default_wait_time_per_player);
+    } catch {
+      fallback = DEFAULT_MINUTES_PER_POSITION;
+    }
+  }
+  const result = value ?? fallback;
   if (_cache.size > 500) _cache.clear();
   _cache.set(key, { at: nowMs, value: result });
   return result;

@@ -146,6 +146,32 @@ export default async function handler(req, res) {
               });
           }
 
+          if (!session && SEAT_ONLY_ACTIONS.has(action)) {
+              // Seated from the waitlist desk: no time-billing session, so the
+              // away state and missed blinds live on the seat row (QA wave 2
+              // A6: Pause / Meal Break / Missed Blind answered 404 for them).
+              const { data: tableRow, error: tableErr } = await getSupabase()
+                  .from('commander_tables')
+                  .select('mode, table_purpose')
+                  .eq('table_number', tableNum)
+                  .eq('venue_id', resolvedVenueId)
+                  .maybeSingle();
+              if (tableErr) throw tableErr;
+              if (tableRow?.mode === 'tournament' || tableRow?.table_purpose === 'tournament') {
+                  return res.status(400).json({ success: false, error: 'Timer Actions Are Not Available For Tournament Sessions' });
+              }
+              return seatOnlyAwayAction(res, getSupabase(), {
+                  venueId: resolvedVenueId,
+                  tableNumber: tableNum,
+                  seatNumber: seatNum,
+                  action,
+              });
+          }
+
+          if (!session && action === 'add_time') {
+              return res.status(400).json({ success: false, error: 'This Player Has No Timed Session - Time Is Added Only For Time-Billed Seats' });
+          }
+
           if (!session) {
               return res.status(404).json({ success: false, error: 'No Active Session At This Seat' });
           }
@@ -478,14 +504,20 @@ export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fr
 
   const { data: held, error: heldErr } = await supabase
     .from('commander_table_seats')
-    .select('player_name, member_id')
+    .select('player_name, member_id, away_status, away_since, missed_blinds')
     .eq('venue_id', venueId)
     .eq('table_number', fromTable)
     .eq('seat_number', fromSeat)
     .eq('status', 'occupied')
     .limit(1);
   if (heldErr) throw heldErr;
-  const mover = held?.[0] ? { player_name: held[0].player_name, member_id: held[0].member_id } : null;
+  const mover = held?.[0] ? {
+    player_name: held[0].player_name,
+    member_id: held[0].member_id,
+    away_status: held[0].away_status || null,
+    away_since: held[0].away_since || null,
+    missed_blinds: Number(held[0].missed_blinds) || 0,
+  } : null;
   if (!mover) {
     return res.status(404).json({ success: false, error: 'No Player Is Seated At This Seat' });
   }
@@ -555,6 +587,10 @@ export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fr
       player_name: mover.player_name,
       member_id: mover.member_id,
       seated_at: new Date().toISOString(),
+      // A move keeps the player's break and missed blinds with them.
+      away_status: mover.away_status,
+      away_since: mover.away_since,
+      missed_blinds: mover.missed_blinds,
     }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:seat-only:commander_table_seats.occupy');
 
   return res.status(200).json({
@@ -567,6 +603,81 @@ export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fr
       from_seat: fromSeat,
       to_seat: targetSeatNum,
       session_id: null,
+    },
+  });
+}
+
+/** Timer-style actions a desk-seated (untimed) player can take. */
+export const SEAT_ONLY_ACTIONS = new Set(['pause', 'resume', 'meal_break', 'missed_blinds']);
+
+/**
+ * The seat-row update for an away/missed-blind action on a seat without a
+ * time-billing session. Pure: returns { update, note } or { error }.
+ * seat: the current commander_table_seats row.
+ */
+export function seatOnlyAwayUpdate(seat, action, nowIso) {
+  const away = seat?.away_status || null;
+  switch (action) {
+    case 'pause':
+      if (away === 'paused') return { update: null, note: 'Already paused' };
+      if (away === 'meal_break') return { error: `${seat.player_name || 'Player'} Is On Meal Break - Resume First` };
+      return { update: { away_status: 'paused', away_since: nowIso } };
+    case 'meal_break':
+      if (away === 'meal_break') return { update: null, note: 'Already on meal break' };
+      // Keep the start of an existing pause so the away clock is not reset.
+      return { update: { away_status: 'meal_break', away_since: seat?.away_since || nowIso } };
+    case 'resume':
+      if (!away) return { update: null, note: 'Already active' };
+      return { update: { away_status: null, away_since: null } };
+    case 'missed_blinds':
+      return { update: { missed_blinds: (Number(seat?.missed_blinds) || 0) + 1 } };
+    default:
+      return { error: `Unknown Action: ${action}` };
+  }
+}
+
+export async function seatOnlyAwayAction(res, supabase, { venueId, tableNumber, seatNumber, action }) {
+  const { data: rows, error: seatErr } = await supabase
+    .from('commander_table_seats')
+    .select('player_name, member_id, away_status, away_since, missed_blinds')
+    .eq('venue_id', venueId)
+    .eq('table_number', tableNumber)
+    .eq('seat_number', seatNumber)
+    .eq('status', 'occupied')
+    .limit(1);
+  if (seatErr) throw seatErr;
+  const seat = rows?.[0];
+  if (!seat) {
+    return res.status(404).json({ success: false, error: 'No Player Is Seated At This Seat' });
+  }
+  const { update, note, error } = seatOnlyAwayUpdate(seat, action, new Date().toISOString());
+  if (error) return res.status(400).json({ success: false, error });
+  let after = seat;
+  if (update) {
+    const { data: saved, error: updErr } = await supabase
+      .from('commander_table_seats')
+      .update(update)
+      .eq('venue_id', venueId)
+      .eq('table_number', tableNumber)
+      .eq('seat_number', seatNumber)
+      .eq('status', 'occupied')
+      .select('player_name, away_status, away_since, missed_blinds');
+    if (updErr) throw updErr;
+    if (!saved || saved.length === 0) {
+      return res.status(409).json({ success: false, error: 'The Seat Changed - Refresh And Try Again' });
+    }
+    after = saved[0];
+  }
+  return res.status(200).json({
+    success: true,
+    data: {
+      action,
+      player_name: seat.player_name,
+      session_id: null,
+      seat_status: after.away_status || 'active',
+      missed_blinds_count: Number(after.missed_blinds) || 0,
+      ...(action === 'meal_break' ? { duration_minutes: 30 } : {}),
+      ...(note ? { note } : {}),
     },
   });
 }
