@@ -13,6 +13,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -147,6 +148,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Churn Prediction is an owner/manager screen (wave-2 QA D-4).
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Churn Prediction')) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 

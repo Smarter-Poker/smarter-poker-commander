@@ -8,6 +8,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { dealerRestScore, pickIncomingDealer } from '../../../src/lib/commander/dealerString';
 
 const DEFAULT_PUSH_INTERVAL_MINUTES = 30;
 const MIN_PUSH_INTERVAL_MINUTES = 10;
@@ -38,13 +39,9 @@ function formatGameLabel(table) {
   return 'Cash Game';
 }
 
+// One rest rule for the server and both displays (src/lib/commander/dealerString).
 function buildRestScore(dealer, lastEndedByDealer) {
-  if (dealer?.break_started_at) {
-    const ts = new Date(dealer.break_started_at).getTime();
-    if (Number.isFinite(ts)) return ts;
-  }
-  const lastEnd = lastEndedByDealer.get(String(dealer.id));
-  return Number.isFinite(lastEnd) ? lastEnd : 0;
+  return dealerRestScore(dealer, lastEndedByDealer.get(String(dealer.id)));
 }
 
 function findRotationForTable(activeRots, table) {
@@ -284,15 +281,12 @@ async function handlePost(req, res, staff) {
     const lastIdx = tables.length - 1;
     const dealerToBreak = currentDealersInString[lastIdx] || null;
 
-    const eligibleOnDeck = dealers
-      .filter((d) => !dealingAnywhereIds.has(String(d.id)) && d.current_status !== 'off_duty' && d.current_status !== 'on_break')
-      .sort((a, b) => buildRestScore(a, lastEndedByDealer) - buildRestScore(b, lastEndedByDealer));
-
-    const eligibleOnBreak = dealers
-      .filter((d) => !dealingAnywhereIds.has(String(d.id)) && d.current_status === 'on_break' && (!dealerToBreak || String(d.id) !== String(dealerToBreak.id)))
-      .sort((a, b) => buildRestScore(a, lastEndedByDealer) - buildRestScore(b, lastEndedByDealer));
-
-    const incomingDealer = eligibleOnDeck[0] || eligibleOnBreak[0] || null;
+    const incomingDealer = pickIncomingDealer({
+      dealers,
+      dealingIds: dealingAnywhereIds,
+      goingToBreakId: dealerToBreak?.id || null,
+      lastEnded: lastEndedByDealer,
+    });
 
     const hasAnyDealerInString = currentDealersInString.some(Boolean);
     if (!hasAnyDealerInString && !incomingDealer) {

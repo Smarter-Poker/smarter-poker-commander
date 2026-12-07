@@ -338,16 +338,50 @@ export default function MembershipKiosk() {
 
   useWakeLock();
   const [kioskLocked, setKioskLocked] = useState(false);
+  // ?lock=0 on a locked kiosk asks for the Kiosk Exit PIN (Settings) before it
+  // unlocks; it used to unlock for anyone who edited the address (D-8).
+  const [unlockPrompt, setUnlockPrompt] = useState(false);
+  const [unlockPin, setUnlockPin] = useState('');
+  const [unlockError, setUnlockError] = useState('');
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const tryUnlock = useCallback(async (pin) => {
+    setUnlockBusy(true);
+    setUnlockError('');
+    try {
+      const res = await commanderFetch('/api/commander/settings/kiosk-exit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pin || '' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json.success) {
+        window.localStorage.removeItem('commander_kiosk_locked');
+        setKioskLocked(false);
+        setUnlockPrompt(false);
+        setUnlockPin('');
+        return true;
+      }
+      setUnlockPrompt(true);
+      if (pin) setUnlockError(typeof json.error === 'string' ? json.error : 'Incorrect Kiosk Exit PIN');
+      return false;
+    } catch {
+      setUnlockError('Could Not Check The PIN - Try Again');
+      return false;
+    } finally {
+      setUnlockBusy(false);
+    }
+  }, []);
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
-      if (params.get('lock') === '0') window.localStorage.removeItem('commander_kiosk_locked');
-      setKioskLocked(window.localStorage.getItem('commander_kiosk_locked') === '1');
+      const locked = window.localStorage.getItem('commander_kiosk_locked') === '1';
+      setKioskLocked(locked);
+      if (params.get('lock') === '0' && locked) tryUnlock('');
     } catch {
       setKioskLocked(false);
     }
-  }, []);
+  }, [tryUnlock]);
 
   const stopCamera = useCallback(() => {
     if (scanIntervalRef.current) {
@@ -1286,6 +1320,33 @@ export default function MembershipKiosk() {
           the menu, wallet or profile. */}
       {kioskLocked && (
         <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { pointer-events: none !important; }`} />
+      )}
+      {kioskLocked && unlockPrompt && (
+        <div role="dialog" aria-modal="true" aria-label="Unlock Kiosk" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
+          <form
+            className="w-full max-w-xs rounded-2xl border border-[#2A4560] bg-[#0A1829] p-5 text-center"
+            onSubmit={(e) => { e.preventDefault(); if (unlockPin) tryUnlock(unlockPin); }}
+          >
+            <p className="text-lg font-bold text-white mb-1">Unlock Kiosk</p>
+            <p className="text-sm text-[#BDD0E2] mb-3">Enter The Kiosk Exit PIN Set In Settings</p>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={8}
+              value={unlockPin}
+              onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, ''))}
+              aria-label="Kiosk Exit PIN"
+              className="cmd-input w-full text-center text-xl tracking-widest mb-2"
+              autoFocus
+            />
+            {unlockError && <p className="text-sm text-[#EF4444] mb-2" role="alert">{unlockError}</p>}
+            <div className="flex gap-2">
+              <button type="button" onClick={() => { setUnlockPrompt(false); setUnlockPin(''); setUnlockError(''); }} className="flex-1 h-11 rounded-xl border border-[#2A4560] text-[#BDD0E2] font-semibold">Cancel</button>
+              <button type="submit" disabled={unlockBusy || unlockPin.length < 4} className="flex-1 h-11 rounded-xl bg-[#0C55C0] text-white font-semibold disabled:opacity-50">Unlock</button>
+            </div>
+          </form>
+        </div>
       )}
       <SEOHead
         title={displayVenueName ? `${displayVenueName} — Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}

@@ -15,7 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import {
   RefreshCw, Loader2, UserCheck, LogIn, LogOut, Clock, AlertTriangle,
-  Users, DollarSign, Bell, Play, Pause, Timer, XCircle, Search, Download, Radio,
+  Users, DollarSign, Bell, Play, Pause, Timer, XCircle, Search, Download, Radio, ClipboardList,
 } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import PageBar from '../../src/components/commander/shared/PageBar';
@@ -50,6 +50,9 @@ const EVENT_TYPES = {
   churn_snoozed: { icon: Clock, color: '#93A9C0', label: 'Snoozed' },
   clock_in: { icon: LogIn, color: '#31A24C', label: 'Clock-In' },
   clock_out: { icon: LogOut, color: '#BDD0E2', label: 'Clock-Out' },
+  // Staff changes recorded by recordStaffAction (incidents, handoffs, schedule,
+  // dealers, room presets, logo, claim links).
+  staff_action: { icon: ClipboardList, color: '#86DAFF', label: 'Staff Action' },
 };
 
 const CATEGORY_TABS = [
@@ -60,6 +63,7 @@ const CATEGORY_TABS = [
   { key: 'waitlist', label: 'Waitlist' },
   { key: 'cashier', label: 'Cashier' },
   { key: 'alerts', label: 'Alerts' },
+  { key: 'staff', label: 'Staff' },
 ];
 
 export function matchesActivityCategory(event, filterKey) {
@@ -69,6 +73,7 @@ export function matchesActivityCategory(event, filterKey) {
   if (filterKey === 'time') return ['time_purchased', 'time_expired', 'time_low'].includes(event.type);
   if (filterKey === 'waitlist') return ['waitlist_added', 'waitlist_called'].includes(event.type);
   if (filterKey === 'cashier') return ['time_purchased', 'buy_in', 'cash_out', 'cashier_void'].includes(event.type);
+  if (filterKey === 'staff') return event.type === 'staff_action';
   if (filterKey === 'alerts') return ['incident', 'floor_call', 'time_expired', 'time_low', 'cashier_void'].includes(event.type);
   return true;
 }

@@ -137,6 +137,36 @@ export default function TournamentSettingsPage() {
         blind_structure: DEFAULT_CUSTOM_BLINDS.map(l => ({ ...l })),
     });
 
+    // Room defaults from Settings (Default Starting Chips, Late Registration
+    // Levels) pre-fill a new template (wave-2 QA D-8).
+    const [roomDefaults, setRoomDefaults] = useState({ starting_chips: 15000, late_registration_levels: 6 });
+    useEffect(() => {
+        const ctrl = new AbortController();
+        (async () => {
+            try {
+                const res = await commanderFetch('/api/commander/settings', { signal: ctrl.signal });
+                const json = await readJson(res);
+                if (apiFailed(res, json)) return;
+                const d = apiData(json);
+                const chips = Number(d.default_starting_chips);
+                const levels = Number(d.late_reg_levels);
+                const next = {
+                    starting_chips: Number.isFinite(chips) && chips > 0 ? chips : 15000,
+                    late_registration_levels: d.late_reg_levels !== null && d.late_reg_levels !== undefined && Number.isFinite(levels) ? levels : 6,
+                };
+                setRoomDefaults(next);
+                setTplForm((prev) => (prev.name ? prev : {
+                    ...prev,
+                    starting_chips: String(next.starting_chips),
+                    late_registration_levels: String(next.late_registration_levels),
+                }));
+            } catch (e) {
+                if (e?.name !== 'AbortError') console.warn('[tournament-settings] room defaults:', e?.message || e);
+            }
+        })();
+        return () => ctrl.abort();
+    }, []);
+
     const [toast, setToast] = useState(null);
     useEffect(() => {
         if (!toast) return;
@@ -363,8 +393,8 @@ export default function TournamentSettingsPage() {
             buyin_amount: String(seed?.buyin_amount ?? 100),
             buyin_fee: String(seed?.buyin_fee ?? 20),
             bounty_amount: seed?.bounty_amount != null ? String(seed.bounty_amount) : '',
-            starting_chips: String(seed?.starting_chips ?? 15000),
-            late_registration_levels: String(seed?.late_registration_levels ?? 6),
+            starting_chips: String(seed?.starting_chips ?? roomDefaults.starting_chips),
+            late_registration_levels: String(seed?.late_registration_levels ?? roomDefaults.late_registration_levels),
             max_entries: seed?.max_entries != null ? String(seed.max_entries) : '',
             allows_rebuys: Boolean(seed?.allows_rebuys),
             rebuy_amount: seed?.rebuy_amount != null ? String(seed.rebuy_amount) : '',

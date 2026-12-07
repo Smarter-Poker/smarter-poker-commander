@@ -5,8 +5,10 @@
  * sends an SMS when a phone number is on file, and fires a seat-ready push to app users.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { sendSeatNotification, isTwilioConfigured } from '../../../src/lib/commander/twilio';
+import { isTwilioConfigured, sendSMS } from '../../../src/lib/commander/twilio';
 import { notifySeatReady } from '../../../src/lib/commander/pushNotifications';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
+import { planSeatCallNotifications } from '../../../src/lib/commander/seatCallNotify';
 import { sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardWriteStaff, signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
@@ -123,22 +125,27 @@ export default async function handler(req, res) {
       const gameLabel = `${entry.stakes || ''} ${(entry.game_type || 'Cash Game').toUpperCase()}`.trim();
       const tableInfo = table_number ? ` at Table ${table_number}` : '';
 
+      // Settings: SMS on/off, cooldown and template; push on/off (D-8).
+      const plan = planSeatCallNotifications({
+        settings: await loadVenueSettings(entry.venue_id, getSupabase()),
+        entry,
+        venueName,
+        timeoutMinutes,
+      });
+
       let smsResult = null;
       if (entry.player_phone) {
-        if (isTwilioConfigured()) {
-          smsResult = await sendSeatNotification(
-            entry.player_phone,
-            venueName,
-            `${gameLabel}${tableInfo}`,
-            { timeout: timeoutMinutes }
-          );
+        if (!plan.sendSms) {
+          smsResult = { success: false, reason: plan.smsReason };
+        } else if (isTwilioConfigured()) {
+          smsResult = await sendSMS(entry.player_phone, `${plan.smsBody} (${gameLabel}${tableInfo})`);
         } else {
           smsResult = { success: false, reason: 'Twilio not configured' };
         }
       }
 
       let pushResult = null;
-      if (entry.player_id) {
+      if (entry.player_id && plan.sendPush) {
         try {
           pushResult = await notifySeatReady(
             entry.player_id,
@@ -153,26 +160,28 @@ export default async function handler(req, res) {
       }
 
       let webPushResult = null;
-      try {
-        webPushResult = await sendWebPushToPlayer(getSupabase(), {
-          venueId: entry.venue_id,
-          playerId: entry.player_id || null,
-          waitlistEntryId: entry.id,
-          payload: {
-            title: isRecall ? 'Seat Reminder — Report Now' : 'Your Seat Is Ready!',
-            body: `${venueName}: ${gameLabel}${tableInfo} — Check In Within ${timeoutMinutes} Min.`,
-            tag: `waitlist-call-${entry.id}`,
-            requireInteraction: true,
-            data: {
-              url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
-              type: 'seat_ready',
-              waitlist_id: entry.id,
-              venue_id: entry.venue_id,
+      if (plan.sendPush) {
+        try {
+          webPushResult = await sendWebPushToPlayer(getSupabase(), {
+            venueId: entry.venue_id,
+            playerId: entry.player_id || null,
+            waitlistEntryId: entry.id,
+            payload: {
+              title: isRecall ? 'Seat Reminder — Report Now' : 'Your Seat Is Ready!',
+              body: `${venueName}: ${gameLabel}${tableInfo} — Check In Within ${timeoutMinutes} Min.`,
+              tag: `waitlist-call-${entry.id}`,
+              requireInteraction: true,
+              data: {
+                url: `/commander/waitlist/status/${entry.id}?k=${signWaitlistSelfToken(entry.id)}`,
+                type: 'seat_ready',
+                waitlist_id: entry.id,
+                venue_id: entry.venue_id,
+              },
             },
-          },
-        });
-      } catch (wpErr) {
-        console.warn('[waitlist/call] webpush failed:', wpErr?.message || wpErr);
+          });
+        } catch (wpErr) {
+          console.warn('[waitlist/call] webpush failed:', wpErr?.message || wpErr);
+        }
       }
 
       try {

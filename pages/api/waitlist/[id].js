@@ -6,10 +6,14 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardWriteStaff, verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { hasRole, denyUnlessRole, WAITLIST_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
+import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
+import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 
@@ -209,7 +213,9 @@ export default async function handler(req, res) {
         let actingStaffId = null;
 
         const sessionResult = await verifyStaffSession(req);
-        if (sessionResult.staff && isSameVenue(sessionResult.staff, entry)) {
+        // Only desk roles remove names; a dealer or cashier session used to clear
+        // the waitlist through this route (wave-2 QA A14).
+        if (sessionResult.staff && isSameVenue(sessionResult.staff, entry) && hasRole(sessionResult.staff, WAITLIST_ROLES)) {
           authorized = true;
           actingStaffId = sessionResult.staff.id;
         }
@@ -306,6 +312,7 @@ export default async function handler(req, res) {
 
     // ── PATCH and other write methods: require staff auth ──────────
     const staff = await guardWriteStaff(req, res); if (!staff) return;
+    if (denyUnlessRole(res, staff, WAITLIST_ROLES, 'Changing The Waitlist')) return;
 
     if (req.method === 'PATCH') {
       try {
@@ -412,7 +419,30 @@ export default async function handler(req, res) {
           } catch { /* audit non-blocking */ }
         }
 
-        const responseBody = { success: true, data };
+        // Settings > SMS Timeout Template: a called player marked no-show gets
+        // the room's timeout text, if SMS is on (wave-2 QA D-8).
+        let timeoutSms = null;
+        if (data && String(body.status || '').toLowerCase() === 'no_show') {
+          try {
+            const st = await loadVenueSettings(data.venue_id, getSupabase());
+            const { data: venueRow, error: venueRowErr } = await getSupabase().from('poker_venues').select('name').eq('id', data.venue_id).maybeSingle();
+            if (venueRowErr) console.warn('[waitlist/[id]] venue name lookup warning:', venueRowErr.message || venueRowErr);
+            const plan = planTimeoutSms({
+              settings: st,
+              previousStatus: target.status,
+              nextStatus: 'no_show',
+              phone: data.player_phone,
+              venueName: venueRow?.name,
+            });
+            timeoutSms = plan.send && isTwilioConfigured()
+              ? await sendSMS(data.player_phone, plan.body)
+              : { success: false, reason: plan.reason || 'Twilio not configured' };
+          } catch (smsErr) {
+            console.warn('[waitlist/[id]] timeout SMS warning:', smsErr?.message || smsErr);
+          }
+        }
+
+        const responseBody = { success: true, data, ...(timeoutSms ? { timeout_sms_sent: Boolean(timeoutSms.success) } : {}) };
         return res.status(200).json(responseBody);
       } catch (err) {
         try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }

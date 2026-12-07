@@ -6,6 +6,8 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { effectiveVenueSettings, timeRateFor } from '../../../../src/lib/commander/venueSettings';
+import { denyUnlessRole, TIME_BILLING_VIEW_ROLES } from '../../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -33,6 +35,9 @@ export default async function handler(req, res) {
 
     try {
       if (req.method === 'GET') {
+        // Time billing is a cage/floor record: a dealer or security session is
+        // refused, like the screens that show it (wave-2 QA D-4).
+        if (denyUnlessRole(res, staff, TIME_BILLING_VIEW_ROLES, 'Time Billing Sessions')) return;
         const { venue_id, member_id, status, table_number, limit: rawLimit } = req.query;
 
         // Enforce venue ownership if venue_id query param is supplied
@@ -201,14 +206,30 @@ export default async function handler(req, res) {
         if (!Number.isFinite(finalRate) || finalRate <= 0) {
           const { data: settings, error: settingsErr } = await getSupabase()
             .from('commander_venue_settings')
-            .select('time_billing_rate')
+            .select('time_billing_rate, desk_customization')
             .eq('venue_id', staff.venue_id)
             .maybeSingle();
           if (settingsErr) {
             console.error('[time-billing/sessions] venue settings lookup failed:', settingsErr.message || settingsErr);
             return res.status(500).json({ success: false, error: 'Failed To Load Time Billing Rate' });
           }
-          const savedRate = Number(settings?.time_billing_rate);
+          // Per-game rate overrides (Settings) win over the room rate for the
+          // table's game and stakes (wave-2 QA D-8).
+          let tableGame = req.body?.game_type || null;
+          let tableStakes = req.body?.stakes || null;
+          const tNumForRate = parseInt(table_number, 10);
+          if (!tableGame && Number.isInteger(tNumForRate)) {
+            const { data: tRow, error: tRowErr } = await getSupabase()
+              .from('commander_tables')
+              .select('game_type, stakes')
+              .eq('venue_id', staff.venue_id)
+              .eq('table_number', tNumForRate)
+              .maybeSingle();
+            if (tRowErr) console.warn('[time-billing/sessions] table game lookup warning:', tRowErr.message || tRowErr);
+            tableGame = tRow?.game_type || null;
+            tableStakes = tRow?.stakes || null;
+          }
+          const savedRate = timeRateFor(effectiveVenueSettings(settings), tableGame, tableStakes);
           finalRate = Number.isFinite(savedRate) && savedRate >= 0 ? savedRate : 0;
         }
 

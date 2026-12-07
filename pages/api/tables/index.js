@@ -32,6 +32,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -241,7 +242,7 @@ async function handlePost(req, res, _authResult) {
       venue_id,
       table_number,
       table_name,
-      max_seats = 9,
+      max_seats: requestedSeats,
       features = {},
       position_x,
       position_y,
@@ -263,6 +264,31 @@ async function handlePost(req, res, _authResult) {
         error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
       });
     }
+
+    // Room settings: "Default Seats Per Table" fills a missing seat count and
+    // "Max Tables" caps how many tables the room has (wave-2 QA D-8).
+    const roomSettings = await loadVenueSettings(venue_id, getSupabase());
+    const defaultSeats = roomSettings.default_seats_per_table;
+    const max_seats = parseInt(requestedSeats, 10) || defaultSeats;
+    const tableCap = async (adding) => {
+      if (!roomSettings.max_tables) return null;
+      const { count, error: cntErr } = await getSupabase()
+        .from('commander_tables')
+        .select('id', { count: 'exact', head: true })
+        .eq('venue_id', venue_id);
+      if (cntErr) return null;
+      if ((Number(count) || 0) + adding > roomSettings.max_tables) {
+        res.status(409).json({
+          success: false,
+          error: {
+            code: 'MAX_TABLES',
+            message: `This Room Is Set To ${roomSettings.max_tables} Tables (Settings > Max Tables)`,
+          },
+        });
+        return true;
+      }
+      return null;
+    };
 
     // Batch table creation (avoids closing modal mid-loop or hitting rate limits)
     if (Array.isArray(bulkTables) && bulkTables.length > 0) {
@@ -302,7 +328,7 @@ async function handlePost(req, res, _authResult) {
           venue_id,
           table_number: tNum,
           table_name: item.table_name || `Table ${tNum}`,
-          max_seats: parseInt(item.max_seats, 10) || 9,
+          max_seats: parseInt(item.max_seats, 10) || defaultSeats,
           status: 'available',
           features: item.features || {}
         };
@@ -319,6 +345,7 @@ async function handlePost(req, res, _authResult) {
           error: { code: 'VALIDATION_ERROR', message: 'All Requested Table Numbers Already Exist At This Venue' }
         });
       }
+      if (await tableCap(toInsert.length)) return;
 
       const { data: created, error: bulkErr } = await getSupabase()
         .from('commander_tables')
@@ -379,6 +406,8 @@ async function handlePost(req, res, _authResult) {
         error: { code: 'VALIDATION_ERROR', message: 'Table Number Already Exists At This Venue' }
       });
     }
+
+    if (await tableCap(1)) return;
 
     const insertData = {
       venue_id,

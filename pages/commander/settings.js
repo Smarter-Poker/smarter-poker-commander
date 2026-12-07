@@ -101,6 +101,16 @@ const DEFAULT_SETTINGS = {
   dual_approval_thresholds: DEFAULT_DUAL_APPROVAL_THRESHOLDS,
 };
 
+/**
+ * A setting the room has never saved shows its default; one the manager cleared
+ * (stored null) stays empty. Showing the default for a cleared field and then
+ * saving it wrote the default into the room without anyone choosing it (D-15).
+ */
+export function storedOrDefault(d, key) {
+  if (!d || d[key] === undefined) return DEFAULT_SETTINGS[key];
+  return d[key] === null ? null : d[key];
+}
+
 const DEFAULT_PROFILE = {
   name: '',
   address: '',
@@ -216,27 +226,27 @@ export default function CommanderSettingsPage() {
     const d = apiData(json);
     const nextSettings = {
       ...DEFAULT_SETTINGS,
-      auto_refresh_interval: d.auto_refresh_interval ?? DEFAULT_SETTINGS.auto_refresh_interval,
+      auto_refresh_interval: storedOrDefault(d, 'auto_refresh_interval'),
       show_player_names_on_display: d.show_player_names_on_display ?? DEFAULT_SETTINGS.show_player_names_on_display,
       sms_notifications_enabled: d.sms_notifications_enabled ?? DEFAULT_SETTINGS.sms_notifications_enabled,
       push_notifications_enabled: d.push_notifications_enabled ?? DEFAULT_SETTINGS.push_notifications_enabled,
       owner_email_reports_enabled: d.owner_email_reports_enabled !== false,
       owner_report_emails_text: Array.isArray(d.owner_report_emails) ? d.owner_report_emails.join(', ') : '',
       email_configured: d.email_configured === true,
-      max_waitlist_size: d.max_waitlist_size ?? DEFAULT_SETTINGS.max_waitlist_size,
-      call_timeout_minutes: d.call_timeout_minutes ?? DEFAULT_SETTINGS.call_timeout_minutes,
-      default_wait_time_per_player: d.default_wait_time_per_player ?? DEFAULT_SETTINGS.default_wait_time_per_player,
+      max_waitlist_size: storedOrDefault(d, 'max_waitlist_size'),
+      call_timeout_minutes: storedOrDefault(d, 'call_timeout_minutes'),
+      default_wait_time_per_player: storedOrDefault(d, 'default_wait_time_per_player'),
       venue_type: d.venue_type ?? DEFAULT_SETTINGS.venue_type,
-      time_billing_rate: d.time_billing_rate ?? DEFAULT_SETTINGS.time_billing_rate,
-      auto_comp_rate: d.auto_comp_rate ?? DEFAULT_SETTINGS.auto_comp_rate,
+      time_billing_rate: storedOrDefault(d, 'time_billing_rate'),
+      auto_comp_rate: storedOrDefault(d, 'auto_comp_rate'),
       bulk_time_packages: hydratePackages(d.bulk_time_packages),
       security_gate_enabled: d.security_gate_enabled ?? true,
-      max_tables: d.max_tables ?? DEFAULT_SETTINGS.max_tables,
-      default_seats_per_table: d.default_seats_per_table ?? DEFAULT_SETTINGS.default_seats_per_table,
-      default_game_type: d.default_game_type ?? DEFAULT_SETTINGS.default_game_type,
-      default_stakes: d.default_stakes ?? DEFAULT_SETTINGS.default_stakes,
-      default_starting_chips: d.default_starting_chips ?? DEFAULT_SETTINGS.default_starting_chips,
-      late_reg_levels: d.late_reg_levels ?? DEFAULT_SETTINGS.late_reg_levels,
+      max_tables: storedOrDefault(d, 'max_tables'),
+      default_seats_per_table: storedOrDefault(d, 'default_seats_per_table'),
+      default_game_type: storedOrDefault(d, 'default_game_type'),
+      default_stakes: storedOrDefault(d, 'default_stakes'),
+      default_starting_chips: storedOrDefault(d, 'default_starting_chips'),
+      late_reg_levels: storedOrDefault(d, 'late_reg_levels'),
       house_rules: d.house_rules ?? '',
       hard_stop_enabled: Boolean(d.hard_stop_enabled),
       hard_stop_time: d.hard_stop_time || '04:00',
@@ -461,6 +471,18 @@ export default function CommanderSettingsPage() {
       setError('Network Error Saving Toggle');
       setTimeout(() => setError(null), 3500);
     }
+  }
+
+  function addFloorCallType() {
+    const trimmed = newCallType.trim();
+    if (!trimmed) return;
+    const list = asArray(settings.floor_call_types);
+    if (list.some((t) => String(t).toLowerCase() === trimmed.toLowerCase())) {
+      setNewCallType('');
+      return;
+    }
+    handleChange('floor_call_types', [...list, trimmed]);
+    setNewCallType('');
   }
 
   function handleChange(key, value) {
@@ -910,7 +932,7 @@ export default function CommanderSettingsPage() {
                     <label className="block text-xs text-[#BDD0E2] mb-1">Default Game Type</label>
                     <input
                       type="text"
-                      value={settings.default_game_type}
+                      value={settings.default_game_type ?? ''}
                       onChange={(e) => handleChange('default_game_type', e.target.value)}
                       disabled={controlsDisabled}
                       placeholder="NLH"
@@ -921,7 +943,7 @@ export default function CommanderSettingsPage() {
                     <label className="block text-xs text-[#BDD0E2] mb-1">Default Stakes</label>
                     <input
                       type="text"
-                      value={settings.default_stakes}
+                      value={settings.default_stakes ?? ''}
                       onChange={(e) => handleChange('default_stakes', e.target.value)}
                       disabled={controlsDisabled}
                       placeholder="1/3"
@@ -1313,17 +1335,21 @@ export default function CommanderSettingsPage() {
                         type="text"
                         value={newCallType}
                         onChange={(e) => setNewCallType(e.target.value)}
+                        onKeyDown={(e) => {
+                          // Enter adds the category, like the button (D-16).
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            addFloorCallType();
+                          }
+                        }}
                         placeholder="Add Floor Call Category..."
                         className="cmd-input flex-1 text-sm"
+                        aria-label="New Floor Call Category"
+                        maxLength={40}
                       />
                       <button
                         type="button"
-                        onClick={() => {
-                          const trimmed = newCallType.trim();
-                          if (!trimmed || settings.floor_call_types.includes(trimmed)) return;
-                          handleChange('floor_call_types', [...settings.floor_call_types, trimmed]);
-                          setNewCallType('');
-                        }}
+                        onClick={addFloorCallType}
                         className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold flex items-center gap-1.5"
                       >
                         <Plus className="w-4 h-4" />
@@ -1806,16 +1832,23 @@ function SettingToggle({ label, description, enabled, onChange, disabled }) {
 }
 
 function SettingNumber({ label, description, value, onChange, min, max, step = 1, disabled }) {
-  const [draft, setDraft] = useState(String(value ?? min));
+  const shown = (v) => (v === null || v === undefined || v === '' ? '' : String(v));
+  const [draft, setDraft] = useState(shown(value));
 
   useEffect(() => {
-    setDraft(String(value ?? min));
+    setDraft(shown(value));
   }, [value, min]);
 
   function commitValue(raw) {
+    // An emptied field stays empty and saves as "not set" (the room default).
+    if (String(raw).trim() === '') {
+      setDraft('');
+      if (value !== null) onChange(null);
+      return;
+    }
     const parsed = step < 1 ? parseFloat(raw) : parseInt(raw, 10);
     if (!Number.isFinite(parsed)) {
-      setDraft(String(value ?? min));
+      setDraft(shown(value));
       return;
     }
     const clamped = Math.max(min, Math.min(max, parsed));

@@ -23,6 +23,7 @@ function getSupabase() {
 }
 
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 const ALLOWED_SIGNUP_METHODS = new Set([
   'walk_in', 'call_in', 'phone', 'app', 'web', 'staff', 'kiosk', 'table_change'
 ]);
@@ -239,6 +240,15 @@ export default async function handler(req, res) {
             }
           });
         }
+      }
+
+      // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
+      const cap = await waitlistCapacity(getSupabase(), venue_id);
+      if (cap.full) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'WAITLIST_FULL', message: `${WAITLIST_FULL_MESSAGE} (${cap.max} Names)` },
+        });
       }
 
       // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide

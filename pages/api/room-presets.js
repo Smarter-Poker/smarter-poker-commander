@@ -9,6 +9,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
@@ -385,6 +386,12 @@ export default async function handler(req, res) {
             console.warn('[room-presets] system log warning:', logErr?.message || logErr);
           }
 
+          await recordStaffAction({
+            staff: _g, req, category: 'room_preset', action: 'apply',
+            targetType: 'commander_room_presets', targetId: preset.id, targetName: preset.name,
+            changes: results, message: `Room Preset Applied: ${preset.name}`,
+          });
+
           return res.status(200).json({
             success: true,
             data: { preset_name: preset.name, ...results },
@@ -436,6 +443,11 @@ export default async function handler(req, res) {
           .maybeSingle();
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        await recordStaffAction({
+          staff: _g, req, category: 'room_preset', action: 'create',
+          targetType: 'commander_room_presets', targetId: data?.id, targetName: data?.name,
+          changes: { name: data?.name }, message: `Room Preset Created: ${data?.name || ''}`.trim(),
+        });
         return res.status(201).json({ success: true, data: normalizePreset(data) });
       }
 
@@ -477,6 +489,11 @@ export default async function handler(req, res) {
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
         if (!data) return res.status(404).json({ success: false, error: 'Preset Not Found' });
+        await recordStaffAction({
+          staff: _g, req, category: 'room_preset', action: 'update',
+          targetType: 'commander_room_presets', targetId: id, targetName: data.name,
+          changes: Object.keys(updates), message: `Room Preset Updated: ${data.name}`,
+        });
         return res.status(200).json({ success: true, data: normalizePreset(data) });
       }
 
@@ -496,6 +513,11 @@ export default async function handler(req, res) {
           .eq('venue_id', venueId);
 
         if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+        await recordStaffAction({
+          staff: _g, req, category: 'room_preset', action: 'delete',
+          targetType: 'commander_room_presets', targetId: id, targetName: 'Room Preset',
+          changes: { deleted: true }, message: 'Room Preset Deleted',
+        });
         return res.status(200).json({ success: true });
       }
     } catch (err) {
