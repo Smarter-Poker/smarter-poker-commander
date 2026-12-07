@@ -604,8 +604,8 @@ export default function RegisterPage() {
       ? `Host Your Own Poker Home Game - ${COMMANDER_FREE_TAGLINE}`
       : `Set Up Your Poker Room In Minutes - ${COMMANDER_FREE_TAGLINE}`)
     : (isHomeGameFlow
-      ? 'Host Your Own Poker Home Game - 100% Free To Start'
-      : 'Set Up Your Poker Room In Minutes - 14-Day Free Trial');
+      ? 'Host Your Own Poker Home Game - First Month $1'
+      : 'Set Up Your Poker Room In Minutes - First Month $1');
 
   if (!preCheckDone) {
     return (
@@ -1060,18 +1060,18 @@ export default function RegisterPage() {
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <div className="font-semibold mb-1">
-                          {TIERS[lockedTier].name} Tier - {COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : '100% Free To Start'}
+                          {TIERS[lockedTier].name} Tier - {COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : 'First Month $1'}
                         </div>
                         <div className="text-[#BDD0E2] text-xs">
                           {COMMANDER_FREE_MODE
                             ? 'All Commander Features Are Free While In Beta. No Credit Card Required.'
-                            : 'No Credit Card Required. You Can Upgrade Anytime.'}
+                            : 'Your Card Is Entered Securely With Stripe Once Your Account Is Created. Cancel Anytime.'}
                         </div>
                       </div>
                       <div className="text-right whitespace-nowrap">
                         <span className="text-2xl font-bold">{displayTierPrice(lockedTier)}</span>
                         {!COMMANDER_FREE_MODE && (
-                          <span className="text-[#9FB3C8] text-xs"> /Mo After Trial</span>
+                          <span className="text-[#9FB3C8] text-xs"> /Mo After The First Month</span>
                         )}
                       </div>
                     </div>
@@ -1204,7 +1204,7 @@ export default function RegisterPage() {
                   ? 'Your Home Games Host Account Is Active. Create Your First Home Game Next.'
                   : (COMMANDER_FREE_MODE
                     ? `Your Account Has Been Created. ${COMMANDER_FREE_TAGLINE} - All Features Unlocked.`
-                    : 'Your Account Has Been Created. Your 14-Day Trial Starts Now.')}
+                    : 'Your Account Has Been Created. One Step Left: Start Your Plan For $1.')}
               </p>
 
               <div className="bg-[#0C55C0]/10 border border-[#1981EC]/30 rounded-xl p-4 text-left">
@@ -1227,7 +1227,7 @@ export default function RegisterPage() {
                     <span className="text-[#9FB3C8]">Plan</span>
                     <span className="text-[#F2F7FF]">
                       {TIERS[selectedTier]?.name || selectedTier}{' '}
-                      {COMMANDER_FREE_MODE ? `(${COMMANDER_FREE_TAGLINE})` : '(14-Day Trial)'}
+                      {COMMANDER_FREE_MODE ? `(${COMMANDER_FREE_TAGLINE})` : '(First Month $1)'}
                     </span>
                   </div>
                 </div>
@@ -1253,10 +1253,24 @@ export default function RegisterPage() {
                 </div>
               )}
 
+              {registrationResult?.checkoutUrl && (
+                <a
+                  href={registrationResult.checkoutUrl}
+                  className="block w-full py-4 bg-[#31A24C] hover:bg-[#2B8F43] text-white rounded-xl font-semibold text-lg text-center transition-colors"
+                >
+                  Pay $1 And Start Your {TIERS[selectedTier]?.name || ''} Plan
+                </a>
+              )}
+              {registrationResult?.checkoutUrl && (
+                <p className="text-xs text-[#9FB3C8]">
+                  Payment Is Taken Securely By Stripe. After The First Month, {displayTierPrice(selectedTier)}/Month. Cancel Anytime From Settings, Plan &amp; Billing.
+                </p>
+              )}
+
               <button
                 type="button"
                 onClick={handleCompletionCta}
-                className="w-full py-4 bg-[#0C55C0] hover:bg-[#0A4AA8] text-white rounded-xl font-semibold text-lg transition-colors"
+                className={`w-full py-4 ${registrationResult?.checkoutUrl ? 'bg-[#132A42] border border-[#445E77] hover:bg-[#1B3654]' : 'bg-[#0C55C0] hover:bg-[#0A4AA8]'} text-white rounded-xl font-semibold text-lg transition-colors`}
               >
                 {queryReturn
                   ? (isHomeGameFlow ? 'Continue To Create Your Home Game' : 'Continue')
@@ -1319,7 +1333,7 @@ export default function RegisterPage() {
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {loading
                   ? 'Creating...'
-                  : (COMMANDER_FREE_MODE ? 'Create Free Account' : 'Start Free Trial')}
+                  : (COMMANDER_FREE_MODE ? 'Create Free Account' : 'Create Account')}
               </button>
             </div>
           )}

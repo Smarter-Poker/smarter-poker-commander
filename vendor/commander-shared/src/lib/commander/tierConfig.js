@@ -6,17 +6,17 @@
  */
 
 // ─────────────────────────────────────────────────────────────────────
-// TEMPORARY PROMOTIONAL FLAG
-// All Commander tiers (Home Game, Charity, Club) are FREE while this
-// flag is true. Users still must go through the Commander sign-up /
-// activation flow to access Commander features - only billing is
-// waived. Flip this to `false` when pricing goes live; all pricing UI
-// and the server-side create-subscription endpoint will switch back to
-// the tier prices defined in TIERS below.
+// PRICING (owner decision, 2026-12-07)
+// Home Game $49/month, Charity $199/month, Club $299/month, and the first
+// month of any plan is $1. Payment is taken by Stripe Checkout (the World
+// Hub's Stripe account) after sign-up; nothing here takes a card.
+// COMMANDER_FREE_MODE was the free beta switch. It is off: prices show.
 // ─────────────────────────────────────────────────────────────────────
-export const COMMANDER_FREE_MODE = true;
+export const COMMANDER_FREE_MODE = false;
 export const COMMANDER_FREE_TAGLINE = 'Free While In Beta';
 export const COMMANDER_FREE_SUBTEXT = 'No Credit Card Required';
+export const COMMANDER_FIRST_MONTH_PRICE = 1;
+export const COMMANDER_FIRST_MONTH_TAGLINE = 'First Month $1';
 
 /**
  * UI helper - returns the string to display for a tier's price.
@@ -39,11 +39,10 @@ export function displayTierPeriod(tier) {
 }
 
 /**
- * UI helper - returns the trial-style tagline for a tier.
- * Replaces '14-Day Free Trial' messaging while in free mode.
+ * UI helper - the offer line shown under a price ('First Month $1').
  */
 export function displayTierTrialTagline() {
-    return COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : '14-Day Free Trial';
+    return COMMANDER_FREE_MODE ? COMMANDER_FREE_TAGLINE : COMMANDER_FIRST_MONTH_TAGLINE;
 }
 
 export const TIER_NAMES = {
@@ -72,7 +71,7 @@ export function normalizeTier(tier) {
 export const TIERS = {
     [TIER_NAMES.HOME_GAME]: {
         name: 'Home Game',
-        price: 99,
+        price: 49,
         description: 'Perfect For Home Games And Small Private Events',
         maxTables: 5,
         maxStaff: 3,
@@ -156,7 +155,7 @@ export const TIERS = {
 
     [TIER_NAMES.CLUB]: {
         name: 'Club',
-        price: 399,
+        price: 299,
         description: 'Full Texas-Style Card Room With Paid Memberships & Seat Billing',
         maxTables: 999,
         maxStaff: 999,

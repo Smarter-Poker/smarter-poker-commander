@@ -28,13 +28,14 @@ const ROOT = join(__dirname, '..', '..');
 const read = (p) => readFileSync(join(ROOT, p), 'utf8');
 
 describe('Wave 5A - Dashboard (D-P0-1, D-P0-2, D-P0-3, D-P1)', () => {
-  it('D-P0-1: upgrade modal resolves minimum required tier (never current home_game) and honors free beta mode', () => {
+  it('D-P0-1: upgrade modal resolves minimum required tier (never current home_game) and shows the live price', () => {
     const floorReq = getMinimumTier(NAV_ROUTE_FEATURES['/commander/floor']);
     expect(floorReq).toBe('charity');
     expect(getTierConfig(floorReq).name).toBe('Charity');
-    expect(COMMANDER_FREE_MODE).toBe(true);
-    expect(displayTierPrice(floorReq)).toBe('Free');
-    expect(displayTierPeriod(floorReq)).toBe('');
+    // Pricing went live 2026-12-07 (owner prices: $49 / $199 / $299 a month).
+    expect(COMMANDER_FREE_MODE).toBe(false);
+    expect(displayTierPrice(floorReq)).toBe('$199');
+    expect(displayTierPeriod(floorReq)).toBe('/month');
 
     const billingReq = getMinimumTier(NAV_ROUTE_FEATURES['/commander/time-billing']);
     expect(billingReq).toBe('club');

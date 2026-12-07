@@ -7,6 +7,7 @@ import { COMMANDER_FREE_MODE } from '../../src/lib/commander/tierConfig';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { signupNetworkRefusal } from '../../src/lib/commander/signupNetwork';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
+import { callBilling } from '../../src/lib/commander/billingRelay';
 // Note: No auth guard - this route is called during REGISTRATION before any session exists.
 // It creates the user account itself, so no pre-existing auth is possible.
 
@@ -31,7 +32,7 @@ const TRIAL_DAYS = 14;
 
 const TIER_PRICES = {
   home_game: {
-    price: 99,
+    price: 49,
     priceId: process.env.STRIPE_HOME_GAME_PRICE_ID || 'price_home_game',
   },
   charity: {
@@ -39,7 +40,7 @@ const TIER_PRICES = {
     priceId: process.env.STRIPE_CHARITY_PRICE_ID || 'price_charity',
   },
   club: {
-    price: 399,
+    price: 299,
     priceId: process.env.STRIPE_CLUB_PRICE_ID || 'price_club',
   },
 };
@@ -140,10 +141,12 @@ export default async function handler(req, res) {
     // Defense-in-depth: while COMMANDER_FREE_MODE is on, billing is waived
     // regardless of what the client sent. Never reach Stripe for these users
     // even if a malicious caller sets skipPayment=false in the body.
-    let { skipPayment } = body;
-    if (COMMANDER_FREE_MODE) {
-      skipPayment = true;
-    }
+    // 2026-12-07: no card is ever taken here. Payment is Stripe Checkout,
+    // opened through the World Hub after the room exists (checkoutUrl below).
+    // Before this, a caller who sent skipPayment=false with pricing on could
+    // reach a branch that marked a room 'active' with nothing paid.
+    const skipPayment = true;
+    void COMMANDER_FREE_MODE;
     const tier = selectedTier || body.tier;
 
     if (!tier || !TIER_PRICES[tier]) {
@@ -671,8 +674,21 @@ export default async function handler(req, res) {
         }
       }
 
+      // ─── 9. Stripe Checkout for the plan ($1 first month) ─────────────
+      // Best-effort: the room exists either way, and Plan & Billing in
+      // Settings opens the same Checkout later.
+      let checkoutUrl = null;
+      try {
+        const checkout = await callBilling({ action: 'checkout', venue_id: venueId, tier, email, first_month: true });
+        if (checkout.ok) checkoutUrl = checkout.url;
+        else console.warn('[create-subscription] checkout not opened:', checkout.error);
+      } catch (e) {
+        console.warn('[create-subscription] checkout not opened:', e?.message || e);
+      }
+
       // ─── Done ────────────────────────────────────────────────────────
       return res.status(200).json({
+        checkoutUrl,
         success: true,
         venueId,
         userId,
