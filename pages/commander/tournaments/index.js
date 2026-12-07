@@ -25,6 +25,14 @@ import { businessDateKey, toDateTimeLocalValue } from '../../../src/lib/commande
 import { useBusinessDate } from '../../../src/hooks/useVenueTimeZone';
 import dynamic from 'next/dynamic';
 
+// 2026-12-07 QA sweep: only a bounty or PKO event carves a bounty out of the
+// buy-in (bountyPortionPerEntry in payout.js). A rebuy event launched with a
+// "$25 Bounty" showed it on its card but never collected or paid it.
+export function isBountyFormat(type) {
+  const t = String(type || '').toLowerCase();
+  return t === 'bounty' || t === 'pko';
+}
+
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
 
 /* ─── Status Config ─────────────────────────────────────────── */
@@ -174,6 +182,7 @@ export default function CommanderTournamentsPage() {
   const [cloneModal, setCloneModal] = useState(null);
   const [cloneStart, setCloneStart] = useState('');
   const [cloneName, setCloneName] = useState('');
+  const [cloneFlight, setCloneFlight] = useState('');
   const [cloneCount, setCloneCount] = useState(1);
   const [cloneInterval, setCloneInterval] = useState(7);
   const [cloning, setCloning] = useState(false);
@@ -338,6 +347,7 @@ export default function CommanderTournamentsPage() {
     const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
     setCloneStart(toDateTimeLocalValue(next));
     setCloneName('');
+    setCloneFlight('');
     setCloneCount(1);
     setCloneInterval(7);
     setCloneModal(t);
@@ -358,6 +368,7 @@ export default function CommanderTournamentsPage() {
         interval_days: cloneInterval
       };
       if (cloneName.trim()) body.name = cloneName.trim();
+      if (cloneModal.is_multi_day && cloneFlight.trim()) body.flight_label = cloneFlight.trim();
       const res = await commanderFetch(`/api/commander/tournaments/${cloneModal.id}/clone`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -482,7 +493,7 @@ export default function CommanderTournamentsPage() {
         addon_amount: tpl.addon_amount ?? null,
         addon_chips: tpl.addon_chips ?? null,
         max_entries: tpl.max_entries ?? null,
-        bounty_amount: tplLaunchForm.bounty_amount !== '' ? Number(tplLaunchForm.bounty_amount) : (tpl.bounty_amount ?? null),
+        bounty_amount: !isBountyFormat(tpl.tournament_type) ? null : (tplLaunchForm.bounty_amount !== '' ? Number(tplLaunchForm.bounty_amount) : (tpl.bounty_amount ?? null)),
         leaderboard_id: tpl.leaderboard_id ?? null,
         is_multi_day: tplLaunchForm.is_multi_day,
         total_days: tplLaunchForm.is_multi_day ? Math.max(2, Number(tplLaunchForm.total_days) || 2) : 1,
@@ -748,7 +759,7 @@ export default function CommanderTournamentsPage() {
               {paginated.map(t => {
                 const st = STATUS_CONFIG[t.status] || STATUS_CONFIG.scheduled;
                 const isActive = ACTIVE_STATUSES.includes(t.status);
-                const prize = t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0);
+                const prize = t.prize_pool != null ? Number(t.prize_pool) : (t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0));
                 const tDateKey = t.scheduled_start && venueTz ? businessDateKey(t.scheduled_start, venueTz) : null;
                 const isTodayEvt = Boolean(tDateKey && businessToday && tDateKey === businessToday);
                 const remainingCount = t.players_remaining ?? t.current_entries ?? 0;
@@ -795,7 +806,7 @@ export default function CommanderTournamentsPage() {
                         <p style={{ fontSize: 12, color: '#9FB3C8', margin: 0 }}>
                           {t.tournament_type ? t.tournament_type.charAt(0).toUpperCase() + t.tournament_type.slice(1) : 'NLH'}
                           {formatBuyinSummary(t) ? ` · ${formatBuyinSummary(t)}` : ''}
-                          {t.bounty_amount > 0 ? ` · $${t.bounty_amount} Bounty` : ''}
+                          {t.bounty_amount > 0 && isBountyFormat(t.tournament_type) ? ` · $${t.bounty_amount} Bounty` : ''}
                         </p>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -1024,7 +1035,7 @@ export default function CommanderTournamentsPage() {
                       style={S.input}
                     />
                   </div>
-                  <div>
+                  {isBountyFormat(templates.find(x => x.id === selectedTplId)?.tournament_type) && <div>
                     <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Bounty ($)</label>
                     <input
                       type="number"
@@ -1034,7 +1045,7 @@ export default function CommanderTournamentsPage() {
                       placeholder="0"
                       style={S.input}
                     />
-                  </div>
+                  </div>}
                 </div>
 
                 {/* Multi-Flight / Multi-Day Series Linking */}
@@ -1165,6 +1176,20 @@ export default function CommanderTournamentsPage() {
               placeholder={cloneModal.name || 'Same As Original'}
               style={{ ...S.input, marginBottom: 14 }}
             />
+
+            {cloneModal.is_multi_day && (
+              <>
+                <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Flight Label (Optional)</label>
+                <input
+                  type="text"
+                  aria-label="Flight Label For The Copy"
+                  value={cloneFlight}
+                  onChange={e => setCloneFlight(e.target.value)}
+                  placeholder={cloneModal.flight_label || 'Day 1B'}
+                  style={{ ...S.input, marginBottom: 14 }}
+                />
+              </>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
               <div>

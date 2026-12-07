@@ -220,7 +220,7 @@ export default function TDRegisterPlayer() {
         // Always use real Supabase auth user_id (or null for unlinked walk-ins).
         // Never send commander_members.id or synthetic 'wl-...' waitlist IDs as player_id.
         const linkedUserId = m.user_id ?? null;
-        setSelectedPlayer({ id: linkedUserId, player_name: name, phone: m.phone || '' });
+        setSelectedPlayer({ id: linkedUserId, member_id: m.id || null, player_name: name, phone: m.phone || '' });
         setSearchQuery('');
         setSearchResults([]);
         setHighlightedIndex(0);
@@ -464,6 +464,11 @@ export default function TDRegisterPlayer() {
                 body: JSON.stringify({
                     player_id: selectedPlayer.id || null,
                     player_name: selectedPlayer.player_name,
+                    // 2026-12-07 QA sweep: without these the server-side member
+                    // and phone self-exclusion check never ran for a TD
+                    // registration, and the entry lost the member's phone.
+                    ...(selectedPlayer.member_id ? { member_id: selectedPlayer.member_id } : {}),
+                    ...(selectedPlayer.phone ? { player_phone: selectedPlayer.phone } : {}),
                     payment_method: paymentMethod,
                     // Only sent on a real re-entry. The API validates that the
                     // original entry belongs to this player and is eliminated,
@@ -922,7 +927,24 @@ export default function TDRegisterPlayer() {
                                 </div>
                             )}
                             {searchQuery.length >= 2 && searchResults.length === 0 && !searchLoading && !scanningCode && (
-                                <p style={{ textAlign: 'center', fontSize: 13, color: '#9FB3C8', padding: '12px 0' }}>No Players Found</p>
+                                <div style={{ textAlign: 'center', padding: '12px 0' }}>
+                                    <p style={{ fontSize: 13, color: '#9FB3C8', marginBottom: 8 }}>No Players Found</p>
+                                    {/* 2026-12-07 QA sweep: a walk-in who is not a member had no
+                                        way in from this screen; the API has always accepted a name. */}
+                                    <button
+                                        type="button"
+                                        data-walk-in-register=""
+                                        onClick={() => {
+                                            const walkInName = searchQuery.trim().replace(/\s+/g, ' ').slice(0, 80);
+                                            if (!walkInName) return;
+                                            setSelectedPlayer({ id: null, member_id: null, player_name: walkInName, phone: '' });
+                                            setSearchQuery('');
+                                            setSearchResults([]);
+                                        }}
+                                        style={{ minHeight: 44, padding: '0 16px', borderRadius: 10, background: '#0C55C0', border: 'none', color: '#fff', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+                                        Register &quot;{searchQuery.trim().slice(0, 40)}&quot; As A Walk-In
+                                    </button>
+                                </div>
                             )}
                         </>
                     )}

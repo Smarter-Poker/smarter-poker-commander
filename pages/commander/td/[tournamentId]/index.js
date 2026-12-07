@@ -1265,7 +1265,7 @@ export default function TDControlCenter() {
                 ) : (
                   <div className="space-y-2">
                     <p className="text-xs text-[#F2F7FF]">
-                      Cancel {tournament.name}? The Event Is Marked Cancelled And Ended. Entries And Cash Records Are Kept.
+                      Cancel {tournament.name}? The Event Is Marked Cancelled And Ended. {['scheduled', 'registration', 'registering'].includes(tournament.status) ? 'Every Buy-In Is Voided In The Drawer As A Refund.' : 'Play Has Started, So Buy-Ins Are Not Refunded Automatically.'}
                     </p>
                     <div className="flex gap-2">
                       <button onClick={() => setConfirmCancel(false)} disabled={lifecycleBusy}

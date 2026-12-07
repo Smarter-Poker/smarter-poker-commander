@@ -21,7 +21,7 @@ import { notifyNextAlternates } from '../../../../src/lib/commander/alternateNot
 import { isUniqueViolation, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
 // Shared pure payout-math helpers (same math the payout screen uses, so the
 // winner's payout here always matches position 1 there).
-import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor } from './payout';
+import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, awardTournamentPoints } from './payout';
 import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
@@ -45,6 +45,26 @@ function getSupabase() {
 // the guard is worse than none, because the next reader trusts it.
 // Whether the cash-taking routes SHOULD be manager-only is a product
 // decision, not a bug fix - see .agent/audits/.
+async function awardSeasonPointsForFinishedEvent(tournament, tournamentId) {
+  try {
+    const { data: placed, error: placedErr } = await getSupabase()
+      .from('commander_tournament_entries')
+      .select('id, player_id, player_name, finish_position, rebuy_count, addon_taken, status')
+      .eq('tournament_id', tournamentId)
+      .not('finish_position', 'is', null);
+    if (placedErr) {
+      console.error('[eliminate.js] season points: entry read failed', placedErr.message || placedErr);
+      return;
+    }
+    for (const entry of placed || []) {
+      if (entry.status === 'cancelled') continue;
+      await awardTournamentPoints(tournament, tournamentId, entry);
+    }
+  } catch (err) {
+    console.warn('[eliminate.js] season points failed:', err?.message || err);
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -411,6 +431,15 @@ export default async function handler(req, res) {
                 ended_at: new Date().toISOString()
               })
               .eq('id', tournamentId), 'tournaments/[id]/eliminate:commander_tournaments.update');
+
+            // 2026-12-07 QA sweep: season points were only written by the
+            // payout-screen save and by payout.js's single-pay route, so an
+            // event played out on the TD screens and paid at the cage
+            // (entries/[entryId]/pay) finished with NO points for anybody,
+            // not even the per-entry points. The finishing order is final
+            // here, so every placed entry scores now. awardTournamentPoints
+            // upserts, so a later payout-screen save cannot double count.
+            await awardSeasonPointsForFinishedEvent(tournament, tournamentId);
           }
         }
       }

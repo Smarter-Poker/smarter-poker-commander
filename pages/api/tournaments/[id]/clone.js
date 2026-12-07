@@ -54,6 +54,27 @@ const CONFIG_COLUMNS = [
   'bounty_amount', 'broadcast_to_smarter', 'series_id', 'leaderboard_id'
 ];
 
+// 2026-12-07 QA sweep: copying a Day 1A flight to make Day 1B/1C produced
+// orphans - parent_tournament_id and current_day were not copied, so the new
+// flights were not linked to their Day 2 and merge-flights could not see them,
+// and every copy kept the label "Day 1A". A copy keeps the source's Day 2 link
+// only when that Day 2 still starts after the copy (a weekly repeat of a whole
+// multi-day event must not hang off last week's Day 2), and the caller may
+// give the copy its own flight label.
+export function flightLinkForClone(source, parent, startAt, flightLabel) {
+  const out = {};
+  if (source && source.is_multi_day) {
+    if (source.current_day != null) out.current_day = source.current_day;
+    const parentStart = parent && parent.scheduled_start ? new Date(parent.scheduled_start).getTime() : NaN;
+    out.parent_tournament_id = (source.parent_tournament_id && Number.isFinite(parentStart) && parentStart > startAt.getTime())
+      ? source.parent_tournament_id
+      : null;
+    const label = typeof flightLabel === 'string' ? flightLabel.trim() : '';
+    if (label) out.flight_label = label.slice(0, 40);
+  }
+  return out;
+}
+
 export default async function handler(req, res) {
   try {
     if (req.method !== 'POST') {
@@ -69,7 +90,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, no-store');
 
     const { id: sourceId } = req.query;
-    const { scheduled_start, name, dates } = req.body || {};
+    const { scheduled_start, name, dates, flight_label: cloneFlightLabel } = req.body || {};
 
     let targetDates = [];
     if (Array.isArray(dates) && dates.length > 0) {
@@ -147,6 +168,17 @@ export default async function handler(req, res) {
       return new Date(targetStartAt.getTime() + offsetMs).toISOString();
     };
 
+    let parentEvent = null;
+    if (source.is_multi_day && source.parent_tournament_id) {
+      const { data: parentRow, error: parentErr } = await getSupabase()
+        .from('commander_tournaments')
+        .select('id, venue_id, scheduled_start')
+        .eq('id', source.parent_tournament_id)
+        .maybeSingle();
+      if (parentErr) console.error('[clone] Day 2 parent lookup error:', parentErr.message || parentErr);
+      if (parentRow && String(parentRow.venue_id) === String(source.venue_id)) parentEvent = parentRow;
+    }
+
     const rows = targetDates.map((startAt) => ({
       ...config,
       name: name || source.name,
@@ -155,6 +187,7 @@ export default async function handler(req, res) {
       registration_opens: shiftRelativeTimestamp(source.registration_opens, startAt),
       resume_time: shiftRelativeTimestamp(source.resume_time, startAt),
       current_level: 0,
+      ...flightLinkForClone(source, parentEvent, startAt, cloneFlightLabel),
       settings: carriedSettings,
       created_by: staff.role === 'owner' ? null : staff.id
     }));

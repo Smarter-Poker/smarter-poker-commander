@@ -217,7 +217,7 @@ export default function SeatingDisplay() {
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-white truncate">{tournament?.name || 'Tournament'} - Seating Chart</h1>
             <p className="text-sm text-[#E0F2FE]">
-              {active.length} Players · {tableNumbers.filter(t => t !== 'Unassigned').length} Tables
+              {active.length} {active.length === 1 ? 'Player' : 'Players'} · {tableNumbers.filter(t => t !== 'Unassigned').length} {tableNumbers.filter(t => t !== 'Unassigned').length === 1 ? 'Table' : 'Tables'}
               {totalPages > 1 ? ` · Page ${currentPage + 1} Of ${totalPages}` : ''}
             </p>
           </div>

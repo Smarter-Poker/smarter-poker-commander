@@ -494,6 +494,17 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
     // which would make the control forgeable.
     const cashierStaffId = await resolveCashierStaffId(staff);
 
+    let venueMemberId = null;
+    if (body?.member_id) {
+      const { data: memberRow, error: memberErr } = await getSupabase()
+        .from('commander_members')
+        .select('id, venue_id')
+        .eq('id', String(body.member_id))
+        .maybeSingle();
+      if (memberErr) console.error('[tournaments/register] member lookup failed', memberErr.message || memberErr);
+      if (memberRow && String(memberRow.venue_id) === String(tournament.venue_id)) venueMemberId = memberRow.id;
+    }
+
     // Create entry (total_invested is auto-calculated by DB trigger)
     const { data: entry, error } = await getSupabase()
       .from('commander_tournament_entries')
@@ -511,12 +522,18 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         // is deliberately not touched: it keeps its finish_position and its
         // recorded payout, which is what the finishing order and the money
         // reports read.
-        ...(priorEntry ? {
+        // 2026-12-07 QA sweep: the venue member card the cage picked is kept
+        // on the entry (only when it is this venue's member), so a member with
+        // no platform account is still one identifiable person across entries.
+        ...((priorEntry || venueMemberId) ? {
           metadata: {
-            is_reentry: true,
-            reentry_of: priorEntry.id,
-            reentry_at: new Date().toISOString(),
-            reentry_from_finish_position: priorEntry.finish_position ?? null
+            ...(venueMemberId ? { member_id: venueMemberId } : {}),
+            ...(priorEntry ? {
+              is_reentry: true,
+              reentry_of: priorEntry.id,
+              reentry_at: new Date().toISOString(),
+              reentry_from_finish_position: priorEntry.finish_position ?? null
+            } : {})
           }
         } : {})
       })
@@ -530,6 +547,37 @@ export async function registerPlayerForTournament({ tournamentId, body = {}, sta
         code: error.code, message: error.message, details: error.details,
       });
       throw error;
+    }
+
+    // 2026-12-07 QA sweep (money): a re-entry used to leave the busted entry
+    // holding its finishing place. commander_claim_finish_position walks DOWN
+    // from the live field count to the first free place, so with that place
+    // still taken every later bust was recorded one place too high: in a
+    // 15-entry, 5-paid event the 6th-place finisher was paid 5th-place money
+    // and the runner-up was recorded 1st (venue 3707 test, QA-B Main Event).
+    // A player's finish is the finish of their LAST entry. The place the
+    // busted entry held is released here and kept in its metadata (and on the
+    // new entry as reentry_from_finish_position) so the history is not lost.
+    // An entry that was paid is never touched.
+    if (priorEntry && priorEntry.finish_position != null && !(Number(priorEntry.payout_amount) > 0)) {
+      const { error: releaseErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .update({
+          finish_position: null,
+          metadata: {
+            ...(priorEntry.metadata || {}),
+            released_finish_position: priorEntry.finish_position,
+            released_for_reentry: entry?.id || null
+          }
+        })
+        .eq('id', priorEntry.id)
+        .eq('tournament_id', tournamentId)
+        .eq('status', 'eliminated');
+      if (releaseErr) {
+        console.error('[tournaments/register] releasing the re-entered place failed', {
+          tournamentId, prior: priorEntry.id, code: releaseErr.code, message: releaseErr.message
+        });
+      }
     }
 
     // --- FINANCIAL FRAUD PROTECTION ---

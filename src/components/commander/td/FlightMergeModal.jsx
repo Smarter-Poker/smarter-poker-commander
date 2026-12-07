@@ -293,9 +293,18 @@ export default function FlightMergeModal({
         if (tournamentsRes) {
           const tJson = await readJson(tournamentsRes);
           if (tournamentsRes.ok && tJson?.success) {
-            const list = asArray(apiData(tJson).tournaments).filter(
+            // 2026-12-07 QA sweep: a finished one-day event was offered as a
+            // Day 1 flight, and this Day 2's own flights were mixed in with
+            // every other event. Multi-day events only, linked flights first.
+            const others = asArray(apiData(tJson).tournaments).filter(
               (t) => String(t.id) !== String(tournamentId)
             );
+            const multiDay = others.filter((t) => t.is_multi_day);
+            const list = (multiDay.length > 0 ? multiDay : others).sort((a, b) => {
+              const aLinked = String(a.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
+              const bLinked = String(b.parent_tournament_id || '') === String(tournamentId) ? 0 : 1;
+              return aLinked - bLinked;
+            });
             setVenueTournaments(list);
           }
         }
@@ -769,7 +778,7 @@ export default function FlightMergeModal({
                               {flight.flight_label ? ` (${flight.flight_label})` : ''}
                             </p>
                             <p className="text-xs text-[#9FB3C8]">
-                              {flight.players_remaining ?? flight.current_entries ?? 0} Players · {formatMoney(flight.buyin_amount)}
+                              {Number(flight.current_entries ?? 0).toLocaleString()} {Number(flight.current_entries ?? 0) === 1 ? 'Entry' : 'Entries'} · {formatMoney(flight.buyin_amount)}{String(flight.parent_tournament_id || '') === String(tournamentId) ? ' · Linked Flight' : ''}
                             </p>
                           </div>
                         </button>
