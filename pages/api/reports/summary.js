@@ -12,7 +12,7 @@ import { businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/l
 import { computePeriodMetrics, pctDelta, mergeIntervalsMs } from '../../../src/lib/commander/periodMetrics';
 
 export { mergeIntervalsMs };
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -24,20 +24,20 @@ function getSupabase() {
   return _supabase;
 }
 
-function getDateRange(range, timeZone, date, customStart, customEnd) {
+function getDateRange(range, timeZone, date, customStart, customEnd, rolloverHour = 0) {
   const now = new Date();
   if (range === 'custom' && isDateKey(customStart)) {
-    const startRange = businessDayRange(customStart, timeZone);
-    const endRange = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone) : null;
+    const startRange = businessDayRange(customStart, timeZone, rolloverHour);
+    const endRange = isDateKey(customEnd) ? businessDayRange(customEnd, timeZone, rolloverHour) : null;
     return {
       start: startRange.start,
       end: endRange ? endRange.end : now.toISOString(),
     };
   }
   if (range === 'today' && isDateKey(date)) {
-    return businessDayRange(date, timeZone);
+    return businessDayRange(date, timeZone, rolloverHour);
   }
-  return { start: reportRangeStartISO(range, timeZone, now), end: now.toISOString() };
+  return { start: reportRangeStartISO(range, timeZone, now, rolloverHour), end: now.toISOString() };
 }
 
 export default async function handler(req, res) {
@@ -60,8 +60,8 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Report')) return;
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const currentWindow = getDateRange(range, timeZone, date, customStart, customEnd);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+    const currentWindow = getDateRange(range, timeZone, date, customStart, customEnd, rolloverHour);
     if (!currentWindow) {
       return res.status(400).json({ success: false, error: 'Invalid Date Range' });
     }

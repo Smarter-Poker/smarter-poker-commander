@@ -10,7 +10,7 @@ import { logAction } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
@@ -355,8 +355,8 @@ async function handleGet(req, res, staff) {
 
   const supabase = getSupabase();
   const now = new Date();
-  const timeZone = await fetchVenueTimeZone(supabase, venueId);
-  const businessDate = businessDateKey(now, timeZone);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const businessDate = businessDateKey(now, timeZone, rolloverHour);
 
   const [
     settingsRes,
@@ -603,8 +603,8 @@ async function handlePost(req, res, staff) {
   const supabase = getSupabase();
   const now = new Date();
   const openedAt = now.toISOString();
-  const timeZone = await fetchVenueTimeZone(supabase, venueId);
-  const businessDate = businessDateKey(now, timeZone);
+  const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+  const businessDate = businessDateKey(now, timeZone, rolloverHour);
   const staffId = staff.id || staff.user_id || staff.linked_user_id || null;
   const staffName = staff.display_name || staff.name || 'Floor Manager';
 

@@ -12,7 +12,7 @@ import {
   businessDateKey,
   businessDayStartISO,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import {
   DEFAULT_ECONOMICS_ASSUMPTIONS,
   computeRoomEconomics,
@@ -137,10 +137,10 @@ export default async function handler(req, res) {
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
 
     const sb = getSupabase();
-    const timeZone = await fetchVenueTimeZone(sb, venueId);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(sb, venueId);
     const now = new Date();
-    const todayKey = businessDateKey(now, timeZone);
-    const todayStartIso = businessDayStartISO(now, timeZone);
+    const todayKey = businessDateKey(now, timeZone, rolloverHour);
+    const todayStartIso = businessDayStartISO(now, timeZone, rolloverHour);
 
     if (req.method === 'GET') {
       return handleGetRoomEconomics(req, res, sb, {
@@ -298,9 +298,10 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     return res.status(400).json({ success: false, error: 'Invalid Win-Back Campaign Parameters' });
   }
 
+  const issueComps = body.issue_comps !== false;
   const { data: membersData, error: membersErr } = await sb
     .from('commander_members')
-    .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes')
+    .select('id, venue_id, first_name, last_name, membership_status, membership_active, membership_tier, total_hours_played, total_visits, last_visit, notes, comp_balance, comp_lifetime_earned')
     .eq('venue_id', venueId)
     .limit(5000);
 
@@ -310,6 +311,7 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
   }
 
   const members = Array.isArray(membersData) ? membersData : [];
+  const memberById = new Map(members.map((m) => [String(m.id), m]));
   const campaign = buildWinBackCampaign({
     members,
     inactiveDaysMin,
@@ -318,6 +320,112 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     compOfferUsd,
     maxBudgetUsd,
   });
+
+  const campaignKey = `${venueId}:${todayKey}`;
+
+  // Idempotency: check which members already received a win-back comp for this campaignKey today.
+  const { data: existingTx, error: existingErr } = await sb
+    .from('commander_comp_transactions')
+    .select('metadata')
+    .eq('venue_id', venueId)
+    .eq('source_type', 'win_back_campaign')
+    .eq('source_id', campaignKey)
+    .limit(5000);
+  if (existingErr) {
+    console.error('[analytics/room-economics] Existing win-back check failed:', existingErr.message || existingErr);
+    return res.status(500).json({ success: false, error: 'Database Error' });
+  }
+  const alreadyCredited = new Set(
+    (existingTx || [])
+      .map((row) => row?.metadata?.member_id)
+      .filter(Boolean)
+      .map(String)
+  );
+
+  let compsCredited = 0;
+  let notificationsCreated = 0;
+  let skippedDuplicate = 0;
+  let totalCompAwardedUsd = 0;
+
+  for (const recipient of campaign.recipients) {
+    const mid = String(recipient.member_id || '');
+    if (!mid) continue;
+    if (alreadyCredited.has(mid)) {
+      skippedDuplicate += 1;
+      continue;
+    }
+
+    const memberRow = memberById.get(mid);
+    const offerUsd = Number(campaign.comp_offer_usd) || 0;
+    const personalizedMsg = String(campaign.message_template || '')
+      .replace(/\{\{first_name\}\}/gi, memberRow?.first_name || recipient.display_name || 'Player')
+      .replace(/\{\{comp_offer\}\}/gi, `$${offerUsd}`);
+
+    if (issueComps && offerUsd > 0 && memberRow) {
+      const before = Number(memberRow.comp_balance) || 0;
+      const after = Math.round((before + offerUsd) * 100) / 100;
+      const lifetimeEarned = Math.round(((Number(memberRow.comp_lifetime_earned) || 0) + offerUsd) * 100) / 100;
+
+      const { error: balErr } = await sb
+        .from('commander_members')
+        .update({
+          comp_balance: after,
+          comp_lifetime_earned: lifetimeEarned,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', mid)
+        .eq('venue_id', venueId);
+
+      if (balErr) {
+        console.error('[analytics/room-economics] Member comp update failed:', mid, balErr.message || balErr);
+        continue;
+      }
+
+      const { error: txErr } = await sb.from('commander_comp_transactions').insert({
+        venue_id: venueId,
+        transaction_type: 'bonus',
+        amount: offerUsd,
+        balance_before: before,
+        balance_after: after,
+        source_type: 'win_back_campaign',
+        source_id: campaignKey,
+        description: `VIP Win-Back Offer ($${offerUsd})`,
+        metadata: {
+          member_id: mid,
+          business_date: todayKey,
+          segment: recipient.segment || null,
+        },
+      });
+      if (txErr) {
+        console.error('[analytics/room-economics] Comp tx insert failed:', mid, txErr.message || txErr);
+      } else {
+        compsCredited += 1;
+        totalCompAwardedUsd = Math.round((totalCompAwardedUsd + offerUsd) * 100) / 100;
+      }
+    }
+
+    // Queue an in-app notification record (never auto-sends external SMS/email to players in bulk).
+    const { error: notifErr } = await sb.from('commander_notifications').insert({
+      venue_id: venueId,
+      notification_type: 'promotion',
+      channel: 'in_app',
+      status: 'pending',
+      title: `VIP Win-Back Offer ($${offerUsd} Comp)`,
+      message: personalizedMsg || `We miss you at the tables! Enjoy a $${offerUsd} comp offer on your next visit.`,
+      metadata: {
+        member_id: mid,
+        campaign_key: campaignKey,
+        business_date: todayKey,
+        comp_offer_usd: offerUsd,
+        segment: recipient.segment || null,
+      },
+    });
+    if (notifErr) {
+      console.error('[analytics/room-economics] Notification insert failed:', mid, notifErr.message || notifErr);
+    } else {
+      notificationsCreated += 1;
+    }
+  }
 
   const { staffId, userId } = await resolveAuditActor(sb, staff);
 
@@ -330,12 +438,12 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     action: 'vip_win_back_campaign_queued',
     action_category: normalizeAuditCategory('marketing'),
     target_type: 'win_back_campaign',
-    target_id: `${venueId}:${todayKey}`,
+    target_id: campaignKey,
     target_name: `VIP Win-Back Campaign (${todayKey})`,
     status: 'success',
     metadata: {
       category_detail: 'marketing',
-      delivery_status: 'queued',
+      delivery_status: notificationsCreated > 0 || compsCredited > 0 ? 'applied' : 'queued',
       business_date: todayKey,
       timezone: timeZone,
       comp_offer_usd: campaign.comp_offer_usd,
@@ -347,6 +455,10 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
       at_risk_vip_count: campaign.at_risk_vip_count,
       lapsed_regular_count: campaign.lapsed_regular_count,
       estimated_budget_usd: campaign.estimated_budget_usd,
+      comps_credited: compsCredited,
+      total_comp_awarded_usd: totalCompAwardedUsd,
+      notifications_created: notificationsCreated,
+      skipped_duplicate: skippedDuplicate,
       recipient_ids: campaign.recipients.map((r) => r.member_id),
       message_template: campaign.message_template,
       staff_role: staff?.role || 'staff',
@@ -362,6 +474,11 @@ async function handleQueueWinBackCampaign(req, res, sb, { venueId, staff, timeZo
     success: true,
     data: {
       queued: true,
+      applied: compsCredited > 0 || notificationsCreated > 0,
+      comps_credited: compsCredited,
+      total_comp_awarded_usd: totalCompAwardedUsd,
+      notifications_created: notificationsCreated,
+      skipped_duplicate: skippedDuplicate,
       campaign,
       business_date: todayKey,
       timezone: timeZone,

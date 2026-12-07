@@ -10,7 +10,7 @@ import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
 import { noteWrite } from '../../src/lib/commander/writeGuard';
@@ -659,8 +659,8 @@ async function closeDay(req, res, staff) {
     const staffId = (staff && typeof staff === 'object' && staff.id) ? staff.id : null;
 
     // The close belongs to the venue's business day, not the UTC date.
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const todayDateKey = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+    const todayDateKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
     // Daily Lock Check: if already closed today, require verified Owner session or verified Owner PIN (NEVER trust req.body.closed_by_role)
     const { data: existingToday, error: existingErr } = await supabase
@@ -722,7 +722,7 @@ async function closeDay(req, res, staff) {
       .from('commander_day_closes')
       .upsert({
         venue_id: venueId,
-        close_date: businessDateKey(new Date(), timeZone),
+        close_date: businessDateKey(new Date(), timeZone, rolloverHour),
         closed_by: verifiedCloserId,
         closed_by_name: verifiedCloserName,
         report_snapshot: mergedSnapshot,
@@ -784,8 +784,8 @@ async function listCloses(req, res, staff) {
 
   try {
     const supabase = getSupabase();
-    const timeZone = await fetchVenueTimeZone(supabase, venueId);
-    const todayKey = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(supabase, venueId);
+    const todayKey = businessDateKey(new Date(), timeZone, rolloverHour);
 
     let query = supabase
       .from('commander_day_closes')
@@ -806,7 +806,7 @@ async function listCloses(req, res, staff) {
     };
 
     if (include_summary === '1' || include_summary === 'true') {
-      const range = businessDayRange(todayKey, timeZone);
+      const range = businessDayRange(todayKey, timeZone, rolloverHour);
       const [
         cashRes,
         tourneysTodayRes,
