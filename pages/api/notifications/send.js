@@ -7,6 +7,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { normalizePhoneNumber, isSmsConfigured } from '../../../src/lib/commander/notifications';
 import { sendSMS as twilioSendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { isOneSignalConfigured } from '../../../src/lib/commander/pushNotifications';
+import { isWebPushConfigured, sendWebPushToPlayer } from '../../../src/lib/commander/webPushSender';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
@@ -744,6 +745,33 @@ async function sendEmailNotification(notification) {
 }
 
 async function sendPushNotification(notification) {
+  // The room's own web push (the keys this project holds) carries the push
+  // channel when no OneSignal account is connected. Before 2026-12-07 a push
+  // sent from the notification center stayed "pending" forever, while seat
+  // calls (which already used web push) were delivered.
+  if (!isOneSignalConfigured() && isWebPushConfigured() && notification.player_id) {
+    const wp = await sendWebPushToPlayer(getSupabase(), {
+      venueId: notification.venue_id || null,
+      playerId: notification.player_id,
+      payload: {
+        title: notification.title || 'Club Commander',
+        body: notification.message || '',
+        tag: `commander-notification-${notification.id}`,
+        data: { type: notification.type || 'notification', notification_id: notification.id },
+      },
+    });
+    const delivered = (wp?.sent || 0) > 0;
+    noteWrite(await getSupabase()
+      .from('commander_notifications')
+      .update(delivered
+        ? { status: 'sent', sent_at: new Date().toISOString(), metadata: { ...(notification.metadata || {}), web_push_sent: wp.sent } }
+        : { status: 'failed', metadata: { ...(notification.metadata || {}), error: 'Player Has Not Turned On Notifications On Any Device' } })
+      .eq('id', notification.id), 'notifications/send:commander_notifications.update');
+    return delivered
+      ? { ok: true, status: 'sent' }
+      : { ok: false, status: 'failed', error: 'Player Has Not Turned On Notifications On Any Device' };
+  }
+
   if (!isOneSignalConfigured()) {
     noteWrite(await getSupabase()
       .from('commander_notifications')
