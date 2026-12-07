@@ -12,6 +12,7 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
+import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -341,6 +342,11 @@ async function forceCloseRoom(req, res, staff) {
         .neq('status', 'empty');
       if (seatsErr) throw seatsErr;
     }
+
+    // 4b-2. Empty the table-side record of the same seats. Seating checks both
+    // records, so a seat left 'occupied' here is refused as taken tomorrow.
+    const { error: tableSeatsErr } = await releaseAllTableSeatsForVenue(supabase, venueId);
+    if (tableSeatsErr) throw tableSeatsErr;
 
     // 4c. End open dealer downs and return those dealers to the string. Left
     // open, a down keeps accruing minutes overnight and the dealer starts the
