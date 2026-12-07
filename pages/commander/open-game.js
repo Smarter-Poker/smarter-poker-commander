@@ -7,7 +7,7 @@
  * 3. Confirm, optional Must-Move Auto-Link when opening 2nd+ table of same game,
  *    and One-Tap "Open Game & Call Top Players" workflow.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
@@ -259,6 +259,36 @@ export default function OpenGame() {
     }
     return FALLBACK_GAME_TYPES.map(g => ({ ...g, entries: [] }));
   }, [catalog]);
+
+  // Settings > Default Game Type / Default Stakes are preselected on step 1
+  // (once, and never over a choice the floor already made) - wave-2 QA D-8.
+  const [roomDefaultGame, setRoomDefaultGame] = useState(null);
+  const appliedDefaultRef = useRef(false);
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    commanderFetch('/api/commander/settings', { signal: ctrl.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        const d = apiData(json);
+        if (d.default_game_type) setRoomDefaultGame({ type: normalizeCode(d.default_game_type), stakes: String(d.default_stakes || '').trim() });
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [venueId]);
+  useEffect(() => {
+    if (appliedDefaultRef.current || !roomDefaultGame || selectedGame || gameGroups.length === 0) return;
+    const grp = gameGroups.find((g) => g.type === roomDefaultGame.type);
+    appliedDefaultRef.current = true;
+    if (!grp) return;
+    setSelectedGame(grp);
+    if (roomDefaultGame.stakes) {
+      const match = (grp.stakesList || []).find((st) => normalizeStakesKey(st) === normalizeStakesKey(roomDefaultGame.stakes));
+      if (match) setSelectedStakes(match);
+      else setCustomStakes(roomDefaultGame.stakes);
+    }
+  }, [roomDefaultGame, gameGroups, selectedGame]);
 
   const stakes = (selectedStakes || customStakes || '').trim();
 

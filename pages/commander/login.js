@@ -36,6 +36,7 @@ import {
   readStaffSession,
 } from '../../src/lib/commander/staffSession';
 import { reportLoginFailure } from '../../src/lib/authFlowMonitor';
+import { staleStaffSessionRejected } from '../../src/lib/commander/staleStaffSession';
 
 // Lazy-loaded Forgot Password & Staff Quick-PIN modals so /commander/login
 // stays strictly inside its 164.8 kB (+5%) first-load JS budget.
@@ -299,6 +300,13 @@ export default function CommanderLogin() {
         // Nothing on this origin: pick the platform session up from the hub
         // before ever asking for a password.
         if (autoBridgeThroughHub()) { stopTimers(); return; }
+
+        // A staff session is still stored (a PIN terminal session, or one the
+        // server refused): ask the server. An expired or forged one used to
+        // land here with no word of why (D-18).
+        if (await staleStaffSessionRejected()) {
+          setError('Your Session Has Expired. Please Sign In Again.');
+        }
       } catch (e) { console.warn('[App] Handled exception:', e?.message || e); }
 
       stopTimers();

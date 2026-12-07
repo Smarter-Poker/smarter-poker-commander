@@ -994,7 +994,6 @@ export default function WaitlistDesk() {
               venue_id: staffData?.venue_id,
               table_number: tableNumInt || tn,
               table_name: `Table ${tn}`,
-              max_seats: 9,
               game_type: gt,
               stakes: st
             })

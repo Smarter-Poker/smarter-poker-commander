@@ -28,6 +28,7 @@ import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow'
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 
 const TvTakeoverOverlay = dynamic(
   () => import('../../../src/components/commander/displays/TvTakeoverOverlay'),
@@ -268,15 +269,32 @@ export default function CombinedDisplay() {
     }
   }, [panels, resolvedTournamentId, queryTournament, venueId]);
 
+  // Settings: Show Player Names On Display, Auto Refresh Interval (D-8).
+  const [showNames, setShowNames] = useState(true);
+  const [refreshMs, setRefreshMs] = useState(30000);
+  useEffect(() => {
+    const controller = new AbortController();
+    commanderFetch('/api/commander/settings', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        const d = apiData(json);
+        setShowNames(d.show_player_names_on_display !== false);
+        setRefreshMs(displayRefreshMs(d.auto_refresh_interval));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     fetchData(controller.signal);
     const poll = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       fetchData(controller.signal);
-    }, 30000);
+    }, refreshMs);
     return () => { controller.abort(); clearInterval(poll); };
-  }, [fetchData]);
+  }, [fetchData, refreshMs]);
 
   // 1s wall clock + tournament countdown (ONLY ticks when clock is running and NOT paused!)
   useEffect(() => {
@@ -375,7 +393,7 @@ export default function CombinedDisplay() {
                 case 'clock':
                   return <ClockPanel key="clock" data={clockData} seconds={clockSeconds} />;
                 case 'waitlist':
-                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} />;
+                  return <WaitlistPanel key="waitlist" entries={waitlists} venueId={venueId} showNames={showNames} />;
                 case 'tables':
                   return <TablesPanel key="tables" tables={tables} />;
                 case 'promotions':
@@ -491,7 +509,7 @@ function ClockPanel({ data, seconds }) {
   );
 }
 
-function WaitlistPanel({ entries, venueId }) {
+function WaitlistPanel({ entries, venueId, showNames = true }) {
   const byGame = useMemo(() => groupWaitlistByGameAndStakes(entries), [entries]);
   const gameList = useMemo(() => Object.entries(byGame), [byGame]);
   const [page, setPage] = useState(0);
@@ -549,7 +567,7 @@ function WaitlistPanel({ entries, venueId }) {
                     >
                       <span className="text-sm font-mono text-white/50 w-5">{i + 1}</span>
                       <span className={`text-base font-semibold truncate ${p.status === 'called' ? 'text-[#31A24C]' : 'text-white/90'}`}>
-                        {p.player_name}
+                        {displayPlayerName(p.player_name, showNames)}
                       </span>
                       {p.status === 'called' && (
                         <span className="ml-auto text-xs text-[#31A24C] font-extrabold">SEAT OPEN</span>

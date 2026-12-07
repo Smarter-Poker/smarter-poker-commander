@@ -888,6 +888,7 @@ export default function CommanderStaffPage() {
       {/* Add / Edit Staff Modal */}
       {(showAddModal || editingStaff) && (
         <StaffModal
+          viewerRole={currentStaff?.role || null}
           staff={editingStaff}
           onClose={() => {
             setShowAddModal(false);
@@ -1057,7 +1058,11 @@ function ResetPinModal({ staff, onClose, onSubmit }) {
   );
 }
 
-function StaffModal({ staff, onClose, onPrintQR, onSubmit }) {
+function StaffModal({ staff, onClose, onPrintQR, onSubmit, viewerRole = null }) {
+  // Only an owner may create or promote an owner (the server refuses it too);
+  // a manager no longer sees the Owner choice (D-14). An existing owner being
+  // viewed keeps the choice so the current role still shows.
+  const roleChoices = ROLES.filter((r) => r.value !== 'owner' || viewerRole === 'owner' || staff?.role === 'owner');
   const isEditing = !!staff;
   const initialRole = staff?.role || 'floor';
 
@@ -1303,7 +1308,7 @@ function StaffModal({ staff, onClose, onPrintQR, onSubmit }) {
           <div>
             <label className="block text-sm font-medium text-white mb-2">Role</label>
             <div className="grid grid-cols-2 gap-2">
-              {ROLES.map((r) => (
+              {roleChoices.map((r) => (
                 <button
                   key={r.value}
                   type="button"

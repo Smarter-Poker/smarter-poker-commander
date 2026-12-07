@@ -12,6 +12,7 @@ import { X, Mail, KeyRound, Loader2, CheckCircle2, Delete, ArrowRight } from 'lu
 import { supabase } from '../../../lib/supabase';
 import { storeCommanderSession } from '../../../lib/commander/staffSession';
 import { apiData } from '../../../lib/commander/apiShape';
+import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../../lib/commander/staffPinRules';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'clear', '0', 'back'];
 
@@ -99,8 +100,8 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
       setPinError('Please Enter Your Venue ID');
       return;
     }
-    if (cleanPin.length < 4 || cleanPin.length > 6) {
-      setPinError('Staff PIN Must Be 4-6 Digits');
+    if (!isEnterableStaffPin(cleanPin)) {
+      setPinError(STAFF_PIN_ENTRY_MESSAGE);
       return;
     }
 
@@ -288,7 +289,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
           ) : (
             <form onSubmit={handlePinSubmit} className="space-y-4">
               <p className="text-sm text-[#BDD0E2]">
-                Sign In On A Shared Floor Terminal Using Your Venue ID And 4-6 Digit Staff PIN.
+                Sign In On A Shared Floor Terminal Using Your Venue ID And 4-Digit Staff PIN.
               </p>
 
               <div>
@@ -318,7 +319,7 @@ export default function LoginAuthModals({ mode, initialEmail = '', onClose }) {
                   autoComplete="one-time-code"
                   value={pinCode}
                   onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="4-6 Digit PIN"
+                  placeholder="4-Digit PIN"
                   maxLength={6}
                   required
                   className="w-full px-3.5 py-2.5 rounded-lg bg-[#132A42] border border-[#5A7590] text-white text-center text-xl tracking-[0.4em] placeholder:tracking-normal placeholder:text-sm placeholder-[#9FB3C8] focus:outline-none focus:border-[#38BDF8]"

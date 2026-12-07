@@ -19,6 +19,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
 import { isDateKey, businessDayRange } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -282,7 +283,12 @@ async function createTournament(req, res, staff) {
     // Allow $0 freerolls cleanly: buyin_amount >= 0, buyin_fee >= 0.
     const parsedBuyin = (buyin_amount === undefined || buyin_amount === null || buyin_amount === '') ? NaN : Number(buyin_amount);
     const parsedFee = (buyin_fee === undefined || buyin_fee === null || buyin_fee === '') ? 0 : Number(buyin_fee);
-    const parsedChips = (starting_chips === undefined || starting_chips === null || starting_chips === '') ? NaN : Number(starting_chips);
+    // A missing stack or late-reg level count takes the room's Settings values
+    // (Default Starting Chips, Late Registration Levels) - wave-2 QA D-8.
+    const roomSettings = venue_id ? await loadVenueSettings(venue_id, getSupabase()) : null;
+    const parsedChips = (starting_chips === undefined || starting_chips === null || starting_chips === '')
+      ? (roomSettings ? roomSettings.default_starting_chips : NaN)
+      : Number(starting_chips);
 
     if (!venue_id || !name || !String(name).trim() || !tournament_type || !Number.isFinite(parsedBuyin) || parsedBuyin < 0 || !Number.isFinite(parsedChips) || parsedChips <= 0 || !scheduled_start) {
       return res.status(400).json({
@@ -351,7 +357,9 @@ async function createTournament(req, res, staff) {
       starting_chips: parsedChips,
       scheduled_start,
       registration_opens,
-      late_registration_levels: late_registration_levels !== undefined && late_registration_levels !== null ? late_registration_levels : 6,
+      late_registration_levels: late_registration_levels !== undefined && late_registration_levels !== null && late_registration_levels !== ''
+        ? late_registration_levels
+        : (roomSettings ? roomSettings.late_reg_levels : 6),
       min_entries: min_entries || 2,
       max_entries,
       guaranteed_pool,
