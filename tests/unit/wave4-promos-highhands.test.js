@@ -131,6 +131,10 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({
 
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
+  fetchVenueRolloverHour: async () => 0,
+  fetchVenueBusinessContext: async () => ({ timeZone: "America/Chicago", rolloverHour: 0 }),
+  clearVenueRolloverCache: () => {},
+  clearVenueTimeZoneCache: () => {},
 }));
 
 function mockRes() {

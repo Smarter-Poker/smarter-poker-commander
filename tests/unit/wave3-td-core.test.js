@@ -149,6 +149,10 @@ vi.mock('../../src/lib/commander/tournamentAutoBreak', () => ({
 
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: vi.fn(async () => 'America/Chicago'),
+  fetchVenueRolloverHour: async () => 0,
+  fetchVenueBusinessContext: async () => ({ timeZone: "America/Chicago", rolloverHour: 0 }),
+  clearVenueRolloverCache: () => {},
+  clearVenueTimeZoneCache: () => {},
 }));
 
 const { default: clockHandler } = await import('../../pages/api/tournaments/[id]/clock.js');

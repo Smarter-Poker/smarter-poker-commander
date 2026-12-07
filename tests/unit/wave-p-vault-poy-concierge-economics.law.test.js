@@ -365,7 +365,7 @@ describe('Wave P.1 — Cage Vault Chip Inventory, Drop-Box Reconciliation & VIP 
     expect(apiSrc).toContain('computeAuditEntryHash');
     expect(apiSrc).toContain('commander_audit_logs');
     expect(apiSrc).toContain('fn_verify_staff_pin');
-    expect(apiSrc).toContain('fetchVenueTimeZone');
+    expect(apiSrc).toMatch(/fetchVenue(?:TimeZone|BusinessContext)/);
     expect(apiSrc).toContain('businessDateKey');
     expect(apiSrc).toMatch(/setHeader\(\s*['"]Cache-Control['"]\s*,\s*['"]private,\s*no-store['"]\s*\)/);
     expect(scanApiHygieneFile(apiSrc)).toEqual({
@@ -579,7 +579,7 @@ describe('Wave P.2 — Multi-Event Tournament Series & Player-Of-The-Year (POY) 
     expect(apiSrc).toContain('denyCrossVenue');
     expect(apiSrc).toContain('applyRateLimit');
     expect(apiSrc).toContain('reportApiError');
-    expect(apiSrc).toContain('fetchVenueTimeZone');
+    expect(apiSrc).toMatch(/fetchVenue(?:TimeZone|BusinessContext)/);
     expect(apiSrc).toContain('businessDateKey');
     expect(apiSrc).toContain('yearOfKey');
     expect(apiSrc).toContain('zonedDayStart');
@@ -958,7 +958,7 @@ describe('Wave P.4 — Live Room Profitability, Rake/Seat-Hour Economics & VIP W
     expect(apiSrc).toContain('denyCrossVenue');
     expect(apiSrc).toContain('applyRateLimit');
     expect(apiSrc).toContain('reportApiError');
-    expect(apiSrc).toContain('fetchVenueTimeZone');
+    expect(apiSrc).toMatch(/fetchVenue(?:TimeZone|BusinessContext)/);
     expect(apiSrc).toContain('businessDateKey');
     expect(apiSrc).toContain('businessDayStartISO');
     expect(apiSrc).toContain('commander_audit_logs');

@@ -108,8 +108,8 @@ describe('player page census and business-date check', () => {
     expect(spec).toMatch(/not\.toBe\(utc\[0\]\)/);
     // The route it reads really defaults to the venue business date.
     const route = read('pages/api/reports/daily.js');
-    expect(route).toMatch(/const reportDate = isDateKey\(date\) \? date : businessDateKey\(new Date\(\), timeZone\)/);
-    expect(route).toMatch(/fetchVenueTimeZone\(/);
+    expect(route).toMatch(/const reportDate = isDateKey\(date\) \? date : businessDateKey\(new Date\(\), timeZone(?:, rolloverHour)?\)/);
+    expect(route).toMatch(/fetchVenue(?:TimeZone|BusinessContext)\(/);
     expect(route).toMatch(/guard(?:Staff|Manager)\(req, res\)/);
   });
 });

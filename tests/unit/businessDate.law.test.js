@@ -71,14 +71,14 @@ describe('no UTC calendar date stands in for a business date', () => {
 
   it('the stamped business dates come from the venue zone', () => {
     const stamps = [
-      ['pages/api/close-day.js', /close_date:\s*businessDateKey\(new Date\(\), timeZone\)/],
+      ['pages/api/close-day.js', /close_date:\s*businessDateKey\(new Date\(\), timeZone(?:, rolloverHour)?\)/],
       ['pages/api/shift-handoff.js', /shift_date:\s*businessDateKey\(new Date\(\), handoffTimeZone\)/],
       ['pages/api/dealer/scan-in.js', /rotation_date:\s*businessDateKey\(new Date\(\), rotationTimeZone\)/],
     ];
     for (const [f, re] of stamps) {
       const src = read(f);
       expect(src, f).toMatch(re);
-      expect(src, f).toMatch(/fetchVenueTimeZone\(getSupabase\(\), /);
+      expect(src, f).toMatch(/fetchVenue(?:TimeZone|BusinessContext)\(getSupabase\(\), /);
     }
   });
 
