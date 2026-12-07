@@ -11,6 +11,8 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../../../lib/supabase';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { normalizeScreenPath, shouldRecordScreen } from '../../../lib/commander/screenUsage';
 
 const SYNC_CHANNEL = 'commander-sync';
 const RELAY_GAP_MS = 250;
@@ -46,6 +48,26 @@ export function relayVenuePush(payload, lastSentByEntity, now = Date.now(), post
 
 export default function VenuePushBridge() {
   const router = useRouter();
+
+  // Screen usage (src/lib/commander/screenUsage.js): the first time this
+  // device opens a screen each day, say so. Staff sessions only; best effort.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (!window.localStorage.getItem('commander_staff')) return;
+      const screen = normalizeScreenPath(router.pathname);
+      const today = new Date();
+      const dayKey = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`;
+      if (!shouldRecordScreen(window.localStorage, screen, dayKey)) return;
+      commanderFetch('/api/commander/usage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screen }),
+      }).catch(() => {});
+    } catch {
+      // usage is never worth breaking a screen for
+    }
+  }, [router.pathname]);
   const queryVenue = router.query?.venue_id || router.query?.venueId || router.query?.venue || '';
 
   useEffect(() => {
