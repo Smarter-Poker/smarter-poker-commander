@@ -26,6 +26,7 @@ import {
   CONCIERGE_REQUEST_TYPES,
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
+import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -132,6 +133,12 @@ export default function PlayerTableDisplay() {
 
   // PIN-Gated Switch To Dealer Mode
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  // Escape closes the topmost dialog (QA wave 2 A18).
+  useEscapeToClose([
+    [pinModalOpen, () => setPinModalOpen(false)],
+    [serviceModalOpen, () => setServiceModalOpen(false)],
+    [selectedPlayer, () => setSelectedPlayer(null)],
+  ]);
   const [pinValue, setPinValue] = useState('');
   const [pinError, setPinError] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
@@ -655,7 +662,7 @@ export default function PlayerTableDisplay() {
                 <div key={pos.seat} className="absolute flex flex-col items-center"
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                   {!player ? (
-                    <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center">
+                    <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center" aria-label={`Seat ${pos.seat} Open`}>
                       <span className="text-xs font-bold text-[#BDD0E2]/60">S{pos.seat}</span>
                       <span className="text-[10px] text-[#BDD0E2]/85">Open</span>
                     </div>
@@ -665,6 +672,10 @@ export default function PlayerTableDisplay() {
                         className={`relative w-16 h-16 rounded-full flex items-center justify-center border-2 cursor-pointer ${isExpired ? 'expired-pulse' : ''}`}
                         style={{ backgroundColor: `${color}18`, borderColor: `${color}80` }}
                         onClick={(e) => { e.stopPropagation(); setSelectedPlayer(player); }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}`}
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedPlayer(player); } }}
                       >
                         <span className="text-sm font-mono font-bold tabular-nums" style={{ color }}>
                           {isTexas
@@ -892,7 +903,7 @@ export default function PlayerTableDisplay() {
         const pStatus = selectedPlayer.status || selectedPlayer.session_status || 'active';
         const color = isTexas ? getTimeColor(t, pStatus) : '#22D3EE';
         return (
-          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-5"
             onClick={() => setSelectedPlayer(null)}>
             <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-sm w-full space-y-4"
               onClick={e => e.stopPropagation()}>
@@ -1054,7 +1065,7 @@ export default function PlayerTableDisplay() {
 
       {/* PIN-Gated Dealer Mode Switch Modal */}
       {pinModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5"
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-5"
           onClick={() => setPinModalOpen(false)}>
           <div className="bg-[#0A1829] border-2 border-[#445E77] rounded-2xl p-6 max-w-xs w-full space-y-4"
             onClick={e => e.stopPropagation()}>

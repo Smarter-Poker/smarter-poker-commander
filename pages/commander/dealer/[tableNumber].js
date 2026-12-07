@@ -29,6 +29,8 @@ import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
+import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
 
@@ -152,8 +154,14 @@ export default function DealerTablet() {
 
   // Staff session token for write operations (x-staff-session header)
 
+  // Realtime, polling and the dealer's own actions all refetch, and two
+  // fetches can be in flight at once. Only the newest may write the seats, or
+  // an older response landing last puts back the pre-seat count (QA A19).
+  const fetchSeqRef = useRef(0);
   const fetchTable = useCallback(async (signal) => {
     if (!router.isReady || !tableNumber) return;
+    const seq = ++fetchSeqRef.current;
+    const isStale = () => seq !== fetchSeqRef.current;
     try {
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
       // Fetch table by number (works on PIN-only terminals via guardStaff)
@@ -166,6 +174,7 @@ export default function DealerTablet() {
       }
       setLoadError(null);
       const tbl = apiData(tableJson);
+      if (isStale()) return;
       setTable(tbl);
       setHandCount(tbl.hands_dealt || 0);
 
@@ -253,7 +262,7 @@ export default function DealerTablet() {
             );
             if (!sessionsRes.ok) throw new Error(`Sessions Fetch Failed (${sessionsRes.status})`);
             const sessionsJson = await sessionsRes.json();
-            if (sessionsJson.success) setSeatedPlayers(asArray(sessionsJson.data));
+            if (sessionsJson.success && !isStale()) setSeatedPlayers(asArray(sessionsJson.data));
           } catch (e) { console.warn('Sessions fetch error:', e); }
         }
       }
@@ -352,6 +361,22 @@ export default function DealerTablet() {
 
   // Keep screen awake - this is a dealer tablet mounted at the table
   useWakeLock();
+
+  // Escape closes the topmost dialog (QA wave 2 A18).
+  useEscapeToClose([
+    [restoreConfirm, () => setRestoreConfirm(null)],
+    [tdNotice, () => setTdNotice(null)],
+    [confirmRemoveAll, () => setConfirmRemoveAll(false)],
+    [chipEntryPlayer, () => setChipEntryPlayer(null)],
+    [movePlayerFor, () => setMovePlayerFor(null)],
+    [seatMovePicker, () => setSeatMovePicker(null)],
+    [emptySeatAction, () => setEmptySeatAction(null)],
+    [tournamentActionPlayer, () => setTournamentActionPlayer(null)],
+    [highHandModal, () => setHighHandModal(false)],
+    [cashMoveSeatFor, () => setCashMoveSeatFor(null)],
+    [addTimePlayer, () => setAddTimePlayer(null)],
+    [scannerOpen, () => closeScanner()],
+  ]);
 
   // Store last sync timestamp for drift-free countdown
   const lastSyncRef = useRef(Date.now());
@@ -724,8 +749,8 @@ export default function DealerTablet() {
       }
       const d = apiData(json);
       const actionLabels = {
-        pause: `${player.player_name} Timer Paused`,
-        resume: `${player.player_name} Timer Resumed`,
+        pause: player.is_untimed_seat ? `${player.player_name} Marked Away` : `${player.player_name} Timer Paused`,
+        resume: player.is_untimed_seat ? `${player.player_name} Back In Play` : `${player.player_name} Timer Resumed`,
         meal_break: `${player.player_name} On 30-Min Meal Break`,
         missed_blinds: `Missed Blind #${d.missed_blinds_count || 1} For ${player.player_name}`,
         move: `${player.player_name} Moved To Seat ${d.to_seat || extra.target_seat}`
@@ -1357,10 +1382,10 @@ export default function DealerTablet() {
               {tournamentMode
                 ? <><span className="text-[#22D3EE] font-semibold">{tournamentMode.name}</span> - {seatedPlayers.length}/{maxSeats}</>
                 : table?.mode === 'cash'
-                  ? <>{table?.game_type || 'NLH'} {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
+                  ? <>{String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
                   : table?.mode === 'inactive' || !table?.mode
                     ? <span className="text-[#93A9C0]">Table Not Assigned, Contact Floor</span>
-                    : <>{table?.game_type || 'NLH'} - {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
+                    : <>{String(table?.game_type || 'NLH').toUpperCase()} - {table?.stakes || '$1/$2'} - {seatedPlayers.length}/{maxSeats}</>
               }
             </p>
           </div>
@@ -1388,6 +1413,9 @@ export default function DealerTablet() {
         </div>
 
 
+        {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
+        {effectiveVenueId && <RoomAnnouncementBanner venueId={effectiveVenueId} compact />}
+
         {/* Screen Lock Overlay */}
         {loadError && !table && (
           <div className="px-4">
@@ -1396,7 +1424,7 @@ export default function DealerTablet() {
         )}
 
         {screenLocked && (
-          <div className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center" onClick={() => setScreenLocked(false)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-40 bg-black/80 flex items-center justify-center" onClick={() => setScreenLocked(false)}>
             <div className="text-center">
               <Lock className="w-16 h-16 text-[#BDD0E2] mx-auto mb-4" />
               <p className="text-xl font-bold text-white mb-2">Screen Locked</p>
@@ -1668,6 +1696,7 @@ export default function DealerTablet() {
                   style={{ left: `${pos.x}%`, top: `${pos.y}%`, transform: 'translate(-50%, -50%)' }}>
                   {isEmpty ? (
                     <button onClick={() => tournamentMode ? setEmptySeatAction(pos.seat) : openScanner(pos.seat)}
+                      aria-label={tournamentMode ? `Seat ${pos.seat} Open - Seat Actions` : `Seat ${pos.seat} Open - Scan A Player In`}
                       className={`w-14 h-14 rounded-full border-2 border-dashed flex items-center justify-center ${tournamentMode ? 'bg-[#132A42]/40 border-[#445E77] active:bg-[#132A42]' : 'bg-[#132A42]/50 border-[#445E77] active:bg-[#132A42]'
                         }`}>
                       {tournamentMode
@@ -1677,6 +1706,7 @@ export default function DealerTablet() {
                     </button>
                   ) : (
                     <button
+                      aria-label={`Seat ${pos.seat} - ${player.player_name || 'Player'}${isMealBreak ? ' - Meal Break' : isPaused ? ' - Paused' : ''}`}
                       onPointerDown={() => {
                         if (tournamentMode) {
                           longPressRef.current = setTimeout(() => {
@@ -1960,7 +1990,7 @@ export default function DealerTablet() {
 
         {/* ===== REMOVE ALL CONFIRMATION ===== */}
         {confirmRemoveAll && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmRemoveAll(false)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setConfirmRemoveAll(false)}>
             <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
               <div className="w-16 h-16 rounded-full bg-[#EF4444]/10 flex items-center justify-center mx-auto mb-4">
                 <UserX className="w-8 h-8 text-[#EF4444]" />
@@ -1984,7 +2014,7 @@ export default function DealerTablet() {
 
         {/* QR SCANNER MODAL */}
         {scannerOpen && (
-          <div className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center" onClick={closeScanner}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-end justify-center" onClick={closeScanner}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <div className="sticky top-0 bg-[#0A1829] border-b border-[#445E77] px-4 py-3 flex items-center justify-between z-10">
                 <div><h3 className="text-lg font-bold text-white">{dealerScanMode ? 'Scan Dealer, Push In' : `Scan Player, Seat ${targetSeat}`}</h3><p className="text-xs text-[#BDD0E2]">{dealerScanMode ? 'Scan Employee QR Code' : 'Scan Member QR Code'}</p></div>
@@ -2109,7 +2139,7 @@ export default function DealerTablet() {
           const isPaused = pStatus === 'paused' || pStatus === 'meal_break';
           const busy = addingTime || removingPlayer || cashActionBusy !== '';
           return (
-            <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setAddTimePlayer(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setAddTimePlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center justify-between">
                   <div>
@@ -2127,18 +2157,19 @@ export default function DealerTablet() {
                   </button>
                 </div>
 
-                {/* Cash-Game Seat Lifecycle Controls (time-billing sessions only) */}
-                {!addTimePlayer.is_untimed_seat && (
+                {/* Cash-Game Seat Lifecycle Controls. Untimed (desk-seated) players
+                    keep their away state and missed blinds on the seat row. */}
+                {(
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
                       className="py-3 rounded-xl bg-[#31A24C]/20 border border-[#31A24C]/50 text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Play className="w-4 h-4" /> Resume Timer
+                      <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
                     </button>
                   ) : (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'pause')} disabled={busy}
                       className="py-3 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Pause className="w-4 h-4" /> Pause Timer
+                      <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
                     </button>
                   )}
                   <button onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
@@ -2253,7 +2284,7 @@ export default function DealerTablet() {
           const takenSeats = new Set(seatedPlayers.map(p => p.seat_number));
           const openSeats = Array.from({ length: maxSeats }, (_, i) => i + 1).filter(s => !takenSeats.has(s));
           return (
-            <div className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashMoveSeatFor(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/75 flex items-end justify-center" onClick={() => setCashMoveSeatFor(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4" onClick={e => e.stopPropagation()}>
                 <h3 className="text-lg font-bold text-white">Move {cashMoveSeatFor.player_name} (S{cashMoveSeatFor.seat_number})</h3>
                 {openSeats.length === 0 ? (
@@ -2277,7 +2308,7 @@ export default function DealerTablet() {
 
         {/* HIGH HAND ALERT MODAL */}
         {highHandModal && (
-          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setHighHandModal(false)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={() => setHighHandModal(false)}>
             <div className="bg-[#0A1829] border-2 border-[#22D3EE]/40 rounded-2xl w-full max-w-sm p-5 space-y-4" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-bold text-white flex items-center gap-2">
@@ -2317,7 +2348,7 @@ export default function DealerTablet() {
           const isEliminated = p.status === 'eliminated' || p.status === 'winner';
           const busy = tdBusy !== '';
           return (
-            <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setTournamentActionPlayer(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setTournamentActionPlayer(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[88vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-[#22D3EE]/15 flex items-center justify-center flex-shrink-0">
@@ -2388,7 +2419,7 @@ export default function DealerTablet() {
 
         {/* EMPTY SEAT ACTIONS - Tournament mode */}
         {tournamentMode && emptySeatAction && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setEmptySeatAction(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setEmptySeatAction(null)}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white">Seat {emptySeatAction} Is Open</h3>
               {(tournamentMode.alternates || []).length > 0 ? (
@@ -2427,7 +2458,7 @@ export default function DealerTablet() {
             });
           });
           return (
-            <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setSeatMovePicker(null)}>
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setSeatMovePicker(null)}>
               <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
                 <h3 className="text-lg font-bold text-white">Move A Player To Seat {seatMovePicker}</h3>
                 {candidates.length === 0 ? (
@@ -2451,7 +2482,7 @@ export default function DealerTablet() {
 
         {/* MOVE PLAYER - seat picker built from the floor-view table list */}
         {tournamentMode && movePlayerFor && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setMovePlayerFor(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setMovePlayerFor(null)}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-3 max-h-[85vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white">Move {movePlayerFor.player_name}</h3>
               <p className="text-sm text-[#BDD0E2]">Pick An Open Seat</p>
@@ -2495,7 +2526,7 @@ export default function DealerTablet() {
 
         {/* TOURNAMENT NOTICE - auto-break, promoted alternate, restore result */}
         {tdNotice && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setTdNotice(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setTdNotice(null)}>
             <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white mb-3">{tdNotice.title}</h3>
               <div className="space-y-1.5 mb-5">
@@ -2521,7 +2552,7 @@ export default function DealerTablet() {
 
         {/* UNDO BUST CONFIRMATION - 409 PAYOUT_RECORDED, confirm then force */}
         {restoreConfirm && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setRestoreConfirm(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center px-4" onClick={() => setRestoreConfirm(null)}>
             <div className="bg-[#0A1829] rounded-2xl w-full max-w-sm p-6 text-center" onClick={e => e.stopPropagation()}>
               <div className="w-14 h-14 rounded-full bg-[#22D3EE]/10 flex items-center justify-center mx-auto mb-3">
                 <AlertTriangle className="w-7 h-7 text-[#22D3EE]" />
@@ -2542,7 +2573,7 @@ export default function DealerTablet() {
 
         {/* CHIP ENTRY MODAL - Tournament mode */}
         {chipEntryPlayer && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setChipEntryPlayer(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/70 flex items-end justify-center" onClick={() => setChipEntryPlayer(null)}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg p-5 space-y-4" onClick={e => e.stopPropagation()}>
               <h3 className="text-lg font-bold text-white">
                 S{chipEntryPlayer.seat_number}, {chipEntryPlayer.player_name}

@@ -14,6 +14,7 @@ import CommanderLayout from '../../src/components/commander/shared/CommanderLayo
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import { breakTableThenClose } from '../../src/lib/commander/breakTable';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import PageBar from '../../src/components/commander/shared/PageBar';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
@@ -391,7 +392,9 @@ export default function CommanderTablesPage() {
   };
 
   const handleCloseGame = async (gameId) => {
-    requestConfirm('Close This Game? Players Will Be Unseated.', async () => {
+    // Break the table first (QA wave 2 A22): seated players move to open seats
+    // in the same game or to the top of its list before the game closes.
+    const closeIt = async () => {
       setActionLoading(true);
       try {
         const res1 = await commanderFetch(`/api/commander/games/${gameId}`, { method: 'DELETE' });
@@ -423,7 +426,16 @@ export default function CommanderTablesPage() {
       } finally {
         setActionLoading(false);
       }
-    }, { confirmLabel: 'Close Game', variant: 'danger' });
+    };
+    await breakTableThenClose({
+      fetcher: commanderFetch,
+      gameId,
+      tableNumber: selectedTable?.table_number ?? '',
+      confirm: requestConfirm,
+      close: closeIt,
+      onError: (text) => setToast({ type: 'error', text }),
+      closeConfirmMessage: 'Close This Game?',
+    });
   };
 
   const handleSetStatus = async (status) => {
