@@ -76,7 +76,10 @@ async function listLeagues(req, res, staff) {
 
     // Push venue scoping into SQL BEFORE .limit() so other venues' newer leagues
     // can never push this venue's leagues out of the result window.
-    const venueFilter = `venue_id.eq.${staffVenueId},venues.cs.{${staffVenueId}}`;
+    // `venues` is a JSON list ([1996]), so "contains" takes JSON brackets. The
+    // filter used the Postgres array form ({1996}); the database rejected it
+    // and the Leagues list answered 500 for every room (found 2026-12-07).
+    const venueFilter = `venue_id.eq.${Number(staffVenueId)},venues.cs.[${Number(staffVenueId)}]`;
     let query = getSupabase()
       .from('commander_leagues')
       .select(`

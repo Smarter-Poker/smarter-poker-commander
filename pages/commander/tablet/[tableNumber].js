@@ -131,7 +131,8 @@ function computeSeatPositions(maxSeats) {
 export default function TabletDisplay() {
     useEffect(() => { busEmit.sessionStart('commander-tablet-tableNumber'); }, []);
     const router = useRouter();
-    const { tableNumber, venue } = router.query;
+    const { tableNumber } = router.query;
+    const venue = router.query.venue || router.query.venue_id;
 
     const [data, setData] = useState(null);
     const [promotions, setPromotions] = useState([]);

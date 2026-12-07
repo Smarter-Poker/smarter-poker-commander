@@ -92,7 +92,9 @@ function extractErr(json, fallback) {
 export default function PlayerTableDisplay() {
   useEffect(() => { busEmit.sessionStart('commander-player-tableNumber'); }, []);
   const router = useRouter();
-  const { tableNumber, venue: queryVenue } = router.query;
+  // Both spellings are in use on room links; accept either.
+  const { tableNumber } = router.query;
+  const queryVenue = router.query.venue || router.query.venue_id;
   const [players, setPlayers] = useState([]);
   const [table, setTable] = useState(null);
   const [dealer, setDealer] = useState(null);
