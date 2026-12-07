@@ -13,6 +13,7 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/comm
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
+import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../src/lib/commander/tournamentMoney';
 
 let _supabase = null;
 function getSupabase() {
@@ -737,10 +738,10 @@ async function listCloses(req, res, staff) {
           .limit(2000),
         supabase
           .from('commander_tournaments')
-          .select('id, name, buyin_amount, buyin_fee, status, created_at')
+          .select(TOURNAMENT_MONEY_COLUMNS)
           .eq('venue_id', venueId)
-          .gte('created_at', range.start)
-          .lt('created_at', range.end)
+          .gte('scheduled_start', range.start)
+          .lt('scheduled_start', range.end)
           .limit(100),
         supabase
           .from('commander_tournaments')
@@ -803,26 +804,24 @@ async function listCloses(req, res, staff) {
       let tournamentFees = 0;
       let tournamentBuyins = 0;
       let tournamentEntries = 0;
+      // One shared rule for tournament money (src/lib/commander/tournamentMoney.js)
+      // so Close Day and every report give the same figure for the same day.
+      let tournamentsRun = 0;
       if (todayTourneys.length > 0) {
         const tIds = todayTourneys.map((t) => t.id);
         const { data: entries, error: entriesErr } = await supabase
           .from('commander_tournament_entries')
-          .select('tournament_id, rebuy_count')
+          .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
           .in('tournament_id', tIds)
           .limit(5000);
         if (entriesErr) throw entriesErr;
-        const tourneyMap = Object.fromEntries(todayTourneys.map((t) => [t.id, t]));
-        for (const e of (entries || [])) {
-          const t = tourneyMap[e.tournament_id];
-          if (!t) continue;
-          const mult = 1 + (Number(e.rebuy_count) || 0);
-          tournamentEntries += 1;
-          tournamentBuyins += mult * (Number(t.buyin_amount) || 0);
-          tournamentFees += mult * (Number(t.buyin_fee) || 0);
-        }
+        const tm = tournamentMoney(todayTourneys, entries || []);
+        tournamentEntries = tm.entries;
+        tournamentBuyins = tm.prize_pools;
+        tournamentFees = tm.fees;
+        tournamentsRun = tm.events_run;
       }
 
-      // Comps net issued today (PIN-safe)
       const compRows = compsRes.data || [];
       const compAwards = compRows.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
       const compVoids = compRows.filter((c) => c.type === 'void');
@@ -868,7 +867,7 @@ async function listCloses(req, res, staff) {
           tournament_fees: roundMoney(tournamentFees),
           tournament_buyins: roundMoney(tournamentBuyins),
           tournament_entries: tournamentEntries,
-          tournaments_run: todayTourneys.length,
+          tournaments_run: tournamentsRun,
           comps_awarded: compsAwarded,
           total_revenue: roundMoney(cage.total_time_sales + cage.total_memberships + tournamentFees),
         },

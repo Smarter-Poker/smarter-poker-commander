@@ -209,7 +209,7 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
     expect(src).not.toContain('* 0.6');
     expect(src).toContain('time_purchase');
     expect(src).toContain('membership');
-    expect(src).toContain('buyin_fee');
+    expect(src).toContain('tournamentMoney('); // fee rule lives in src/lib/commander/tournamentMoney.js
     expect(src).toContain('prev_period');
     expect(src).toContain('deltas');
   });
@@ -217,7 +217,7 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
   it('revenue.js includes memberships, add-ons, venue-TZ grouping, and batch tournament entries (no N+1)', () => {
     const src = read('pages/api/reports/revenue.js');
     expect(src).toContain("'membership'");
-    expect(src).toContain('addon_taken');
+    expect(src).toContain('tournamentMoney('); // add-on rule lives in src/lib/commander/tournamentMoney.js
     expect(src).toMatch(/\.in\('tournament_id',\s*tournamentIds\)/);
     expect(src).toMatch(/businessDateKey\(/);
     expect(src).not.toMatch(/created_at\?\.split\('T'\)\[0\]/);

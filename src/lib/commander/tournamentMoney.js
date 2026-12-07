@@ -1,0 +1,74 @@
+/**
+ * The one rule for tournament money on a business day.
+ *
+ * Close Day, the Reports summary, the Daily Summary and the Revenue Report
+ * each worked this out themselves and did not agree (2026-12-06 review):
+ *   - Close Day picked events by the day they were CREATED; the reports by the
+ *     day they were SCHEDULED. An event set up yesterday for tonight was
+ *     missing from tonight's Close Day.
+ *   - The Daily Summary multiplied the fee by the entry counter and ignored
+ *     rebuys; the others counted them.
+ *   - Close Day priced a rebuy at the buy-in; Revenue at the rebuy price.
+ *   - None left out cancelled events or cancelled (refunded) entries.
+ *
+ * Rule: an event belongs to the day it is scheduled to start. Cancelled events
+ * and cancelled entries carry no money. The house fee is charged per bullet
+ * (entry or rebuy). The prize pool is entries x buy-in, plus rebuys at the
+ * rebuy price (the buy-in when none is set), plus add-ons.
+ */
+
+export const TOURNAMENT_MONEY_COLUMNS =
+  'id, name, status, buyin_amount, buyin_fee, rebuy_amount, addon_amount, scheduled_start, actual_start';
+export const TOURNAMENT_ENTRY_MONEY_COLUMNS = 'id, tournament_id, status, rebuy_count, addon_taken, player_id, player_name';
+
+const RAN_STATUSES = ['completed', 'running', 'final_table', 'paused'];
+
+function money(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+export function tournamentMoney(tournaments, entries) {
+  const events = (Array.isArray(tournaments) ? tournaments : []).filter((t) => t && t.status !== 'cancelled');
+  const byId = new Map(events.map((t) => [String(t.id), t]));
+  const perEvent = new Map(events.map((t) => [String(t.id), { entries: 0, rebuys: 0, addons: 0, fees: 0, prize_pool: 0 }]));
+
+  for (const e of Array.isArray(entries) ? entries : []) {
+    if (!e || e.status === 'cancelled') continue;
+    const key = String(e.tournament_id);
+    const t = byId.get(key);
+    if (!t) continue;
+    const row = perEvent.get(key);
+    const rebuys = Math.max(0, Number(e.rebuy_count) || 0);
+    const buyin = Number(t.buyin_amount) || 0;
+    const fee = Number(t.buyin_fee) || 0;
+    const rebuyPrice = Number(t.rebuy_amount) || buyin;
+    const addon = e.addon_taken ? (Number(t.addon_amount) || 0) : 0;
+    row.entries += 1;
+    row.rebuys += rebuys;
+    row.addons += e.addon_taken ? 1 : 0;
+    row.fees += (1 + rebuys) * fee;
+    row.prize_pool += buyin + rebuys * rebuyPrice + addon;
+  }
+
+  const totals = { fees: 0, prize_pools: 0, entries: 0, rebuys: 0, addons: 0 };
+  for (const row of perEvent.values()) {
+    row.fees = money(row.fees);
+    row.prize_pool = money(row.prize_pool);
+    totals.fees += row.fees;
+    totals.prize_pools += row.prize_pool;
+    totals.entries += row.entries;
+    totals.rebuys += row.rebuys;
+    totals.addons += row.addons;
+  }
+
+  return {
+    fees: money(totals.fees),
+    prize_pools: money(totals.prize_pools),
+    entries: totals.entries,
+    rebuys: totals.rebuys,
+    addons: totals.addons,
+    events: events.length,
+    events_run: events.filter((t) => RAN_STATUSES.includes(t.status)).length,
+    perEvent,
+  };
+}

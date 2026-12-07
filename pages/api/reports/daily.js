@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
+import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
@@ -85,7 +86,7 @@ export default async function handler(req, res) {
         .limit(5000),
       getSupabase()
         .from('commander_tournaments')
-        .select('id, name, buyin_amount, buyin_fee, current_entries, actual_prizepool, guaranteed_pool, status, scheduled_start')
+        .select('id, name, buyin_amount, buyin_fee, rebuy_amount, addon_amount, current_entries, actual_prizepool, guaranteed_pool, status, scheduled_start')
         .eq('venue_id', venueId)
         .gte('scheduled_start', startOfDay)
         .lte('scheduled_start', endOfDay)
@@ -117,6 +118,19 @@ export default async function handler(req, res) {
     const playerSessions = playerSessionsRes.data || [];
     const tableSessions = tableSessionsRes.data || [];
     const tournaments = tournamentsRes.data || [];
+    // One shared rule for tournament money (src/lib/commander/tournamentMoney.js).
+    // This report used the entry counter times the fee and ignored rebuys.
+    let tournamentEntryRows = [];
+    if (tournaments.length > 0) {
+      const { data: entryRows, error: entryRowsErr } = await getSupabase()
+        .from('commander_tournament_entries')
+        .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
+        .in('tournament_id', tournaments.map((t) => t.id))
+        .limit(5000);
+      if (entryRowsErr) throw entryRowsErr;
+      tournamentEntryRows = entryRows || [];
+    }
+    const tm = tournamentMoney(tournaments, tournamentEntryRows);
     const waitlistEntries = waitlistRes.data || [];
     const compTxns = Array.isArray(compsRes.data) ? compsRes.data : [];
 
@@ -198,9 +212,7 @@ export default async function handler(req, res) {
     const compsVoided = roundMoney(compVoids.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
     const compsNet = roundMoney(Math.max(0, compsIssued - compsVoided));
 
-    const tournamentFeesEstimate = roundMoney(
-      tournaments.reduce((s, t) => s + ((Number(t.current_entries) || 0) * (Number(t.buyin_fee) || 0)), 0)
-    );
+    const tournamentFeesEstimate = tm.fees;
 
     const report = {
       date: reportDate,
@@ -212,7 +224,7 @@ export default async function handler(req, res) {
         total_hours: round1(totalHours),
         peak_tables: peakTables,
         active_games: games.filter((g) => g.status === 'running').length,
-        tournaments_run: tournaments.length,
+        tournaments_run: tm.events_run,
         tournament_fees: tournamentFeesEstimate,
         waitlist_joins: waitlistEntries.length,
         waitlist_seated: waitlistEntries.filter((w) => w.status === 'seated').length,
@@ -230,7 +242,8 @@ export default async function handler(req, res) {
         name: t.name,
         buyin: Number(t.buyin_amount) || 0,
         fee: Number(t.buyin_fee) || 0,
-        entries: Number(t.current_entries) || 0,
+        entries: tm.perEvent.get(String(t.id))?.entries ?? 0,
+        fees_collected: tm.perEvent.get(String(t.id))?.fees ?? 0,
         prizepool: Number(t.actual_prizepool || t.guaranteed_pool || 0),
         status: t.status,
       })),

@@ -10,6 +10,7 @@ import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { normalizeCashTxPaymentMethod } from '../../../src/lib/commander/paymentMethods';
 import { businessDateKey, businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
+import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
@@ -156,46 +157,32 @@ export default async function handler(req, res) {
     if (tournamentIds.length > 0) {
       const { data: entryRows, error: entriesErr } = await getSupabase()
         .from('commander_tournament_entries')
-        .select('id, tournament_id, rebuy_count, addon_taken')
+        .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
         .in('tournament_id', tournamentIds)
         .limit(5000);
       if (entriesErr) throw entriesErr;
       allEntries = entryRows || [];
     }
 
-    const entriesByTournament = new Map();
-    allEntries.forEach((e) => {
-      const k = String(e.tournament_id);
-      if (!entriesByTournament.has(k)) entriesByTournament.set(k, []);
-      entriesByTournament.get(k).push(e);
-    });
-
-    let tournamentFees = 0;
-    let tournamentBuyins = 0;
-    let tournamentEntryCount = 0;
-    let tournamentRebuyCount = 0;
-    let tournamentAddonCount = 0;
+    // One shared rule for tournament money (src/lib/commander/tournamentMoney.js)
+    // so this report, the summaries and Close Day agree for the same day.
+    const tm = tournamentMoney(tournaments, allEntries);
+    const tournamentFees = tm.fees;
+    const tournamentBuyins = tm.prize_pools;
+    const tournamentEntryCount = tm.entries;
+    const tournamentRebuyCount = tm.rebuys;
+    const tournamentAddonCount = tm.addons;
     const tourneyFeesByDay = {};
 
-    const tournamentRows = tournaments.map((t) => {
-      const entries = entriesByTournament.get(String(t.id)) || [];
-      const count = entries.length;
-      const rebuys = entries.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0);
-      const addons = entries.reduce((s, e) => s + (e.addon_taken ? 1 : 0), 0);
-
+    const tournamentRows = tournaments.filter((t) => tm.perEvent.has(String(t.id))).map((t) => {
+      const ev = tm.perEvent.get(String(t.id));
+      const count = ev.entries;
+      const rebuys = ev.rebuys;
+      const addons = ev.addons;
       const buyinAmt = Number(t.buyin_amount) || 0;
       const feeAmt = Number(t.buyin_fee) || 0;
-      const rebuyAmt = Number(t.rebuy_amount) || buyinAmt;
-      const addonAmt = Number(t.addon_amount) || 0;
-
-      const tPrizePool = roundMoney((count * buyinAmt) + (rebuys * rebuyAmt) + (addons * addonAmt));
-      const tFees = roundMoney((count + rebuys) * feeAmt);
-
-      tournamentEntryCount += count;
-      tournamentRebuyCount += rebuys;
-      tournamentAddonCount += addons;
-      tournamentBuyins = roundMoney(tournamentBuyins + tPrizePool);
-      tournamentFees = roundMoney(tournamentFees + tFees);
+      const tPrizePool = ev.prize_pool;
+      const tFees = ev.fees;
 
       const tStamp = t.scheduled_start || t.actual_start;
       const day = tStamp ? businessDateKey(new Date(tStamp), timeZone) : null;
