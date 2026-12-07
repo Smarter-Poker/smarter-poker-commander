@@ -18,6 +18,7 @@ import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCo
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../src/lib/commander/commanderFetch';
+import PlanBillingPanel from '../../src/components/commander/settings/PlanBillingPanel';
 import { apiData, apiFailed, apiError, asArray, isPlainObject } from '../../src/lib/commander/apiShape';
 
 const IANA_TIMEZONES = [
@@ -157,7 +158,6 @@ export default function CommanderSettingsPage() {
   const [logoLoadError, setLogoLoadError] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoDeleting, setLogoDeleting] = useState(false);
-  const [billingLoading, setBillingLoading] = useState(false);
   const [downloadingAuditPack, setDownloadingAuditPack] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
@@ -543,33 +543,6 @@ export default function CommanderSettingsPage() {
       setError('Network Error Sending Test SMS');
     } finally {
       setSendingTestSms(false);
-    }
-  }
-
-  async function handleOpenBillingPortal() {
-    setBillingLoading(true);
-    setError(null);
-    try {
-      const res = await commanderFetch('/api/commander/manage-subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ returnUrl: window.location.href }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (res.ok && json.url) {
-        window.location.href = json.url;
-        return;
-      }
-      const errMsg = typeof json?.error === 'string'
-        ? json.error
-        : (json?.error?.message || 'Failed To Open Billing Portal');
-      setError(errMsg);
-      setTimeout(() => setError(null), 4000);
-    } catch {
-      setError('Network Error Opening Billing Portal');
-      setTimeout(() => setError(null), 4000);
-    } finally {
-      setBillingLoading(false);
     }
   }
 
@@ -1767,26 +1740,10 @@ export default function CommanderSettingsPage() {
               </div>
             </section>
 
+            {staff?.role === 'owner' && <PlanBillingPanel />}
+
             {/* Quick Navigation Links */}
             <section className="cmd-panel divide-y divide-[#445E77]">
-              {staff?.role === 'owner' && (
-                <button
-                  type="button"
-                  disabled={billingLoading}
-                  onClick={handleOpenBillingPortal}
-                  className="w-full p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors relative overflow-hidden group text-left disabled:opacity-50"
-                >
-                  <div className="relative">
-                    <span className="font-bold text-[#86DAFF]">Manage Subscription &amp; Billing</span>
-                    <p className="text-xs text-[#BDD0E2]">View Invoices, Update Card, Cancel, Or Manage Commander Tier</p>
-                  </div>
-                  {billingLoading ? (
-                    <Loader2 className="w-5 h-5 text-[#86DAFF] animate-spin relative" />
-                  ) : (
-                    <ChevronRight className="w-5 h-5 text-[#86DAFF] relative" />
-                  )}
-                </button>
-              )}
               {[
                 { label: 'Membership Plans', sub: 'Set Daily, Weekly, Monthly, And Yearly Pricing Per Tier', href: '/commander/membership-plans' },
                 { label: 'Game Types', sub: 'Configure Games, Stakes, Buy-Ins, And Rake', href: '/commander/game-types' },

@@ -35,7 +35,7 @@ const PRICING = [
   {
     tier: 'home_game',
     name: 'Home Game',
-    price: COMMANDER_FREE_MODE ? 'Free' : '$99',
+    price: COMMANDER_FREE_MODE ? 'Free' : '$49',
     period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Perfect For Home Games & Small Private Events',
     features: [
@@ -67,13 +67,13 @@ const PRICING = [
       'Advanced Analytics & Reports',
       'SMS Notifications (500/Mo)',
     ],
-    cta: COMMANDER_FREE_MODE ? 'Launch Charity Room Free' : 'Start Free Trial',
+    cta: COMMANDER_FREE_MODE ? 'Launch Charity Room Free' : 'Start For $1',
     highlighted: true,
   },
   {
     tier: 'club',
     name: 'Club',
-    price: COMMANDER_FREE_MODE ? 'Free' : '$399',
+    price: COMMANDER_FREE_MODE ? 'Free' : '$299',
     period: COMMANDER_FREE_MODE ? '' : '/Month',
     description: 'Full Texas-Style Card Room With Revenue Tools',
     features: [
@@ -84,7 +84,7 @@ const PRICING = [
       'Unlimited SMS',
       'Priority Support',
     ],
-    cta: COMMANDER_FREE_MODE ? 'Launch Card Room Free' : 'Start Free Trial',
+    cta: COMMANDER_FREE_MODE ? 'Launch Card Room Free' : 'Start For $1',
     highlighted: false,
   },
 ];
@@ -198,6 +198,7 @@ function PricingCard({ plan, highlighted, onAction }) {
       <div className="mt-2 mb-4">
         <span className="text-4xl font-bold text-white">{plan.price}</span>
         {plan.period && <span className="text-[#BDD0E2]">{plan.period}</span>}
+        {!COMMANDER_FREE_MODE && <div className="text-sm font-semibold text-[#86DAFF] mt-1">First Month $1</div>}
       </div>
       <p className="text-[#BDD0E2] mb-6 text-sm">{plan.description}</p>
       <ul className="space-y-3 mb-6 flex-1">
@@ -339,7 +340,7 @@ export default function CommanderLanding() {
                 onClick={handleGetStarted}
                 className="cmd-btn cmd-btn-primary px-8 py-4 text-lg flex items-center gap-2"
               >
-                {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial'}
+                {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
                 <ArrowRight size={20} />
               </button>
               <button
@@ -434,7 +435,7 @@ export default function CommanderLanding() {
               <p className="text-xl text-[#BDD0E2] max-w-2xl mx-auto">
                 {COMMANDER_FREE_MODE
                   ? `${COMMANDER_FREE_TAGLINE}. Launch Self-Serve In Minutes With No Credit Card Required.`
-                  : 'Start Free, Upgrade As You Grow. No Hidden Fees.'}
+                  : 'Your First Month Is $1 On Any Plan. Then One Flat Monthly Price. No Hidden Fees. Cancel Anytime.'}
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 max-w-5xl mx-auto">
@@ -452,7 +453,7 @@ export default function CommanderLanding() {
             <p className="text-lg sm:text-xl opacity-90 mb-8">
               {COMMANDER_FREE_MODE
                 ? `Launch Club Commander For Your Room Today - ${COMMANDER_FREE_TAGLINE}.`
-                : 'Enter Your Email To Schedule A Guided Demo Or Launch Your 14-Day Free Trial.'}
+                : 'Enter Your Email To Schedule A Guided Demo, Or Start Today With Your First Month For $1.'}
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
               <input
@@ -583,7 +584,7 @@ export default function CommanderLanding() {
                     }}
                     className="cmd-btn cmd-btn-primary w-full sm:w-auto"
                   >
-                    {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Start Free Trial'}
+                    {COMMANDER_FREE_MODE ? 'Get Started Free' : 'Get Started - First Month $1'}
                   </button>
                   <button
                     type="button"

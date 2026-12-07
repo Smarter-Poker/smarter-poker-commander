@@ -16,6 +16,8 @@ import crypto from 'crypto';
 export const RELAY_TICKET_MAX_SKEW_MS = 5 * 60 * 1000;
 export const RELAY_PURPOSE_EMAIL = 'commander-email';
 export const RELAY_PURPOSE_WEEKLY_REPORT = 'commander-weekly-owner-report';
+export const RELAY_PURPOSE_BILLING = 'commander-billing';
+export const RELAY_PURPOSE_BILLING_EVENT = 'commander-billing-event';
 
 export function relayBodyDigest(body) {
   return crypto.createHash('sha256').update(String(body == null ? '' : body)).digest('hex');
