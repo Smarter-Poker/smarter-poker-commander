@@ -40,6 +40,8 @@ export const MODES = {
   'error-body': { status: 200, body: { success: false, error: 'x' } },
   'http-500': { status: 500, body: { error: 'x' } },
   'http-401': { status: 401, body: { error: 'x' } },
+  // Same answers as empty-array, opened at 390px wide (see PHONE WIDTH below).
+  'phone-width': { status: 200, body: { success: true, data: [] }, viewport: { width: 390, height: 844 } },
 };
 const modes = (process.env.RESILIENCE_MODES || Object.keys(MODES).join(',')).split(',');
 
@@ -61,6 +63,15 @@ function launchOptions() {
   const executablePath = candidates.find((p) => existsSync(p));
   return { args: ['--no-sandbox'], ...(executablePath ? { executablePath } : {}) };
 }
+
+// PHONE WIDTH (2026-12-06). The Waitlist Desk title ran 310px off the side of a
+// phone and nothing noticed, because every check opened pages at desktop
+// width. One extra pass opens every route at 390px and fails a page that
+// scrolls sideways. Pages that already did when the check was added are listed
+// in scripts/ci/phone-overflow-baseline.json; that list may only shrink.
+const PHONE_BASELINE_PATH = `${ROOT}/scripts/ci/phone-overflow-baseline.json`;
+const phoneBaseline = existsSync(PHONE_BASELINE_PATH) ? JSON.parse(readFileSync(PHONE_BASELINE_PATH, 'utf8')).routes || [] : [];
+const PHONE_TOLERANCE_PX = Number(process.env.PHONE_TOLERANCE_PX ?? 4);
 
 async function visit(ctx, route, mode) {
   const page = await ctx.newPage();
@@ -85,19 +96,25 @@ async function visit(ctx, route, mode) {
   const signIn = mode === 'http-401' && /\/commander\/login/.test(url);
   const crashed = (await page.getByText(/Application error: a client-side exception/i).count()) > 0;
   const text = header ? '' : (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 140);
+  let overflow = 0;
+  if (mode === 'phone-width') {
+    overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth).catch(() => 0);
+    if (overflow > PHONE_TOLERANCE_PX && !phoneBaseline.includes(route)) errors.push(`scrolls sideways by ${overflow}px at phone width`);
+  }
   await page.close();
   const ok = errors.length === 0 && !crashed && (header > 0 || pinGate || signIn);
-  return { route, mode, ok, header, pinGate, signIn, crashed, url: url.replace(ORIGIN, ''), errors, text };
+  return { route, mode, ok, header, pinGate, signIn, crashed, url: url.replace(ORIGIN, ''), errors, text, overflow };
 }
 
 async function main() {
   const browser = await chromium.launch(launchOptions());
   const failures = [];
+  const phoneOverflowing = [];
   let runs = 0;
   for (const mode of modes) {
     const answer = MODES[mode];
     if (!answer) throw new Error(`unknown mode ${mode}`);
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const ctx = await browser.newContext({ viewport: answer.viewport || { width: 1280, height: 900 } });
     await ctx.addInitScript(() => {
       localStorage.setItem('commander_staff', JSON.stringify({ id: 'probe', user_id: 'probe', venue_id: 1, role: 'owner', expires_at: new Date(Date.now() + 5e8).toISOString(), venue_name: 'Probe Club' }));
       localStorage.setItem('commander_subscription', JSON.stringify({ tier: 'enterprise', status: 'active' }));
@@ -119,6 +136,7 @@ async function main() {
         const res = await visit(ctx, route, mode);
         runs += 1;
         if (!res.ok) failures.push(res);
+        if (res.overflow > PHONE_TOLERANCE_PX) phoneOverflowing.push(route);
       }
     };
     await Promise.all(Array.from({ length: Number(process.env.RESILIENCE_CONCURRENCY || 3) }, worker));
@@ -126,8 +144,18 @@ async function main() {
     if (FAIL_FAST && failures.length > 0) break;
   }
   await browser.close();
-  for (const f of failures) {
+  for (const f of failures.filter((x) => !x.baseline)) {
     console.log(`FAIL ${f.mode.padEnd(12)} ${f.route} -> ${f.url} header=${f.header} crashed=${f.crashed} ${f.errors.join(' | ')}${f.text ? ` text: ${f.text}` : ''}`);
+  }
+  if (modes.includes('phone-width')) {
+    const fixed = phoneBaseline.filter((r) => routes.includes(r) && !phoneOverflowing.includes(r));
+    if (process.env.PHONE_BASELINE_WRITE === '1') {
+      const { writeFileSync } = await import('node:fs');
+      writeFileSync(PHONE_BASELINE_PATH, JSON.stringify({ note: 'Routes that scrolled sideways at 390px when the check was added. May only shrink.', routes: [...new Set(phoneOverflowing)].sort() }, null, 2) + '\n');
+    } else if (fixed.length && !ONLY) {
+      console.log(`FAIL phone-width  baseline lists ${fixed.length} route(s) that no longer overflow; remove them: ${fixed.join(', ')}`);
+      failures.push({ baseline: true });
+    }
   }
   console.log(`[api-resilience] ${runs} page loads, ${failures.length} failed (${routes.length} routes x ${modes.length} answers)`);
   process.exit(failures.length ? 1 : 0);
