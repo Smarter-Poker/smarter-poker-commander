@@ -59,6 +59,7 @@ import {
   toggleSandboxMode,
   SANDBOX_MODE_EVENT,
 } from '../../../lib/commander/sandboxMode';
+import { splitUrgentCalls } from '../../../lib/commander/floorCallAlert';
 
 export const COMMANDER_ROUTE_CATALOG = [
   // Floor & Waitlist Operations
@@ -221,6 +222,16 @@ export default function CommanderPowerHost() {
   // Global urgent floor calls pill
   const [urgentCalls, setUrgentCalls] = useState([]);
   const [ackingId, setAckingId] = useState(null);
+  // A new floor call shows its full card; after ninety seconds it folds into
+  // a small count so it stops covering the screen (see floorCallAlert.js).
+  const [alertClock, setAlertClock] = useState(0);
+  useEffect(() => {
+    setAlertClock(Date.now());
+    if (urgentCalls.length === 0) return undefined;
+    const timer = setInterval(() => setAlertClock(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [urgentCalls]);
+  const urgentSplit = splitUrgentCalls(urgentCalls, alertClock || Date.now());
   const seenUrgentIdsRef = useRef(new Set());
   const inputRef = useRef(null);
 
@@ -893,7 +904,20 @@ export default function CommanderPowerHost() {
           role="alert"
           className="fixed bottom-4 right-4 z-40 w-[min(92vw,340px)] space-y-2 print:hidden"
         >
-          {urgentCalls.map((call) => (
+          {urgentSplit.waiting.length > 0 && (
+            <button
+              type="button"
+              onClick={() => navigateTo('/commander/floor-calls')}
+              className="ml-auto flex items-center gap-2 min-h-[44px] px-3 rounded-full bg-[#0A1829] border-2 border-[#EF4444] text-xs font-bold text-[#FCA5A5] shadow-2xl"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[#EF4444] shrink-0" aria-hidden="true" />
+              <span>
+                {urgentSplit.waiting.length === 1 ? '1 Floor Call Waiting' : `${urgentSplit.waiting.length} Floor Calls Waiting`}
+                {urgentSplit.oldestWaitingAt ? ` · ${formatAgeShort(urgentSplit.oldestWaitingAt)}` : ''}
+              </span>
+            </button>
+          )}
+          {urgentSplit.fresh.map((call) => (
             <div
               key={call.id}
               className="rounded-xl bg-[#0A1829] border-2 border-[#EF4444] p-3 shadow-2xl flex items-start justify-between gap-2.5"

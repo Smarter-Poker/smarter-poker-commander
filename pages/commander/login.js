@@ -536,6 +536,7 @@ export default function CommanderLogin() {
             {/* 3. Email Input overlay */}
             <input
               type="email"
+              aria-label="Email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required
@@ -559,6 +560,7 @@ export default function CommanderLogin() {
             {/* 4. Password Input overlay */}
             <input
               type={showPassword ? 'text' : 'password'}
+              aria-label="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               required

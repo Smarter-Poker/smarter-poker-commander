@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { getEffectivePermissions } from '@smarter-poker/commander-shared/lib/commander/roleAccess';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageHelp from '../../src/components/commander/shared/PageHelp';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { broadcastChange, useCommanderSync } from '../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../src/engine/EventBus';
@@ -560,6 +561,10 @@ export default function CommanderSettingsPage() {
 
   return (
     <CommanderLayout title={`Settings | ${venue?.name || 'Commander'}`} backHref="/commander/dashboard?card=reports">
+      <PageHelp
+        title="Settings"
+        summary="How This Room Runs. Set Branding For TV Displays, Business Hours And Time Zone, Waitlist And Call Rules, Time Billing Rates And Display Colors. Changes Save For The Whole Room And Reach Every Device Within A Few Seconds."
+      />
       <>
         <SEOHead
           title="Commander - Settings"

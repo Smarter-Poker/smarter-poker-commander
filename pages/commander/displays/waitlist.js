@@ -493,7 +493,7 @@ export default function WaitlistDisplay() {
               onClick={(e) => { e.stopPropagation(); fetchData(); }}
               style={{
                 display: 'inline-flex', alignItems: 'center', gap: '4px',
-                background: '#EF4444', color: '#FFFFFF', border: 'none',
+                background: '#DC2626', color: '#FFFFFF', border: 'none',
                 borderRadius: '6px', padding: '4px 10px', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
               }}
             >

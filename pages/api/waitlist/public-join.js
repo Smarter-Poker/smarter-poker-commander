@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 
 let _supabase = null;
 function getSupabase() {
@@ -32,7 +33,6 @@ const supabaseAnon = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 );
 
-const AVERAGE_WAIT_PER_POSITION = 15;
 const WEB_EXPIRY_MINUTES = 60; // Default remote call-in window (overridden by venue call_timeout_minutes)
 const MAX_MULTI_GAME_BATCH = 5;
 
@@ -253,7 +253,10 @@ export default async function handler(req, res) {
                   }
               }
               const position = Math.max(rpcPos, normNextPos);
-              const estimated_wait_minutes = position * AVERAGE_WAIT_PER_POSITION;
+              const estimated_wait_minutes = estimateWaitMinutes(
+                  position,
+                  await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })
+              );
 
               const { data: venueGames, error: gamesErr } = await getSupabase()
                   .from('commander_games')

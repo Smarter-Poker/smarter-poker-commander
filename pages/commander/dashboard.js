@@ -15,6 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, MoveRight, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
 import {
   canAccessRoute,
@@ -409,6 +410,10 @@ export default function CommanderDashboard() {
 
   return (
     <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true}>
+      <PageHelp
+        title="Dashboard"
+        summary="The Room At A Glance. Live Room Pulse Shows Open Tables, Seated Players, The Waitlist And Whether The Business Day Is Open. Day Not Opened Means Games Are Running Before The Day Was Opened: Open The Day So Tonight's Money Lands In Tonight's Count. Search Any Screen From The Bar, Or Tap A Card To Go Straight There."
+      />
       <SEOHead
         title="Commander Dashboard - Room Overview"
         description="Club Commander Poker Room Management Tool."
