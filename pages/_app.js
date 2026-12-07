@@ -12,12 +12,19 @@ import { useEffect } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { Rajdhani } from 'next/font/google';
-import StandaloneGlobalHeader from '../src/components/commander/shared/StandaloneGlobalHeader';
 import CommanderImageHeader from '../src/components/commander/shared/CommanderImageHeader';
 import { PageHelpHost } from '../src/components/commander/shared/PageHelpHost';
 import { PageHeaderSlotContext } from '@smarter-poker/commander-shared/components/commander/shared/PageHeaderSlot';
 import { installAuthFlowMonitor } from '../src/lib/authFlowMonitor';
 import { installVersionSkewRecovery } from '../src/lib/commander/versionSkew';
+
+// Only the screens without the shared layout draw this header (kiosk, TV and
+// tablet screens, sign-in). Loading it with those screens, instead of with
+// every page, takes it out of every staff screen's first load. Still rendered
+// on the server, so those screens paint their header exactly as before.
+const StandaloneGlobalHeader = dynamic(
+  () => import('../src/components/commander/shared/StandaloneGlobalHeader')
+);
 
 const CommanderPowerHost = dynamic(
   () => import('../src/components/commander/shared/CommanderPowerHost'),

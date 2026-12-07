@@ -412,7 +412,7 @@ export default function CommanderDashboard() {
     <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true}>
       <PageHelp
         title="Dashboard"
-        summary="The Room At A Glance. Live Room Pulse Shows Open Tables, Seated Players, The Waitlist And Whether The Business Day Is Open. Day Not Opened Means Games Are Running Before The Day Was Opened: Open The Day So Tonight's Money Lands In Tonight's Count. Search Any Screen From The Bar, Or Tap A Card To Go Straight There."
+        summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Day Not Opened Means Games Are Running Before The Day Was Opened."
       />
       <SEOHead
         title="Commander Dashboard - Room Overview"
@@ -578,7 +578,6 @@ export default function CommanderDashboard() {
         .cmd-room-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid #445E77; }
         .cmd-room-pill.is-open { background: #10B9811a; border-color: #10B98155; color: #10B981; }
         .cmd-room-pill.is-closed { background: #EF44441a; border-color: #EF444455; color: #FCA5A5; }
-        .cmd-room-pill.is-warning { background: #22D3EE1f; border-color: #22D3EE77; color: #67E8F9; }
         .cmd-room-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
         .cmd-pulse-refresh { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid #445E77; background: #040D18; color: #BDD0E2; cursor: pointer; }
         .cmd-pulse-refresh:hover { border-color: #86DAFF; color: #86DAFF; }

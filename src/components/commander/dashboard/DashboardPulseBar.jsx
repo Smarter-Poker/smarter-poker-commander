@@ -290,7 +290,11 @@ export default function DashboardPulseBar({
             </span>
             <div className="cmd-pulse-status-group">
               {dayStatus && (
-                <span className={`cmd-room-pill ${dayStatus.tone}`} title={dayStatus.hint || undefined}>
+                <span
+                  className={`cmd-room-pill ${dayStatus.tone}`}
+                  title={dayStatus.hint || undefined}
+                  style={dayStatus.tone === 'is-warning' ? { background: '#22D3EE1f', borderColor: '#22D3EE77', color: '#67E8F9' } : undefined}
+                >
                   <span className="cmd-room-dot" aria-hidden="true" />
                   {dayStatus.label}
                 </span>

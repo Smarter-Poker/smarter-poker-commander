@@ -21,3 +21,9 @@
   can be reached by keyboard.
 - **Help.** Dashboard, Settings and Waitlist Desk had nothing behind the "?";
   they do now. Close Day's help covers restoring the room.
+- **Every staff screen loads about 2.5 kB lighter.** The header used only by
+  kiosk, TV, tablet and sign-in screens was loaded by every page. It now loads
+  with those screens (still drawn on the server). Cashier and Dashboard, which
+  sat on their size limits, have room again.
+- "Day Not Opened" pill colours moved from the Dashboard page into its
+  lazily loaded pulse bar.
