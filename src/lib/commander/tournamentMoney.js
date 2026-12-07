@@ -12,9 +12,18 @@
  *   - None left out cancelled events or cancelled (refunded) entries.
  *
  * Rule: an event belongs to the day it is scheduled to start. Cancelled events
- * and cancelled entries carry no money. The house fee is charged per bullet
- * (entry or rebuy). The prize pool is entries x buy-in, plus rebuys at the
- * rebuy price (the buy-in when none is set), plus add-ons.
+ * and cancelled entries carry no money. The rest follows what the player is
+ * actually charged (register.js, the rebuy and add-on RPCs, and the per-event
+ * reconciliation in pages/api/tournaments/[id]/reconciliation.js):
+ *   - an entry pays the buy-in plus the house fee;
+ *   - a rebuy pays the rebuy price only, with no fee;
+ *   - an add-on pays the add-on price only.
+ * So fees = entries x fee, and the pool = entries x buy-in + rebuys x rebuy
+ * price + add-ons x add-on price.
+ *
+ * Until 2026-12-06 three reports charged the fee again on every rebuy, which
+ * no player ever paid: a reconciled test day showed $80 of fees reported
+ * against $60 collected. House revenue was overstated wherever rebuys existed.
  */
 
 export const TOURNAMENT_MONEY_COLUMNS =
@@ -41,12 +50,12 @@ export function tournamentMoney(tournaments, entries) {
     const rebuys = Math.max(0, Number(e.rebuy_count) || 0);
     const buyin = Number(t.buyin_amount) || 0;
     const fee = Number(t.buyin_fee) || 0;
-    const rebuyPrice = Number(t.rebuy_amount) || buyin;
+    const rebuyPrice = Number(t.rebuy_amount) || 0;
     const addon = e.addon_taken ? (Number(t.addon_amount) || 0) : 0;
     row.entries += 1;
     row.rebuys += rebuys;
     row.addons += e.addon_taken ? 1 : 0;
-    row.fees += (1 + rebuys) * fee;
+    row.fees += fee;
     row.prize_pool += buyin + rebuys * rebuyPrice + addon;
   }
 
