@@ -255,3 +255,12 @@ describe('Untested in wave 1: reputation reviews and chip pre-orders', () => {
     expect(api).not.toContain("responded_by: staff.display_name");
   });
 });
+
+describe('Low: a new member page has no console 404', () => {
+  it('AI insights answers 200 with no_activity for a member with no play yet', () => {
+    const api = src('pages/api/ai/recommendations/[playerId].js');
+    expect(api).toContain('no_activity: true');
+    expect(api).not.toMatch(/status\(404\)[\s\S]{0,120}No Player Activity At This Venue/);
+    expect(src('src/components/commander/members/PlayerAiInsightsCard.jsx')).toContain('payload.no_activity');
+  });
+});
