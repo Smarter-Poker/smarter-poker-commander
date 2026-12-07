@@ -7,6 +7,8 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { collectedPrizePool, effectivePrizePool } from './[id]/payout';
+import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { logAction } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -178,10 +180,49 @@ async function listTournaments(req, res) {
 
     if (error) throw error;
 
-    return res.status(200).json({ success: true, data: { tournaments: data || [] } });
+    return res.status(200).json({ success: true, data: { tournaments: await withPrizePools(data || []) } });
   } catch (error) {
     captureException(error, { action: 'list_tournaments', endpoint: '/api/commander/tournaments' });
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Internal Server Error' } });
+  }
+}
+
+/**
+ * 2026-12-07 QA sweep (tester B): the list carried no prize pool, so the
+ * tournaments card showed entries x buy-in (rebuys and add-ons left out) and
+ * the tournament results report showed actual_prizepool, which nothing sets,
+ * i.e. $0 for every event. Each row now carries prize_pool from the same
+ * shared math the TD payouts screen, eliminate.js and the public page use.
+ */
+export function prizePoolForRow(t, rows) {
+  const live = (rows || []).filter((e) => e.status !== 'cancelled' && e.status !== 'alternate');
+  const counts = {
+    entries: live.length,
+    rebuys: live.reduce((s, e) => s + (Number(e.rebuy_count) || 0), 0),
+    addons: live.filter((e) => e.addon_taken).length,
+  };
+  return effectivePrizePool(t, collectedPrizePool(t, counts));
+}
+
+async function withPrizePools(list) {
+  if (!Array.isArray(list) || list.length === 0) return list;
+  try {
+    const ids = list.map((t) => t.id);
+    const { data: rows, error } = await getSupabase()
+      .from('commander_tournament_entries')
+      .select('tournament_id, status, rebuy_count, addon_taken')
+      .in('tournament_id', ids)
+      .limit(20000);
+    if (error) throw error;
+    const byId = new Map();
+    for (const r of rows || []) {
+      if (!byId.has(r.tournament_id)) byId.set(r.tournament_id, []);
+      byId.get(r.tournament_id).push(r);
+    }
+    return list.map((t) => ({ ...t, prize_pool: prizePoolForRow(t, byId.get(t.id) || []) }));
+  } catch (err) {
+    console.error('[tournaments] prize pool aggregation failed', err?.message || err);
+    return list;
   }
 }
 
@@ -192,6 +233,8 @@ async function createTournament(req, res, staff) {
     if (!staff || staff === true) {
       return res.status(401).json({ success: false, error: { code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' } });
     }
+    // 2026-12-07 QA sweep: create was open to every staff role.
+    if (denyNonDirector(res, staff)) return;
 
     const {
       venue_id,

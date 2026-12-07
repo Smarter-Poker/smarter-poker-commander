@@ -9,6 +9,7 @@
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
+import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
 import {
   sendPushNotification,
   isOneSignalConfigured
@@ -219,6 +220,25 @@ export function nextLevelStartTime({ priorClockState, priorDurationMs, isRunning
   return lateMs >= 0 && lateMs <= ON_TIME_ADVANCE_WINDOW_MS ? dueMs : nowMs;
 }
 
+/**
+ * The public payout table once a deal is recorded (2026-12-07 QA sweep).
+ * final_payouts holds only the players IN the deal, so the places paid before
+ * it (5th place's $190 in the venue 3707 test) vanished from the public
+ * Payouts tab and its total no longer matched the prize pool. Places the deal
+ * does not cover come from the finishers' recorded payouts.
+ */
+export function dealPayoutTable(finalPayouts, entries) {
+  const deal = (Array.isArray(finalPayouts) ? finalPayouts : []).map((p, i) => ({
+    position: Number(p.position) || i + 1,
+    amount: Math.round(Number(p.amount) || 0)
+  }));
+  const covered = new Set(deal.map((r) => r.position));
+  const earlier = (Array.isArray(entries) ? entries : [])
+    .filter((e) => Number(e.finish_position) > 0 && Number(e.payout_amount) > 0 && !covered.has(Number(e.finish_position)))
+    .map((e) => ({ position: Number(e.finish_position), amount: Math.round(Number(e.payout_amount) || 0) }));
+  return [...deal, ...earlier].sort((a, b) => a.position - b.position);
+}
+
 /** True when a running level ended more than the grace period ago. */
 export function serverAdvanceDue({ status, clockState, levelDurationMs, nowMs, graceMs = SERVER_ADVANCE_GRACE_MS }) {
   if (!['running', 'final_table'].includes(status)) return false;
@@ -297,6 +317,12 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       // Clock actions remain staff-gated.
       const _g = await guardWriteStaff(req, res); if (!_g) return;
+      // 2026-12-07 QA sweep: only directors run the clock. The one exception
+      // is a TV display's level-end auto-advance, which carries from_level and
+      // is idempotent (a stale from_level gets 409), so any signed display may
+      // send it.
+      const isDisplayAutoAdvance = req.body?.action === 'next_level' && req.body?.from_level !== undefined && req.body?.from_level !== null;
+      if (!isDisplayAutoAdvance && denyNonDirector(res, _g)) return;
       return handleClockAction(req, res, tournamentId, _g);
     }
 
@@ -346,7 +372,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
             // finish_position and payout_amount were selected here but never
             // read: the chips list and the payout table are both derived from
             // the columns below.
-            .select('player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken')
+            .select('player_name, status, table_number, seat_number, current_chips, rebuy_count, addon_taken, finish_position, payout_amount')
             .eq('tournament_id', tournamentId)
             .neq('status', 'cancelled')
             .limit(5000)
@@ -485,10 +511,7 @@ async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
         const isDeal = Array.isArray(tournament.final_payouts) && tournament.final_payouts.length > 0;
         const built = isDeal ? null : buildPayoutTable(tournament, pool, entries.length);
         const table = isDeal
-          ? tournament.final_payouts.map((p, i) => ({
-              position: p.position || i + 1,
-              amount: Math.round(Number(p.amount) || 0)
-            }))
+          ? dealPayoutTable(tournament.final_payouts, entries)
           : built.rows.map(r => ({
               position: r.position,
               percentage: r.percentage,

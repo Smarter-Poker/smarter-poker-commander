@@ -207,3 +207,46 @@ describe('the structure display fits a phone', () => {
     expect(src).toMatch(/flex flex-wrap items-center justify-between gap-3 sm:gap-4 flex-shrink-0/);
   });
 });
+
+describe('the public payouts tab keeps places paid before a deal', () => {
+  it('adds finishers below the deal to the deal rows', () => {
+    const src = read('pages/api/tournaments/[id]/clock.js');
+    const dealPayoutTable = extractFunction(src, 'dealPayoutTable');
+    const rows = dealPayoutTable(
+      [{ position: 1, amount: 515 }, { position: 2, amount: 415 }, { position: 3, amount: 395 }, { position: 4, amount: 385 }],
+      [{ finish_position: 5, payout_amount: '190.00' }, { finish_position: 6, payout_amount: '0.00' }, { finish_position: 1, payout_amount: 515 }]
+    );
+    expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5]);
+    expect(rows.reduce((s, r) => s + r.amount, 0)).toBe(1900);
+    expect(src).toMatch(/\? dealPayoutTable\(tournament\.final_payouts, entries\)/);
+  });
+});
+
+describe('every list of tournaments carries the real prize pool', () => {
+  it('the list API adds prize_pool and the card and results report read it', () => {
+    const api = read('pages/api/tournaments/index.js');
+    expect(api).toMatch(/tournaments: await withPrizePools\(data \|\| \[\]\)/);
+    expect(api).toMatch(/return effectivePrizePool\(t, collectedPrizePool\(t, counts\)\)/);
+    expect(read('pages/commander/tournaments/index.js')).toMatch(/const prize = t\.prize_pool != null/);
+    expect(read('pages/commander/reports/tournament-results.js')).toMatch(/asNumber\(t\.prize_pool, asNumber\(t\.actual_prizepool/);
+  });
+});
+
+describe('the seating display counts in English', () => {
+  it('says "1 Table"', () => {
+    expect(read('pages/commander/tournaments/[id]/seating-display.js')).toMatch(/=== 1 \? 'Table' : 'Tables'/);
+  });
+});
+
+describe('only tournament directors direct a tournament (roles)', () => {
+  it('owner, manager, dual rate and floor pass; cashier and dealer are refused', async () => {
+    const { isTournamentDirector } = await import('../../src/lib/commander/tournamentRoles.js');
+    for (const r of ['owner', 'manager', 'dualrate', 'floor']) expect(isTournamentDirector({ role: r })).toBe(true);
+    for (const r of ['cashier', 'dealer', 'brush', 'security', undefined]) expect(isTournamentDirector({ role: r })).toBe(false);
+  });
+  it('create, update and clock routes check it', () => {
+    expect(read('pages/api/tournaments/index.js')).toMatch(/if \(denyNonDirector\(res, staff\)\) return;/);
+    expect(read('pages/api/tournaments/[id].js')).toMatch(/if \(denyNonDirector\(res, _g\)\) return;\s*return updateTournament/);
+    expect(read('pages/api/tournaments/[id]/clock.js')).toMatch(/if \(!isDisplayAutoAdvance && denyNonDirector\(res, _g\)\) return;/);
+  });
+});

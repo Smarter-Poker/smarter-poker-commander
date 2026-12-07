@@ -759,7 +759,7 @@ export default function CommanderTournamentsPage() {
               {paginated.map(t => {
                 const st = STATUS_CONFIG[t.status] || STATUS_CONFIG.scheduled;
                 const isActive = ACTIVE_STATUSES.includes(t.status);
-                const prize = t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0);
+                const prize = t.prize_pool != null ? Number(t.prize_pool) : (t.actual_prizepool || (t.current_entries || 0) * (Number(t.buyin_amount) || 0));
                 const tDateKey = t.scheduled_start && venueTz ? businessDateKey(t.scheduled_start, venueTz) : null;
                 const isTodayEvt = Boolean(tDateKey && businessToday && tDateKey === businessToday);
                 const remainingCount = t.players_remaining ?? t.current_entries ?? 0;

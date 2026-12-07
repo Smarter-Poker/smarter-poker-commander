@@ -16,6 +16,7 @@ import { structureRejection, normalizeStructure } from '../../../src/lib/command
 // byte-identical private version, imported by nothing and free to drift - so a
 // rule tightened on create would simply not apply on update.
 import { validateTournamentPayload } from '../../../src/lib/commander/tournamentPayload';
+import { denyNonDirector } from '../../../src/lib/commander/tournamentRoles';
 import { isPreStart, refundTournamentMoney } from '../../../src/lib/commander/tournamentRefunds';
 
 let _supabase = null;
@@ -61,6 +62,9 @@ export default async function handler(req, res) {
 
     // PATCH is how the frontend sends status changes
     if (req.method === 'PATCH' || req.method === 'PUT') {
+      // 2026-12-07 QA sweep: a dealer or cashier session could rewrite buy-in,
+      // structure and payouts here. See src/lib/commander/tournamentRoles.js.
+      if (denyNonDirector(res, _g)) return;
       return updateTournament(req, res, id, _g);
     }
 

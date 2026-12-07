@@ -167,7 +167,7 @@ export default function TournamentResultsReport() {
       const entries = asNumber(t.current_entries, 0);
       const buyin = asNumber(t.buyin_amount, 0);
       const fee = asNumber(t.buyin_fee, 0);
-      const actualPool = asNumber(t.actual_prizepool, entries * buyin);
+      const actualPool = asNumber(t.prize_pool, asNumber(t.actual_prizepool, entries * buyin));
       const guarantee = asNumber(t.guaranteed_pool, 0);
       totalEntries += entries;
       totalPrizePools += actualPool;
@@ -218,7 +218,7 @@ export default function TournamentResultsReport() {
         fmtMoney(t.buyin_amount),
         fmtMoney(t.buyin_fee),
         asNumber(t.current_entries, 0),
-        fmtMoney(t.actual_prizepool || t.guaranteed_pool),
+        fmtMoney(t.prize_pool ?? (t.actual_prizepool || t.guaranteed_pool)),
         fmtMoney(t.guaranteed_pool),
         t.status || 'completed',
       ]),
@@ -248,7 +248,7 @@ export default function TournamentResultsReport() {
       venueName,
       summaryPairs: [
         { label: 'Total Entries', value: String(asNumber(tournament.current_entries, ranked.length)) },
-        { label: 'Prize Pool', value: fmtMoney(tournament.actual_prizepool || tournament.guaranteed_pool) },
+        { label: 'Prize Pool', value: fmtMoney(tournament.prize_pool ?? (tournament.actual_prizepool || tournament.guaranteed_pool)) },
         { label: 'Buy-In', value: `$${asNumber(tournament.buyin_amount)}+$${asNumber(tournament.buyin_fee)}` },
         { label: 'Paid Places', value: String(ranked.filter((e) => asNumber(e.payout_amount) > 0).length) },
       ],
@@ -288,7 +288,7 @@ export default function TournamentResultsReport() {
             t.name || '',
             `$${asNumber(t.buyin_amount)}+$${asNumber(t.buyin_fee)}`,
             String(asNumber(t.current_entries, 0)),
-            fmtMoney(t.actual_prizepool || t.guaranteed_pool),
+            fmtMoney(t.prize_pool ?? (t.actual_prizepool || t.guaranteed_pool)),
           ]),
         },
       ],
@@ -414,7 +414,7 @@ export default function TournamentResultsReport() {
                     .sort((a, b) => a.finish_position - b.finish_position);
                   const unranked = asArray(st.entries).filter((e) => !e.finish_position);
                   const displayList = st.showAll ? [...ranked, ...unranked] : ranked.slice(0, 20);
-                  const prizePool = asNumber(t.actual_prizepool, asNumber(t.guaranteed_pool, 0));
+                  const prizePool = asNumber(t.prize_pool, asNumber(t.actual_prizepool, asNumber(t.guaranteed_pool, 0)));
 
                   return (
                     <div key={t.id} className="bg-[#0A1829] rounded-xl border border-[#445E77] overflow-hidden">
