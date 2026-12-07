@@ -815,7 +815,7 @@ export default function CommanderPowerHost() {
         >
           <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>
-            Offline Mode — Actions Will Queue Until Reconnected
+            Offline — Entries Queue And Send On Reconnect
             {queuedCount > 0 ? ` (${queuedCount} Queued)` : ''}
           </span>
         </div>

@@ -309,7 +309,7 @@ describe('Wave B — PWA Service Worker & Offline Status Pill', () => {
     const host = read('src/components/commander/shared/CommanderPowerHost.jsx');
     expect(host).toContain('flushOfflineQueue');
     expect(host).toContain('getPendingOfflineActions');
-    expect(host).toContain('Offline Mode');
+    expect(host).toContain('Entries Queue And Send On Reconnect');
     expect(host).toContain("window.addEventListener('offline'");
   });
 });
