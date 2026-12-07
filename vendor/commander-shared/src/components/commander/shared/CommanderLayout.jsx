@@ -1365,13 +1365,10 @@ export default function CommanderLayout({ children, title }) {
                 );
               })}
               <div className="cmd-menu-divider" />
-              <ClubNavItem
-                className="cmd-menu-item"
-                onClick={toggleEssentialsOnly}
-                icon={<Layout size={18} />}
-              >
+              <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
+                <Layout size={18} />
                 {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
-              </ClubNavItem>
+              </button>
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"
