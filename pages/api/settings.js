@@ -13,6 +13,7 @@ import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
+import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import {
   VENUE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
@@ -102,15 +103,46 @@ function isTwilioConfigured() {
   );
 }
 
+function settingLabel(key) {
+  return String(key).split('_').map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' ');
+}
+
+// Keys whose values are never written to the audit trail (only that they changed).
+const AUDIT_REDACTED_KEYS = new Set(['kiosk_exit_pin']);
+
+/**
+ * The settings keys a PUT actually asked to change, for the audit trail.
+ * Secret values are recorded as changed without their value.
+ */
+export function settingsAuditChanges(updates) {
+  const out = {};
+  for (const [key, value] of Object.entries(updates || {})) {
+    if (value === undefined) continue;
+    out[key] = AUDIT_REDACTED_KEYS.has(key) ? '[changed]' : value;
+  }
+  return out;
+}
+
+/**
+ * Coerce a bounded numeric setting for storage. A cleared field (null or '')
+ * stays null: Number(null) is 0, and a stored 0 then fails the minimum bound on
+ * every later save, which locked the whole Settings page for that room.
+ */
+export function coerceBoundedNumber(key, value) {
+  if (value === null || value === '') return null;
+  const n = Number(value);
+  return NUMERIC_BOUNDS[key]?.integer ? Math.round(n) : n;
+}
+
 function validateSettingsPayload(updates) {
   for (const [key, bounds] of Object.entries(NUMERIC_BOUNDS)) {
-    if (updates[key] === undefined || updates[key] === null) continue;
+    if (updates[key] === undefined || updates[key] === null || updates[key] === '') continue;
     const n = Number(updates[key]);
     if (!Number.isFinite(n)) {
-      return `Invalid Numeric Value For ${key.replace(/_/g, ' ')}`;
+      return `Invalid Numeric Value For ${settingLabel(key)}`;
     }
     if (n < bounds.min || n > bounds.max) {
-      return `${key.replace(/_/g, ' ')} Must Be Between ${bounds.min} And ${bounds.max}`;
+      return `${settingLabel(key)} Must Be Between ${bounds.min} And ${bounds.max}`;
     }
   }
 
@@ -354,8 +386,7 @@ export default async function handler(req, res) {
         for (const key of ALLOWED_FIELDS) {
           if (updates[key] !== undefined) {
             if (NUMERIC_BOUNDS[key]) {
-              const n = Number(updates[key]);
-              filtered[key] = NUMERIC_BOUNDS[key].integer ? Math.round(n) : n;
+              filtered[key] = coerceBoundedNumber(key, updates[key]);
             } else {
               filtered[key] = updates[key];
             }
@@ -477,6 +508,21 @@ export default async function handler(req, res) {
               clearVenueTimeZoneCache();
             }
           }
+        }
+
+        // Audit trail: who changed which room settings (non-fatal).
+        try {
+          await logAction(AuditActions.SETTINGS_UPDATE, {
+            venueId: staff.venue_id,
+            staffId: staff.id,
+            targetType: 'commander_venue_settings',
+            targetId: staff.venue_id,
+            targetName: 'Room Settings',
+            changes: settingsAuditChanges(updates),
+            req,
+          });
+        } catch (auditErr) {
+          console.warn('[settings] audit log warning:', auditErr?.message || auditErr);
         }
 
         return res.status(200).json({

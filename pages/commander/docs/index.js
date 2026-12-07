@@ -76,7 +76,6 @@ const QUICK_LINKS = [
   { label: 'System Information', href: '/commander/system-info', icon: Server, external: false },
   { label: 'Desktop Downloads', href: '/commander/downloads', icon: Download, external: false },
   { label: 'iPad & Android Install', href: '/commander/install', icon: Tablet, external: false },
-  { label: 'Status Page', href: 'https://status.smarter.poker', icon: ExternalLink, external: true },
   { label: 'Contact Support', href: 'mailto:support@smarter.poker', icon: ExternalLink, external: true },
 ];
 

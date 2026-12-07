@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -39,6 +40,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res);
     if (!staff) return;
+    // Editing, archiving and deleting dealers is an owner/manager action.
+    if (req.method !== 'GET' && denyUnlessRole(res, staff, MANAGER_ROLES, 'Managing The Dealer Roster')) return;
 
     res.setHeader('Cache-Control', 'private, no-store');
 

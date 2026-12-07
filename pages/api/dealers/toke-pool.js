@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
+import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -766,6 +767,9 @@ export default async function handler(req, res) {
 
     const staff = await guardWriteStaff(req, res);
     if (!staff) return;
+    // Finalizing a toke pool writes a payroll record: owner/manager only. Any
+    // staff session (a dealer included) could finalize one.
+    if (denyUnlessRole(res, staff, MANAGER_ROLES, 'Finalizing The Toke Pool')) return;
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const venueId = body.venue_id || req.query?.venue_id || staff.venue_id;
