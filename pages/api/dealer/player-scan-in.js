@@ -15,6 +15,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -336,6 +337,12 @@ export default async function handler(req, res) {
                       member_id: member.id,
                       seated_at: new Date().toISOString()
                   }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/player-scan-in:commander_table_seats.upsert');
+              noteWrite(await occupyGameSeatForTableSeat(getSupabase(), {
+                  venueId: resolvedVenueId,
+                  tableNumber: tableNum,
+                  seatNumber: seatNum,
+                  player: { player_name: playerName },
+              }), 'dealer/player-scan-in:commander_seats.occupy', { venueId: resolvedVenueId });
           } catch (e) {
               console.warn('Seat upsert failed (non-fatal):', e.message);
           }

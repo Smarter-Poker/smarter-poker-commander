@@ -57,6 +57,29 @@ describe('table seat mirror law', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('every route that fills a table seat also fills the game seat', () => {
+    const fills = /from\(\s*['"]commander_table_seats['"]\s*\)\s*\.(?:upsert|update|insert)\(\s*\{[^}]*status:\s*['"]occupied['"]/;
+    const offenders = [];
+    for (const file of walk(API_ROOT)) {
+      const source = fs.readFileSync(file, 'utf8');
+      if (!fills.test(source)) continue;
+      const fillsGameSeat = /from\(\s*['"]commander_seats['"]\s*\)/.test(source) || source.includes('occupyGameSeatForTableSeat');
+      if (!fillsGameSeat) offenders.push(path.relative(process.cwd(), file));
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it('every route that fills a game seat also fills the table seat', () => {
+    const fills = /from\(\s*['"]commander_seats['"]\s*\)\s*\.(?:upsert|update|insert)\(\s*\{[^}]*status:\s*['"]occupied['"]/;
+    const offenders = [];
+    for (const file of walk(API_ROOT)) {
+      const source = fs.readFileSync(file, 'utf8');
+      if (!fills.test(source)) continue;
+      if (!source.includes('commander_table_seats')) offenders.push(path.relative(process.cwd(), file));
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it('the dealer and player tablets list seats held without a time session', () => {
     for (const rel of ['dealer/tablet-data.js', 'dealer/sessions/index.js']) {
       const source = fs.readFileSync(path.join(API_ROOT, rel), 'utf8');
