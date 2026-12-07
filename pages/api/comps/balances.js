@@ -679,6 +679,15 @@ async function getBalances(req, res) {
       });
     }
 
+    // A staff session asking about another room is refused (it used to fall
+    // through to the player lookup with no player and answer 500) - D-19.
+    if (verifiedStaff && String(verifiedStaff.venue_id) !== String(venue_id)) {
+      if (denyCrossVenue(res, verifiedStaff, { venue_id }, 'Venue')) return;
+    }
+    if (!userId && !verifiedStaff) {
+      return res.status(401).json({ success: false, error: 'Authorization Required' });
+    }
+
     // Determine if caller is staff at this venue (works for PIN-only staff too)
     let isVenueStaff = false;
     if (verifiedStaff && String(verifiedStaff.venue_id) === String(venue_id)) {

@@ -10,6 +10,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { SEED_DEALER_LISTING_IDS, notInList } from '../../../src/lib/commander/marketplaceSeed';
 
 let _supabase = null;
 function getSupabase() {
@@ -178,6 +179,7 @@ async function listDealers(req, res) {
       .from('commander_dealer_marketplace')
       .select('*', { count: 'exact' })
       .eq('status', 'active')
+      .not('id', 'in', notInList(SEED_DEALER_LISTING_IDS))
       .order('rating', { ascending: false, nullsFirst: false })
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 

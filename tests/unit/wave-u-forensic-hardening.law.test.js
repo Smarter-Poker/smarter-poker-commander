@@ -293,7 +293,7 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     };
 
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
-    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { write: {} } }));
     vi.doMock('../../src/lib/commander/audit', () => ({ logAction: vi.fn(async () => null) }));
     vi.doMock('../../src/lib/commander/socialAutoPost', () => ({ publishVenueSocialEvent: vi.fn(async () => ({ published: false })) }));
@@ -342,7 +342,7 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     };
 
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
-    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
     vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
 
@@ -395,7 +395,7 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     };
 
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
-    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
     vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
 
@@ -538,7 +538,7 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     };
 
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
-    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }), guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
     vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
 

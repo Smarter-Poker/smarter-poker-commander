@@ -35,6 +35,7 @@ import LoadError from '../../src/components/commander/shared/LoadError';
 import { useConfirmAction } from '../../src/components/commander/shared/ConfirmModal';
 import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClientNow from '../../src/hooks/useClientNow';
+import { cleanFloorCallCategories, floorCallCodeForLabel, DEFAULT_FLOOR_CALL_CATEGORIES } from '../../src/lib/commander/floorCallCategories';
 
 const RulebookLookupModal = dynamic(
   () => import('../../src/components/commander/ops/RulebookLookupModal'),
@@ -91,6 +92,12 @@ const REASON_CONFIG = {
   maintenance: { icon: Wrench, label: 'Maintenance', color: '#9FB3C8' },
   other: { icon: HelpCircle, label: 'Other', color: '#BDD0E2' },
 };
+
+// A call filed under a category the room added itself is stored with that
+// label: show the label, not "Other".
+function reasonCfg(reason) {
+  return REASON_CONFIG[reason] || (reason ? { ...REASON_CONFIG.other, label: String(reason) } : REASON_CONFIG.other);
+}
 
 const PRIORITY_ORDER = { urgent: 0, high: 1, normal: 2, low: 3 };
 const RUNNER_REASONS = new Set(['food_beverage', 'chip_fill', 'buyin']);
@@ -185,7 +192,9 @@ export default function FloorCalls() {
 
   // New call form state
   const [newTable, setNewTable] = useState('');
-  const [newReason, setNewReason] = useState('dispute');
+  const [newReason, setNewReason] = useState(floorCallCodeForLabel(DEFAULT_FLOOR_CALL_CATEGORIES[0]));
+  // The room's Floor Call Categories (Settings) are the reasons offered here.
+  const [roomCategories, setRoomCategories] = useState([...DEFAULT_FLOOR_CALL_CATEGORIES]);
   const [newPriority, setNewPriority] = useState('normal');
   const [newDesc, setNewDesc] = useState('');
 
@@ -246,6 +255,24 @@ export default function FloorCalls() {
   }, []);
 
   /* ─── API Fetch ────────────────────────────────────────────── */
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    const ctrl = new AbortController();
+    (async () => {
+      try {
+        const res = await commanderFetch(`/api/commander/settings?venue_id=${venueId}`, { signal: ctrl.signal });
+        const json = await readJson(res);
+        if (apiFailed(res, json)) return;
+        const cats = cleanFloorCallCategories(apiData(json).floor_call_types);
+        setRoomCategories(cats);
+        setNewReason((prev) => (cats.some((c) => floorCallCodeForLabel(c) === prev) ? prev : floorCallCodeForLabel(cats[0])));
+      } catch (e) {
+        if (e?.name !== 'AbortError') console.warn('[floor-calls] categories:', e?.message || e);
+      }
+    })();
+    return () => ctrl.abort();
+  }, [venueId]);
 
   const fetchCalls = useCallback(async (signal) => {
     if (!venueId) return;
@@ -325,7 +352,7 @@ export default function FloorCalls() {
           busEmit.screenShake(urgentNew ? 'high' : 'medium');
         }
         if (urgentNew) {
-          const rLabel = (REASON_CONFIG[urgentNew.reason] || REASON_CONFIG.other).label;
+          const rLabel = reasonCfg(urgentNew.reason).label;
           setUrgentFlashBanner(`Urgent Call At Table ${urgentNew.table_number}: ${rLabel}`);
         }
       }
@@ -413,7 +440,7 @@ export default function FloorCalls() {
       }
       setShowNewCall(false);
       setNewTable('');
-      setNewReason('dispute');
+      setNewReason(floorCallCodeForLabel(roomCategories[0]));
       setNewPriority('normal');
       setNewDesc('');
       if (wr.queuedOffline) {
@@ -473,7 +500,7 @@ export default function FloorCalls() {
       headers: ['Table', 'Reason', 'Priority', 'Status', 'Responder', 'Response Seconds', 'Resolution', 'Created At'],
       rows: resolved.map(c => [
         c.table_number ?? '',
-        (REASON_CONFIG[c.reason] || REASON_CONFIG.other).label,
+        reasonCfg(c.reason).label,
         c.priority || 'normal',
         c.status || 'resolved',
         getResponderDisplay(c) || 'Unassigned',
@@ -767,7 +794,7 @@ export default function FloorCalls() {
                   {filtered.map(call => {
                     const pCfg = PRIORITY_CONFIG[call.priority] || PRIORITY_CONFIG.normal;
                     const sCfg = STATUS_CONFIG[call.status] || STATUS_CONFIG.pending;
-                    const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
+                    const rCfg = reasonCfg(call.reason);
                     const StatusIcon = sCfg.icon;
                     const ReasonIcon = rCfg.icon;
                     const waitSec = elapsedSeconds(call.created_at, now);
@@ -984,7 +1011,7 @@ export default function FloorCalls() {
                   {runnerCalls.map(call => {
                     const pCfg = PRIORITY_CONFIG[call.priority] || PRIORITY_CONFIG.normal;
                     const sCfg = STATUS_CONFIG[call.status] || STATUS_CONFIG.pending;
-                    const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
+                    const rCfg = reasonCfg(call.reason);
                     const StatusIcon = sCfg.icon;
                     const ReasonIcon = rCfg.icon;
                     const waitSec = elapsedSeconds(call.created_at, now);
@@ -1138,7 +1165,7 @@ export default function FloorCalls() {
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {resolved.map(call => {
-                      const rCfg = REASON_CONFIG[call.reason] || REASON_CONFIG.other;
+                      const rCfg = reasonCfg(call.reason);
                       const ReasonIcon = rCfg.icon;
                       const isCancelled = call.status === 'cancelled';
                       const responderName = getResponderDisplay(call);
@@ -1262,7 +1289,7 @@ export default function FloorCalls() {
               {/* Reason */}
               <label style={{ ...labelStyle, marginTop: 14 }}>Reason</label>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 8 }}>
-                {Object.entries(REASON_CONFIG).map(([key, cfg]) => {
+                {roomCategories.map((label) => [floorCallCodeForLabel(label), { ...reasonCfg(floorCallCodeForLabel(label)), label }]).map(([key, cfg]) => {
                   const Icon = cfg.icon;
                   return (
                     <button
@@ -1354,7 +1381,7 @@ export default function FloorCalls() {
             <div style={modalStyle} onClick={e => e.stopPropagation()} role="dialog" aria-modal="true">
               <h3 style={{ fontSize: 18, fontWeight: 800, color: '#fff', margin: '0 0 4px' }}>Resolve Call</h3>
               <p style={{ fontSize: 13, color: '#9FB3C8', margin: '0 0 16px' }}>
-                Table {resolveModal.table_number}, {(REASON_CONFIG[resolveModal.reason] || REASON_CONFIG.other).label}
+                Table {resolveModal.table_number}, {reasonCfg(resolveModal.reason).label}
               </p>
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>

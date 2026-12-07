@@ -8,7 +8,8 @@
  * `last_called_at`, and records an audit trail entry.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardManager } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -56,8 +57,11 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.write)) return;
 
-    const staff = await guardManager(req, res);
+    // Floor opens games from the interest list (Table Captain parity); it used to
+    // get 403 here because the route was manager-only (wave-2 QA A9).
+    const staff = await guardStaff(req, res);
     if (!staff) return;
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Launching A Game')) return;
 
     const venueId = Number(staff.venue_id);
     if (!Number.isInteger(venueId) || venueId <= 0) {
