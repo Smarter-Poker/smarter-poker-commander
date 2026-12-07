@@ -6,10 +6,10 @@
  * cash payouts/buy-ins, and W-2G / CTR Title 31 compliance flags across all
  * venues accessible to the authenticated operator/staff account.
  *
- * Auth: STAFF (`guardStaff` + explicit multi-venue membership lookup)
+ * Auth: STAFF (`guardManager` + explicit multi-venue membership lookup)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -171,7 +171,7 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardStaff(req, res);
+    const staff = await guardManager(req, res);
     if (!staff) return;
 
     const primaryVenueId = Number(staff.venue_id);

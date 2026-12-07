@@ -5,7 +5,7 @@
  */
 import { PLAYER_STATS_COLUMNS } from '../../../src/lib/commander/rewardPointsRetirement';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -30,7 +30,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = await guardManager(req, res);
     if (!staff) return;
 
     res.setHeader('Cache-Control', 'private, no-store');

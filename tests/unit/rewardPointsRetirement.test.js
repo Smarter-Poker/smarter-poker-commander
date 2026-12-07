@@ -5,6 +5,7 @@ import { PLAYER_STATS_COLUMNS, QUALIFICATION_COLUMNS } from '../../src/lib/comma
 const state = vi.hoisted(() => ({ type: 'cash_hours', writes: [], queries: [], orders: [], readError: false, staff: { id: 'staff', venue_id: 7 } }));
 vi.mock('../../src/lib/commander/auth', () => ({
   guardStaff: async () => state.staff,
+  guardManager: async () => state.staff,
   guardWriteStaff: async () => state.staff,
   verifyStaffSession: async () => ({ staff: state.staff }),
   getUser: async () => ({ id: 'player' }),

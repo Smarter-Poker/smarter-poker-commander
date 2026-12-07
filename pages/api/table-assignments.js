@@ -4,10 +4,11 @@
  * PUT  /api/commander/table-assignments - Assign one or multiple tables to a mode (inactive/cash/tournament)
  * POST /api/commander/table-assignments - Close a table (end all sessions, set inactive)
  *
- * Auth: guardManager - uses x-staff-session header for Commander staff PIN & owner sessions.
+ * Auth: supervisors and up (guardStaff + role check) - uses x-staff-session header for Commander staff PIN & owner sessions.
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { guardManager } from '../../src/lib/commander/auth';
+import { guardStaff } from '../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { LIVE_SEAT_STATUSES } from '../../src/lib/commander/tournamentSeating';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -38,7 +39,10 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-    const _g = await guardManager(req, res); if (!_g) return;
+    // Floor and dual-rate staff are given the Table Assignments screen, so the
+    // route must answer them too (it was manager-only and returned 403).
+    const _g = await guardStaff(req, res); if (!_g) return;
+    if (denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Table Assignments')) return;
 
     try {
       const venueId = _g.venue_id;

@@ -426,7 +426,7 @@ describe('Wave H.4 — Staff And Floor SLA Scorecards', () => {
   it('pages/api/reports/staff-sla.js enforces staff auth, venue scope, rate limit, and no-store cache', () => {
     const src = read('pages/api/reports/staff-sla.js');
     expect(src).toContain("res.setHeader('Cache-Control', 'private, no-store')");
-    expect(src).toContain('guardStaff(req, res)');
+    expect(src).toMatch(/guard(?:Staff|Manager)\(req, res\)/);
     expect(src).toContain('denyCrossVenue(res, staffSession');
     expect(src).toContain('applyRateLimit(req, res, LIMITS.read)');
     expect(src).toContain('reportApiError(err, req)');
@@ -567,7 +567,7 @@ describe('Wave H.7 — Global #SMARTERDESIGN, ApiShape, Zero-Emoji & Security La
       expect(src, `${route} missing applyRateLimit`).toContain('applyRateLimit');
       expect(src, `${route} missing reportApiError`).toContain('reportApiError');
       expect(src, `${route} missing denyCrossVenue`).toContain('denyCrossVenue');
-      expect(src, `${route} missing guardStaff`).toContain('guardStaff');
+      expect(src, `${route} missing guardStaff or guardManager`).toMatch(/guardStaff|guardManager/);
       expect(src, `${route} missing supabaseServerClient`).toContain('supabaseServerClient');
     }
   });

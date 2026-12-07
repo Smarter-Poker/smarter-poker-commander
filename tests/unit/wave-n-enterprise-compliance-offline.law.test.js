@@ -543,7 +543,7 @@ describe('Wave N.2 — Tamper-Evident Audit Hash Chain, Dual-Approval Thresholds
     const rawErrorLeakRe = /status\(\s*5\d\d\s*\)\.json\([^)]*(?:err|error)\.message/;
 
     const packApi = read('pages/api/reports/regulatory-audit-pack.js');
-    expect(packApi).toContain('guardStaff');
+    expect(packApi).toMatch(/guardStaff|guardManager/);
     expect(packApi).toContain('denyCrossVenue');
     expect(packApi).toContain('applyRateLimit');
     expect(packApi).toContain('reportApiError');

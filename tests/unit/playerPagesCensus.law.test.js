@@ -110,6 +110,6 @@ describe('player page census and business-date check', () => {
     const route = read('pages/api/reports/daily.js');
     expect(route).toMatch(/const reportDate = isDateKey\(date\) \? date : businessDateKey\(new Date\(\), timeZone\)/);
     expect(route).toMatch(/fetchVenueTimeZone\(/);
-    expect(route).toMatch(/guardStaff\(req, res\)/);
+    expect(route).toMatch(/guard(?:Staff|Manager)\(req, res\)/);
   });
 });

@@ -145,6 +145,10 @@ export const ROLE_ROUTE_ACCESS = {
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
     '/commander/tournament-maintenance', '/commander/clock-setup', '/commander/leagues',
     '/commander/tournament-controls',
+    // Tournament Director screens (/commander/td/[id]/...) and a single table's
+    // screen (/commander/table/[id]). Without these, opening a tournament or a
+    // table from the lists above asked floor staff for a manager PIN.
+    '/commander/td', '/commander/table',
     '/commander/tables', '/commander/table-assignments', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
     '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',
@@ -162,6 +166,10 @@ export const ROLE_ROUTE_ACCESS = {
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
     '/commander/tournament-maintenance', '/commander/clock-setup', '/commander/leagues',
     '/commander/tournament-controls',
+    // Tournament Director screens (/commander/td/[id]/...) and a single table's
+    // screen (/commander/table/[id]). Without these, opening a tournament or a
+    // table from the lists above asked floor staff for a manager PIN.
+    '/commander/td', '/commander/table',
     '/commander/tables', '/commander/table-assignments', '/commander/floor',
     '/commander/open-game', '/commander/must-move', '/commander/floor-calls',
     '/commander/dealer-rotation', '/commander/table-tablets', '/commander/print-station',

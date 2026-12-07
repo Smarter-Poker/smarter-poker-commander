@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 
 const { guardStaff } = commanderAuth;
 
@@ -188,7 +189,11 @@ export default async function handler(req, res) {
     const staff = await guardStaff(req, res);
     if (!staff) return;
 
-    if (req.method === 'GET') return handleGet(req, res, staff);
+    if (req.method === 'GET') {
+      // Cage totals are not for dealer, brush or security sessions.
+      if (denyUnlessRole(res, staff, CASHIER_VIEW_ROLES, 'Cashier Records')) return;
+      return handleGet(req, res, staff);
+    }
     if (req.method === 'POST') return handlePost(req, res, staff);
     if (req.method === 'PATCH') return handlePatch(req, res, staff);
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -277,6 +282,9 @@ async function handlePost(req, res, staff) {
       return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
     }
     const actorStaff = resolvedActor.staff;
+    // Cage money is handled by cage roles. The session on the device may be
+    // anyone's; the person who approved (PIN override) is who is checked.
+    if (denyUnlessRole(res, actorStaff, CASHIER_ROLES, 'Cashier Transactions')) return;
 
     const venue_id = rawVenueId || staff.venue_id;
     const isTableChipOp = type === 'chip_fill' || type === 'table_credit';
@@ -452,6 +460,9 @@ async function handlePatch(req, res, staff) {
       return res.status(resolvedActor.error.status).json({ success: false, error: resolvedActor.error.message });
     }
     const actorStaff = resolvedActor.staff;
+    // Cage money is handled by cage roles. The session on the device may be
+    // anyone's; the person who approved (PIN override) is who is checked.
+    if (denyUnlessRole(res, actorStaff, CASHIER_ROLES, 'Cashier Transactions')) return;
 
     if (existing.type === 'void') {
       return res.status(400).json({ success: false, error: 'Cannot Void A Void Audit Record' });

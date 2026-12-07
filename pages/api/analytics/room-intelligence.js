@@ -7,10 +7,10 @@
  *  - Live & Period Seat Utilization (occupied seats / available seat capacity)
  *  - Table-Open Velocity (average minutes from game creation to active start & opens/day)
  *
- * Auth: STAFF (`guardStaff` + venue scoping)
+ * Auth: STAFF (`guardManager` + venue scoping)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -151,7 +151,7 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staff = await guardStaff(req, res);
+    const staff = await guardManager(req, res);
     if (!staff) return;
 
     const rawVenueId = req.query?.venue_id ?? staff.venue_id;
