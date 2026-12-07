@@ -9,6 +9,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
+import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
@@ -87,7 +88,7 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
   const [tournamentsRes, sessionsRes, cashierRes] = await Promise.all([
     supabase
       .from('commander_tournaments')
-      .select('id, status, buyin_amount, buyin_fee, actual_prizepool, guaranteed_pool, scheduled_start')
+      .select(`${TOURNAMENT_MONEY_COLUMNS}, actual_prizepool, guaranteed_pool`)
       .eq('venue_id', venueId)
       .gte('scheduled_start', startIso)
       .lte('scheduled_start', endIso)
@@ -116,9 +117,6 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
   const sessions = sessionsRes.data || [];
   const cashTxns = cashierRes.data || [];
 
-  const tournamentsRun = tournaments.filter((t) =>
-    ['completed', 'running', 'final_table', 'paused', 'break', 'hand_for_hand'].includes(t.status)
-  ).length;
 
   // Batch tournament entries query (no N+1)
   const tournamentIds = tournaments.map((t) => t.id).filter(Boolean);
@@ -126,24 +124,21 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
   if (tournamentIds.length > 0) {
     const { data: entryRows, error: entriesErr } = await supabase
       .from('commander_tournament_entries')
-      .select('id, tournament_id, player_id, player_name, rebuy_count, addon_taken')
+      .select(TOURNAMENT_ENTRY_MONEY_COLUMNS)
       .in('tournament_id', tournamentIds)
       .limit(5000);
     if (entriesErr) throw entriesErr;
     entries = entryRows || [];
   }
 
-  const tournamentById = new Map(tournaments.map((t) => [String(t.id), t]));
-  let tournamentFees = 0;
-  let tournamentPrizePools = 0;
+  // One shared rule for tournament money (src/lib/commander/tournamentMoney.js).
+  const tm = tournamentMoney(tournaments, entries);
+  const tournamentFees = tm.fees;
+  const tournamentPrizePools = tm.prize_pools;
+  const tournamentsRun = tm.events_run;
   const tournamentPlayerKeys = new Set();
-
   entries.forEach((e) => {
-    const t = tournamentById.get(String(e.tournament_id));
-    if (!t) return;
-    const bullets = 1 + (Number(e.rebuy_count) || 0);
-    tournamentFees += bullets * (Number(t.buyin_fee) || 0);
-    tournamentPrizePools += bullets * (Number(t.buyin_amount) || 0);
+    if (e.status === 'cancelled' || !tm.perEvent.has(String(e.tournament_id))) return;
     const pKey = e.player_id ? `u:${e.player_id}` : (e.player_name ? `n:${String(e.player_name).toLowerCase()}` : `e:${e.id}`);
     tournamentPlayerKeys.add(pKey);
   });
@@ -198,7 +193,7 @@ async function computePeriodMetrics(supabase, venueId, startIso, endIso) {
   return {
     total_players: allPlayerKeys.size,
     cash_players: cashPlayerKeys.size,
-    tournament_entries: entries.length,
+    tournament_entries: tm.entries,
     table_hours: tableHours,
     seat_hours: seatHours,
     tournaments_run: tournamentsRun,
