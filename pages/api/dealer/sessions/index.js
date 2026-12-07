@@ -13,6 +13,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { fetchSeatOnlyPlayers } from '../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -132,7 +133,28 @@ export default async function handler(req, res) {
         };
       });
 
-      return res.status(200).json({ success: true, data: withTimeRemaining });
+      // Players seated from the waitlist or floor map hold a seat with no
+      // time-billing session; list them too or the dealer sees an empty table.
+      let untimed = [];
+      const { data: tableRow, error: tableRowErr } = await getSupabase()
+        .from('commander_tables')
+        .select('mode, tournament_id')
+        .eq('venue_id', resolvedVenueId)
+        .eq('table_number', tableNum)
+        .maybeSingle();
+      if (tableRowErr) throw tableRowErr;
+      if (!(tableRow?.mode === 'tournament' && tableRow?.tournament_id)) {
+        const held = await fetchSeatOnlyPlayers(getSupabase(), {
+          venueId: resolvedVenueId,
+          tableNumber: tableNum,
+          sessionPlayers: withTimeRemaining,
+        });
+        if (held.error) throw held.error;
+        untimed = held.players;
+      }
+      const allPlayers = [...withTimeRemaining, ...untimed].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+
+      return res.status(200).json({ success: true, data: allPlayers });
     } catch (err) {
       try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
       console.error('[dealer/sessions] Dealer sessions error:', err);

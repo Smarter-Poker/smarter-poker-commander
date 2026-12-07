@@ -1021,6 +1021,12 @@ export default function ClockDisplay() {
     <>
       <SEOHead title="Commander - Clock Display" description="Club Commander Poker Room Management Tool." noindex={true} />
 
+      {/* Framed preview (the Tournament Director's clock mirror): show the
+          clock, not a second copy of the site header on top of it. */}
+      {previewParam && (
+        <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { display: none !important; }`} />
+      )}
+
       <InlineStyle css={`
         html, body { overflow: hidden !important; overscroll-behavior: none !important; }
         @keyframes payoutTickerScroll {

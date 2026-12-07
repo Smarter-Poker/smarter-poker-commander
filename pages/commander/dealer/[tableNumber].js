@@ -638,9 +638,18 @@ export default function DealerTablet() {
   const removePlayer = async (sessionId) => {
     setRemovingPlayer(true);
     try {
-      const res = await commanderFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
-        method: 'POST'
-      });
+      // A player seated from the waitlist holds a seat with no time-billing
+      // session; that seat is released by table and seat number.
+      const untimed = seatedPlayers.find(p => p.session_id === sessionId && p.is_untimed_seat);
+      const res = untimed
+        ? await commanderFetch('/api/commander/dealer/player-unseat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ table_number: untimed.table_number, seat_number: untimed.seat_number, venue_id: effectiveVenueId || undefined }),
+        })
+        : await commanderFetch(`/api/commander/dealer/sessions/${sessionId}/end`, {
+          method: 'POST'
+        });
       const json = await readJson(res);
       if (!res.ok || json?.success === false) {
         setToast({ type: 'error', text: apiMessage(json, 'Failed To Remove Player.') });
@@ -2106,7 +2115,9 @@ export default function DealerTablet() {
                   <div>
                     <h3 className="text-lg font-bold text-white">S{addTimePlayer.seat_number} · {addTimePlayer.player_name}</h3>
                     <p className="text-sm text-[#BDD0E2]">
-                      Time: <span className="font-mono font-bold text-white">{formatCountdown(addTimePlayer.time_remaining)}</span>
+                      {addTimePlayer.is_untimed_seat
+                        ? <span className="font-semibold text-white">Seated · No Time Clock</span>
+                        : <>Time: <span className="font-mono font-bold text-white">{formatCountdown(addTimePlayer.time_remaining)}</span></>}
                       {isPaused ? <span className="ml-2 text-xs font-bold text-[#22D3EE] uppercase">{pStatus === 'meal_break' ? 'Meal Break' : 'Paused'}</span> : null}
                       {(addTimePlayer.missed_blinds || 0) > 0 ? <span className="ml-2 text-xs font-bold text-[#EF4444]">MB {addTimePlayer.missed_blinds}</span> : null}
                     </p>
@@ -2116,7 +2127,8 @@ export default function DealerTablet() {
                   </button>
                 </div>
 
-                {/* Cash-Game Seat Lifecycle Controls */}
+                {/* Cash-Game Seat Lifecycle Controls (time-billing sessions only) */}
+                {!addTimePlayer.is_untimed_seat && (
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
@@ -2142,6 +2154,7 @@ export default function DealerTablet() {
                     <ArrowRightLeft className="w-4 h-4" /> Move Seat
                   </button>
                 </div>
+                )}
 
                 {/* Away / TMW (15m) & Meal Lock (45m / 60m) Seat Timers */}
                 {(() => {
@@ -2207,7 +2220,8 @@ export default function DealerTablet() {
                   );
                 })()}
 
-                {/* Add Time Controls */}
+                {/* Add Time Controls (time-billing sessions only) */}
+                {!addTimePlayer.is_untimed_seat && (
                 <div className="border-t border-[#445E77]/60 pt-3 space-y-2.5">
                   <p className="text-xs font-semibold text-[#BDD0E2] uppercase tracking-wider">Add Time</p>
                   <div className="grid grid-cols-4 gap-2">
@@ -2223,6 +2237,7 @@ export default function DealerTablet() {
                     {addingTime ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Add +{addTimeMinutes} Min
                   </button>
                 </div>
+                )}
 
                 <button onClick={() => removePlayer(addTimePlayer.session_id)} disabled={busy}
                   className="w-full py-3 rounded-xl bg-[#EF4444]/15 border border-[#EF4444]/40 text-[#EF4444] text-sm font-semibold active:bg-[#EF4444]/25 disabled:opacity-50 flex items-center justify-center gap-2">

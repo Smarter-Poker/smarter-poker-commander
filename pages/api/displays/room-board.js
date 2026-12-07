@@ -18,6 +18,9 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { extractTableRuleTags } from '../../../src/lib/commander/tableRuleTags';
 import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAutoPost';
+import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -27,6 +30,24 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+const RANK_CODE_NAMES = {
+  10: 'Royal Flush', 9: 'Straight Flush', 8: 'Four Of A Kind', 7: 'Full House', 6: 'Flush',
+  5: 'Straight', 4: 'Three Of A Kind', 3: 'Two Pair', 2: 'One Pair', 1: 'High Card',
+};
+
+/** What a TV should print for a hand: the description, never the rank code. */
+export function highHandLabel(hand) {
+  const described = stripPaidTag(hand?.notes || '');
+  if (described) return described;
+  const raw = hand?.hand_rank;
+  const code = Number(raw);
+  if (Number.isFinite(code) && code > 0) {
+    const category = code <= 10 ? code : Math.floor(code / 1000000);
+    return RANK_CODE_NAMES[category] || 'High Hand';
+  }
+  return raw ? String(raw) : 'High Hand';
 }
 
 /**
@@ -91,12 +112,17 @@ export function buildRoomBoardPayload({
     }
   }
 
-  const topHand = (Array.isArray(highHands) ? highHands : [])[0] || null;
+  // The leader is the strongest unpaid hand, not the newest row (the TV showed
+  // the latest hand typed in, unverified, labelled with its rank code "8").
+  const topHand = (Array.isArray(highHands) ? highHands : [])
+    .filter((h) => h && !(typeof h.notes === 'string' && h.notes.includes('[PAID')))
+    .reduce((best, h) => (!best || comparableHandScore(h.hand_rank) > comparableHandScore(best.hand_rank) ? h : best), null);
   const highHandLeader = topHand
     ? {
         id: topHand.id,
         player_display: redactPlayerNameForSocial(topHand.player_name || 'Player'),
         hand_rank: topHand.hand_rank || '',
+        hand_label: highHandLabel(topHand),
         prize_amount: Number(topHand.prize_amount) || 0,
         table_number: topHand.table_number ?? null,
         created_at: topHand.created_at || null,
@@ -153,10 +179,12 @@ export default async function handler(req, res) {
         .limit(120),
       supabase
         .from('commander_high_hands')
-        .select('id, player_name, hand_rank, prize_amount, table_number, created_at, status')
+        .select('id, player_name, hand_rank, notes, prize_amount, table_number, created_at, status, verified_at')
         .eq('venue_id', venueId)
+        .not('verified_at', 'is', null)
+        .gte('created_at', businessDayStartISO(new Date(), await fetchVenueTimeZone(supabase, venueId)))
         .order('created_at', { ascending: false })
-        .limit(5),
+        .limit(50),
     ]);
 
     const payload = buildRoomBoardPayload({

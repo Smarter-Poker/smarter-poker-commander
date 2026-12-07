@@ -13,6 +13,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -112,6 +113,12 @@ export default async function handler(req, res) {
                               .eq('table_number', seatRow.table_number)
                               .eq('seat_number', seatRow.seat_number);
                           if (clearErr) throw clearErr;
+
+                          noteWrite(await releaseGameSeatForTableSeat(getSupabase(), {
+                              venueId: resolvedVenueId,
+                              tableNumber: seatRow.table_number,
+                              seatNumber: seatRow.seat_number,
+                          }), 'dealer/player-unseat:commander_seats.update', { venueId: resolvedVenueId });
 
                           return res.status(200).json({
                               success: true,
@@ -281,6 +288,11 @@ export default async function handler(req, res) {
                   .eq('venue_id', session.venue_id)
                   .eq('table_number', session.table_number)
                   .eq('seat_number', session.seat_number), 'dealer/player-unseat:commander_table_seats.update');
+              noteWrite(await releaseGameSeatForTableSeat(getSupabase(), {
+                  venueId: session.venue_id,
+                  tableNumber: session.table_number,
+                  seatNumber: session.seat_number,
+              }), 'dealer/player-unseat:commander_seats.update', { venueId: session.venue_id });
           } catch (e) {
               console.warn('Seat clear failed (non-fatal):', e.message);
           }
