@@ -76,7 +76,7 @@ const DATE_PRESETS = [
 function formatMoney(val) {
   const num = Number(val);
   if (!Number.isFinite(num)) return '$0.00';
-  return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${num < 0 ? '-$' : '$'}${Math.abs(num).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatTimestamp(iso) {
