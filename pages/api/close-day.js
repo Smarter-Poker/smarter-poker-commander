@@ -348,6 +348,17 @@ async function forceCloseRoom(req, res, staff) {
     const { error: tableSeatsErr } = await releaseAllTableSeatsForVenue(supabase, venueId);
     if (tableSeatsErr) throw tableSeatsErr;
 
+    // 4b-3. Resolve floor calls nobody closed. Left open, last night's call
+    // greets the morning shift as a day-old priority alert on every screen.
+    const { data: resolvedCalls, error: callsErr } = await supabase
+      .from('commander_floor_calls')
+      .update({ status: 'resolved', resolution: 'Closed With The Business Day' })
+      .eq('venue_id', venueId)
+      .in('status', ['pending', 'acknowledged', 'en_route'])
+      .select('id');
+    if (callsErr) throw callsErr;
+    counts.floor_calls_resolved = (resolvedCalls || []).length;
+
     // 4c. End open dealer downs and return those dealers to the string. Left
     // open, a down keeps accruing minutes overnight and the dealer starts the
     // next day shown as dealing at a table with no game.
