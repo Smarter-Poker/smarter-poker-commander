@@ -18,6 +18,12 @@ import { smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const HASH_TOKEN_RE = /^(\d{10,16})\.([0-9a-f]{64})$/;
+const PRELUDE_TOKEN_RE = /^prelude\.(\d{10,16})\.([0-9a-f]{64})$/;
+const PRELUDE_API_BASE = 'https://api.prelude.dev';
+
+function getPreludeApiKey() {
+  return (process.env.PRELUDE_API_KEY || '').trim();
+}
 
 let _twilioClient = null;
 function getTwilioClient() {
@@ -66,6 +72,65 @@ function computeVerificationDigest(hmacKey, code, formattedPhone, expiresAt) {
     .digest('hex');
 }
 
+function computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt) {
+  return crypto
+    .createHmac('sha256', hmacKey)
+    .update(`prelude:${formattedPhone}:${expiresAt}`)
+    .digest('hex');
+}
+
+async function sendPreludeOtp(apiKey, formattedPhone) {
+  const res = await fetch(`${PRELUDE_API_BASE}/v2/verification`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      target: { type: 'phone_number', value: formattedPhone },
+      options: { code_size: 6, preferred_channel: 'sms' },
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body?.message || body?.error || `Prelude HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  if (body?.status === 'blocked') {
+    const err = new Error(`Prelude blocked verification (${body?.reason || 'policy'})`);
+    err.status = 400;
+    throw err;
+  }
+  return body;
+}
+
+async function checkPreludeOtp(apiKey, formattedPhone, cleanCode) {
+  const res = await fetch(`${PRELUDE_API_BASE}/v2/verification/check`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      target: { type: 'phone_number', value: formattedPhone },
+      code: cleanCode,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body?.message || body?.error || `Prelude check HTTP ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return {
+    approved: body?.status === 'success',
+    expired: body?.status === 'expired_or_not_found',
+  };
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -100,10 +165,19 @@ export default async function handler(req, res) {
         return;
       }
 
+      const preludeApiKey = getPreludeApiKey();
+      if (preludeApiKey) {
+        const expiresAt = Date.now() + SMS_CODE_TTL_MS;
+        const digest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
+        const tokenHash = `prelude.${expiresAt}.${digest}`;
+        await sendPreludeOtp(preludeApiKey, formattedPhone);
+        return res.status(200).json({ hash: tokenHash, expires_in_seconds: SMS_CODE_TTL_MS / 1000 });
+      }
+
       const twilioClient = getTwilioClient();
       const fromNumber = process.env.TWILIO_PHONE_NUMBER;
       if (!twilioClient || !fromNumber) {
-        console.warn('[verify-sms] Twilio is not configured — failing closed');
+        console.warn('[verify-sms] Neither Prelude nor Twilio is configured — failing closed');
         return res.status(503).json({ error: 'SMS Verification Service Is Unavailable.' });
       }
 
@@ -133,7 +207,36 @@ export default async function handler(req, res) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
       }
 
-      const match = HASH_TOKEN_RE.exec(hash.trim());
+      const trimmedHash = hash.trim();
+      const preludeMatch = PRELUDE_TOKEN_RE.exec(trimmedHash);
+      if (preludeMatch) {
+        const expiresAt = Number(preludeMatch[1]);
+        const suppliedDigest = preludeMatch[2];
+        const now = Date.now();
+        if (!Number.isFinite(expiresAt) || now > expiresAt || expiresAt > now + SMS_CODE_TTL_MS + 60_000) {
+          return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
+        }
+        const expectedDigest = computePreludeTokenDigest(hmacKey, formattedPhone, expiresAt);
+        const a = Buffer.from(suppliedDigest, 'hex');
+        const b = Buffer.from(expectedDigest, 'hex');
+        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+          return res.status(400).json({ valid: false, error: 'Invalid Verification Token.' });
+        }
+        const preludeApiKey = getPreludeApiKey();
+        if (!preludeApiKey) {
+          return res.status(503).json({ valid: false, error: 'SMS Verification Service Is Unavailable.' });
+        }
+        const check = await checkPreludeOtp(preludeApiKey, formattedPhone, cleanCode);
+        if (check.expired) {
+          return res.status(400).json({ valid: false, error: 'Verification Code Has Expired.' });
+        }
+        if (check.approved) {
+          return res.status(200).json({ valid: true });
+        }
+        return res.status(400).json({ valid: false, error: 'Invalid Verification Code.' });
+      }
+
+      const match = HASH_TOKEN_RE.exec(trimmedHash);
       if (!match) {
         return res.status(400).json({ valid: false, error: 'Invalid Verification Token.' });
       }
