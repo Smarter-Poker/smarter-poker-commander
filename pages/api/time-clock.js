@@ -85,6 +85,17 @@ function isMissingColumnError(err) {
   return err.code === '42703' || err.code === 'PGRST204' || /column .* does not exist/i.test(msg);
 }
 
+/**
+ * The time clock table has no column that can hold a break (no break_start,
+ * break_minutes or notes), so a break punch cannot be stored. It used to throw
+ * and answer 500 "Internal Server Error" on every Start Break. Say what is
+ * actually wrong instead; the punch itself is untouched.
+ */
+export const BREAKS_UNAVAILABLE_MESSAGE = 'Breaks Cannot Be Recorded Yet - Clock Out And Back In For An Unpaid Break';
+function breaksUnavailable(res) {
+  return res.status(501).json({ success: false, error: BREAKS_UNAVAILABLE_MESSAGE, code: 'BREAKS_UNAVAILABLE' });
+}
+
 async function safeUpdateEntry(sb, id, venueId, primaryPayload, fallbackPayload) {
   const first = await sb
     .from('commander_time_clock')
@@ -535,6 +546,7 @@ async function handlePost(req, res, authStaff) {
         { break_start: nowIso, break_minutes: meta.break_minutes, notes: nextNotes },
         { notes: nextNotes }
       );
+      if (error && isMissingColumnError(error)) return breaksUnavailable(res);
       if (error) throw error;
 
       return res.status(200).json({
@@ -579,6 +591,7 @@ async function handlePost(req, res, authStaff) {
         { break_start: null, break_minutes: totalBreakMins, notes: nextNotes },
         { notes: nextNotes }
       );
+      if (error && isMissingColumnError(error)) return breaksUnavailable(res);
       if (error) throw error;
 
       return res.status(200).json({

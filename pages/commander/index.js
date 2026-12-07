@@ -495,7 +495,7 @@ export default function CommanderLanding() {
                 <span className="font-bold text-white">Club Commander</span>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-6 text-sm">
-                <a href="https://smarter.poker/terms" target="_blank" rel="noopener noreferrer" className="hover:text-white">
+                <a href="https://smarter.poker/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-white">
                   Privacy
                 </a>
                 <a href="https://smarter.poker/terms" target="_blank" rel="noopener noreferrer" className="hover:text-white">

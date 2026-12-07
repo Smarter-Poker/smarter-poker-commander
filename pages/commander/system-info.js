@@ -991,9 +991,7 @@ export default function SystemInfoPage() {
                       <ExternalLink className="w-4 h-4 text-[#86DAFF]" />
                     </Link>
                     <a
-                      href="https://smarter.poker/support"
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href="mailto:support@smarter.poker"
                       className="p-4 flex items-center justify-between hover:bg-[#040D18] transition-colors"
                     >
                       <span className="text-sm text-white">Support Center</span>

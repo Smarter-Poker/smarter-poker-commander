@@ -6,7 +6,7 @@
  *  - Fixed factually wrong session timeout docs (24h Owner / 12h PIN Terminal / 30m Admin PIN)
  *  - Fixed export formats (CSV & JSON only, removed non-existent Excel XLSX claim)
  *  - Responsive flex-col md:flex-row layout, backHref="/commander/docs", Clear Search empty state
- *  - Clickable mailto:support@smarter.poker, https://status.smarter.poker, and Open System Info CTA
+ *  - Clickable mailto:support@smarter.poker and Open System Info CTA (status.smarter.poker does not exist)
  *  - Inline "Run Quick Self-Check" Diagnostics Bar (Online, System-Info API latency, Staff Session, Realtime)
  *  - Capitalized severity badges using #SMARTERDESIGN compliant palette (zero amber/yellow)
  */
@@ -15,7 +15,7 @@ import Link from 'next/link';
 import SEOHead from '../../../src/components/seo/SEOHead';
 import {
   ChevronDown, AlertTriangle, Wifi, Smartphone, Server, Bell, Shield,
-  Clock, Search, CheckCircle, XCircle, Activity, Loader2, ExternalLink,
+  Clock, Search, CheckCircle, XCircle, Activity, Loader2,
 } from 'lucide-react';
 import CommanderLayout from '../../../src/components/commander/shared/CommanderLayout';
 import { busEmit } from '../../../src/engine/EventBus';
@@ -38,7 +38,7 @@ const TROUBLESHOOTING_SECTIONS = [
           { step: 'Check Internet Connection', details: 'Verify WiFi Is Connected And Has Internet Access. Try Loading Another Website.' },
           { step: 'Force Refresh The Page', details: 'Press Ctrl+Shift+R (Windows) Or Cmd+Shift+R (Mac) To Bypass Cache.' },
           { step: 'Clear Browser Cache', details: 'Open Browser Settings > Privacy > Clear Browsing Data For Cached Files.' },
-          { step: 'Check System Status', details: 'Run Quick Self-Check Above Or Visit status.smarter.poker.' },
+          { step: 'Check System Status', details: 'Run Quick Self-Check Above Or Open System Info.' },
         ],
       },
       {
@@ -536,15 +536,6 @@ export default function TroubleshootingPage() {
                     className="px-4 py-2 rounded-lg bg-[#0C55C0] hover:bg-[#0A4AA8] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     Email support@smarter.poker
-                  </a>
-                  <a
-                    href="https://status.smarter.poker"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-4 py-2 rounded-lg bg-[#132A42] hover:bg-[#1B3753] border border-[#445E77] text-[#86DAFF] text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    Status Page
-                    <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                   <Link
                     href="/commander/system-info"
