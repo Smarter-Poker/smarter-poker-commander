@@ -263,7 +263,7 @@ export default function SeatActionDrawer({
     await updateHeldSeats(currentHeld, `Released Hold On Seat ${seatNumber}`);
   };
 
-  const handleSeatFromWaitlist = async (entry) => {
+  const handleSeatFromWaitlist = async (entry, { moveExisting = false } = {}) => {
     if (!entry?.id || tableNum == null) return;
     setBusy(true);
     setSeatingId(entry.id);
@@ -277,9 +277,20 @@ export default function SeatActionDrawer({
           table_id: table?.id,
           seat_number: seatNumber,
           clear_other_lists: true,
+          ...(moveExisting ? { move_existing: true } : {}),
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json?.error?.code === 'PLAYER_ALREADY_SEATED' && json.error.table_number
+        && !moveExisting && typeof requestConfirm === 'function') {
+        // One player, one seat (QA wave 2 A13): offer the move instead.
+        requestConfirm(
+          `${extractApiError(json, 'Player Is Already Seated')}. Move Them To Table ${tableNum} Seat ${seatNumber}?`,
+          () => handleSeatFromWaitlist(entry, { moveExisting: true }),
+          { confirmLabel: 'Move Player', cancelLabel: 'Cancel', variant: 'info' }
+        );
+        return;
+      }
       if (!res.ok || json.success === false) {
         emitError(extractApiError(json, 'Failed To Seat Player From Waitlist'));
         return;

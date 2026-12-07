@@ -642,7 +642,7 @@ export default function WaitlistDesk() {
     }
   };
 
-  const handleSeat = async (entry, tableObj, seatNumber) => {
+  const handleSeat = async (entry, tableObj, seatNumber, { moveExisting = false } = {}) => {
     if (actionLock) return;
     const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
     const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
@@ -656,10 +656,20 @@ export default function WaitlistDesk() {
           table_number: tableNumber,
           table_id: tableId,
           seat_number: seatNumber,
-          clear_other_lists: true
+          clear_other_lists: true,
+          ...(moveExisting ? { move_existing: true } : {})
         })
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json?.error?.code === 'PLAYER_ALREADY_SEATED' && json.error.table_number && !moveExisting) {
+        // One player, one seat: offer to move them instead of seating twice.
+        requestConfirm(
+          `${extractApiError(json, 'Player Is Already Seated')}. Move Them To Table ${tableNumber} Seat ${seatNumber}? If This Is A Different Person, Cancel And Add A Last Initial Or Phone Number.`,
+          () => handleSeat(entry, tableObj, seatNumber, { moveExisting: true }),
+          { confirmLabel: 'Move Player', cancelLabel: 'Cancel', variant: 'info' }
+        );
+        return;
+      }
       if (!res.ok || !json.success) {
         showBanner('none', `Seat Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
         await fetchData();
