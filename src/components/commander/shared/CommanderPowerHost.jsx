@@ -199,6 +199,25 @@ function formatAgeShort(iso) {
   return `${Math.floor(min / 60)}h`;
 }
 
+function formatFloorCallDescription(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('[CHIP_PREORDER]')) return trimmed;
+  try {
+    const payload = JSON.parse(trimmed.slice('[CHIP_PREORDER]'.length).trim());
+    const parts = [];
+    const total = Number(payload?.total_amount);
+    if (Number.isFinite(total) && total > 0) parts.push(`$${total.toLocaleString()}`);
+    if (payload?.player_name) parts.push(String(payload.player_name));
+    if (payload?.seat_number != null) parts.push(`Seat ${payload.seat_number}`);
+    if (payload?.stage && payload.stage !== 'requested') parts.push(String(payload.stage));
+    const summary = parts.length ? `Chip Pre-Order: ${parts.join(' · ')}` : 'Chip Pre-Order';
+    return payload?.notes ? `${summary} — ${payload.notes}` : summary;
+  } catch {
+    return 'Chip Pre-Order';
+  }
+}
+
 export default function CommanderPowerHost() {
   const router = useRouter();
   const [staff, setStaff] = useState(null);
@@ -961,7 +980,7 @@ export default function CommanderPowerHost() {
                   {String(call.reason || 'Floor Assistance').replace(/_/g, ' ')}
                 </p>
                 {call.description && (
-                  <p className="text-xs text-[#BDD0E2] truncate mt-0.5">{call.description}</p>
+                  <p className="text-xs text-[#BDD0E2] truncate mt-0.5">{formatFloorCallDescription(call.description)}</p>
                 )}
               </div>
               <div className="flex flex-col gap-1.5 shrink-0">
