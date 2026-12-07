@@ -27,6 +27,15 @@ describe('translateString', () => {
     expect(translateString('Waitlist (12)', d)).toBe('Lista De Espera (12)');
     expect(translateString('3 Players Waiting', d)).toBe('3 Jugadores Esperando');
   });
+  it('turns dates and "ago" around without a dictionary entry', () => {
+    expect(translateString('Dec 6, 6:51 PM', d)).toBe('6 Dic, 6:51 PM');
+    expect(translateString('Mon, Dec 7', d)).toBe('Lun, 7 Dic');
+    expect(translateString('Dec 1 - Dec 7, 2026', d)).toBe('1 Dic - 7 Dic, 2026');
+    expect(translateString('11h Ago', d)).toBe('Hace 11h');
+    expect(translateString('3 Min Ago', d)).toBe('Hace 3 Min');
+    expect(translateString('December Dawn', d)).toBe(null);
+    expect(translateString('Dec', d)).toBe(null);
+  });
   it('leaves alone anything it has no entry for', () => {
     expect(translateString('Maria Gonzalez', d)).toBe(null);
     expect(translateString('12:45', d)).toBe(null);
