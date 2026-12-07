@@ -72,6 +72,10 @@ const CLOSE_DAY_STEPS = [
     body: 'Enter An Owner Or Manager 4-Digit PIN To Lock The Business Day And Mark The Room Closed.',
   },
   {
+    title: 'Closed By Mistake',
+    body: 'After An Owner Reopens The Room, Restore The Room Puts Games, Seats And The Waitlist Back As They Were. Available For Twelve Hours.',
+  },
+  {
     title: 'History And Print',
     body: 'Print Formatted Z-Reports And Review The Last 14 Days Of Completed Closes.',
     target: '[data-tour="cd-history"]',

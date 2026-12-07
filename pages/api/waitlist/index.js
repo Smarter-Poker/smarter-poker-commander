@@ -21,7 +21,7 @@ function getSupabase() {
   return _supabase;
 }
 
-const AVERAGE_WAIT_PER_POSITION = 15;
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 const ALLOWED_SIGNUP_METHODS = new Set([
   'walk_in', 'call_in', 'phone', 'app', 'web', 'staff', 'kiosk', 'table_change'
 ]);
@@ -254,7 +254,10 @@ export default async function handler(req, res) {
         position = Math.max(rpcPos, normNextPos);
       } catch { position = 1; }
 
-      const estimated_wait_minutes = position * AVERAGE_WAIT_PER_POSITION;
+      const estimated_wait_minutes = estimateWaitMinutes(
+        position,
+        await venueMinutesPerPosition(getSupabase(), venue_id, { gameType: game_type })
+      );
 
       // Find matching active game using normalized stakes (handles "$1/$3" vs "1/3")
       let activeGame = null;

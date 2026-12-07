@@ -342,7 +342,7 @@ export default function LobbyDisplay() {
         <div className="flex-1 flex overflow-hidden">
 
           {/* Left: Running Games */}
-          <div className="flex-1 p-6 overflow-y-auto">
+          <div className="flex-1 p-6 overflow-y-auto" tabIndex={0} role="region" aria-label="Lobby Board">
             {loading ? (
               <div className="h-full flex items-center justify-center">
                 <div className="text-center">

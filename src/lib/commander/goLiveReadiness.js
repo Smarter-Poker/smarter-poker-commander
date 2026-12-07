@@ -16,7 +16,9 @@ export function buildGoLiveReadiness(facts) {
       href: '/commander/poker-room',
     },
     {
-      key: 'game_types', required: true, label: 'Games And Stakes Listed',
+      // Optional: a room can open a game by typing its stakes (the review room
+      // ran three games with none listed), so this must not block going live.
+      key: 'game_types', required: false, label: 'Games And Stakes Listed',
       ok: (f.gameTypes || 0) > 0,
       detail: (f.gameTypes || 0) > 0 ? `${f.gameTypes} Games` : 'No Games Listed Yet',
       href: '/commander/game-types',

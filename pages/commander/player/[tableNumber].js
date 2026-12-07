@@ -633,7 +633,7 @@ export default function PlayerTableDisplay() {
 
             {/* Center label */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
-              <p className="text-base font-bold text-white/40 uppercase tracking-[0.25em]">Table {tableNumber}</p>
+              <p className="text-base font-bold text-white/75 uppercase tracking-[0.25em]">Table {tableNumber}</p>
               <p className="text-xs text-[#86DAFF]/70 font-semibold mt-1">
                 {String(table?.game_type || 'NLH').toUpperCase()} {table?.stakes || ''}
               </p>
@@ -657,7 +657,7 @@ export default function PlayerTableDisplay() {
                   {!player ? (
                     <div className="w-16 h-16 rounded-full bg-white/5 border border-[#445E77]/60 flex flex-col items-center justify-center">
                       <span className="text-xs font-bold text-[#BDD0E2]/60">S{pos.seat}</span>
-                      <span className="text-[10px] text-[#BDD0E2]/40">Open</span>
+                      <span className="text-[10px] text-[#BDD0E2]/85">Open</span>
                     </div>
                   ) : (
                     <>

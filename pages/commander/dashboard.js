@@ -15,6 +15,7 @@ import { useRouter } from 'next/router';
 import SEOHead from '../../src/components/seo/SEOHead';
 import { Lock, StopCircle, Activity, Award, BadgeCheck, BarChart3, Bell, BellRing, Building2, CalendarClock, CalendarDays, ClipboardList, Clock, DollarSign, Download, FileBarChart, FileText, Gauge, Gavel, Gift, HardDriveDownload, HeartHandshake, Hourglass, Info, Landmark, LayoutDashboard, LayoutGrid, LayoutTemplate, LineChart, ListOrdered, Map, Medal, Megaphone, Monitor, Moon, MoveRight, PieChart, PlusCircle, Receipt, Repeat, RotateCw, Rss, Settings, ShieldAlert, Shuffle, SlidersHorizontal, Spade, Sparkles, Star, Store, Tablet, Tag, Ticket, Timer, TrendingDown, Trophy, Tv, Upload, UserCheck, UserCog, UserSquare, Users, Video, Wrench } from 'lucide-react';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
+import PageHelp from '../../src/components/commander/shared/PageHelp';
 import { supabase } from '../../src/lib/supabase';
 import {
   canAccessRoute,
@@ -409,6 +410,10 @@ export default function CommanderDashboard() {
 
   return (
     <CommanderLayout title="Club Commander | Dashboard" backHref="/commander/dashboard" hideBack={true}>
+      <PageHelp
+        title="Dashboard"
+        summary="The Room At A Glance: Open Tables, Seated Players, The Waitlist And The Business Day. Day Not Opened Means Games Are Running Before The Day Was Opened."
+      />
       <SEOHead
         title="Commander Dashboard - Room Overview"
         description="Club Commander Poker Room Management Tool."
@@ -573,7 +578,6 @@ export default function CommanderDashboard() {
         .cmd-room-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid #445E77; }
         .cmd-room-pill.is-open { background: #10B9811a; border-color: #10B98155; color: #10B981; }
         .cmd-room-pill.is-closed { background: #EF44441a; border-color: #EF444455; color: #FCA5A5; }
-        .cmd-room-pill.is-warning { background: #22D3EE1f; border-color: #22D3EE77; color: #67E8F9; }
         .cmd-room-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
         .cmd-pulse-refresh { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 1px solid #445E77; background: #040D18; color: #BDD0E2; cursor: pointer; }
         .cmd-pulse-refresh:hover { border-color: #86DAFF; color: #86DAFF; }
