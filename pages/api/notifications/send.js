@@ -14,6 +14,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 
 let _supabase = null;
 function getSupabase() {
@@ -651,10 +652,7 @@ async function sendSmsNotification(notification, phone) {
 }
 
 async function sendEmailNotification(notification) {
-  const resendApiKey = process.env.RESEND_API_KEY;
-  const fromEmail = process.env.RESEND_FROM_EMAIL || 'notifications@smarter.poker';
-
-  if (!resendApiKey) {
+  if (!emailConfigured()) {
     noteWrite(await getSupabase()
       .from('commander_notifications')
       .update({
@@ -693,17 +691,10 @@ async function sendEmailNotification(notification) {
     const safeTitle = escapeHtml(notification.title || 'Notification');
     const safeMessage = escapeHtml(notification.message || '').replace(/\r?\n/g, '<br />');
 
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${resendApiKey}`
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: toEmail,
-        subject: notification.title || 'Club Commander Notification',
-        html: `
+    const result = await sendCommanderEmail({
+      to: toEmail,
+      subject: notification.title || 'Club Commander Notification',
+      html: `
           <div style="font-family: Inter, -apple-system, sans-serif; max-width: 600px; margin: 0 auto;">
             <div style="background: #1981EC; padding: 20px; text-align: center;">
               <h1 style="color: white; margin: 0; font-size: 24px;">Club Commander</h1>
@@ -716,20 +707,16 @@ async function sendEmailNotification(notification) {
               <p>Sent By Club Commander - Poker Room Management</p>
             </div>
           </div>
-        `
-      })
+        `,
     });
 
-    if (!response.ok) throw new Error(`Request failed (${response.status})`);
-    const result = await response.json();
-
-    if (result.id) {
+    if (result.ok) {
       noteWrite(await getSupabase()
         .from('commander_notifications')
         .update({
           status: 'sent',
           sent_at: new Date().toISOString(),
-          metadata: { ...(notification.metadata || {}), resend_id: result.id }
+          metadata: { ...(notification.metadata || {}), resend_id: result.id || null }
         })
         .eq('id', notification.id), 'notifications/send:commander_notifications.update');
       return { ok: true, status: 'sent' };
@@ -738,10 +725,10 @@ async function sendEmailNotification(notification) {
         .from('commander_notifications')
         .update({
           status: 'failed',
-          metadata: { ...(notification.metadata || {}), error: result.message || 'Email Send Failed' }
+          metadata: { ...(notification.metadata || {}), error: result.error || 'Email Send Failed' }
         })
         .eq('id', notification.id), 'notifications/send:commander_notifications.update');
-      return { ok: false, status: 'failed', error: result.message || 'Email Send Failed' };
+      return { ok: false, status: 'failed', error: result.error || 'Email Send Failed' };
     }
   } catch (error) {
     console.warn('Resend email error:', error);

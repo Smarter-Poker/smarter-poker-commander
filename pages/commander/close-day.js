@@ -926,11 +926,16 @@ export default function CloseDay() {
         setDigestPreview(payload.digest_text.trim());
       }
       const sentCount = asNumber(payload.sent_count, 0);
+      const emailCount = asNumber(payload.email_count, 0);
       setToast({
         type: 'success',
-        text: payload.channel === 'sms' && sentCount > 0
-          ? `Owner EOD Digest Sent Via SMS (${sentCount})`
-          : 'Owner EOD Digest Logged And Ready',
+        text: emailCount > 0 && sentCount > 0
+          ? `Owner EOD Digest Sent By Text (${sentCount}) And Email (${emailCount})`
+          : emailCount > 0
+            ? `Owner EOD Digest Emailed To ${emailCount} Owner${emailCount === 1 ? '' : 's'}`
+            : payload.channel === 'sms' && sentCount > 0
+              ? `Owner EOD Digest Sent Via SMS (${sentCount})`
+              : 'Owner EOD Digest Logged And Ready',
       });
     } catch (err) {
       console.warn('[CloseDay] Owner EOD digest error:', err);
