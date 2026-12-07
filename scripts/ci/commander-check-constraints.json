@@ -84,7 +84,7 @@
       "status": ["success", "failure", "warning"]
     },
     "commander_export_jobs": {
-      "export_type": ["players", "sessions", "waitlist", "tournaments", "analytics", "promotions", "comps", "audit_logs", "full_backup"],
+      "export_type": ["players", "sessions", "waitlist", "tournaments", "analytics", "promotions", "comps", "audit_logs", "full_backup", "cashier_ledger", "member_roster", "waitlist_history", "tax_w2g"],
       "status": ["pending", "processing", "completed", "failed", "expired"],
       "format": ["csv", "json", "xlsx"]
     },
