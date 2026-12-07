@@ -223,7 +223,10 @@ export function aggregateSeriesLeaderboard({
   return {
     formula: activeFormula,
     formula_label: POY_FORMULAS[activeFormula],
-    total_events: eventMap.size,
+    // 2026-12-07 QA sweep: an event counts once somebody has finished in it.
+    // eventMap also holds every scheduled event in the window, so a room with
+    // one finished event and five on the calendar was told "6 Events".
+    total_events: countPlayedEvents(safeResults),
     total_players: sorted.length,
     standings,
   };
@@ -292,3 +295,15 @@ export default {
   aggregateSeriesLeaderboard,
   formatLeaderboardCsv,
 };
+
+function countPlayedEvents(results) {
+  const played = new Set();
+  for (const r of results) {
+    if (!r || String(r.status || '').toLowerCase() === 'cancelled') continue;
+    const eid = r.event_id ?? r.tournament_id ?? r.eventId;
+    if (eid === undefined || eid === null || String(eid).trim() === '') continue;
+    const place = toFiniteNumber(r.place ?? r.finish_position ?? r.payout_position, 0);
+    if (place > 0) played.add(String(eid));
+  }
+  return played.size;
+}

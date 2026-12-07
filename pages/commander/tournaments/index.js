@@ -174,6 +174,7 @@ export default function CommanderTournamentsPage() {
   const [cloneModal, setCloneModal] = useState(null);
   const [cloneStart, setCloneStart] = useState('');
   const [cloneName, setCloneName] = useState('');
+  const [cloneFlight, setCloneFlight] = useState('');
   const [cloneCount, setCloneCount] = useState(1);
   const [cloneInterval, setCloneInterval] = useState(7);
   const [cloning, setCloning] = useState(false);
@@ -338,6 +339,7 @@ export default function CommanderTournamentsPage() {
     const next = new Date((Number.isNaN(base.getTime()) ? new Date() : base).getTime() + 7 * 24 * 60 * 60 * 1000);
     setCloneStart(toDateTimeLocalValue(next));
     setCloneName('');
+    setCloneFlight('');
     setCloneCount(1);
     setCloneInterval(7);
     setCloneModal(t);
@@ -358,6 +360,7 @@ export default function CommanderTournamentsPage() {
         interval_days: cloneInterval
       };
       if (cloneName.trim()) body.name = cloneName.trim();
+      if (cloneModal.is_multi_day && cloneFlight.trim()) body.flight_label = cloneFlight.trim();
       const res = await commanderFetch(`/api/commander/tournaments/${cloneModal.id}/clone`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1165,6 +1168,20 @@ export default function CommanderTournamentsPage() {
               placeholder={cloneModal.name || 'Same As Original'}
               style={{ ...S.input, marginBottom: 14 }}
             />
+
+            {cloneModal.is_multi_day && (
+              <>
+                <label style={{ ...S.label, display: 'block', marginBottom: 6 }}>Flight Label (Optional)</label>
+                <input
+                  type="text"
+                  aria-label="Flight Label For The Copy"
+                  value={cloneFlight}
+                  onChange={e => setCloneFlight(e.target.value)}
+                  placeholder={cloneModal.flight_label || 'Day 1B'}
+                  style={{ ...S.input, marginBottom: 14 }}
+                />
+              </>
+            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
               <div>

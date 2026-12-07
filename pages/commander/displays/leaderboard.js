@@ -174,7 +174,7 @@ export default function LeaderboardDisplay() {
         const poyBoard = {
           id: 'series-poy',
           title: `${poyData.year ? `${poyData.year} ` : ''}Player Of The Year Standings`,
-          subtitle: `${poyData.formula_label || 'WSOP Field-Weighted'} · ${Number(poyData.total_events || 0).toLocaleString()} Events · ${Number(poyData.total_players || standings.length).toLocaleString()} Ranked Players`,
+          subtitle: `${poyData.formula_label || 'WSOP Field-Weighted'} · ${Number(poyData.total_events || 0).toLocaleString()} ${Number(poyData.total_events || 0) === 1 ? 'Event' : 'Events'} · ${Number(poyData.total_players || standings.length).toLocaleString()} Ranked Players`,
           scoreHeader: 'POY POINTS',
           source: 'poy',
           entries: standings.slice(0, 12).map((s, i) => {
@@ -193,7 +193,7 @@ export default function LeaderboardDisplay() {
               cashes,
               totalPrizes,
               detail: [
-                `${Number(s.events_played || 0)} Events`,
+                `${Number(s.events_played || 0)} ${Number(s.events_played || 0) === 1 ? 'Event' : 'Events'}`,
                 cashes > 0 ? `${cashes} ${cashes === 1 ? 'Cash' : 'Cashes'}` : null,
                 totalPrizes > 0 ? `$${totalPrizes.toLocaleString()} Prizes` : null,
               ].filter(Boolean).join(' · '),
@@ -302,7 +302,7 @@ export default function LeaderboardDisplay() {
                     avatar: s.avatar_url,
                     score: Number(s.points || 0),
                     scoreDisplay: Number(s.points || 0).toLocaleString(),
-                    detail: [s.events_played ? `${s.events_played} Events` : null, s.wins ? `${s.wins} Wins` : null, s.cashes ? `${s.cashes} Cashes` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' · '),
+                    detail: [s.events_played ? `${s.events_played} ${Number(s.events_played) === 1 ? 'Event' : 'Events'}` : null, s.wins ? `${s.wins} ${Number(s.wins) === 1 ? 'Win' : 'Wins'}` : null, s.cashes ? `${s.cashes} ${Number(s.cashes) === 1 ? 'Cash' : 'Cashes'}` : null, s.earnings ? `$${Number(s.earnings).toLocaleString()}` : null].filter(Boolean).join(' · '),
                     barPct: Math.round((Number(s.points || 0) / maxPts) * 100),
                   })),
                 });

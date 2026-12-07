@@ -1485,7 +1485,7 @@ async function resolveLeaderboard(tournament) {
  * no profile. Both keys are backed by partial unique indexes
  * (uq_ctp_tournament_player / uq_ctp_tournament_player_name).
  */
-async function awardTournamentPoints(tournament, tournamentId, entry) {
+export async function awardTournamentPoints(tournament, tournamentId, entry) {
   try {
     if (!entry?.finish_position) return;
     // Nothing to key the row on.

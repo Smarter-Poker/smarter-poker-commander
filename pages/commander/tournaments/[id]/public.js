@@ -563,7 +563,7 @@ export default function TournamentPublic() {
                 </span>
                 {paidPlaces > 0 && (
                   <span className="text-xs text-[#9FB3C8]">
-                    {paidPlaces} Paid Places
+                    {paidPlaces} Paid {paidPlaces === 1 ? 'Place' : 'Places'}
                   </span>
                 )}
               </div>
@@ -683,7 +683,7 @@ export default function TournamentPublic() {
           <div className="px-4 mt-4">
             <button type="button" onClick={() => setShowResults(!showResults)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
-              <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} Places)</span>
+              <span className="text-sm font-semibold text-white">Final Standings ({finalStandings.length} {finalStandings.length === 1 ? 'Place' : 'Places'})</span>
               {showResults ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </button>
             {showResults && (
@@ -774,7 +774,7 @@ export default function TournamentPublic() {
           <div className="px-4 mt-3">
             <button type="button" onClick={() => setShowPayouts(!showPayouts)}
               className="w-full flex items-center justify-between px-4 py-3 bg-[#0A1829] border border-[#445E77] rounded-xl">
-              <span className="text-sm font-semibold text-white">Payouts ({payoutStructure.length} Places)</span>
+              <span className="text-sm font-semibold text-white">Payouts ({payoutStructure.length} {payoutStructure.length === 1 ? 'Place' : 'Places'})</span>
               {showPayouts ? <ChevronUp className="w-4 h-4 text-[#BDD0E2]" /> : <ChevronDown className="w-4 h-4 text-[#BDD0E2]" />}
             </button>
             {showPayouts && (

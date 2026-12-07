@@ -1012,10 +1012,10 @@ export default function TournamentSettings() {
         )}
 
         {/* Tabs */}
-        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1">
+        <div className="bg-[#0A1829] border-b border-[#445E77] px-4 flex gap-1 overflow-x-auto" data-settings-tabs="">
           {TABS.map(tab => (
             <button type="button" key={tab.key} onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-3 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px ${activeTab === tab.key
+              className={`px-4 py-3 text-sm font-medium flex items-center gap-2 border-b-2 -mb-px flex-shrink-0 whitespace-nowrap ${activeTab === tab.key
                 ? 'text-[#86DAFF] border-[#1981EC]'
                 : 'text-[#BDD0E2] border-transparent'
                 }`}>
