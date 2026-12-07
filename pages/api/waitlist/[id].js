@@ -23,6 +23,19 @@ function getSupabase() {
 
 const VALID_PATCH_STATUSES = new Set(['waiting', 'called', 'no_show', 'cancelled']);
 
+// commander_waitlist_status_check only admits waiting/called/seated/passed/removed.
+// The desk's call-timeout sweep and its No-Show button send 'no_show', and
+// 'cancelled' is accepted here too; written as-is both were refused by the
+// database (HTTP 500 on every desk load, the expired player hidden on the desk
+// but still shown as called on every TV and public feed). Store them as the
+// statuses the table accepts: waitlist-metrics already counts 'passed' as a
+// no-show and 'removed' as a removal.
+export const WAITLIST_STATUS_STORAGE = Object.freeze({ no_show: 'passed', cancelled: 'removed' });
+export function storedWaitlistStatus(status) {
+  const s = String(status || '').toLowerCase();
+  return WAITLIST_STATUS_STORAGE[s] || s;
+}
+
 function normalizeStakes(stakes) {
   return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
 }
@@ -222,7 +235,15 @@ export default async function handler(req, res) {
           }
         } catch { /* history logging is non-critical */ }
 
-        const { error: delErr } = await getSupabase().from('commander_waitlist').delete().eq('id', id);
+        // Soft remove: the row stays (status 'removed') so a mistaken removal
+        // can be restored with its original place in line and wait time
+        // (desk Undo and Waitlist History). Every live list reads only
+        // waiting/called rows, and the position trigger renumbers the list
+        // exactly as it did for a delete.
+        const { error: delErr } = await getSupabase()
+          .from('commander_waitlist')
+          .update({ status: 'removed' })
+          .eq('id', id);
         if (delErr) {
           console.warn('Waitlist delete db error:', delErr);
           return res.status(500).json({
@@ -312,7 +333,7 @@ export default async function handler(req, res) {
                 error: { code: 'VALIDATION_ERROR', message: 'Invalid Waitlist Status' }
               });
             }
-            updates[key] = nextStatus;
+            updates[key] = storedWaitlistStatus(nextStatus);
           } else {
             updates[key] = body[key];
           }

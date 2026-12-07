@@ -19,6 +19,18 @@ export function mergeLiveTablesWithGames(tables = [], sessions = [], legacyGames
     sessionCountsByTable.set(key, (sessionCountsByTable.get(key) || 0) + 1);
   }
 
+  // Seats filled from the waitlist desk (commander_seats) are counted on the
+  // table's commander_games row (current_players), not as time-billing
+  // sessions. A table must report whichever is larger, or a room that seats
+  // from the desk publishes every seat as open on the public feeds.
+  const gamePlayersByTable = new Map();
+  for (const g of Array.isArray(legacyGames) ? legacyGames : []) {
+    if (!g || g.table_id == null) continue;
+    const n = Number(g.current_players) || 0;
+    const key = String(g.table_id);
+    gamePlayersByTable.set(key, Math.max(gamePlayersByTable.get(key) || 0, n));
+  }
+
   const merged = [];
   const seenTableIds = new Set();
 
@@ -27,7 +39,10 @@ export function mergeLiveTablesWithGames(tables = [], sessions = [], legacyGames
     const mode = String(tbl.mode || 'cash').toLowerCase();
     if (mode === 'tournament') continue;
     seenTableIds.add(String(tbl.id));
-    const seatedCount = sessionCountsByTable.get(String(tbl.table_number)) ?? 0;
+    const seatedCount = Math.max(
+      sessionCountsByTable.get(String(tbl.table_number)) ?? 0,
+      gamePlayersByTable.get(String(tbl.id)) ?? 0
+    );
     const maxPlayers = Number(tbl.max_seats) || 9;
     merged.push({
       id: tbl.id,
