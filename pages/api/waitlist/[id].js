@@ -11,6 +11,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { HOLD_EXPIRED_NOTE, expireRemoteHolds, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
 function getSupabase() {
@@ -71,6 +72,18 @@ export default async function handler(req, res) {
             success: false,
             error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found' }
           });
+        }
+
+        // Arrival hold for call-in / phone / web sign-ups, expired on read
+        // (QA wave 2 A24) so the player's status page agrees with the desk.
+        if (data.status === 'waiting' && !data.checked_in_at && data.venue_id) {
+          const { expiredIds, holdMinutes } = await expireRemoteHolds(getSupabase(), data.venue_id);
+          if (expiredIds.some((x) => String(x) === String(data.id))) {
+            data.status = 'passed';
+            data.hold_expired = true;
+          } else {
+            data.hold_expires_at = remoteHoldExpiresAt(data, holdMinutes);
+          }
         }
 
         const sessionResult = await verifyStaffSession(req);
@@ -161,6 +174,8 @@ export default async function handler(req, res) {
             last_called_at: data.last_called_at || data.last_called,
             estimated_wait_minutes: data.estimated_wait_minutes,
             call_timeout: callTimeoutMinutes,
+            hold_expires_at: data.hold_expires_at || null,
+            hold_expired: Boolean(data.hold_expired),
             can_self_leave: !data.player_id && ['waiting', 'called'].includes(data.status)
           },
           queue_position: queuePosition
@@ -296,7 +311,7 @@ export default async function handler(req, res) {
       try {
         const { data: target, error: targetErr } = await getSupabase()
           .from('commander_waitlist')
-          .select('id, venue_id')
+          .select('id, venue_id, status, notes, checked_in_at')
           .eq('id', id)
           .maybeSingle();
 
@@ -358,6 +373,14 @@ export default async function handler(req, res) {
             success: false,
             error: { code: 'NO_UPDATES', message: 'No Valid Fields To Update' }
           });
+        }
+
+        // Restoring a name whose arrival hold expired (QA wave 2 A24): the
+        // desk is vouching for the player, so the restore counts as checked
+        // in; otherwise the old join time would expire them again at once.
+        if (updates.status === 'waiting' && typeof target.notes === 'string' && target.notes.includes(HOLD_EXPIRED_NOTE)) {
+          if (updates.notes === undefined) updates.notes = target.notes.replace(HOLD_EXPIRED_NOTE, '').replace(/\s+/g, ' ').trim() || null;
+          if (updates.checked_in_at === undefined && !target.checked_in_at) updates.checked_in_at = new Date().toISOString();
         }
 
         const { data, error } = await getSupabase()

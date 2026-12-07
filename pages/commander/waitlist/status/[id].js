@@ -696,6 +696,11 @@ export default function WaitlistStatus() {
                   <div>
                     <p className="text-base font-semibold text-white">~{estWait} Min · {t(lang, 'estimatedWait', 'Estimated Wait')}</p>
                     <p className="text-xs text-[#BDD0E2]">{t(lang, 'weWillNotifyYou', 'We Will Notify You When Called')}</p>
+                    {entry?.hold_expires_at && !entry?.checked_in_at && (
+                      <p className="text-xs font-semibold text-[#22D3EE] mt-1">
+                        Check In By {new Date(entry.hold_expires_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} To Keep Your Place
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
@@ -959,14 +964,18 @@ export default function WaitlistStatus() {
             <div className="bg-[#2A0A0A] border border-red-500/40 rounded-2xl p-6 text-center">
               <AlertTriangle className="w-12 h-12 text-red-400 mx-auto mb-3" />
               <h2 className="text-xl font-bold text-white">
-                {status === 'passed'
+                {entry?.hold_expired || (status === 'passed' && /\[Arrival Hold Expired\]/.test(String(entry?.notes || '')))
+                  ? 'Arrival Hold Expired'
+                  : status === 'passed'
                   ? t(lang, 'seatPassed', 'Seat Passed')
                   : status === 'expired'
                     ? t(lang, 'entryExpired', 'Entry Expired')
                     : t(lang, 'removed', 'Removed')}
               </h2>
               <p className="text-[#BDD0E2] mt-2 text-sm">
-                {status === 'passed'
+                {entry?.hold_expired || (status === 'passed' && /\[Arrival Hold Expired\]/.test(String(entry?.notes || '')))
+                  ? 'You Did Not Check In Before Your Hold Ended. Visit The Desk To Rejoin.'
+                  : status === 'passed'
                   ? 'Your Seat Was Passed. Visit The Desk To Rejoin.'
                   : 'Your Waitlist Entry Is No Longer Active.'}
               </p>

@@ -1638,9 +1638,11 @@ export default function WaitlistDesk() {
                         const isRemoteHold = (source === 'web' || source === 'call_in' || source === 'phone') && !isCheckedIn;
                         const displayNote = cleanDisplayNotes(entry.notes);
 
-                        // Call-In / Web arrival hold countdown (60 min)
-                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.created_at
-                          ? (new Date(entry.created_at).getTime() + 60 * 60 * 1000) - nowMs
+                        // Call-In / Phone / Web arrival hold: the server sets
+                        // hold_expires_at from the room's hold length and
+                        // expires the hold for real on the next refresh.
+                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.hold_expires_at
+                          ? new Date(entry.hold_expires_at).getTime() - nowMs
                           : null;
                         const isArrivalExpired = arrivalRemainingMs !== null && arrivalRemainingMs <= 0;
 

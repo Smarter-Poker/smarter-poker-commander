@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
 function getSupabase() {
@@ -60,6 +61,10 @@ export default async function handler(req, res) {
         if (denyCrossVenue(res, _authResult, { venue_id: requestedVenueId }, 'Waitlist')) return;
         const venue_id = _authResult.venue_id;
 
+        // Call-in / phone / web arrival holds expire on read (QA wave 2 A24):
+        // the desk and TV refresh this list, so no scheduler is needed.
+        const { holdMinutes } = await expireRemoteHolds(getSupabase(), venue_id);
+
         const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
         // Waitlist History (Table Captain "history restore"): names removed,
         // passed or timed out in the last 24 hours, newest first, so the desk
@@ -93,7 +98,7 @@ export default async function handler(req, res) {
           });
         }
 
-        return res.status(200).json({ success: true, data: data || [] });
+        return res.status(200).json({ success: true, data: withHoldExpiry(data, holdMinutes), hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
