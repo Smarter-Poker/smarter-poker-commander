@@ -113,4 +113,16 @@ describe('weekly owner report', () => {
     expect(src).toMatch(/no_activity/);
     expect(src).toMatch(/switched_off/);
   });
+  it('every ticket call, a refused one too, leaves a record nobody has to catch in a log', () => {
+    const src = read('pages/api/internal/weekly-owner-report.js');
+    expect(src).toMatch(/export const CRON_JOB_NAME = '\/commander\/internal\/weekly-owner-report';/);
+    expect(src).toMatch(/recordRun\(null, \{ startedAt, ok: false, error: `ticket refused: \$\{ticket\.reason\}` \}\)/);
+    expect(src).toMatch(/from\('cron_execution_log'\)\.insert/);
+  });
+  it('a manager can send only their own room, and only through the manager guard', () => {
+    const src = read('pages/api/internal/weekly-owner-report.js');
+    expect(src).toMatch(/const staff = await guardManager\(req, res\);/);
+    expect(src).toMatch(/\.eq\('id', staff\.venue_id\)/);
+    expect(read('pages/commander/settings.js')).toMatch(/Send Last Week's Report Now/);
+  });
 });

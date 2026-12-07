@@ -400,6 +400,28 @@ export default function CommanderSettingsPage() {
     }
   }
 
+  const [weeklySending, setWeeklySending] = useState(false);
+  const [weeklyResult, setWeeklyResult] = useState(null);
+  async function sendWeeklyReportNow() {
+    setWeeklySending(true);
+    setWeeklyResult(null);
+    try {
+      const res = await commanderFetch('/api/commander/internal/weekly-owner-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resend: true }),
+      });
+      const body = await res.json().catch(() => ({}));
+      setWeeklyResult(body?.ok
+        ? { ok: true, text: `Sent To ${body.sent} Owner Email${body.sent === 1 ? '' : 's'}` }
+        : { ok: false, text: body?.error?.message || body?.error || 'The Report Could Not Be Sent' });
+    } catch {
+      setWeeklyResult({ ok: false, text: 'The Report Could Not Be Sent' });
+    } finally {
+      setWeeklySending(false);
+    }
+  }
+
   async function handleToggle(key) {
     if (!settingsLoaded) return;
     if (key === 'security_gate_enabled' && staff?.role !== 'owner') {
@@ -1114,6 +1136,17 @@ export default function CommanderSettingsPage() {
                     placeholder="partner@example.com"
                     className="cmd-input w-full text-sm disabled:opacity-50"
                   />
+                  <button
+                    type="button"
+                    onClick={sendWeeklyReportNow}
+                    disabled={controlsDisabled || weeklySending || !settings.email_configured}
+                    className="cmd-btn cmd-btn-secondary mt-3 px-4 py-2 text-sm disabled:opacity-50"
+                  >
+                    {weeklySending ? 'Sending...' : "Send Last Week's Report Now"}
+                  </button>
+                  {weeklyResult && (
+                    <p role="status" className={`mt-2 text-xs ${weeklyResult.ok ? 'text-[#4ADE80]' : 'text-[#F87171]'}`}>{weeklyResult.text}</p>
+                  )}
                 </div>
                 <SettingNumber
                   label="SMS Cooldown (Minutes)"
