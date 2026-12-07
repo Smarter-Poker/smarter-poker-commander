@@ -30,6 +30,7 @@ import { lighten, darken } from '../../../src/lib/commander/colorUtils';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../../src/lib/commander/sdPalette';
 import SdSwatchPicker from '../../../src/components/commander/shared/SdSwatchPicker';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
+import PageHelp from '../../../src/components/commander/shared/PageHelp';
 import ClubArenaTableFelt, {
   clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass,
   SEAT_BOX_CLASS, SEAT_BOX_STYLE
@@ -1266,6 +1267,10 @@ export default function WaitlistDesk() {
       <div style={{ minHeight: '100vh', background: c.bgColor, color: c.textColor, fontFamily: "var(--font-inter), 'Segoe UI', sans-serif", display: 'flex', flexDirection: 'column' }}>
 
         {/* ═══ TOP BAR ═══ */}
+        <PageHelp
+          title="Waitlist Desk"
+          summary="The Podium Screen. Add A Player To A Game's List, Call The Next Player When A Seat Opens, And Tap An Open Seat To Seat Them. The Wait Shown To Players Comes From How Fast Seats Have Been Opening In This Room. A Mistaken Seat Or Removal Can Be Undone For A Few Seconds."
+        />
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '4px 12px', padding: '8px 16px', borderBottom: `2px solid ${c.borderColor}44`, background: c.cardBgColor }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '0 1 auto', minWidth: 0 }}>
             <button type="button" onClick={() => router.back()} aria-label="Go Back" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }}>

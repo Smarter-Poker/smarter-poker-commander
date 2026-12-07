@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
 import useWakeLock from '../../src/hooks/useWakeLock';
+import InlineStyle from '../../src/components/commander/shared/InlineStyle';
 import useClubBranding from '../../src/lib/commander/useClubBranding';
 import { busEmit } from '../../src/engine/EventBus';
 import { getStaffSession } from '../../src/lib/commander/clientAuth';
@@ -333,6 +334,17 @@ export default function MembershipKiosk() {
   }, []);
 
   useWakeLock();
+  const [kioskLocked, setKioskLocked] = useState(false);
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('lock') === '1') window.localStorage.setItem('commander_kiosk_locked', '1');
+      if (params.get('lock') === '0') window.localStorage.removeItem('commander_kiosk_locked');
+      setKioskLocked(window.localStorage.getItem('commander_kiosk_locked') === '1');
+    } catch {
+      setKioskLocked(false);
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (scanIntervalRef.current) {
@@ -1243,6 +1255,7 @@ export default function MembershipKiosk() {
 
   if (staffMissing) return (
     <div style={{ minHeight: '100vh', background: '#040D18', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, color: '#F2F7FF', padding: 24, textAlign: 'center' }}>
+      <SEOHead title="Commander - Kiosk" description="Club Commander Poker Room Kiosk." noindex={true} />
       <AlertTriangle style={{ width: 44, height: 44, color: '#22D3EE' }} />
       <span style={{ fontSize: 20, fontWeight: 700 }}>Staff Sign-In Required</span>
       <span style={{ fontSize: 15, color: '#BDD0E2', maxWidth: 360 }}>This Kiosk Must Be Started From A Signed-In Staff Session Before Players Can Check In.</span>
@@ -1267,6 +1280,12 @@ export default function MembershipKiosk() {
 
   return (
     <>
+      {/* Locked kiosk (open the kiosk with ?lock=1): the site header stays on
+          screen but cannot be tapped, so a player cannot leave the kiosk for
+          the menu, wallet or profile. */}
+      {kioskLocked && (
+        <InlineStyle css={`.standalone-approved-header, [data-page-image-header] { pointer-events: none !important; }`} />
+      )}
       <SEOHead
         title={displayVenueName ? `${displayVenueName} — Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
         description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk."

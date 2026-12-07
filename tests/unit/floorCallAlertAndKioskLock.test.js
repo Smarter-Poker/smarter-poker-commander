@@ -1,0 +1,44 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'fs';
+import { splitUrgentCalls, FULL_ALERT_MS } from '../../src/lib/commander/floorCallAlert';
+
+const NOW = Date.parse('2026-12-07T05:00:00Z');
+const ago = (ms) => new Date(NOW - ms).toISOString();
+
+describe('floor call alert steps aside', () => {
+  it('a new call gets the full card; an older one folds into the count', () => {
+    const out = splitUrgentCalls([
+      { id: 'new', created_at: ago(20000) },
+      { id: 'old', created_at: ago(27 * 60000) },
+      { id: 'older', created_at: ago(40 * 60000) },
+    ], NOW);
+    expect(out.fresh.map((c) => c.id)).toEqual(['new']);
+    expect(out.waiting.map((c) => c.id)).toEqual(['old', 'older']);
+    expect(out.oldestWaitingAt).toBe(ago(40 * 60000));
+  });
+
+  it('the boundary is ninety seconds and junk never throws', () => {
+    expect(splitUrgentCalls([{ id: 'a', created_at: ago(FULL_ALERT_MS - 1) }], NOW).fresh).toHaveLength(1);
+    expect(splitUrgentCalls([{ id: 'a', created_at: ago(FULL_ALERT_MS) }], NOW).waiting).toHaveLength(1);
+    expect(splitUrgentCalls(null, NOW)).toEqual({ fresh: [], waiting: [], oldestWaitingAt: null });
+    expect(splitUrgentCalls([{ id: 'x' }], NOW).waiting).toHaveLength(1);
+  });
+
+  it('the host still shows every call, as a card or in the count', () => {
+    const host = fs.readFileSync('src/components/commander/shared/CommanderPowerHost.jsx', 'utf8');
+    expect(host).toContain('urgentSplit.fresh.map((call) => (');
+    expect(host).toMatch(/Floor Calls Waiting/);
+  });
+});
+
+describe('locked kiosk', () => {
+  const kiosk = fs.readFileSync('pages/commander/kiosk.js', 'utf8');
+  it('?lock=1 makes the site header untappable and remembers it on the device', () => {
+    expect(kiosk).toMatch(/params\.get\('lock'\) === '1'\) window\.localStorage\.setItem\('commander_kiosk_locked', '1'\)/);
+    expect(kiosk).toMatch(/\{kioskLocked && \(\s*<InlineStyle css=\{`\.standalone-approved-header, \[data-page-image-header\] \{ pointer-events: none !important; \}`\} \/>/);
+  });
+  it('the header stays visible and ?lock=0 releases the device', () => {
+    expect(kiosk).not.toMatch(/kioskLocked[\s\S]{0,200}display: none/);
+    expect(kiosk).toMatch(/params\.get\('lock'\) === '0'\) window\.localStorage\.removeItem\('commander_kiosk_locked'\)/);
+  });
+});

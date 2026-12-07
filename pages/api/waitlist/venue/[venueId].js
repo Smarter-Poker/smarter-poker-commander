@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../../src/lib/commander/waitEstimate';
 
 /** Stable, non-reversible list key for a waitlist entry. */
 export function publicEntryKey(entryId) {
@@ -123,13 +124,15 @@ export default async function handler(req, res) {
       });
 
       // Calculate estimated wait for each waitlist
-      const waitlists = Object.values(waitlistMap || {}).map(wl => {
-        // Estimate: number waiting in the group * 15 minutes
-        return {
-          ...wl,
-          estimated_wait: wl.count * 15
-        };
-      });
+      // Estimate from this room's own seating pace for each game (see
+      // src/lib/commander/waitEstimate.js), not a fixed fifteen minutes.
+      const waitlists = await Promise.all(Object.values(waitlistMap || {}).map(async (wl) => ({
+        ...wl,
+        estimated_wait: estimateWaitMinutes(
+          wl.count,
+          await venueMinutesPerPosition(getSupabase(), venueId, { gameType: wl.game_type })
+        ),
+      })));
 
       return res.status(200).json({
         success: true,

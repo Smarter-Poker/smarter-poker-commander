@@ -13,7 +13,7 @@ describe('go-live readiness', () => {
   });
 
   it('a set-up room is ready even with texts, cards and email not connected', () => {
-    const r = buildGoLiveReadiness({ tables: 8, gameTypes: 3, managersWithPin: 1, activeStaff: 4, daysClosed: 1 });
+    const r = buildGoLiveReadiness({ tables: 8, gameTypes: 0, managersWithPin: 1, activeStaff: 4, daysClosed: 1 });
     expect(r.ready).toBe(true);
     expect(r.score).toBe(100);
     const texts = r.items.find((i) => i.key === 'texts');
