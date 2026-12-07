@@ -539,7 +539,8 @@ export default function LeaderboardBuilder() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'adjust',
-          player_id: entry.player_id,
+          player_key: entry.player_key || undefined,
+          player_id: entry.player_id || entry.member_id || undefined,
           score_delta: delta,
         }),
       });

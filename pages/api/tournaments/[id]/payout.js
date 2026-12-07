@@ -9,6 +9,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { parsePayoutStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 // W-2G is assessed on NET winnings (payout minus THAT ENTRY's own buy-in), not
 // gross. See src/lib/commander/taxEvents.js for the rule and why one entry is
 // one wager.
@@ -1367,6 +1368,17 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         });
       } catch (spErr) {
         console.warn('[payout] social auto-post warning:', spErr?.message || spErr);
+      }
+    }
+
+    // B-28 (2026-12-07): finalized payouts change earnings and places, so the
+    // room's leagues are brought up to date (only once the event is completed;
+    // idempotent, so a second save changes nothing).
+    if (!dealOnly && !explicitClear && results.length > 0) {
+      try {
+        await applyTournamentToLeagues(getSupabase(), tournamentId);
+      } catch (leagueErr) {
+        console.error('[payout] league standings update failed', leagueErr?.message || leagueErr);
       }
     }
 

@@ -4,6 +4,7 @@
  * Per API_REFERENCE.md
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { syncLeagueWithFinishedEvents } from '../../../../src/lib/commander/leagueStandings';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
@@ -85,12 +86,30 @@ export default async function handler(req, res) {
         }
       }
 
+      // B-28 (2026-12-07): bring the league up to date with every finished
+      // event of its rooms in its season before reading. Idempotent; a sync
+      // failure still shows what is stored.
+      try {
+        const { data: fullLeague, error: fullErr } = await getSupabase()
+          .from('commander_leagues')
+          .select('id, venue_id, venues, status, scoring_system, season_start, season_end, start_date, end_date')
+          .eq('id', id)
+          .maybeSingle();
+        if (fullErr) throw fullErr;
+        if (fullLeague) await syncLeagueWithFinishedEvents(getSupabase(), fullLeague);
+      } catch (syncErr) {
+        console.error('[leagues/standings] sync with finished events failed', syncErr?.message || syncErr);
+      }
+
       // Get standings with player info
       const { data: standings, error } = await getSupabase()
         .from('commander_league_standings')
         .select(`
           id,
           player_id,
+          player_key,
+          player_name,
+          member_id,
           points,
           events_played,
           cashes,
@@ -104,6 +123,7 @@ export default async function handler(req, res) {
         `)
         .eq('league_id', id)
         .order('points', { ascending: false })
+        .order('wins', { ascending: false })
         .limit(Math.min(parseInt(limit) || 50, 500));
 
       if (error) {
@@ -114,7 +134,9 @@ export default async function handler(req, res) {
       const formattedStandings = (standings || []).map((entry, idx) => ({
         rank: idx + 1,
         player_id: entry.player_id,
-        player_name: entry.profiles?.display_name || 'Player',
+        player_key: entry.player_key || null,
+        member_id: entry.member_id || null,
+        player_name: entry.profiles?.display_name || entry.player_name || 'Player',
         avatar_url: entry.profiles?.avatar_url,
         points: entry.points || 0,
         events_played: entry.events_played || 0,

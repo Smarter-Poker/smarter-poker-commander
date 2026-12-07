@@ -117,6 +117,11 @@ export default async function handler(req, res) {
         finish_position: null,
         eliminated_at: null,
         eliminated_by: null,
+        // B-08: eliminate.js zeroes a busted entry's chips and keeps the count
+        // it held in metadata.chips_at_bust. A bust undone gets that stack back.
+        ...(!(Number(entry.current_chips) > 0) && Number(entry.metadata?.chips_at_bust) > 0
+          ? { current_chips: Number(entry.metadata.chips_at_bust) }
+          : {}),
         // eliminate.js stamps metadata.won_seat / seat_value when a finish
         // lands in a seat-paying place on a satellite. Restoring cleared the
         // payout but never these, so the player came back INTO PLAY still

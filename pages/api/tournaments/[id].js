@@ -6,6 +6,7 @@
  * DELETE /api/commander/tournaments/[id] - Cancel tournament
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyTournamentToLeagues } from '../../../src/lib/commander/leagueStandings';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -357,6 +358,17 @@ async function updateTournament(req, res, id, staff) {
       changes: updates,
       req
     });
+
+    // B-28 (2026-12-07): an event closed from the settings/TD "End" control
+    // counts toward the room's active leagues, same as one played out to a
+    // winner. Idempotent; a failure never undoes the save.
+    if (tournament?.status === 'completed' && existing.status !== 'completed') {
+      try {
+        await applyTournamentToLeagues(getSupabase(), id);
+      } catch (leagueErr) {
+        console.error('[tournaments/[id]] league standings update failed', leagueErr?.message || leagueErr);
+      }
+    }
 
     const responseBody = { success: true, data: { tournament } };
     return res.status(200).json(responseBody);

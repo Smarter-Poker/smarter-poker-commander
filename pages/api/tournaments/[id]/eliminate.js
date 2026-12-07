@@ -21,6 +21,7 @@ import { notifyNextAlternates } from '../../../../src/lib/commander/alternateNot
 import { isUniqueViolation, conflictError, conflictMessage } from '../../../../src/lib/commander/dbErrors';
 // Shared pure payout-math helpers (same math the payout screen uses, so the
 // winner's payout here always matches position 1 there).
+import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import { buildPayoutTable, collectedPrizePool, effectivePrizePool as poolFor, awardTournamentPoints } from './payout';
 import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -260,13 +261,16 @@ export default async function handler(req, res) {
         .update({
           payout_amount: payoutAmount,
           payout_position: payoutPosition,
-          ...(wonSeat ? {
-            metadata: {
-              ...(entry.metadata || {}),
-              won_seat: true,
-              seat_value: payoutAmount
-            }
-          } : {})
+          // B-08 (2026-12-07): a busted entry has no chips. It used to keep its
+          // last count, which the chip totals, the average stack and the
+          // players list then read as chips still in play. The count at the
+          // bust is kept in metadata so Restore can hand it back.
+          current_chips: 0,
+          metadata: {
+            ...(entry.metadata || {}),
+            chips_at_bust: Number.isFinite(Number(entry.current_chips)) ? Number(entry.current_chips) : null,
+            ...(wonSeat ? { won_seat: true, seat_value: payoutAmount } : {})
+          }
         })
         .eq('id', entry_id)
         .eq('tournament_id', tournamentId)
@@ -440,6 +444,13 @@ export default async function handler(req, res) {
             // here, so every placed entry scores now. awardTournamentPoints
             // upserts, so a later payout-screen save cannot double count.
             await awardSeasonPointsForFinishedEvent(tournament, tournamentId);
+            // B-28 (2026-12-07): the finished event counts toward the room's
+            // active leagues. Idempotent; a failure never undoes the finish.
+            try {
+              await applyTournamentToLeagues(getSupabase(), tournamentId);
+            } catch (leagueErr) {
+              console.error('[eliminate.js] league standings update failed', leagueErr?.message || leagueErr);
+            }
           }
         }
       }
