@@ -423,7 +423,10 @@ export default function TournamentMaintenance() {
         <CommanderLayout title="Tournament Maintenance | Commander" backHref="/commander/dashboard?card=tournaments">
             <SEOHead title="Commander - Tournament Maintenance" description="Tournament schedule calendar" noindex={true} />
             <div className="cmd-page">
-                <div className="max-w-3xl mx-auto px-4 py-6 space-y-4">
+                {/* pb-24: the fixed Quick Jump toolbar (bottom-left, z-40) covered
+                    the last event's Reschedule button with nothing left to scroll
+                    (2026-12-07 QA sweep). */}
+                <div className="max-w-3xl mx-auto px-4 pt-6 pb-24 space-y-4" data-maint-root="">
 
                     <PageBar
                         title="Tournament Maintenance"

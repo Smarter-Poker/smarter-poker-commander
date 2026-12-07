@@ -250,3 +250,9 @@ describe('only tournament directors direct a tournament (roles)', () => {
     expect(read('pages/api/tournaments/[id]/clock.js')).toMatch(/if \(!isDisplayAutoAdvance && denyNonDirector\(res, _g\)\) return;/);
   });
 });
+
+describe('the maintenance calendar leaves room above the Quick Jump toolbar', () => {
+  it('pads the bottom so the last event\'s buttons can be pressed', () => {
+    expect(read('pages/commander/tournament-maintenance.js')).toMatch(/px-4 pt-6 pb-24 space-y-4" data-maint-root/);
+  });
+});
