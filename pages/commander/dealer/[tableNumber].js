@@ -724,8 +724,8 @@ export default function DealerTablet() {
       }
       const d = apiData(json);
       const actionLabels = {
-        pause: `${player.player_name} Timer Paused`,
-        resume: `${player.player_name} Timer Resumed`,
+        pause: player.is_untimed_seat ? `${player.player_name} Marked Away` : `${player.player_name} Timer Paused`,
+        resume: player.is_untimed_seat ? `${player.player_name} Back In Play` : `${player.player_name} Timer Resumed`,
         meal_break: `${player.player_name} On 30-Min Meal Break`,
         missed_blinds: `Missed Blind #${d.missed_blinds_count || 1} For ${player.player_name}`,
         move: `${player.player_name} Moved To Seat ${d.to_seat || extra.target_seat}`
@@ -2127,18 +2127,19 @@ export default function DealerTablet() {
                   </button>
                 </div>
 
-                {/* Cash-Game Seat Lifecycle Controls (time-billing sessions only) */}
-                {!addTimePlayer.is_untimed_seat && (
+                {/* Cash-Game Seat Lifecycle Controls. Untimed (desk-seated) players
+                    keep their away state and missed blinds on the seat row. */}
+                {(
                 <div className="grid grid-cols-2 gap-2">
                   {isPaused ? (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'resume')} disabled={busy}
                       className="py-3 rounded-xl bg-[#31A24C]/20 border border-[#31A24C]/50 text-[#31A24C] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Play className="w-4 h-4" /> Resume Timer
+                      <Play className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Back In Play' : 'Resume Timer'}
                     </button>
                   ) : (
                     <button onClick={() => handleCashSessionAction(addTimePlayer, 'pause')} disabled={busy}
                       className="py-3 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 text-[#22D3EE] text-sm font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50">
-                      <Pause className="w-4 h-4" /> Pause Timer
+                      <Pause className="w-4 h-4" /> {addTimePlayer.is_untimed_seat ? 'Pause (Away)' : 'Pause Timer'}
                     </button>
                   )}
                   <button onClick={() => handleCashSessionAction(addTimePlayer, 'meal_break')} disabled={busy}
