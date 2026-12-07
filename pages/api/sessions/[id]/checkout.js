@@ -9,6 +9,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -97,6 +98,15 @@ export default async function handler(req, res) {
 
       // Free any seats the player occupies
       if (session.player_id) {
+        // Read which seats before emptying them, so the table-side record of
+        // the same seats can be emptied too (seating checks both).
+        const { data: heldSeats, error: heldSeatsErr } = await getSupabase()
+          .from('commander_seats')
+          .select('game_id, seat_number')
+          .eq('player_id', session.player_id)
+          .eq('status', 'occupied')
+          .limit(20);
+        if (heldSeatsErr) console.warn('Commander session checkout seat lookup warning:', heldSeatsErr?.message || heldSeatsErr);
         noteWrite(await getSupabase()
           .from('commander_seats')
           .update({
@@ -107,6 +117,8 @@ export default async function handler(req, res) {
           })
           .eq('player_id', session.player_id)
           .eq('status', 'occupied'), 'sessions/[id]/checkout:commander_seats.update');
+        noteWrite(await releaseTableSeatsForGameSeats(getSupabase(), heldSeats || []),
+          'sessions/[id]/checkout:commander_table_seats.update', { venueId: session.venue_id });
       }
 
       return res.status(200).json({

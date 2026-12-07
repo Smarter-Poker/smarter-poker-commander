@@ -66,6 +66,15 @@ const NAV_ITEMS = [
   { label: 'Settings', href: '/commander/settings', icon: Settings },
 ];
 
+// club-page-reminder:start
+// Offered to whoever runs the room, on the dashboard only, at most weekly.
+function shouldOfferClubPageReminder({ role, pathname, lastDismissed, now }) {
+  return /^(owner|manager|admin)$/i.test(role || '')
+    && /\/dashboard\/?$/.test(pathname || '')
+    && !(now - new Date(lastDismissed || 0).getTime() < 6048e5);
+}
+// club-page-reminder:end
+
 export default function CommanderLayout({ children, title }) {
   // ── Cross-tab EventBus bridge ──
   useBusBridge();
@@ -392,15 +401,17 @@ export default function CommanderLayout({ children, title }) {
 
     const checkClubPageReminder = async () => {
       try {
-        // Check if already dismissed today
-        const dismissKey = 'club_page_popup_dismissed';
-        const lastDismissed = localStorage.getItem(dismissKey);
-        if (lastDismissed) {
-          const dismissDate = new Date(lastDismissed);
-          const now = new Date();
-          // If dismissed today, skip
-          if (dismissDate.toDateString() === now.toDateString()) return;
-        }
+        // The reminder is a full-screen dialog. It used to open on every
+        // screen for every role, so a cashier mid-transaction or a floor
+        // person on the map got a marketing prompt over their work. It is a
+        // decision for whoever runs the room, asked on the dashboard only,
+        // and "Remind Me Later" means a week, not tomorrow.
+        const reminderAllowed = shouldOfferClubPageReminder({
+          role: staff.role,
+          pathname: router.pathname,
+          lastDismissed: localStorage.getItem('club_page_popup_dismissed'),
+          now: Date.now(),
+        });
 
         // Check if account is at least 1 hour old (use subscription created_at if available)
         try {
@@ -422,7 +433,7 @@ export default function CommanderLayout({ children, title }) {
         }
 
         // Show the popup
-        setShowClubPagePopup(true);
+        if (reminderAllowed) setShowClubPagePopup(true);
       } catch (e) {
         console.warn('[Commander] Club page popup check error:', e);
       }
@@ -431,7 +442,7 @@ export default function CommanderLayout({ children, title }) {
     // Delay check to not interfere with page load
     const timer = setTimeout(checkClubPageReminder, 2000);
     return () => clearTimeout(timer);
-  }, [staff]);
+  }, [staff, router.pathname]);
 
   const dismissClubPagePopup = () => {
     setShowClubPagePopup(false);

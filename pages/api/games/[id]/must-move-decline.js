@@ -16,6 +16,7 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -132,9 +133,11 @@ export default async function handler(req, res) {
       } else if (policy === 'cash_out') {
         noteWrite(await supabase
           .from('commander_seats')
-          .update({ status: 'empty', away_since: null })
+          .update({ status: 'empty', away_since: null, player_id: null, player_name: null, buyin_amount: null, seated_at: null })
           .eq('id', declined.id)
           .eq('game_id', game.id), 'games/[id]/must-move-decline:commander_seats.update');
+        noteWrite(await releaseTableSeatsForGameSeats(supabase, [{ game_id: game.id, seat_number: declined.seat_number }]),
+          'games/[id]/must-move-decline:commander_table_seats.update', { venueId: game.venue_id });
       } else if (policy === 'lock_seat') {
         noteWrite(await supabase
           .from('commander_seats')
