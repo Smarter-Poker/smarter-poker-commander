@@ -18,6 +18,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from './payout';
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { advanceOverdueLevel } from './clock';
 
 let _supabase = null;
 function getSupabase() {
@@ -270,6 +271,18 @@ export default async function handler(req, res) {
       // Venue scope: this payload is the whole floor - every player name,
       // chip count, seat and the alternate queue.
       if (denyCrossVenue(res, _g, tournament)) return;
+
+      // A level nobody ended (no clock screen open) is ended here, so the
+      // director working on Players or Payouts never sits at 0:00.
+      if (await advanceOverdueLevel(tournament)) {
+        const { data: fresh, error: freshErr } = await getSupabase()
+          .from('commander_tournaments')
+          .select('status, current_level, settings')
+          .eq('id', tournamentId)
+          .maybeSingle();
+        if (freshErr) console.warn('[floor-view] Reload after level advance failed:', freshErr.message);
+        if (fresh) Object.assign(tournament, fresh);
+      }
 
       let entriesResult = entriesRes;
       if (entriesResult.error && isMissingColumn(entriesResult.error)) {

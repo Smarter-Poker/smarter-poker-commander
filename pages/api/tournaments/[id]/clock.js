@@ -179,6 +179,81 @@ function claimClockBackfill(tournamentId) {
   return true;
 }
 
+// SERVER-SIDE LEVEL ADVANCE (2026-12-06).
+// A level used to end only when a browser said so: the TV clock screen or the
+// Tournament Director's clock screen called `next_level` at 0:00. With neither
+// open (TV asleep, director working on the Players screen) the clock sat at
+// 0:00 and the level never changed - seen for 22 minutes on the review room.
+// Any read of the clock now advances an overdue level itself. The grace period
+// leaves an open screen the first move, so its sounds and animation still lead.
+const SERVER_ADVANCE_GRACE_MS = 10 * 1000;
+const SERVER_ADVANCE_CLAIM_TTL_MS = 30 * 1000;
+const _serverAdvanceAt = new Map();
+function claimServerAdvance(tournamentId, level) {
+  const key = `${tournamentId}:${level}`;
+  const now = Date.now();
+  const last = _serverAdvanceAt.get(key);
+  if (last && now - last < SERVER_ADVANCE_CLAIM_TTL_MS) return false;
+  if (_serverAdvanceAt.size > 500) _serverAdvanceAt.clear();
+  _serverAdvanceAt.set(key, now);
+  return true;
+}
+
+/** True when a running level ended more than the grace period ago. */
+export function serverAdvanceDue({ status, clockState, levelDurationMs, nowMs, graceMs = SERVER_ADVANCE_GRACE_MS }) {
+  if (!['running', 'final_table'].includes(status)) return false;
+  if (!clockState || !clockState.isRunning || !clockState.levelStartedAt) return false;
+  if (!(Number(levelDurationMs) > 0)) return false;
+  const startedMs = new Date(clockState.levelStartedAt).getTime();
+  if (!Number.isFinite(startedMs)) return false;
+  const elapsed = nowMs - startedMs - (Number(clockState.pausedDuration) || 0);
+  return elapsed >= Number(levelDurationMs) + graceMs;
+}
+
+// Runs the normal `next_level` action (blinds pushed to tables, auto-break
+// check, audit entry) as the system. `from_level` makes it a no-op if a screen
+// advanced the level in the meantime.
+async function serverAdvanceLevel(tournament, fromLevel) {
+  const capture = {
+    statusCode: 200,
+    body: null,
+    headersSent: false,
+    setHeader() { return this; },
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; this.headersSent = true; return this; },
+  };
+  const systemReq = {
+    method: 'POST',
+    headers: {},
+    query: { id: tournament.id },
+    body: { action: 'next_level', from_level: fromLevel, server_auto: true },
+  };
+  const systemStaff = { id: null, venue_id: tournament.venue_id, role: 'system', name: 'Clock Auto-Advance' };
+  await handleClockAction(systemReq, capture, tournament.id, systemStaff);
+  return capture.statusCode === 200 && capture.body?.success !== false;
+}
+
+/**
+ * For other routes that read the clock (the Tournament Director's floor view):
+ * ends an overdue level the same way. Returns true when it advanced.
+ */
+export async function advanceOverdueLevel(tournament, nowMs = Date.now()) {
+  if (!tournament?.id) return false;
+  const structure = parseBlindStructure(tournament.blind_structure);
+  const level = tournament.current_level || 0;
+  const row = structure[level];
+  const clockState = tournament.settings?.clock_state || null;
+  const levelDurationMs = (row?.duration ?? row?.duration_minutes ?? 0) * 60 * 1000;
+  if (!serverAdvanceDue({ status: tournament.status, clockState, levelDurationMs, nowMs })) return false;
+  if (!claimServerAdvance(tournament.id, level)) return false;
+  try {
+    return await serverAdvanceLevel(tournament, level);
+  } catch (err) {
+    console.warn('[clock.js] Server level advance skipped:', err?.message || err);
+    return false;
+  }
+}
+
 // Auth: GET is PUBLIC (live clock page); POST clock actions require STAFF_WRITE.
 export default async function handler(req, res) {
   try {
@@ -218,7 +293,7 @@ export default async function handler(req, res) {
   }
 }
 
-async function getClockState(req, res, tournamentId) {
+async function getClockState(req, res, tournamentId, alreadyAdvanced = false) {
   try {
     // This is the live clock. clock.timeRemaining is recomputed from Date.now()
     // on every request, so an ETag would change on essentially every poll and
@@ -325,6 +400,18 @@ async function getClockState(req, res, tournamentId) {
           : 0;
 
       timeRemaining = Math.max(0, levelDuration - elapsed);
+
+      // Nobody ended this level: end it here, then answer with the new level.
+      if (!alreadyAdvanced
+          && serverAdvanceDue({ status: tournament.status, clockState, levelDurationMs: levelDuration, nowMs: serverNowMs })
+          && claimServerAdvance(tournamentId, currentLevel)) {
+        try {
+          const advanced = await serverAdvanceLevel(tournament, currentLevel);
+          if (advanced) return getClockState(req, res, tournamentId, true);
+        } catch (advanceErr) {
+          console.warn('[clock.js] Server level advance skipped:', advanceErr?.message || advanceErr);
+        }
+      }
     }
 
     const remainingSeconds = Math.floor(timeRemaining / 1000);
