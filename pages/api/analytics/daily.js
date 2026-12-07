@@ -16,7 +16,7 @@ import {
   isDateKey,
   zonedParts,
 } from '../../../src/lib/commander/businessDate';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 
 let _supabase = null;
 function getSupabase() {
@@ -123,8 +123,8 @@ async function getDailyAnalytics(req, res, staff) {
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-    const today = businessDateKey(new Date(), timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+    const today = businessDateKey(new Date(), timeZone, rolloverHour);
 
     let query = getSupabase()
       .from('commander_analytics_daily')
@@ -229,9 +229,9 @@ async function calculateDailyAnalytics(req, res, staff) {
       return res.status(400).json({ success: false, error: 'Invalid Date Format' });
     }
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
-    const targetDate = isDateKey(date) ? date : businessDateKey(new Date(), timeZone);
-    const day = businessDayRange(targetDate, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venue_id);
+    const targetDate = isDateKey(date) ? date : businessDateKey(new Date(), timeZone, rolloverHour);
+    const day = businessDayRange(targetDate, timeZone, rolloverHour);
     const dayEndMs = Math.min(new Date(day.end).getTime(), Date.now());
 
     const sb = getSupabase();

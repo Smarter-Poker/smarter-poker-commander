@@ -11,7 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
-import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 
 let _supabase = null;
@@ -53,9 +53,9 @@ export default async function handler(req, res) {
     }
     if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Daily Report')) return;
 
-    const timeZone = await fetchVenueTimeZone(getSupabase(), venueId);
-    const reportDate = isDateKey(date) ? date : businessDateKey(new Date(), timeZone);
-    const day = businessDayRange(reportDate, timeZone);
+    const { timeZone, rolloverHour } = await fetchVenueBusinessContext(getSupabase(), venueId);
+    const reportDate = isDateKey(date) ? date : businessDateKey(new Date(), timeZone, rolloverHour);
+    const day = businessDayRange(reportDate, timeZone, rolloverHour);
     if (!day) {
       return res.status(400).json({ success: false, error: 'Invalid Report Date' });
     }

@@ -10,7 +10,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPalette';
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
-import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
+import { clearVenueTimeZoneCache, clearVenueRolloverCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
@@ -583,6 +583,7 @@ export default async function handler(req, res) {
           return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
         }
         clearVenueSettingsCache(staff.venue_id);
+        clearVenueRolloverCache(staff.venue_id);
 
         // Optional venue profile update (scoped strictly to staff.venue_id)
         let updatedVenue = null;

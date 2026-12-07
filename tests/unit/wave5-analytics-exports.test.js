@@ -43,6 +43,10 @@ vi.mock('../../src/lib/apiErrorHandler', () => ({
 
 vi.mock('../../src/lib/commander/venueTimeZone', () => ({
   fetchVenueTimeZone: async () => 'America/Chicago',
+  fetchVenueRolloverHour: async () => 0,
+  fetchVenueBusinessContext: async () => ({ timeZone: "America/Chicago", rolloverHour: 0 }),
+  clearVenueRolloverCache: () => {},
+  clearVenueTimeZoneCache: () => {},
 }));
 
 vi.mock('../../src/lib/supabaseServerClient', () => ({
