@@ -14,6 +14,9 @@ import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
 import { emailConfigured } from '../../src/lib/commander/emailSender';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
+import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../src/lib/commander/staffAudit';
+import { normalizeGameRateOverrides, clearVenueSettingsCache } from '../../src/lib/commander/venueSettings';
 import {
   VENUE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
@@ -183,6 +186,15 @@ function validateSettingsPayload(updates) {
     }
   }
 
+  if (updates.game_rate_overrides !== undefined && updates.game_rate_overrides !== null
+    && typeof updates.game_rate_overrides !== 'object') {
+    return 'Per-Game Rate Overrides Must Be A List';
+  }
+
+  if (updates.floor_call_types !== undefined && !Array.isArray(updates.floor_call_types)) {
+    return 'Floor Call Categories Must Be A List';
+  }
+
   if (updates.dual_custody_threshold !== undefined && updates.dual_custody_threshold !== null) {
     const threshold = Number(updates.dual_custody_threshold);
     if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100000) {
@@ -271,6 +283,55 @@ function hydrateExtendedSettings(row) {
   };
 }
 
+// Money and owner-only values every room keeps in its settings row. The
+// Settings screen (owner/manager) needs them; nobody else does, and a dealer's
+// tablet session used to receive the cage vault, every player box balance and
+// the jackpot ledger with the room's call timeout (wave-2 QA D-4).
+export const MANAGER_ONLY_SETTINGS_KEYS = [
+  'player_boxes',
+  'jackpot_pools',
+  'eod_digest_recipients',
+  'owner_report_emails',
+  'owner_email_reports_enabled',
+  'dual_approval_thresholds',
+  'sponsor_slides',
+  'tv_takeover',
+  'sms_seat_call_template',
+  'sms_timeout_template',
+  'updated_by',
+];
+
+/** The settings a role may read. Managers get everything. */
+export function settingsForRole(data, staff) {
+  if (hasRole(staff, MANAGER_ROLES)) return data;
+  const out = { ...data };
+  for (const k of MANAGER_ONLY_SETTINGS_KEYS) delete out[k];
+  if (out.desk_customization && typeof out.desk_customization === 'object') {
+    // tc_config holds the vault state, chip fills, drop reconciliations and
+    // player markers. Desk colours and the interest list stay.
+    const { tc_config: _tc, tax_payer: _tax, ...desk } = out.desk_customization;
+    out.desk_customization = desk;
+  }
+  return out;
+}
+
+/**
+ * The interest list on the waitlist desk (desk_customization.gameTypes) is the
+ * one setting the desk roles write. Floor used to get 403 on Add Game because
+ * every settings write was manager-only (wave-2 QA A9/A11).
+ * Returns the cleaned list, or null when the body is not an interest-list-only
+ * change.
+ */
+export function interestListOnlyUpdate(updates) {
+  const keys = Object.keys(updates || {}).filter((k) => updates[k] !== undefined);
+  if (keys.length !== 1 || keys[0] !== 'desk_customization') return null;
+  const desk = updates.desk_customization;
+  if (!desk || typeof desk !== 'object' || !Array.isArray(desk.gameTypes)) return null;
+  return [...new Set(desk.gameTypes
+    .map((g) => String(g || '').trim().slice(0, 60))
+    .filter(Boolean))].slice(0, 60);
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -281,8 +342,22 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.read)) return;
     }
 
-    const staff =
-      req.method === 'GET' ? await guardStaff(req, res) : await guardManager(req, res);
+    let staff;
+    let interestListOnly = null;
+    if (req.method === 'GET') {
+      staff = await guardStaff(req, res);
+    } else if (req.method === 'PUT') {
+      interestListOnly = interestListOnlyUpdate(req.body && typeof req.body === 'object' ? req.body : {});
+      staff = interestListOnly ? await guardStaff(req, res) : await guardManager(req, res);
+      if (staff && interestListOnly && !hasRole(staff, WAITLIST_ROLES)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Changing The Interest List Is Not Available For Your Role' },
+        });
+      }
+    } else {
+      staff = await guardManager(req, res);
+    }
     if (!staff) return;
 
     const supabase = getSupabase();
@@ -317,10 +392,10 @@ export default async function handler(req, res) {
 
         return res.status(200).json({
           success: true,
-          data: {
+          data: settingsForRole({
             ...hydrated,
             venue_profile: formatVenueProfile(venueRow, staff.venue_id),
-          },
+          }, staff),
         });
       }
 
@@ -367,7 +442,12 @@ export default async function handler(req, res) {
       }
 
       if (req.method === 'PUT') {
-        const updates = req.body && typeof req.body === 'object' ? req.body : {};
+        let updates = req.body && typeof req.body === 'object' ? req.body : {};
+        // Desk roles below manager change the interest list and nothing else;
+        // desk colours and every other setting stay with owner/manager.
+        if (interestListOnly && !hasRole(staff, MANAGER_ROLES)) {
+          updates = { desk_customization: { gameTypes: interestListOnly } };
+        }
 
         // SECURITY P0: ONLY venue owner may modify security_gate_enabled
         if (updates.security_gate_enabled !== undefined && staff.role !== 'owner') {
@@ -446,6 +526,21 @@ export default async function handler(req, res) {
               nextTcConfig[extKey] = normalizeDualApprovalThresholds(updates[extKey]);
               continue;
             }
+            if (extKey === 'game_rate_overrides') {
+              // A list or an object keyed by game both save (an object used to
+              // save as an empty list, D-16).
+              nextTcConfig[extKey] = normalizeGameRateOverrides(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'floor_call_types') {
+              const list = Array.isArray(updates[extKey]) ? updates[extKey] : [];
+              const seen = new Set();
+              nextTcConfig[extKey] = list
+                .map((t) => String(t || '').trim().slice(0, 40))
+                .filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()))
+                .slice(0, 30);
+              continue;
+            }
             if (extKey === 'owner_email_reports_enabled') {
               nextTcConfig[extKey] = updates[extKey] !== false;
               continue;
@@ -487,6 +582,7 @@ export default async function handler(req, res) {
         if (error || !data) {
           return res.status(500).json({ success: false, error: 'Failed To Upsert Settings' });
         }
+        clearVenueSettingsCache(staff.venue_id);
 
         // Optional venue profile update (scoped strictly to staff.venue_id)
         let updatedVenue = null;
@@ -527,10 +623,10 @@ export default async function handler(req, res) {
 
         return res.status(200).json({
           success: true,
-          data: {
+          data: settingsForRole({
             ...hydrateExtendedSettings(data),
             ...(updatedVenue ? { venue_profile: updatedVenue } : {}),
-          },
+          }, staff),
         });
       }
 

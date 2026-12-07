@@ -38,6 +38,7 @@ import { busEmit } from '../../src/engine/EventBus';
 import PageHelp from '../../src/components/commander/shared/PageHelp';
 import useClientNow from '../../src/hooks/useClientNow';
 import { apiData, asArray } from '../../src/lib/commander/apiShape';
+import useEscapeToClose from '../../src/hooks/useEscapeToClose';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -341,6 +342,8 @@ export default function PrintStation() {
 
   // Quick-Print Table Captain Suite modals
   const [quickModal, setQuickModal] = useState(null); // 'cash_seat' | 'member_card' | 'w2g'
+  // Escape closes the open quick-print dialog (QA wave 2 A18).
+  useEscapeToClose([[quickModal, () => setQuickModal(null)]]);
   const [cashForm, setCashForm] = useState({ player_name: '', game_type: 'NLH', stakes: '$1/$2', table_number: '1', seat_number: '1', from_table: '', buyin_amount: '' });
   const [membersList, setMembersList] = useState([]);
   const [memberSearch, setMemberSearch] = useState('');
@@ -1488,7 +1491,7 @@ export default function PrintStation() {
 
         {/* ─── Quick-Print Modals ─────────────────────────────────── */}
         {quickModal === 'cash_seat' && (
-          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
             <form onSubmit={handlePrintCashSeat} onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-white">Print Cash Game Seat Slip</h2>
@@ -1564,7 +1567,7 @@ export default function PrintStation() {
         )}
 
         {quickModal === 'member_card' && (
-          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
             <div onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-white">Print Member Club Card With QR</h2>
@@ -1604,7 +1607,7 @@ export default function PrintStation() {
         )}
 
         {quickModal === 'w2g' && (
-          <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
+          <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setQuickModal(null)}>
             <div onClick={e => e.stopPropagation()} className="bg-[#0A1829] border border-[#445E77] rounded-2xl w-full max-w-md p-5 space-y-3 max-h-[85vh] flex flex-col">
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-white">Print IRS Form W-2G Tax Receipt</h2>

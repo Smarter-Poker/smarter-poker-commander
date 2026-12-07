@@ -8,6 +8,7 @@ import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { diffDaysKeys, isDateKey } from '../../../../../src/lib/commander/businessDate';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { isSeedListing } from '../../../../../src/lib/commander/marketplaceSeed';
 
 let _supabase = null;
 function getSupabase() {
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
         .eq('id', id)
         .maybeSingle();
 
-      if (equipError || !equipment) {
+      if (equipError || !equipment || isSeedListing(equipment.id)) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Equipment Not Found' }
@@ -151,7 +152,8 @@ export default async function handler(req, res) {
       }
 
       // Best-effort notification to the equipment owner (non-fatal)
-      if (equipment.vendor_id) {
+      // Only the account that listed this equipment is notified (D-12).
+      if (equipment.vendor_id && !isSeedListing(equipment.id)) {
         const { error: notifError } = await getSupabase()
           .from('commander_notifications')
           .insert({

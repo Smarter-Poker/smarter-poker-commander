@@ -235,7 +235,14 @@ describe('Wave L.1 — Table-Change Seat-Preference Board & Pre-Waitlist Priorit
 
 describe('Wave L.2 — Live Per-Table House Rules & Zero-PII Public Displays', () => {
   it('defines canonical TABLE_HOUSE_RULE_OPTIONS and sanitizes/normalizes rule maps cleanly', () => {
+    // QA wave 2 (2026-12-07): the dealer and table tablet chips are rule
+    // keys too; without them every chip tap answered 400.
     expect(TABLE_HOUSE_RULE_OPTIONS).toEqual({
+      straddle: 'Straddle',
+      bomb_pots: 'Bomb Pots',
+      run_it_twice: 'Run It Twice',
+      kill_pot: 'Kill Pot',
+      no_chop: 'No Chop',
       mississippi_straddle: 'Mississippi Straddle',
       double_board_bomb_pot: 'Double-Board Bomb Pot',
       seven_two_game: '7-2 Bounty Game',

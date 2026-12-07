@@ -638,6 +638,7 @@ export default function DealersPage() {
     }
   }, [router]);
 
+  const [rosterVersion, setRosterVersion] = useState(0);
   const fetchAll = useCallback(async (signal) => {
     if (!venueId) return;
     const sigOpt = signal instanceof AbortSignal ? { signal } : {};
@@ -676,6 +677,9 @@ export default function DealersPage() {
         const rList = asArray(rPayload.rotations).length > 0 ? asArray(rPayload.rotations) : asArray(rotationsJson?.data);
         setRotations(rList);
       }
+      // The push schedule panel reloads with the roster, so a deleted or
+      // archived dealer leaves the Active Rotation String at once (D-11).
+      setRosterVersion((v) => v + 1);
     } catch (err) {
       if (err?.name === 'AbortError') return;
       console.warn('Fetch dealers data failed:', err);
@@ -1039,7 +1043,7 @@ export default function DealersPage() {
               }}
             />
           )}
-          {venueId && <DealerRotationSchedulePanel venueId={venueId} />}
+          {venueId && <DealerRotationSchedulePanel venueId={venueId} refreshKey={rosterVersion} />}
           {loadError ? (
             <LoadError message={loadError} onRetry={() => fetchAll()} />
           ) : activeTab === 'dealers' ? (

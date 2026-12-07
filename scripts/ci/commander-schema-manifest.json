@@ -1403,7 +1403,10 @@
       "venue_id": "number"
     },
     "commander_table_seats": {
+      "away_since": "string | null",
+      "away_status": "string | null",
       "member_id": "string | null",
+      "missed_blinds": "number",
       "player_name": "string | null",
       "seat_number": "number",
       "seated_at": "string | null",

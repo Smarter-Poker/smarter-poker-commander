@@ -9,6 +9,8 @@ import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../../src/lib/commander/audit';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../../src/lib/commander/smsSafety';
+import { loadVenueSettings } from '../../../../src/lib/commander/venueSettings';
+import { planSeatCallNotifications } from '../../../../src/lib/commander/seatCallNotify';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 
@@ -209,11 +211,24 @@ export default async function handler(req, res) {
         }
       } catch { /* fallback to default */ }
 
+      // Settings: SMS on/off, cooldown and template; push on/off (D-8).
+      // entry is the row as it was BEFORE this call, so last_called_at is the
+      // previous call and drives the cooldown.
+      const plan = planSeatCallNotifications({
+        settings: await loadVenueSettings(entry.venue_id, getSupabase()),
+        entry,
+        venueName: entry.poker_venues?.name || 'The Venue',
+        timeoutMinutes,
+        requestSms: notify_sms !== false,
+        requestPush: notify_push !== false,
+      });
+
       // Send notifications (honoring table_number when calling from Open Cash Game or Desk)
       const notifications = [];
       const tablePhrase = resolvedTableNumber !== null ? ` At Table ${resolvedTableNumber}` : '';
       const notificationMessage = message ||
         `${isRecall ? 'Reminder: ' : ''}Your Seat Is Ready${tablePhrase} At ${entry.poker_venues?.name || 'The Venue'} For ${entry.stakes} ${(entry.game_type || '').toUpperCase()}. Please Check In Within ${timeoutMinutes} Minutes.`;
+      const smsMessage = message || `${isRecall ? 'Reminder: ' : ''}${plan.smsBody}${tablePhrase ? ` (${tablePhrase.trim()})` : ''}`;
 
       if (entry.player_id || entry.player_phone) {
         const notificationData = {
@@ -234,11 +249,12 @@ export default async function handler(req, res) {
         };
 
         // SMS notification via Twilio
-        if (notify_sms && entry.player_phone && entry.poker_venues?.auto_text_enabled !== false) {
+        if (plan.sendSms && entry.player_phone && entry.poker_venues?.auto_text_enabled !== false) {
           const { data: smsNotification, error: smsError } = await getSupabase()
             .from('commander_notifications')
             .insert({
               ...notificationData,
+              message: smsMessage,
               channel: 'sms'
             })
             .select()
@@ -249,7 +265,7 @@ export default async function handler(req, res) {
 
             const smsResult = (await isSmsNumberSuppressed(getSupabase(), entry.player_phone))
               ? { success: false, suppressed: true, error: 'number refused by the carrier (suppressed)' }
-              : await sendTwilioSMS(entry.player_phone, notificationMessage);
+              : await sendTwilioSMS(entry.player_phone, smsMessage);
 
             const { error: smsUpdErr } = await getSupabase()
               .from('commander_notifications')
@@ -268,7 +284,7 @@ export default async function handler(req, res) {
         }
 
         // Push notification via OneSignal
-        if (notify_push && entry.player_id) {
+        if (plan.sendPush && entry.player_id) {
           const { data: pushNotification, error: pushError } = await getSupabase()
             .from('commander_notifications')
             .insert({
@@ -334,7 +350,7 @@ export default async function handler(req, res) {
 
       // Native WebPush delivery (non-blocking — reaches walk-in SMS waitlist status subscribers too)
       let webPushSent = 0;
-      if (notify_push) {
+      if (plan.sendPush) {
         try {
           const wpRes = await sendWebPushToPlayer(getSupabase(), {
             venueId: entry.venue_id,

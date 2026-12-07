@@ -177,7 +177,7 @@ function resolveEntrySource(entry) {
   if (tagMatch) return tagMatch[1].toLowerCase();
   if (/\[TC:/i.test(notes)) return 'table_change';
   const raw = String(entry?.signup_method || 'walk_in').toLowerCase();
-  if (raw === 'staff' || raw === 'kiosk') return 'walk_in';
+  if (raw === 'staff') return 'walk_in';
   return raw;
 }
 
@@ -193,6 +193,8 @@ function getSourceBadgeMeta(source) {
       return { label: 'App', bg: 'rgba(16,185,129,0.18)', border: '#10B981', color: '#4ADE80' };
     case 'web':
       return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#3B82F6', color: '#93C5FD' };
+    case 'kiosk':
+      return { label: 'Kiosk', bg: 'rgba(34,211,238,0.14)', border: '#22D3EE', color: '#86DAFF' };
     default:
       return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
   }
@@ -200,7 +202,14 @@ function getSourceBadgeMeta(source) {
 
 function cleanDisplayNotes(notes) {
   if (!notes || typeof notes !== 'string') return '';
-  return notes.replace(/\[SOURCE:[^\]]+\]/gi, '').trim();
+  // Machine tags ([SOURCE:..], [TC:..], arrival-hold and self-action markers)
+  // drive badges; the operator sees only the human part of the note.
+  return notes
+    .replace(/\[(SOURCE|TC):[^\]]+\]/gi, '')
+    .replace(/\[Table Break\]\s*/gi, 'Table Break: ')
+    .replace(/\[(Arrival Hold Expired|Player Self-Pass|On My Way[^\]]*)\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function formatCountdownMMSS(remainingMs) {
@@ -642,7 +651,7 @@ export default function WaitlistDesk() {
     }
   };
 
-  const handleSeat = async (entry, tableObj, seatNumber) => {
+  const handleSeat = async (entry, tableObj, seatNumber, { moveExisting = false } = {}) => {
     if (actionLock) return;
     const tableNumber = typeof tableObj === 'object' ? tableObj.table_number : tableObj;
     const tableId = typeof tableObj === 'object' ? tableObj.id : undefined;
@@ -656,10 +665,20 @@ export default function WaitlistDesk() {
           table_number: tableNumber,
           table_id: tableId,
           seat_number: seatNumber,
-          clear_other_lists: true
+          clear_other_lists: true,
+          ...(moveExisting ? { move_existing: true } : {})
         })
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json?.error?.code === 'PLAYER_ALREADY_SEATED' && json.error.table_number && !moveExisting) {
+        // One player, one seat: offer to move them instead of seating twice.
+        requestConfirm(
+          `${extractApiError(json, 'Player Is Already Seated')}. Move Them To Table ${tableNumber} Seat ${seatNumber}? If This Is A Different Person, Cancel And Add A Last Initial Or Phone Number.`,
+          () => handleSeat(entry, tableObj, seatNumber, { moveExisting: true }),
+          { confirmLabel: 'Move Player', cancelLabel: 'Cancel', variant: 'info' }
+        );
+        return;
+      }
       if (!res.ok || !json.success) {
         showBanner('none', `Seat Failed: ${extractApiError(json, `Request Failed (${res.status})`)}`);
         await fetchData();
@@ -994,7 +1013,6 @@ export default function WaitlistDesk() {
               venue_id: staffData?.venue_id,
               table_number: tableNumInt || tn,
               table_name: `Table ${tn}`,
-              max_seats: 9,
               game_type: gt,
               stakes: st
             })
@@ -1628,9 +1646,11 @@ export default function WaitlistDesk() {
                         const isRemoteHold = (source === 'web' || source === 'call_in' || source === 'phone') && !isCheckedIn;
                         const displayNote = cleanDisplayNotes(entry.notes);
 
-                        // Call-In / Web arrival hold countdown (60 min)
-                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.created_at
-                          ? (new Date(entry.created_at).getTime() + 60 * 60 * 1000) - nowMs
+                        // Call-In / Phone / Web arrival hold: the server sets
+                        // hold_expires_at from the room's hold length and
+                        // expires the hold for real on the next refresh.
+                        const arrivalRemainingMs = isRemoteHold && nowMs && entry.hold_expires_at
+                          ? new Date(entry.hold_expires_at).getTime() - nowMs
                           : null;
                         const isArrivalExpired = arrivalRemainingMs !== null && arrivalRemainingMs <= 0;
 

@@ -7,6 +7,8 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange } from '../../src/lib/commander/businessDate';
@@ -161,6 +163,9 @@ export default async function handler(req, res) {
 
     const _g = await guardStaff(req, res);
     if (!_g) return;
+    // Shift Handoff is a floor/manager screen and carries the cage snapshot:
+    // cashier and dealer sessions are refused (wave-2 QA D-4).
+    if (denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Shift Handoff')) return;
 
     if (req.method === 'POST') return createHandoff(req, res, _g);
     if (req.method === 'GET') return listHandoffs(req, res, _g);
@@ -252,6 +257,19 @@ async function createHandoff(req, res, staff) {
       .maybeSingle();
 
     if (error) throw error;
+
+    await recordStaffAction({
+      staff,
+      req,
+      category: 'shift_handoff',
+      action: 'create',
+      targetType: 'commander_shift_handoffs',
+      targetId: handoff?.id,
+      targetName: 'Shift Handoff',
+      changes: { outgoing: insertRow.outgoing_staff_name, incoming: insertRow.incoming_staff_name, cash_drawer_count: parsedDrawer },
+      message: `Shift Handoff Filed By ${insertRow.outgoing_staff_name}`,
+      detail: insertRow.incoming_staff_name ? `To ${insertRow.incoming_staff_name}` : '',
+    });
 
     return res.status(201).json({ success: true, data: { handoff: normalizeHandoff(handoff) } });
   } catch (error) {
@@ -401,6 +419,18 @@ async function acknowledgeHandoff(req, res, staff) {
         error: { code: 'ALREADY_ACKNOWLEDGED', message: 'Handoff Already Acknowledged' },
       });
     }
+
+    await recordStaffAction({
+      staff,
+      req,
+      category: 'shift_handoff',
+      action: 'acknowledge',
+      targetType: 'commander_shift_handoffs',
+      targetId: handoff_id,
+      targetName: 'Shift Handoff',
+      changes: { incoming: verifiedIncomingName },
+      message: `Shift Handoff Acknowledged By ${verifiedIncomingName}`,
+    });
 
     return res.status(200).json({ success: true, data: { handoff: normalizeHandoff(handoff) } });
   } catch (error) {

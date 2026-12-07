@@ -37,8 +37,11 @@ describe('locked kiosk', () => {
     expect(kiosk).toMatch(/params\.get\('lock'\) === '1'\) window\.localStorage\.setItem\('commander_kiosk_locked', '1'\)/);
     expect(kiosk).toMatch(/\{kioskLocked && \(\s*<InlineStyle css=\{`\.standalone-approved-header, \[data-page-image-header\] \{ pointer-events: none !important; \}`\} \/>/);
   });
-  it('the header stays visible and ?lock=0 releases the device', () => {
+  it('the header stays visible and ?lock=0 asks the server (Kiosk Exit PIN) before releasing the device', () => {
     expect(kiosk).not.toMatch(/kioskLocked[\s\S]{0,200}display: none/);
-    expect(kiosk).toMatch(/params\.get\('lock'\) === '0'\) window\.localStorage\.removeItem\('commander_kiosk_locked'\)/);
+    // wave-2 QA D-8: ?lock=0 no longer unlocks on its own.
+    expect(kiosk).not.toMatch(/params\.get\('lock'\) === '0'\) window\.localStorage\.removeItem/);
+    expect(kiosk).toMatch(/params\.get\('lock'\) === '0' && locked\) tryUnlock\(''\)/);
+    expect(kiosk).toMatch(/\/api\/commander\/settings\/kiosk-exit/);
   });
 });

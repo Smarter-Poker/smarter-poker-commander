@@ -46,6 +46,13 @@ function safeNullableNumber(val) {
 }
 
 const PUBLIC_HOUSE_RULE_LABELS = {
+  // The dealer and table tablet chips (QA wave 2, 2026-12-07: every chip
+  // tap answered 400 because these keys were not accepted).
+  straddle: 'Straddle',
+  bomb_pots: 'Bomb Pots',
+  run_it_twice: 'Run It Twice',
+  kill_pot: 'Kill Pot',
+  no_chop: 'No Chop',
   mississippi_straddle: 'Mississippi Straddle',
   double_board_bomb_pot: 'Double-Board Bomb Pot',
   seven_two_game: '7-2 Bounty Game',

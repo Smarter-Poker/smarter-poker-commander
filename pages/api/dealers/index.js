@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -90,6 +91,12 @@ export default async function handler(req, res) {
       if (error || !data) {
         return res.status(500).json({ success: false, error: 'Failed To Create Dealer' });
       }
+      await recordStaffAction({
+        staff, req, category: 'dealer', action: 'create',
+        targetType: 'commander_dealers', targetId: data.id, targetName: data.name,
+        changes: { name: data.name, skill_level: data.skill_level, certified_games: data.certified_games },
+        message: `Dealer Added: ${data.name}`,
+      });
       return res.status(201).json({ success: true, data: { dealer: data } });
     }
 

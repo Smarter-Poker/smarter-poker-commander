@@ -199,7 +199,8 @@ export default function PlayerCheckIn() {
       if (res.status === 401) {
         setJoinNotice({
           type: 'info',
-          text: 'Sign In To Smarter.Poker Or Visit The Kiosk To Join This Waitlist.'
+          text: 'Sign In To Smarter.Poker Or Visit The Kiosk To Join This Waitlist.',
+          signIn: true
         });
         return;
       }
@@ -489,6 +490,14 @@ export default function PlayerCheckIn() {
                     : 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
               }`}>
                 {joinNotice.text}
+                {joinNotice.signIn && code && (
+                  <a
+                    href={`https://smarter.poker/auth/login?redirect=${encodeURIComponent(`/commander/check-in/${code}`)}`}
+                    className="block mt-2 text-center py-2 rounded-lg bg-[#1981EC] text-white text-sm font-bold"
+                  >
+                    Sign In To Join
+                  </a>
+                )}
               </div>
             )}
 

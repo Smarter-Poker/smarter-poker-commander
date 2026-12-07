@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { expireRemoteHolds, withHoldExpiry } from '../../../src/lib/commander/remoteHold';
 
 let _supabase = null;
 function getSupabase() {
@@ -22,6 +23,7 @@ function getSupabase() {
 }
 
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 const ALLOWED_SIGNUP_METHODS = new Set([
   'walk_in', 'call_in', 'phone', 'app', 'web', 'staff', 'kiosk', 'table_change'
 ]);
@@ -60,6 +62,10 @@ export default async function handler(req, res) {
         if (denyCrossVenue(res, _authResult, { venue_id: requestedVenueId }, 'Waitlist')) return;
         const venue_id = _authResult.venue_id;
 
+        // Call-in / phone / web arrival holds expire on read (QA wave 2 A24):
+        // the desk and TV refresh this list, so no scheduler is needed.
+        const { holdMinutes } = await expireRemoteHolds(getSupabase(), venue_id);
+
         const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
         // Waitlist History (Table Captain "history restore"): names removed,
         // passed or timed out in the last 24 hours, newest first, so the desk
@@ -93,7 +99,7 @@ export default async function handler(req, res) {
           });
         }
 
-        return res.status(200).json({ success: true, data: data || [] });
+        return res.status(200).json({ success: true, data: withHoldExpiry(data, holdMinutes), hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({
@@ -155,7 +161,7 @@ export default async function handler(req, res) {
       // Verify venue exists and has Commander enabled
       const { data: venue, error: venueError } = await getSupabase()
         .from('poker_venues')
-        .select('id, commander_enabled, name')
+        .select('id, commander_enabled, name, auto_text_enabled')
         .eq('id', venue_id)
         .maybeSingle();
 
@@ -234,6 +240,15 @@ export default async function handler(req, res) {
             }
           });
         }
+      }
+
+      // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
+      const cap = await waitlistCapacity(getSupabase(), venue_id);
+      if (cap.full) {
+        return res.status(409).json({
+          success: false,
+          error: { code: 'WAITLIST_FULL', message: `${WAITLIST_FULL_MESSAGE} (${cap.max} Names)` },
+        });
       }
 
       // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
@@ -387,7 +402,12 @@ export default async function handler(req, res) {
           // Capability for this entry's own status link (kiosk QR, printed ticket).
           status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
           position,
-          estimated_wait: estimated_wait_minutes
+          estimated_wait: estimated_wait_minutes,
+          // Whether this player will get a text when called: the room texts
+          // players and a usable phone is on file (QA wave 2 A20: the kiosk
+          // promised SMS alerts in a room with texting off).
+          sms_alerts: venue.auto_text_enabled !== false
+            && String(player_phone || '').replace(/\D/g, '').length >= 10
         }
       });
     } catch (error) {

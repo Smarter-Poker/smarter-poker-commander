@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
+import { expireRemoteHolds } from '../../../../src/lib/commander/remoteHold';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../../src/lib/commander/waitEstimate';
 
@@ -75,19 +76,10 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } });
       }
 
-      // ═══ Auto-cleanup: delete expired web entries (>1 hour, not checked in) ═══
-      try {
-        const expiryTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        const { error: cleanupErr } = await getSupabase()
-          .from('commander_waitlist')
-          .delete()
-          .eq('venue_id', venueId)
-          .eq('signup_method', 'web')
-          .eq('status', 'waiting')
-          .is('checked_in_at', null)
-          .lt('created_at', expiryTime);
-        if (cleanupErr) console.warn('[App] Waitlist cleanup warning:', cleanupErr?.message || cleanupErr);
-      } catch (cleanupErr) { console.warn('[App] Handled exception:', cleanupErr?.message || cleanupErr); }
+      // Call-in / phone / web arrival holds expire on read (QA wave 2 A24).
+      // This used to hard-DELETE web entries after a fixed hour, so the desk
+      // History drawer could not restore them and call-ins never expired.
+      await expireRemoteHolds(getSupabase(), venueId);
 
       // Get all waiting entries at venue. Sanitized column list - no player_id
       // or player_phone. Ordered by created_at so positions are stable 1..N.

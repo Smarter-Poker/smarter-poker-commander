@@ -9,6 +9,7 @@ import {
   X, Users, Clock, Play, Square, UserCheck, Bell, ExternalLink, Loader2, ShieldAlert
 } from 'lucide-react';
 import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { breakTableThenClose } from '../../../lib/commander/breakTable';
 import { broadcastChange } from '../../../lib/commander/useCommanderSync';
 
 const DEFAULT_GAME_TYPES = ['NLH', 'PLO', 'PLO5', 'Mixed', 'Limit', 'Stud', 'Razz'];
@@ -209,11 +210,17 @@ export default function FloorTableActionSheet({
 
   const handleCloseTable = () => {
     if (typeof requestConfirm === 'function') {
-      requestConfirm(
-        `Close Table ${tNum}? Active Game Will End And Players Will Be Unseated.`,
-        executeCloseTable,
-        { confirmLabel: 'Close Table', variant: 'danger' }
-      );
+      // Break the table first (QA wave 2 A22): seated players move to open
+      // seats in the same game or go to the top of its list, then it closes.
+      breakTableThenClose({
+        fetcher: commanderFetch,
+        gameId: activeGameId,
+        tableNumber: tNum,
+        confirm: requestConfirm,
+        close: executeCloseTable,
+        onError,
+        closeConfirmMessage: `Close Table ${tNum}?`,
+      });
     } else {
       executeCloseTable();
     }

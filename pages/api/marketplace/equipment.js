@@ -10,6 +10,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { SEED_EQUIPMENT_LISTING_IDS, notInList } from '../../../src/lib/commander/marketplaceSeed';
 
 let _supabase = null;
 function getSupabase() {
@@ -177,6 +178,7 @@ async function listEquipment(req, res) {
       .from('commander_equipment_rentals')
       .select('*', { count: 'exact' })
       .eq('available', true)
+      .not('id', 'in', notInList(SEED_EQUIPMENT_LISTING_IDS))
       .order('daily_rate', { ascending: true })
       .range(parsedOffset, parsedOffset + parsedLimit - 1);
 
@@ -211,6 +213,7 @@ async function listEquipment(req, res) {
       .from('commander_equipment_rentals')
       .select('category')
       .eq('available', true)
+      .not('id', 'in', notInList(SEED_EQUIPMENT_LISTING_IDS))
       .limit(100);
     if (categoriesErr) {
       console.error('[marketplace/equipment] categories lookup error:', categoriesErr.message || categoriesErr);

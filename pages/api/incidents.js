@@ -5,6 +5,8 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyUnlessRole, INCIDENT_ROLES } from '../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -155,6 +157,9 @@ export default async function handler(req, res) {
 
     try {
       if (req.method === 'GET') {
+        // The Incidents screen is for floor, security and managers; a cashier or
+        // dealer session must not read the incident book through the route.
+        if (denyUnlessRole(res, staff, INCIDENT_ROLES, 'Incident Reports')) return;
         const { venue_id, status = 'all', limit: rawLimit = '100' } = req.query;
         if (venue_id !== undefined && venue_id !== '') {
           if (denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
@@ -288,6 +293,19 @@ export default async function handler(req, res) {
         }
 
         const [enriched] = await enrichIncidents(supabase, staff.venue_id, data ? [data] : []);
+        await recordStaffAction({
+          staff,
+          req,
+          category: 'incident',
+          action: 'create',
+          targetType: 'commander_incidents',
+          targetId: data?.id,
+          targetName: `${normalizedType} Incident`,
+          changes: { incident_type: normalizedType, severity: normalizedSeverity },
+          message: `Incident Filed: ${normalizedType.replace(/_/g, ' ')} (${normalizedSeverity})`,
+          detail: storedDescription.slice(0, 200),
+          tableNumber: resolvedTableNumber,
+        });
         return res.status(201).json({ success: true, data: { incident: enriched || data } });
       }
 
