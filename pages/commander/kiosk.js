@@ -6,10 +6,10 @@
  * - Check In: Scan Player Card / Search By Name / Search By Phone (persists real DB check-in via /api/commander/members/checkin + waitlist arrival)
  * - Join Waitlist: Scan Card or Enter Name/Phone, select from live spreadable games (game-types + active tables + waitlist), shows instant Queue Position, Estimated Wait, SMS confirmation & Status QR
  * - Add Time / Buy Hours: Self-service time purchase wired to POST /api/commander/kiosk/buy-time
- * - New Member: Staff registration guidance modal
+ * - New Member: self sign-up form (player record, no membership; QA wave 2 A21)
  * - 60-second inactivity PII auto-reset back to the Welcome attract screen
  */
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 
@@ -42,6 +42,8 @@ import {
   disconnectThermalPrinter,
   printEscPosReceipt,
 } from '../../src/lib/commander/escposPrinter';
+import KioskSelfSignup from '../../src/components/commander/kiosk/KioskSelfSignup';
+import RoomAnnouncementBanner from '../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const IDLE_RESET_MS = 60 * 1000; // 60s PII auto-reset on interactive screens
 const SUCCESS_RESET_MS = 12 * 1000; // 12s auto-reset on success screen
@@ -241,6 +243,7 @@ export default function MembershipKiosk() {
   const [venueName, setVenueName] = useState('');
   const [venueId, setVenueId] = useState(null);
   const [staffHeader, setStaffHeader] = useState('');
+  const announcementHeaders = useMemo(() => (staffHeader ? { 'x-staff-session': staffHeader } : undefined), [staffHeader]);
   const [staffMissing, setStaffMissing] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [origin, setOrigin] = useState('');
@@ -417,12 +420,8 @@ export default function MembershipKiosk() {
     };
   }, [mode, reset]);
 
-  // Auto-dismiss new member popup
-  useEffect(() => {
-    if (!showNewMemberPopup) return;
-    const t = setTimeout(() => setShowNewMemberPopup(false), 10000);
-    return () => clearTimeout(t);
-  }, [showNewMemberPopup]);
+  // The New Member form clears itself after a finished sign-up (in
+  // KioskSelfSignup); a half-typed form is never closed under the player.
 
   // Fetch spreadable games: merge venue game-types + live cash tables + existing waitlist
   const fetchGames = useCallback(async () => {
@@ -1073,7 +1072,8 @@ export default function MembershipKiosk() {
               id: payload.entry?.id || payload.id || null,
               statusToken: payload.status_token || null,
               position: payload.position ?? payload.entry?.position ?? null,
-              estimatedWait: payload.estimated_wait ?? payload.entry?.estimated_wait_minutes ?? null
+              estimatedWait: payload.estimated_wait ?? payload.entry?.estimated_wait_minutes ?? null,
+              smsAlerts: payload.sms_alerts === true
             };
           }
         } else {
@@ -1091,7 +1091,8 @@ export default function MembershipKiosk() {
           estimatedWait: firstCreated?.estimatedWait || null,
           statusId: firstCreated?.id || null,
           statusToken: firstCreated?.statusToken || null,
-          smsSent: joinPhone.replace(/\D/g, '').length >= 10
+          // Only promise texts the room will actually send (QA wave 2 A20).
+          smsSent: firstCreated?.smsAlerts === true
         });
         setSuccessMsg(`${titleCase(joinName.trim())} Added To Waitlist!\n${gameList}`);
         setMode('success');
@@ -1362,6 +1363,8 @@ export default function MembershipKiosk() {
         {/* ===== HOME ATTRACT SCREEN ===== */}
         {mode === 'home' && (
           <div className="cmd-kiosk-home">
+            {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
+            {venueId && <RoomAnnouncementBanner venueId={venueId} headers={announcementHeaders} />}
             <section className="sd-panel cmd-kiosk-welcome" aria-labelledby="kiosk-welcome-title">
               {logoUrl && (
                 <img
@@ -1443,7 +1446,9 @@ export default function MembershipKiosk() {
         {/* ===== NEW MEMBER POPUP ===== */}
         {showNewMemberPopup && (
           <div
-            onClick={() => setShowNewMemberPopup(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="New Player Sign-Up"
             style={{
               position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.85)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -1454,8 +1459,9 @@ export default function MembershipKiosk() {
               onClick={e => e.stopPropagation()}
               style={{
                 background: '#0A1829', border: '2px solid rgba(34,211,238,0.4)',
-                borderRadius: '20px', padding: '44px 36px', maxWidth: '460px',
+                borderRadius: '20px', padding: '28px 22px', maxWidth: '460px',
                 width: '100%', textAlign: 'center', position: 'relative',
+                maxHeight: '92vh', overflowY: 'auto',
                 boxShadow: '0 0 40px rgba(34,211,238,0.15)'
               }}
             >
@@ -1475,26 +1481,20 @@ export default function MembershipKiosk() {
               </button>
 
               <div style={{
-                width: '76px', height: '76px', borderRadius: '50%',
+                width: '56px', height: '56px', borderRadius: '50%',
                 background: 'linear-gradient(135deg, #1981EC, #0C55C0)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                margin: '0 auto 20px'
+                margin: '0 auto 12px'
               }}>
-                <Users className="w-9 h-9 text-white" />
+                <Users className="w-7 h-7 text-white" />
               </div>
 
-              <h2 className="text-2xl font-bold text-white mb-3">Welcome!</h2>
-              <p className="text-lg text-[#F2F7FF] leading-relaxed mb-7">
-                Please See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Our'}</span> Staff To Register For Membership.
-              </p>
-
-              <button
-                type="button"
-                onClick={() => setShowNewMemberPopup(false)}
-                className="px-10 py-4 rounded-xl bg-[#132A42] border border-[#445E77] text-[#F2F7FF] text-lg font-semibold active:bg-[#1B3753]"
-              >
-                Got It
-              </button>
+              <KioskSelfSignup
+                venueId={venueId}
+                staffHeader={staffHeader}
+                venueName={displayVenueName}
+                onClose={() => setShowNewMemberPopup(false)}
+              />
             </div>
           </div>
         )}
@@ -2387,7 +2387,7 @@ export default function MembershipKiosk() {
                       <p className="text-base font-semibold text-[#22D3EE]">Not A Member Yet?</p>
                     </div>
                     <p className="text-[#F2F7FF] text-sm">
-                      Please See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Venue'}</span> Staff To Sign Up For Membership.
+                      Tap New Member On The Home Screen To Register, Or See <span className="text-[#86DAFF] font-bold">{displayVenueName || 'Venue'}</span> Staff.
                     </p>
                   </div>
                 )}

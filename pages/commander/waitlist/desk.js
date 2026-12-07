@@ -177,7 +177,7 @@ function resolveEntrySource(entry) {
   if (tagMatch) return tagMatch[1].toLowerCase();
   if (/\[TC:/i.test(notes)) return 'table_change';
   const raw = String(entry?.signup_method || 'walk_in').toLowerCase();
-  if (raw === 'staff' || raw === 'kiosk') return 'walk_in';
+  if (raw === 'staff') return 'walk_in';
   return raw;
 }
 
@@ -193,6 +193,8 @@ function getSourceBadgeMeta(source) {
       return { label: 'App', bg: 'rgba(16,185,129,0.18)', border: '#10B981', color: '#4ADE80' };
     case 'web':
       return { label: 'Web', bg: 'rgba(37,99,235,0.22)', border: '#3B82F6', color: '#93C5FD' };
+    case 'kiosk':
+      return { label: 'Kiosk', bg: 'rgba(34,211,238,0.14)', border: '#22D3EE', color: '#86DAFF' };
     default:
       return { label: 'Walk-In', bg: 'rgba(68,94,119,0.25)', border: '#445E77', color: '#BDD0E2' };
   }

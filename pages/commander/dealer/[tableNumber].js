@@ -30,6 +30,7 @@ import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import LoadError from '../../../src/components/commander/shared/LoadError';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import RoomAnnouncementBanner from '../../../src/components/commander/shared/RoomAnnouncementBanner';
 
 const TIER_COLORS = { standard: '#BDD0E2', gold: '#22D3EE', platinum: '#A9BDD1', vip: '#5AA9FF' };
 
@@ -1411,6 +1412,9 @@ export default function DealerTablet() {
           </div>
         </div>
 
+
+        {/* Room announcements published to TVs, Kiosk & Dealer Tablets (QA wave 2 A23) */}
+        {effectiveVenueId && <RoomAnnouncementBanner venueId={effectiveVenueId} compact />}
 
         {/* Screen Lock Overlay */}
         {loadError && !table && (

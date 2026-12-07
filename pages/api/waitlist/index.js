@@ -160,7 +160,7 @@ export default async function handler(req, res) {
       // Verify venue exists and has Commander enabled
       const { data: venue, error: venueError } = await getSupabase()
         .from('poker_venues')
-        .select('id, commander_enabled, name')
+        .select('id, commander_enabled, name, auto_text_enabled')
         .eq('id', venue_id)
         .maybeSingle();
 
@@ -392,7 +392,12 @@ export default async function handler(req, res) {
           // Capability for this entry's own status link (kiosk QR, printed ticket).
           status_token: entry?.id ? signWaitlistSelfToken(entry.id) : null,
           position,
-          estimated_wait: estimated_wait_minutes
+          estimated_wait: estimated_wait_minutes,
+          // Whether this player will get a text when called: the room texts
+          // players and a usable phone is on file (QA wave 2 A20: the kiosk
+          // promised SMS alerts in a room with texting off).
+          sms_alerts: venue.auto_text_enabled !== false
+            && String(player_phone || '').replace(/\D/g, '').length >= 10
         }
       });
     } catch (error) {
