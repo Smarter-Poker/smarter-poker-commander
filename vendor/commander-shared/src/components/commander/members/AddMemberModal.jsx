@@ -63,6 +63,7 @@ const FIELD_DEFAULTS = {
 };
 
 const TIERS = [
+    { value: 'standard', label: 'No Plan', desc: 'Sell A Plan At The Cashier', color: '#BDD0E2' },
     { value: 'daily', label: 'Daily', desc: 'Single-Day Access Pass', color: '#3B82F6' },
     { value: 'weekly', label: 'Weekly', desc: '7-Day Membership', color: '#22D3EE' },
     { value: 'monthly', label: 'Monthly', desc: '30-Day Membership', color: '#10B981' },
@@ -96,7 +97,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
         address_city: '',
         address_state: '',
         address_zip: '',
-        membership_tier: 'daily',
+        membership_tier: 'standard',
         notes: '',
         photo_url: '',
     });
@@ -304,7 +305,7 @@ export default function AddMemberModal({ isOpen, onClose, onSubmit, venueId }) {
             first_name: '', last_name: '', date_of_birth: '', id_type: 'drivers_license',
             id_number: '', id_state: '', id_expiry: '', email: '', phone: '',
             address_street: '', address_city: '', address_state: '', address_zip: '',
-            membership_tier: 'daily', notes: '', photo_url: '',
+            membership_tier: 'standard', notes: '', photo_url: '',
         });
         setError('');
         onClose();

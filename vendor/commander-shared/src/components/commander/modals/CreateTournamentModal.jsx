@@ -44,35 +44,51 @@ function extractError(json, fallback) {
   return fallback;
 }
 
-// Modern 20-Level Big Blind Ante fallback structure for "Start From Scratch"
-const SCRATCH_BLINDS = [
+// Modern 20-Level Big Blind Ante fallback structure for "Start From Scratch".
+// Every big blind is a whole multiple of its small blind and needs no chip
+// smaller than 100 (2026-12-07 QA: level 3 used to be 200/300, which the
+// structure check itself flags as "Not A Multiple Of Small Blind").
+export const SCRATCH_BLINDS = [
   { level: 1, small_blind: 100, big_blind: 100, ante: 100, duration: 20 },
   { level: 2, small_blind: 100, big_blind: 200, ante: 200, duration: 20 },
-  { level: 3, small_blind: 200, big_blind: 300, ante: 300, duration: 20 },
-  { level: 4, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+  { level: 3, small_blind: 200, big_blind: 400, ante: 400, duration: 20 },
+  { level: 4, small_blind: 300, big_blind: 600, ante: 600, duration: 20 },
   { is_break: true, duration: 10, label: 'Break' },
-  { level: 5, small_blind: 300, big_blind: 600, ante: 600, duration: 20 },
-  { level: 6, small_blind: 400, big_blind: 800, ante: 800, duration: 20 },
-  { level: 7, small_blind: 500, big_blind: 1000, ante: 1000, duration: 20 },
-  { level: 8, small_blind: 600, big_blind: 1200, ante: 1200, duration: 20 },
+  { level: 5, small_blind: 400, big_blind: 800, ante: 800, duration: 20 },
+  { level: 6, small_blind: 500, big_blind: 1000, ante: 1000, duration: 20 },
+  { level: 7, small_blind: 600, big_blind: 1200, ante: 1200, duration: 20 },
+  { level: 8, small_blind: 800, big_blind: 1600, ante: 1600, duration: 20 },
   { is_break: true, duration: 15, label: 'Break + Color Up 100s', color_up: 100 },
-  { level: 9, small_blind: 800, big_blind: 1600, ante: 1600, duration: 15 },
-  { level: 10, small_blind: 1000, big_blind: 2000, ante: 2000, duration: 15 },
-  { level: 11, small_blind: 1500, big_blind: 3000, ante: 3000, duration: 15 },
-  { level: 12, small_blind: 2000, big_blind: 4000, ante: 4000, duration: 15 },
+  { level: 9, small_blind: 1000, big_blind: 2000, ante: 2000, duration: 15 },
+  { level: 10, small_blind: 1500, big_blind: 3000, ante: 3000, duration: 15 },
+  { level: 11, small_blind: 2000, big_blind: 4000, ante: 4000, duration: 15 },
+  { level: 12, small_blind: 2500, big_blind: 5000, ante: 5000, duration: 15 },
   { is_break: true, duration: 10, label: 'Break + Color Up 500s', color_up: 500 },
-  { level: 13, small_blind: 2500, big_blind: 5000, ante: 5000, duration: 15 },
-  { level: 14, small_blind: 3000, big_blind: 6000, ante: 6000, duration: 15 },
-  { level: 15, small_blind: 4000, big_blind: 8000, ante: 8000, duration: 15 },
-  { level: 16, small_blind: 5000, big_blind: 10000, ante: 10000, duration: 15 },
+  { level: 13, small_blind: 3000, big_blind: 6000, ante: 6000, duration: 15 },
+  { level: 14, small_blind: 4000, big_blind: 8000, ante: 8000, duration: 15 },
+  { level: 15, small_blind: 5000, big_blind: 10000, ante: 10000, duration: 15 },
+  { level: 16, small_blind: 6000, big_blind: 12000, ante: 12000, duration: 15 },
   { is_break: true, duration: 10, label: 'Break + Color Up 1Ks', color_up: 1000 },
   { level: 17, small_blind: 8000, big_blind: 16000, ante: 16000, duration: 15 },
   { level: 18, small_blind: 10000, big_blind: 20000, ante: 20000, duration: 15 },
   { level: 19, small_blind: 15000, big_blind: 30000, ante: 30000, duration: 15 },
-  { level: 20, small_blind: 25000, big_blind: 50000, ante: 50000, duration: 15 },
+  { level: 20, small_blind: 20000, big_blind: 40000, ante: 40000, duration: 15 },
 ];
 
 const BOUNTY_TYPES = new Set(['bounty', 'pko', 'mystery_bounty']);
+
+/**
+ * Why a rebuy/add-on event cannot be saved yet, or '' when it can. A switched-on
+ * rebuy or add-on needs a price and a chip count above zero (2026-12-07 QA:
+ * both used to default to 0 and save as a free rebuy).
+ */
+export function rebuyAddonProblem({ rebuyOn, rebuyAmount, rebuyChips, addonOn, addonAmount, addonChips }) {
+  if (rebuyOn && !(Number(rebuyAmount) > 0)) return 'Enter A Rebuy Cost Above Zero.';
+  if (rebuyOn && !(Number(rebuyChips) > 0)) return 'Enter The Chips A Rebuy Buys.';
+  if (addonOn && !(Number(addonAmount) > 0)) return 'Enter An Add-On Cost Above Zero.';
+  if (addonOn && !(Number(addonChips) > 0)) return 'Enter The Chips The Add-On Buys.';
+  return '';
+}
 
 function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   const [step, setStep] = useState(1); // 1 = template picker, 2 = customize
@@ -186,6 +202,16 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
     e.preventDefault();
     if (!name.trim() || !scheduledStart) return;
 
+    // A rebuy or add-on with no price (or no chips) used to save as 0, so the
+    // cage sold free chips. Refuse it here; the toggles prefill the buy-in.
+    const rebuyOn = tournamentType === 'rebuy' && allowsRebuys;
+    const addonOn = tournamentType === 'rebuy' && allowsAddon;
+    const priceProblem = rebuyAddonProblem({ rebuyOn, rebuyAmount, rebuyChips, addonOn, addonAmount, addonChips });
+    if (priceProblem) {
+      setError(priceProblem);
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -203,17 +229,19 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
         guaranteed_pool: guaranteedPool ? parseInt(guaranteedPool, 10) : null,
         blind_structure: blindStructure,
         late_registration_levels: lateRegLevels,
-        allows_rebuys: allowsRebuys,
-        rebuy_amount: allowsRebuys ? rebuyAmount : null,
-        rebuy_chips: allowsRebuys ? rebuyChips : null,
-        max_rebuys: allowsRebuys ? maxRebuys : null,
-        rebuy_end_level: allowsRebuys ? rebuyEndLevel : null,
-        allows_addon: allowsAddon,
-        addon_amount: allowsAddon ? addonAmount : null,
-        addon_chips: allowsAddon ? addonChips : null,
+        allows_rebuys: rebuyOn,
+        rebuy_amount: rebuyOn ? rebuyAmount : null,
+        rebuy_chips: rebuyOn ? rebuyChips : null,
+        max_rebuys: rebuyOn ? maxRebuys : null,
+        rebuy_end_level: rebuyOn ? rebuyEndLevel : null,
+        allows_addon: addonOn,
+        addon_amount: addonOn ? addonAmount : null,
+        addon_chips: addonOn ? addonChips : null,
         bounty_amount: hasBounty ? bountyAmount : null,
         status: 'scheduled',
-        broadcast_to_smarter: true,
+        // The "Post To Club Page" switch is the director's choice to publish
+        // this event on Smarter.Poker. It used to be ignored here (always true).
+        broadcast_to_smarter: postToClubPage,
         is_multi_day: isMultiDay,
         total_days: isMultiDay ? totalDays : 1,
         current_day: 1,
@@ -314,8 +342,11 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel cmd-corner-lights w-full max-w-xl max-h-[90vh] overflow-y-auto">
+    // The panel carries its own surface: `cmd-panel` has no styles, so the
+    // form floated over the page behind it, its title row over the header art
+    // (2026-12-07 QA UI pass). z-[1100] also clears the standalone header.
+    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[1100] p-4" role="dialog" aria-modal="true">
+      <div className="cmd-panel cmd-corner-lights w-full max-w-xl max-h-[90vh] overflow-y-auto bg-[#0A1829] border border-[#2A4560] rounded-2xl shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
@@ -614,7 +645,16 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   <label className="text-sm font-medium text-white">Rebuys</label>
                   <button
                     type="button"
-                    onClick={() => setAllowsRebuys(!allowsRebuys)}
+                    onClick={() => {
+                      const next = !allowsRebuys;
+                      setAllowsRebuys(next);
+                      if (next) {
+                        if (!(rebuyAmount > 0)) setRebuyAmount(buyinAmount);
+                        if (!(rebuyChips > 0)) setRebuyChips(startingChips);
+                      }
+                    }}
+                    aria-pressed={allowsRebuys}
+                    aria-label="Allow Rebuys"
                     className={`w-10 h-6 rounded-full transition-colors ${allowsRebuys ? 'bg-[#10B981]' : 'bg-[#1E3A5F]'}`}
                   >
                     <div className={`w-4 h-4 bg-white rounded-full transition-transform ${allowsRebuys ? 'translate-x-5' : 'translate-x-1'}`}></div>
@@ -645,7 +685,16 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
                   <label className="text-sm font-medium text-white">Add-On</label>
                   <button
                     type="button"
-                    onClick={() => setAllowsAddon(!allowsAddon)}
+                    onClick={() => {
+                      const next = !allowsAddon;
+                      setAllowsAddon(next);
+                      if (next) {
+                        if (!(addonAmount > 0)) setAddonAmount(buyinAmount);
+                        if (!(addonChips > 0)) setAddonChips(startingChips);
+                      }
+                    }}
+                    aria-pressed={allowsAddon}
+                    aria-label="Allow Add-On"
                     className={`w-10 h-6 rounded-full transition-colors ${allowsAddon ? 'bg-[#5AA9FF]' : 'bg-[#1E3A5F]'}`}
                   >
                     <div className={`w-4 h-4 bg-white rounded-full transition-transform ${allowsAddon ? 'translate-x-5' : 'translate-x-1'}`}></div>
@@ -830,7 +879,7 @@ function CreateTournamentModal({ isOpen, onClose, onSubmit, venueId }) {
             <div className="flex items-center justify-between p-3 bg-[#0D192E] rounded-lg">
               <div>
                 <p className="text-sm font-medium text-white">Post To Club Page</p>
-                <p className="text-xs text-[#9FB3C8]">Auto-Add To Your Club Page Schedule</p>
+                <p className="text-xs text-[#9FB3C8]">List It On Smarter.Poker And Your Club Page Schedule</p>
               </div>
               <button
                 type="button"

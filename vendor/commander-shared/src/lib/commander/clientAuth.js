@@ -9,6 +9,7 @@
  * Usage (from pages or other components):
  *   import { getToken, getStaffSession, getAuthHeaders } from '@/lib/commander/clientAuth';
  */
+import { overrideSessionHeader } from './staffOverride.js';
 
 /**
  * Get the current access token from localStorage.
@@ -60,6 +61,10 @@ export function getToken() {
  */
 export function getStaffSession() {
     if (typeof window === 'undefined') return '';
+    // A manager override granted on THIS page (PIN at a lower-role terminal)
+    // speaks for the page until it expires; see ./staffOverride.js.
+    const override = overrideSessionHeader();
+    if (override) return override;
     return localStorage.getItem('commander_staff') || '';
 }
 

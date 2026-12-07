@@ -83,10 +83,8 @@ function buildBbaStructure(rows, bbaStartLevel = 1) {
 const DAILY_DEEPSTACK_BLINDS = buildBbaStructure([
     [100, 100, 20],
     [100, 200, 20],
-    [200, 300, 20],
     [200, 400, 20],
     { is_break: true, duration: 10, label: 'Break' },
-    [300, 500, 20],
     [300, 600, 20],
     [400, 800, 20],
     [500, 1000, 20],
@@ -110,6 +108,8 @@ const DAILY_DEEPSTACK_BLINDS = buildBbaStructure([
     [20000, 40000, 15],
     [25000, 50000, 15],
     [50000, 100000, 15],
+    [75000, 150000, 15],
+    [100000, 200000, 15],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -152,10 +152,8 @@ const NIGHTLY_TURBO_BLINDS = buildBbaStructure([
 const WEEKEND_MAJOR_BLINDS = buildBbaStructure([
     [100, 100, 30],
     [100, 200, 30],
-    [200, 300, 30],
     [200, 400, 30],
     { is_break: true, duration: 15, label: 'Break' },
-    [300, 500, 30],
     [300, 600, 30],
     [400, 800, 30],
     [500, 1000, 30],
@@ -181,6 +179,8 @@ const WEEKEND_MAJOR_BLINDS = buildBbaStructure([
     [40000, 80000, 20],
     [50000, 100000, 20],
     [100000, 200000, 20],
+    [150000, 300000, 20],
+    [200000, 400000, 20],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -190,7 +190,6 @@ const WEEKEND_MAJOR_BLINDS = buildBbaStructure([
 const BOUNTY_HUNTER_BLINDS = buildBbaStructure([
     [100, 100, 15],
     [100, 200, 15],
-    [200, 300, 15],
     [200, 400, 15],
     { is_break: true, duration: 10, label: 'Break' },
     [300, 600, 15],
@@ -214,6 +213,7 @@ const BOUNTY_HUNTER_BLINDS = buildBbaStructure([
     [20000, 40000, 12],
     [30000, 60000, 12],
     [40000, 80000, 12],
+    [50000, 100000, 12],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -223,10 +223,8 @@ const BOUNTY_HUNTER_BLINDS = buildBbaStructure([
 const REBUY_MADNESS_BLINDS = buildBbaStructure([
     [100, 100, 15],
     [100, 200, 15],
-    [200, 300, 15],
     [200, 400, 15],
     { is_break: true, duration: 10, label: 'Break' },
-    [300, 500, 15],
     [300, 600, 15],
     { is_break: true, duration: 15, label: 'Add-On Break + Color Up 100s', color_up: 100 },
     [400, 800, 15],
@@ -247,6 +245,8 @@ const REBUY_MADNESS_BLINDS = buildBbaStructure([
     [15000, 30000, 10],
     [20000, 40000, 10],
     [40000, 80000, 10],
+    [50000, 100000, 10],
+    [75000, 150000, 10],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -286,10 +286,8 @@ const SATELLITE_QUALIFIER_BLINDS = buildBbaStructure([
 const PKO_BLINDS = buildBbaStructure([
     [100, 100, 20],
     [100, 200, 20],
-    [200, 300, 20],
     [200, 400, 20],
     { is_break: true, duration: 10, label: 'Break' },
-    [300, 500, 20],
     [300, 600, 20],
     [400, 800, 20],
     [500, 1000, 20],
@@ -313,6 +311,8 @@ const PKO_BLINDS = buildBbaStructure([
     [20000, 40000, 15],
     [25000, 50000, 15],
     [50000, 100000, 15],
+    [75000, 150000, 15],
+    [100000, 200000, 15],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -322,10 +322,8 @@ const PKO_BLINDS = buildBbaStructure([
 const MYSTERY_BOUNTY_BLINDS = buildBbaStructure([
     [100, 100, 20],
     [100, 200, 20],
-    [200, 300, 20],
     [200, 400, 20],
     { is_break: true, duration: 10, label: 'Break' },
-    [300, 500, 20],
     [300, 600, 20],
     [400, 800, 20],
     [500, 1000, 20],
@@ -349,6 +347,8 @@ const MYSTERY_BOUNTY_BLINDS = buildBbaStructure([
     [20000, 40000, 15],
     [25000, 50000, 15],
     [50000, 100000, 15],
+    [75000, 150000, 15],
+    [100000, 200000, 15],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -388,10 +388,8 @@ const HYPER_TURBO_BLINDS = buildBbaStructure([
 const PLO_DEEPSTACK_BLINDS = buildBbaStructure([
     [100, 100, 20],
     [100, 200, 20],
-    [200, 300, 20],
     [200, 400, 20],
     { is_break: true, duration: 10, label: 'Break' },
-    [300, 500, 20],
     [300, 600, 20],
     [400, 800, 20],
     [500, 1000, 20],
@@ -415,6 +413,8 @@ const PLO_DEEPSTACK_BLINDS = buildBbaStructure([
     [20000, 40000, 15],
     [25000, 50000, 15],
     [50000, 100000, 15],
+    [75000, 150000, 15],
+    [100000, 200000, 15],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -424,10 +424,8 @@ const PLO_DEEPSTACK_BLINDS = buildBbaStructure([
 const MONSTER_STACK_BLINDS = buildBbaStructure([
     [100, 100, 30],
     [100, 200, 30],
-    [200, 300, 30],
     [200, 400, 30],
     { is_break: true, duration: 15, label: 'Break' },
-    [300, 500, 30],
     [300, 600, 30],
     [400, 800, 30],
     [500, 1000, 30],
@@ -454,6 +452,8 @@ const MONSTER_STACK_BLINDS = buildBbaStructure([
     [40000, 80000, 40],
     [50000, 100000, 40],
     [100000, 200000, 40],
+    [150000, 300000, 40],
+    [200000, 400000, 40],
 ]);
 
 // ═══════════════════════════════════════════════
@@ -463,7 +463,6 @@ const MONSTER_STACK_BLINDS = buildBbaStructure([
 const CLUB_FREEROLL_BLINDS = buildBbaStructure([
     [100, 100, 15],
     [100, 200, 15],
-    [200, 300, 15],
     [200, 400, 15],
     { is_break: true, duration: 10, label: 'Break' },
     [300, 600, 15],
@@ -484,6 +483,7 @@ const CLUB_FREEROLL_BLINDS = buildBbaStructure([
     [15000, 30000, 10],
     [20000, 40000, 10],
     [25000, 50000, 10],
+    [30000, 60000, 10],
 ]);
 
 export const TEMPLATE_CATEGORIES = [

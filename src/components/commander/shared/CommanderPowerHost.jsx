@@ -30,6 +30,7 @@ import { useCommanderSync, broadcastChange } from '../../../lib/commander/useCom
 import { canRoleAccessRoute } from '../../../lib/commander/roleAccess';
 import { apiData, asArray } from '../../../lib/commander/apiShape';
 import { searchTdaRules, formatRuleCitation } from '../../../lib/commander/tdaRules';
+import { installDock, measureBottomBar, DOCK_GAP_PX } from '../../../lib/commander/quickJumpDock';
 
 const RulebookLookupModal = dynamic(
   () => import('../ops/RulebookLookupModal'),
@@ -218,6 +219,31 @@ export default function CommanderPowerHost() {
   const [callTableNum, setCallTableNum] = useState('');
   const [dispatchingCall, setDispatchingCall] = useState('');
   const [bannerToast, setBannerToast] = useState(null);
+
+  // Keep the floating toolbar off page content: reserve the bottom strip of
+  // every page and lift above a page's own bottom bar (see quickJumpDock.js).
+  const [bottomBar, setBottomBar] = useState(0);
+  useEffect(() => {
+    const dock = installDock(document);
+    let last = -1;
+    const check = () => {
+      const h = measureBottomBar(document, window);
+      if (h !== last) {
+        last = h;
+        dock.update(h);
+        setBottomBar(h);
+      }
+    };
+    check();
+    const timer = setInterval(check, 1000);
+    window.addEventListener('resize', check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('resize', check);
+      dock.remove();
+    };
+  }, []);
+  const dockBottom = { bottom: `${DOCK_GAP_PX + bottomBar}px` };
 
   // Global urgent floor calls pill
   const [urgentCalls, setUrgentCalls] = useState([]);
@@ -852,7 +878,7 @@ export default function CommanderPowerHost() {
       )}
 
       {/* Subtle Desktop Quick-Jump Trigger Pill (bottom-left) */}
-      <div className="hidden md:flex fixed bottom-4 left-4 z-40 items-center gap-1.5 print:hidden">
+      <div data-power-host="" style={dockBottom} className="hidden md:flex fixed left-4 z-40 items-center gap-1.5 print:hidden">
         <button
           type="button"
           onClick={() => setPaletteOpen(true)}
@@ -902,7 +928,9 @@ export default function CommanderPowerHost() {
       {!onFloorCallsPage && urgentCalls.length > 0 && (
         <div
           role="alert"
-          className="fixed bottom-4 right-4 z-40 w-[min(92vw,340px)] space-y-2 print:hidden"
+          data-power-host=""
+          style={dockBottom}
+          className="fixed right-4 z-40 w-[min(92vw,340px)] space-y-2 print:hidden"
         >
           {urgentSplit.waiting.length > 0 && (
             <button

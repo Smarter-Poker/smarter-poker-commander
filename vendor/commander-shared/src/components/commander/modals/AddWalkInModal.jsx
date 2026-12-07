@@ -91,7 +91,7 @@ export default function AddWalkInModal({ isOpen, onClose, onSubmit, venueId, act
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="cmd-panel cmd-corner-lights w-full max-w-md max-h-[90vh] overflow-y-auto">
+      <div className="cmd-panel cmd-corner-lights bg-[#0A1829] border border-[#2A4560] rounded-2xl shadow-2xl w-full max-w-md max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#445E77]">
           <div className="flex items-center gap-3">
