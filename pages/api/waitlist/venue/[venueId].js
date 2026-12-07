@@ -83,6 +83,9 @@ export default async function handler(req, res) {
         .select('id, game_type, stakes, status, signup_method, call_count, created_at, player_name')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'called'])
+        // Players see today's list only. 2026-12-07: a room's public list still
+        // showed 19 names from February 28 because the day was never closed.
+        .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
         .order('created_at', { ascending: true })
             .limit(200)
 

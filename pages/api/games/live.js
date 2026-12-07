@@ -7,6 +7,9 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
+/** Live means now: nothing older than a day is shown to players as live. */
+const LIVE_FRESH_MS = 24 * 60 * 60 * 1000;
+
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
@@ -41,11 +44,12 @@ export default async function handler(req, res) {
         .from('commander_games')
         .select(`
           *,
-          poker_venues (
+          poker_venues!inner (
             id,
             name,
             city,
-            state
+            state,
+            is_active
           ),
           commander_tables!commander_games_table_id_fkey (
             id,
@@ -54,6 +58,11 @@ export default async function handler(req, res) {
           )
         `)
         .in('status', ['waiting', 'running'])
+        // Public feed (the main site's Live Games Now): listed rooms only, and only
+        // games opened in the last day. 2026-12-07: a hidden internal test room
+        // showed up publicly, and a game left open for months would have too.
+        .eq('poker_venues.is_active', true)
+        .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString())
         .order('created_at', { ascending: false })
         .limit(Math.min(parseInt(limit) || 50, 500));
 
@@ -90,7 +99,8 @@ export default async function handler(req, res) {
           .select('id, stakes')
           .eq('venue_id', game.venue_id)
           .ilike('game_type', game.game_type || '')
-          .in('status', ['waiting', 'called']);
+          .in('status', ['waiting', 'called'])
+          .gte('created_at', new Date(Date.now() - LIVE_FRESH_MS).toISOString());
 
         if (wlErr) {
           console.warn('Commander live games waitlist count warning:', wlErr?.message || wlErr);
