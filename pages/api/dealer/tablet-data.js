@@ -107,8 +107,19 @@ export default async function handler(req, res) {
               tableQuery = tableQuery.eq('venue_id', venue_id);
           }
 
-          const { data: tableData, error: tableError } = await tableQuery.limit(1).maybeSingle();
+          // No venue named: this used to answer with whichever room's table
+          // came first, so a tablet opened without its venue could show
+          // another card room's players (found 2026-12-07). It is answered
+          // only when exactly one room has a table with this number.
+          const { data: tableRows, error: tableError } = await tableQuery.limit(venue_id ? 1 : 2);
           if (tableError) throw tableError;
+          if (!venue_id && (tableRows || []).length > 1) {
+              return res.status(400).json({
+                  success: false,
+                  error: { code: 'VENUE_REQUIRED', message: 'Open This Tablet From Its Room Link So It Knows Which Room It Is In' },
+              });
+          }
+          const tableData = (tableRows || [])[0] || null;
 
           // Resolve venue_id from table if not provided
           const resolvedVenueId = venue_id || tableData?.venue_id || null;

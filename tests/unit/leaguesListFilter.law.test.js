@@ -27,3 +27,18 @@ describe('leagues list filter law', () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe('a table tablet never shows another room', () => {
+  it('with no venue named, the tablet feed answers only when one room has that table number', () => {
+    const src = fs.readFileSync('pages/api/dealer/tablet-data.js', 'utf8');
+    expect(src).toMatch(/tableQuery\.limit\(venue_id \? 1 : 2\)/);
+    expect(src).toMatch(/if \(!venue_id && \(tableRows \|\| \[\]\)\.length > 1\) \{[\s\S]{0,200}VENUE_REQUIRED/);
+  });
+
+  it('the player and table tablets accept either spelling of the venue on their link', () => {
+    for (const page of ['player', 'tablet']) {
+      const src = fs.readFileSync(`pages/commander/${page}/[tableNumber].js`, 'utf8');
+      expect(src).toMatch(/router\.query\.venue \|\| router\.query\.venue_id/);
+    }
+  });
+});
