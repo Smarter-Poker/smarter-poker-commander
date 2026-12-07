@@ -9,7 +9,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
-import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { recomputePromotionTotals } from '../../../../src/lib/commander/promotionTotals';
 
 let _supabase = null;
 function getSupabase() {
@@ -181,17 +181,8 @@ async function createAward(req, res, promotionId, staff) {
 
     if (error) throw error;
 
-    // Update parent promotion running totals (non-fatal if columns absent)
-    const nextAwarded = Number(promotion.total_awarded || 0) + 1;
-    const nextValue = Number(promotion.total_value_awarded || 0) + numericPrize;
-    noteWrite(await getSupabase()
-      .from('commander_promotions')
-      .update({
-        total_awarded: nextAwarded,
-        total_value_awarded: nextValue,
-        updated_at: nowIso,
-      })
-      .eq('id', promotionId), 'promotions/[id]/awards:commander_promotions.update');
+    // Counters come from the award rows (see promotionTotals.js).
+    await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards', promotion.venue_id);
 
     return res.status(201).json({
       success: true,

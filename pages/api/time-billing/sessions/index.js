@@ -218,6 +218,14 @@ export default async function handler(req, res) {
         const parsedSeat = seat_number !== undefined && seat_number !== null && seat_number !== ''
           ? parseInt(seat_number, 10)
           : null;
+        // commander_table_sessions.table_number and seat_number are NOT NULL:
+        // a missing seat used to reach the insert and come back as a 500.
+        if (!Number.isInteger(parsedTable) || parsedTable <= 0) {
+          return res.status(400).json({ success: false, error: 'Table Number Required' });
+        }
+        if (!Number.isInteger(parsedSeat) || parsedSeat <= 0) {
+          return res.status(400).json({ success: false, error: 'Seat Number Required' });
+        }
         const parsedAllocated = time_allocated_minutes !== undefined && time_allocated_minutes !== null && time_allocated_minutes !== ''
           ? parseInt(time_allocated_minutes, 10)
           : null;

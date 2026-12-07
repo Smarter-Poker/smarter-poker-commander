@@ -8,7 +8,7 @@ import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
-import { noteWrite } from '../../../../../src/lib/commander/writeGuard';
+import { recomputePromotionTotals } from '../../../../../src/lib/commander/promotionTotals';
 
 let _supabase = null;
 function getSupabase() {
@@ -128,25 +128,9 @@ async function updateAward(req, res, promotionId, awardId, staff) {
 
     if (error) throw error;
 
-    // Decrement parent totals when voiding an active award
-    if (action === 'void' && award.status !== 'void') {
-      const { data: promo, error: promoErr } = await getSupabase()
-        .from('commander_promotions')
-        .select('total_awarded, total_value_awarded')
-        .eq('id', promotionId)
-        .maybeSingle();
-      if (promoErr) console.error('[promotions/awards] promo totals lookup failed:', promoErr.message || promoErr);
-      if (promo) {
-        noteWrite(await getSupabase()
-          .from('commander_promotions')
-          .update({
-            total_awarded: Math.max(0, Number(promo.total_awarded || 0) - 1),
-            total_value_awarded: Math.max(0, Number(promo.total_value_awarded || 0) - Number(award.prize_value || 0)),
-            updated_at: nowIso,
-          })
-          .eq('id', promotionId), 'promotions/[id]/awards/[awardId]:commander_promotions.update');
-      }
-    }
+    // Counters come from the award rows: the database trigger also adds on
+    // pay, so adjusting them here by hand double counted (promotionTotals.js).
+    await recomputePromotionTotals(getSupabase(), promotionId, 'promotions/[id]/awards/[awardId]', award.venue_id);
 
     return res.status(200).json({
       success: true,

@@ -37,7 +37,8 @@ const RANGES = [
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function fmtMoney(v) {
-  return `$${asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  const n = asNumber(v, 0);
+  return `${n < 0 ? '-$' : '$'}${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 export default function AnalyticsDailyReport() {

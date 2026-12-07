@@ -1779,7 +1779,7 @@ export default function PromotionsPage() {
                   }}
                 >
                   {selectedIds.size > 0 ? <CheckSquare size={14} /> : <Square size={14} />}
-                  {selectedIds.size > 0 ? `${selectedIds.size} Selected` : 'Select'}
+                  {selectedIds.size > 0 ? `${selectedIds.size} Selected` : 'Select All'}
                 </button>
                 {selectedIds.size > 0 && (
                   <>

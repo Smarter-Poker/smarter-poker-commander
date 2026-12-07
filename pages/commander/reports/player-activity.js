@@ -540,7 +540,7 @@ export default function PlayerActivityReport() {
                           </span>
                           <span className="col-span-2 text-center text-sm font-bold text-white">{visits}</span>
                           <span className="col-span-2 text-center text-xs text-[#BDD0E2]">
-                            {p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', year: '2-digit' }) : '--'}
+                            {p.created_at ? new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '--'}
                           </span>
                           <span className="col-span-3 text-right text-xs text-[#BDD0E2] flex items-center justify-end gap-1.5">
                             {p.last_visit ? new Date(p.last_visit).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '--'}

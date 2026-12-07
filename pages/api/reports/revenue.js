@@ -12,6 +12,7 @@ import { normalizeCashTxPaymentMethod } from '../../../src/lib/commander/payment
 import { businessDateKey, businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
 
 let _supabase = null;
 function getSupabase() {
@@ -91,7 +92,7 @@ export default async function handler(req, res) {
         .limit(5000),
       getSupabase()
         .from('commander_table_sessions')
-        .select('time_allocated_minutes, time_added_minutes, started_at, ended_at, status')
+        .select('time_allocated_minutes, time_added_minutes, duration_minutes, started_at, ended_at, status')
         .eq('venue_id', venueId)
         .gte('started_at', start)
         .lte('started_at', end)
@@ -133,10 +134,14 @@ export default async function handler(req, res) {
 
     const timeSessions = sessionsRes.data || [];
     const timeSessionCount = timeSessions.length;
-    const totalMinutes = timeSessions.reduce(
-      (sum, s) => sum + (Number(s.time_allocated_minutes) || 0) + (Number(s.time_added_minutes) || 0),
-      0
-    );
+    // Billed minutes: a stopped session records its billable duration; an
+    // open-clock session has no allocation, so counting only prepaid minutes
+    // reported 0 for every pay-as-you-go session.
+    const totalMinutes = timeSessions.reduce((sum, s) => {
+      const billed = Number(s.duration_minutes);
+      if (Number.isFinite(billed) && billed > 0) return sum + billed;
+      return sum + (Number(s.time_allocated_minutes) || 0) + (Number(s.time_added_minutes) || 0);
+    }, 0);
 
     const timeByDay = {};
     timePayments.forEach((t) => {
@@ -208,7 +213,7 @@ export default async function handler(req, res) {
     // 3. Comp costs
     const compTxns = compsRes.data || [];
     const compAwards = compTxns.filter((c) => c.type === 'award' || c.type === 'auto_hourly' || !c.type);
-    const compVoids = compTxns.filter((c) => c.type === 'void');
+    const compVoids = compTxns.filter((c) => isCompAwardReversal(c));
     const compsIssued = roundMoney(compAwards.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
     const compsVoided = roundMoney(compVoids.reduce((s, c) => s + Math.abs(parseFloat(c.amount) || 0), 0));
     const compsNet = roundMoney(Math.max(0, compsIssued - compsVoided));

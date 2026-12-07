@@ -38,7 +38,8 @@ const SHIFTS = [
 ];
 
 function fmtMoney(v) {
-  return '$' + asNumber(v, 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const n = asNumber(v, 0);
+  return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function matchesShift(tx, shift, timeZone) {

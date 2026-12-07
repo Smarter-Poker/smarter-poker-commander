@@ -10,6 +10,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 
 let _supabase = null;
 function getSupabase() {
@@ -149,6 +150,12 @@ async function updatePromotion(req, res, id, staff) {
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ success: false, error: 'No Updates Provided' });
     }
+
+    const normalizedUpdates = normalizePromotionFields(updates);
+    if (normalizedUpdates.error) {
+      return res.status(400).json({ success: false, error: normalizedUpdates.error });
+    }
+    Object.assign(updates, normalizedUpdates.value);
 
     // PR-P0-4: Keep status and is_active strictly synchronized
     if (updates.status !== undefined && updates.is_active === undefined) {

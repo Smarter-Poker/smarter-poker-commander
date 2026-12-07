@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { normalizePromotionFields } from '../../../src/lib/commander/promotionFields';
 
 let _supabase = null;
 function getSupabase() {
@@ -490,9 +491,14 @@ async function createPromotion(req, res, staff) {
       created_by: staff.id || null,
     };
 
+    const normalized = normalizePromotionFields(insertPayload);
+    if (normalized.error) {
+      return res.status(400).json({ success: false, error: normalized.error });
+    }
+
     const { data: promotion, error } = await getSupabase()
       .from('commander_promotions')
-      .insert(insertPayload)
+      .insert(normalized.value)
       .select(`
         *,
         poker_venues:venue_id (id, name)

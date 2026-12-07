@@ -614,7 +614,7 @@ export default function CompSystem() {
       // Manager/Owner/Dualrate gate for Award, Void, and Rate CRUD
       if (['award', 'void', 'rate_save', 'rate_toggle', 'rate_delete'].includes(pinContext.mode)) {
         if (!authorizer?.role || !COMP_ROLES.includes(authorizer.role)) {
-          setPinError(`Insufficient Permissions. ${authorizer?.role || 'Staff'} Role Cannot Perform This Action. Requires Owner, Manager, Or Dual Rate.`);
+          setPinError(`Insufficient Permissions. ${authorizer?.role ? authorizer.role.charAt(0).toUpperCase() + authorizer.role.slice(1) : 'Staff'} Role Cannot Perform This Action. Requires Owner, Manager, Or Dual Rate.`);
           return;
         }
       }

@@ -540,6 +540,14 @@ export default function TimeBilling() {
       setToast({ type: 'error', text: 'Player Name Required' });
       return;
     }
+    if (!(parseInt(startForm.table_number, 10) > 0)) {
+      setToast({ type: 'error', text: 'Select A Table' });
+      return;
+    }
+    if (!(parseInt(startForm.seat_number, 10) > 0)) {
+      setToast({ type: 'error', text: 'Select A Seat' });
+      return;
+    }
     setStarting(true);
     try {
       const payload = {

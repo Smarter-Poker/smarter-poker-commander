@@ -190,6 +190,9 @@ async function handleUpdate(req, res, id, existingMember, terminalStaff) {
         updates[field] = null;
       } else {
         const trimmed = String(body[field]).trim();
+        if (field === 'email' && trimmed !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+          return res.status(400).json({ success: false, error: 'Invalid Email Address' });
+        }
         updates[field] = trimmed === '' ? null : trimmed;
       }
     } else if (field === 'first_name' || field === 'last_name') {
