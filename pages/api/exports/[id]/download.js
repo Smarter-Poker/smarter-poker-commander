@@ -86,7 +86,7 @@ async function handler(req, res) {
 
     await logAction(AuditActions.EXPORT_DOWNLOAD, {
       venueId: job.venue_id,
-      userId: staff.user_id || staff.linked_user_id || staff.id,
+      userId: staff.user_id || staff.linked_user_id || null,
       staffId: staff.id,
       actorType: 'staff',
       targetType: 'export',
