@@ -12,6 +12,7 @@ import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/reportExport';
+import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 
 function escapeHtml(raw) {
   return sharedEscapeHtml(raw);
@@ -114,8 +115,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const resendApiKey = process.env.RESEND_API_KEY;
-      if (resendApiKey) {
+      if (emailConfigured()) {
         const safeVenue = escapeHtml(venueName);
         const safeContact = escapeHtml(contactName);
         const safeEmail = escapeHtml(email);
@@ -128,14 +128,7 @@ export default async function handler(req, res) {
         const safePromo = escapeHtml(promoCode || 'None');
 
         try {
-          await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${resendApiKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              from: process.env.RESEND_FROM_EMAIL || 'Club Commander <commander@smarter.poker>',
+          await sendCommanderEmail({
               to: String(email).trim(),
               subject: 'Welcome to Club Commander - We Received Your Request',
               html: `
@@ -147,18 +140,10 @@ export default async function handler(req, res) {
                 <p>Best regards,</p>
                 <p>The Club Commander Team</p>
               `,
-            }),
-          });
+            });
 
           const salesEmail = process.env.SALES_EMAIL || 'sales@smarter.poker';
-          await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${resendApiKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({
-              from: process.env.RESEND_FROM_EMAIL || 'Club Commander <commander@smarter.poker>',
+          await sendCommanderEmail({
               to: salesEmail,
               subject: `New Commander Lead: ${String(venueName).slice(0, 80)} - ${String(city).slice(0, 40)}, ${String(state).slice(0, 10)}`,
               html: `
@@ -177,8 +162,7 @@ export default async function handler(req, res) {
                 <br/>
                 <p><a href="https://commander.smarter.poker/commander/admin/leads">View Lead In Commander Admin</a></p>
               `,
-            }),
-          });
+            });
         } catch (emailError) {
           console.warn('Failed to send emails:', emailError);
         }

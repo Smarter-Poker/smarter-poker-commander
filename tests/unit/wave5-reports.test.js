@@ -205,7 +205,8 @@ describe('Systemic Auth, Multi-Tenant & Schema P0 Regression Checks (API Routes)
   });
 
   it('summary.js uses real house revenue and real merged table hours (no fake 0.6 cap or prize pool revenue)', () => {
-    const src = read('pages/api/reports/summary.js');
+    // the period arithmetic lives in src/lib/commander/periodMetrics.js, shared with the weekly owner email
+    const src = read('pages/api/reports/summary.js') + read('src/lib/commander/periodMetrics.js');
     expect(src).not.toContain('* 0.6');
     expect(src).toContain('time_purchase');
     expect(src).toContain('membership');

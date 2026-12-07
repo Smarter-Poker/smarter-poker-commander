@@ -12,6 +12,7 @@ import { normalizeSdColors, DESK_COLOR_KEYS } from '../../src/lib/commander/sdPa
 import { isValidTimeZone } from '../../src/lib/commander/businessDate';
 import { clearVenueTimeZoneCache } from '../../src/lib/commander/venueTimeZone';
 import { normalizeDualApprovalThresholds } from '../../src/lib/commander/auditChain';
+import { emailConfigured } from '../../src/lib/commander/emailSender';
 import {
   VENUE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
@@ -89,6 +90,8 @@ const EXTENDED_CONFIG_KEYS = [
   'eod_digest_recipients',
   'tv_takeover',
   'sponsor_slides',
+  'owner_email_reports_enabled',
+  'owner_report_emails',
 ];
 
 function isTwilioConfigured() {
@@ -229,6 +232,9 @@ function hydrateExtendedSettings(row) {
     eod_digest_recipients: Array.isArray(ext.eod_digest_recipients) ? ext.eod_digest_recipients : [],
     tv_takeover: ext.tv_takeover && typeof ext.tv_takeover === 'object' ? ext.tv_takeover : null,
     sponsor_slides: Array.isArray(ext.sponsor_slides) ? ext.sponsor_slides : [],
+    owner_email_reports_enabled: ext.owner_email_reports_enabled !== false,
+    owner_report_emails: Array.isArray(ext.owner_report_emails) ? ext.owner_report_emails : [],
+    email_configured: emailConfigured(),
     twilio_configured: isTwilioConfigured(),
   };
 }
@@ -407,6 +413,17 @@ export default async function handler(req, res) {
             }
             if (extKey === 'dual_approval_thresholds' && updates[extKey] !== null) {
               nextTcConfig[extKey] = normalizeDualApprovalThresholds(updates[extKey]);
+              continue;
+            }
+            if (extKey === 'owner_email_reports_enabled') {
+              nextTcConfig[extKey] = updates[extKey] !== false;
+              continue;
+            }
+            if (extKey === 'owner_report_emails') {
+              const list = Array.isArray(updates[extKey]) ? updates[extKey] : String(updates[extKey] || '').split(/[,;\s]+/);
+              nextTcConfig[extKey] = [...new Set(list
+                .map((e) => String(e || '').trim().toLowerCase())
+                .filter((e) => /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(e)))].slice(0, 5);
               continue;
             }
             nextTcConfig[extKey] = updates[extKey];

@@ -54,14 +54,16 @@ describe('tournament money law', () => {
   });
 
   it.each(['close-day.js', 'reports/summary.js', 'reports/daily.js', 'reports/revenue.js'])('%s uses the shared rule', (route) => {
-    const src = fs.readFileSync(`pages/api/${route}`, 'utf8');
+    // reports/summary.js computes through src/lib/commander/periodMetrics.js (shared with the weekly owner email)
+    const src = fs.readFileSync(route === 'reports/summary.js' ? 'src/lib/commander/periodMetrics.js' : `pages/api/${route}`, 'utf8');
+    if (route === 'reports/summary.js') expect(fs.readFileSync(`pages/api/${route}`, 'utf8')).toMatch(/computePeriodMetrics\(/);
     expect(src).toMatch(/tournamentMoney\(/);
     expect(src).not.toMatch(/current_entries\) \|\| 0\) \* \(Number\(t\.buyin_fee\)/);
   });
 
   it('every one of them picks the day by scheduled start', () => {
     for (const route of ['close-day.js', 'reports/summary.js', 'reports/daily.js', 'reports/revenue.js']) {
-      const src = fs.readFileSync(`pages/api/${route}`, 'utf8');
+      const src = fs.readFileSync(route === 'reports/summary.js' ? 'src/lib/commander/periodMetrics.js' : `pages/api/${route}`, 'utf8');
       expect(src).toMatch(/\.gte\('scheduled_start'/);
     }
     expect(fs.readFileSync('pages/api/close-day.js', 'utf8')).not.toMatch(/from\('commander_tournaments'\)\s*\.select\(TOURNAMENT_MONEY_COLUMNS\)\s*\.eq\('venue_id', venueId\)\s*\.gte\('created_at'/);

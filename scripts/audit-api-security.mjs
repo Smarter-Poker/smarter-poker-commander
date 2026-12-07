@@ -59,7 +59,7 @@ const AUTH_GUARD_PATTERNS = [
   { name: 'supabaseAuthGetUser', re: /\.auth\.getUser\s*\(/ },
   { name: 'verifySupabaseJwt', re: /\bverifySupabaseJwt\s*\(/ },
   { name: 'getServerUser', re: /\b(getServerUser|requireServerAuth)\s*\(/ },
-  { name: 'probeOrCronSecret', re: /\b(CRON_SECRET|verifyProbeTicket)\b/ },
+  { name: 'probeOrCronSecret', re: /\b(CRON_SECRET|verifyProbeTicket|verifyRelayTicket)\b/ },
   { name: 'webhookSignature', re: /\b(constructEvent|timingSafeEqual)\b/ },
 ];
 

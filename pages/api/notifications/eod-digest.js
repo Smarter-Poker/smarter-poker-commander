@@ -17,6 +17,9 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { normalizePhoneNumber } from '../../../src/lib/commander/notifications';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
+import { fetchOwnerEmails, OWNER_EMAIL_SETTING } from '../../../src/lib/commander/weeklyOwnerReport';
+import { escapeHtml } from '../../../src/lib/commander/reportExport';
 
 let _supabase = null;
 function getSupabase() {
@@ -283,14 +286,36 @@ export default async function handler(req, res) {
       }
     }
 
+    // Owners also get the digest by email, unless the room switched it off.
+    let emailCount = 0;
+    const extConfig = settingsRow.desk_customization?.tc_config || {};
+    if (emailConfigured() && extConfig[OWNER_EMAIL_SETTING] !== false) {
+      try {
+        const ownerEmails = await fetchOwnerEmails(supabase, venueId, extConfig.owner_report_emails);
+        const lines = digestText.split('\n');
+        const html = `<div style="font-family:Inter,-apple-system,Segoe UI,sans-serif;max-width:600px;margin:0 auto">`
+          + `<div style="background:#1981EC;padding:18px 22px;color:#FFFFFF;font-size:20px;font-weight:700">${escapeHtml(lines[0] || 'End Of Day Digest')}</div>`
+          + `<div style="padding:20px 22px;color:#1F2937;font-size:15px;line-height:1.7">${lines.slice(1).map((l) => escapeHtml(l)).join('<br/>')}</div>`
+          + `<div style="padding:0 22px 22px;font-size:12px;color:#9CA3AF">Sent When The Day Was Closed. A manager can turn this off in Settings, under Notifications.</div></div>`;
+        for (const to of ownerEmails) {
+          const sent = await sendCommanderEmail({ to, subject: lines[0] || 'End Of Day Digest', html, text: digestText });
+          if (sent.ok) emailCount += 1;
+          else console.warn('[eod-digest] owner email failed:', sent.error);
+        }
+      } catch (emailErr) {
+        console.warn('[eod-digest] owner email warning:', emailErr?.message || emailErr);
+      }
+    }
+    if (emailCount > 0) channel = channel === 'sms' ? 'sms_and_email' : 'email';
+
     // Always record immutable audit trail in commander_activity_log
     try {
       noteWrite(await supabase.from('commander_activity_log').insert({
         venue_id: venueId,
         event_type: 'eod_digest',
-        message: channel === 'sms'
-          ? `Executive EOD Digest (${businessDate}) Sent Via SMS To ${sentCount} Recipient(s)`
-          : `Executive EOD Digest (${businessDate}) Logged`,
+        message: channel === 'log_only'
+          ? `Executive EOD Digest (${businessDate}) Logged`
+          : `Executive EOD Digest (${businessDate}) Sent To ${sentCount + emailCount} Recipient(s)`,
         detail: digestText.slice(0, 500),
         actor_id: staff.id || staff.user_id || null,
         actor_name: staff.display_name || staff.name || 'Manager',
@@ -298,6 +323,7 @@ export default async function handler(req, res) {
           business_date: businessDate,
           channel,
           sent_count: sentCount,
+          email_count: emailCount,
           recipient_count: recipientPhones.length,
           summary: effectiveSummary,
         },
@@ -310,6 +336,7 @@ export default async function handler(req, res) {
       success: true,
       data: {
         sent_count: sentCount,
+        email_count: emailCount,
         channel,
         digest_text: digestText,
         business_date: businessDate,

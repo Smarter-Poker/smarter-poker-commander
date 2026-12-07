@@ -15,6 +15,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { addDaysToKey, formatDateKey, isDateKey } from '../../../src/lib/commander/businessDate';
 import { escapeHtml } from '../../../src/lib/commander/reportExport';
+import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
 import { isSmsNumberSuppressed, smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 
 let _supabase = null;
@@ -127,7 +128,7 @@ export default async function handler(req, res) {
 
       const smsClient = wantSms ? getTwilioClient() : null;
       const twilioFrom = process.env.TWILIO_PHONE_NUMBER || null;
-      const resendKey = process.env.RESEND_API_KEY || null;
+      const resendKey = emailConfigured();
 
       if (channel === 'sms' && (!smsClient || !twilioFrom)) {
         return res.status(503).json({
@@ -219,27 +220,16 @@ export default async function handler(req, res) {
                 </div>
               </div>`;
 
-            const emailRes = await fetch('https://api.resend.com/emails', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${resendKey}`,
-              },
-              body: JSON.stringify({
-                from: process.env.RESEND_FROM_EMAIL || 'notifications@smarter.poker',
-                to: member.email,
-                subject: `Your Schedule - ${weekLabel} To ${weekEndLabel}`,
-                html: htmlBody,
-              }),
+            const emailResult = await sendCommanderEmail({
+              to: member.email,
+              subject: `Your Schedule - ${weekLabel} To ${weekEndLabel}`,
+              html: htmlBody,
             });
-
-            if (!emailRes.ok) throw new Error(`Request failed (${emailRes.status})`);
-            const emailResult = await emailRes.json();
-            if (emailResult.id) {
+            if (emailResult.ok) {
               sentEmail += 1;
               memberNotified = true;
             } else {
-              console.warn(`[Broadcast] Resend failed for ${member.display_name}:`, emailResult.message);
+              console.warn(`[Broadcast] Email failed for ${member.display_name}:`, emailResult.error);
               failed += 1;
             }
           } catch (emailErr) {

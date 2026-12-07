@@ -64,6 +64,8 @@ const DEFAULT_SETTINGS = {
   default_wait_time_per_player: 15,
   sms_notifications_enabled: true,
   push_notifications_enabled: true,
+  owner_email_reports_enabled: true,
+  owner_report_emails_text: '',
   max_waitlist_size: 50,
   call_timeout_minutes: 5,
   show_player_names_on_display: false,
@@ -218,6 +220,9 @@ export default function CommanderSettingsPage() {
       show_player_names_on_display: d.show_player_names_on_display ?? DEFAULT_SETTINGS.show_player_names_on_display,
       sms_notifications_enabled: d.sms_notifications_enabled ?? DEFAULT_SETTINGS.sms_notifications_enabled,
       push_notifications_enabled: d.push_notifications_enabled ?? DEFAULT_SETTINGS.push_notifications_enabled,
+      owner_email_reports_enabled: d.owner_email_reports_enabled !== false,
+      owner_report_emails_text: Array.isArray(d.owner_report_emails) ? d.owner_report_emails.join(', ') : '',
+      email_configured: d.email_configured === true,
       max_waitlist_size: d.max_waitlist_size ?? DEFAULT_SETTINGS.max_waitlist_size,
       call_timeout_minutes: d.call_timeout_minutes ?? DEFAULT_SETTINGS.call_timeout_minutes,
       default_wait_time_per_player: d.default_wait_time_per_player ?? DEFAULT_SETTINGS.default_wait_time_per_player,
@@ -334,6 +339,8 @@ export default function CommanderSettingsPage() {
         show_player_names_on_display: settings.show_player_names_on_display,
         sms_notifications_enabled: settings.sms_notifications_enabled,
         push_notifications_enabled: settings.push_notifications_enabled,
+        owner_email_reports_enabled: settings.owner_email_reports_enabled !== false,
+        owner_report_emails: String(settings.owner_report_emails_text || '').split(/[,;\s]+/).filter(Boolean),
         max_waitlist_size: settings.max_waitlist_size,
         call_timeout_minutes: settings.call_timeout_minutes,
         default_wait_time_per_player: settings.default_wait_time_per_player,
@@ -1086,6 +1093,28 @@ export default function CommanderSettingsPage() {
                   onChange={() => handleToggle('push_notifications_enabled')}
                   disabled={controlsDisabled}
                 />
+                <SettingToggle
+                  label="Owner Email Reports"
+                  description={settings.email_configured
+                    ? 'Email Owners A Summary Every Monday And When The Day Is Closed'
+                    : 'Email Is Not Connected Yet, So Nothing Will Be Sent'}
+                  enabled={settings.owner_email_reports_enabled !== false}
+                  onChange={() => handleToggle('owner_email_reports_enabled')}
+                  disabled={controlsDisabled}
+                />
+                <div className="p-4">
+                  <label htmlFor="owner-report-emails" className="block text-xs text-[#BDD0E2] mb-1">Also Send Owner Reports To (Up To 5 Emails, Separated By Commas)</label>
+                  <input
+                    id="owner-report-emails"
+                    type="text"
+                    inputMode="email"
+                    value={settings.owner_report_emails_text || ''}
+                    onChange={(e) => handleChange('owner_report_emails_text', e.target.value)}
+                    disabled={controlsDisabled}
+                    placeholder="partner@example.com"
+                    className="cmd-input w-full text-sm disabled:opacity-50"
+                  />
+                </div>
                 <SettingNumber
                   label="SMS Cooldown (Minutes)"
                   description="Minimum Minutes Between Duplicate Alerts To The Same Player"
