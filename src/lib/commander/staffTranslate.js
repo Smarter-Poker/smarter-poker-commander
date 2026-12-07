@@ -61,6 +61,27 @@ export function translateString(text, dict) {
     const rest = dict[n[2]];
     if (typeof rest === 'string' && rest && rest !== n[2]) return `${lead}${n[1]}${rest}${trail}`;
   }
+  return translatePattern(text);
+}
+
+const MONTHS = { Jan: 'Ene', Feb: 'Feb', Mar: 'Mar', Apr: 'Abr', May: 'May', Jun: 'Jun', Jul: 'Jul', Aug: 'Ago', Sep: 'Sep', Oct: 'Oct', Nov: 'Nov', Dec: 'Dic' };
+const DAYS = { Mon: 'Lun', Tue: 'Mar', Wed: 'Mié', Thu: 'Jue', Fri: 'Vie', Sat: 'Sáb', Sun: 'Dom' };
+const DATE_RE = /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun),? )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?=$|[,\s-])(.*)$/;
+const AGO_RE = /^(~?\d+(?:\.\d+)?)\s?(s|m|h|d|w|Sec|Min|Hr|Hrs|Days?|Hours?|Minutes?) Ago$/;
+
+/**
+ * Dates and "5m Ago" are built from values, so they have no dictionary entry.
+ * "Dec 6, 6:51 PM" -> "6 Dic, 6:51 PM"; "11h Ago" -> "Hace 11h".
+ */
+export function translatePattern(text) {
+  const { lead, core, trail } = splitCore(text);
+  const ago = AGO_RE.exec(core);
+  if (ago) return `${lead}Hace ${ago[1]}${/^[smhdw]$/.test(ago[2]) ? '' : ' '}${ago[2]}${trail}`;
+  const d = DATE_RE.exec(core);
+  if (d) {
+    const rest = d[4].replace(/\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/g, (_, m, n) => `${n} ${MONTHS[m]}`);
+    return `${lead}${d[1] ? `${DAYS[d[1]]}, ` : ''}${d[3]} ${MONTHS[d[2]]}${rest}${trail}`;
+  }
   return null;
 }
 

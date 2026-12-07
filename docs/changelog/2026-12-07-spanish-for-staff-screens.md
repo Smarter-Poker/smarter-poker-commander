@@ -40,3 +40,18 @@ Waiting") are handled.
 `tests/unit/staffSpanish.law.test.js`, and
 `scripts/check-staff-spanish.mjs` (real browser: translate, no page error,
 restore exactly).
+
+## Second pass, same day
+
+After the first version went live every staff screen was opened in both
+languages in a real browser (66 screens, no page errors, English restored
+exactly on every one). The words that stayed English on those screens were
+collected and translated, and three things were fixed:
+
+- phrases with punctuation straight after the first word ("Tables, Dealers,
+  Floor Ops") had been missed by the first collection;
+- a handful of ordinary words had been held back as possible first names
+  (Cash, Price, Major, Star). Only real first names are held back now;
+- dates and "5m Ago" are built from values and can have no dictionary entry.
+  `translatePattern` turns them around: "Dec 6, 6:51 PM" becomes
+  "6 Dic, 6:51 PM" and "11h Ago" becomes "Hace 11h".
