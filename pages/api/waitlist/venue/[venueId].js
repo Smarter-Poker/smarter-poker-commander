@@ -62,6 +62,19 @@ export default async function handler(req, res) {
     }
 
     try {
+      // A hidden (unlisted) room has no public waiting list: internal test rooms
+      // must never surface to players (2026-12-07 sweep).
+      const { data: listedVenue, error: venueErr } = await getSupabase()
+        .from('poker_venues')
+        .select('id')
+        .eq('id', venueId)
+        .eq('is_active', true)
+        .maybeSingle();
+      if (venueErr) throw venueErr;
+      if (!listedVenue) {
+        return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Venue Not Found' } });
+      }
+
       // ═══ Auto-cleanup: delete expired web entries (>1 hour, not checked in) ═══
       try {
         const expiryTime = new Date(Date.now() - 60 * 60 * 1000).toISOString();
@@ -83,6 +96,9 @@ export default async function handler(req, res) {
         .select('id, game_type, stakes, status, signup_method, call_count, created_at, player_name')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'called'])
+        // Players see today's list only. 2026-12-07: a room's public list still
+        // showed 19 names from February 28 because the day was never closed.
+        .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
         .order('created_at', { ascending: true })
             .limit(200)
 
