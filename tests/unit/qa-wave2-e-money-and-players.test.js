@@ -242,3 +242,16 @@ describe('Low: no console 404 for /favicon.ico', () => {
     expect(ds).not.toContain("(tx.notes || '')");
   });
 });
+
+describe('Untested in wave 1: reputation reviews and chip pre-orders', () => {
+  it('a review of a room member is tied to the member, and the FK to profiles is dropped', () => {
+    const sql = src(`${MIG}20261207210500_commander_reputation_rows_for_room_members.sql`);
+    expect(sql).toContain('DROP CONSTRAINT IF EXISTS fk_commander_player_reputation_player_id_profiles');
+    expect(src('pages/api/reputation.js')).toContain('member_id: matched.id,');
+  });
+  it('a chip pre-order stage change writes a uuid (or null) into responded_by, never a name', () => {
+    const api = src('pages/api/cashier/chip-preorder.js');
+    expect(api).toContain("responded_by: UUID_RE.test(String(staff?.id || '')) ? staff.id : null,");
+    expect(api).not.toContain("responded_by: staff.display_name");
+  });
+});

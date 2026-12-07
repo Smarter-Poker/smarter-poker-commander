@@ -1001,6 +1001,7 @@
       "created_at": "string",
       "etiquette": "number | null",
       "id": "string",
+      "member_id": "string | null",
       "player_id": "string",
       "reliability": "number | null",
       "reviewer_id": "string",

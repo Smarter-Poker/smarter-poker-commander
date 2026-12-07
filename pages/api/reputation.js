@@ -371,6 +371,9 @@ async function submitReview(req, res, staff) {
       .from('commander_player_reputation')
       .insert({
         player_id: canonicalPlayerId,
+        // Room members have no platform profile (migration
+        // 20261207210500_commander_reputation_rows_for_room_members.sql).
+        member_id: matched.id,
         reviewer_id: staff.id || staff.user_id || null,
         reviewer_type: 'staff',
         venue_id: staffVenueId,
