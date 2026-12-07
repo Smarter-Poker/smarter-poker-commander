@@ -614,8 +614,14 @@ describe('Wave L.6 — TMW / Meal-Lock Timers & Web NFC / ESC-POS Hardware Wirin
     expect(kioskSrc).toContain('Thermal Printer');
 
     const cashierSrc = read('pages/commander/cashier.js');
-    expect(cashierSrc).toContain('src/lib/commander/nfcReader');
-    expect(cashierSrc).toContain('src/lib/commander/escposPrinter');
+    // Since 2026-12-06 the cashier loads its device actions on first use, to
+    // stay inside the page's first-load budget; the wiring lives in that module.
+    expect(cashierSrc).toContain('src/components/commander/cashier/cashierDeviceActions');
+    expect(cashierSrc).toContain('m.toggleNfcTap(');
+    expect(cashierSrc).toContain('m.runThermalToolbarPrint(');
+    const deviceSrc = read('src/components/commander/cashier/cashierDeviceActions.js');
+    expect(deviceSrc).toContain('lib/commander/nfcReader');
+    expect(deviceSrc).toContain('lib/commander/escposPrinter');
     expect(cashierSrc).toContain('NFC Tap');
     expect(cashierSrc).toContain('Thermal Print');
   });

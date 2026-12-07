@@ -40,6 +40,7 @@ import { browserTimeZone, businessDateKey } from '../../src/lib/commander/busine
 import { apiData, asArray, asObject, apiFailed, apiError, readJson } from '../../src/lib/commander/apiShape';
 
 const loadCashierUtils = () => import('../../src/components/commander/cashier/cashierUtils');
+const loadCashierDeviceActions = () => import('../../src/components/commander/cashier/cashierDeviceActions');
 const playCommanderSuccess = () => {
   import('../../src/lib/commander/soundEngine')
     .then((m) => m.playSuccess?.())
@@ -1522,102 +1523,15 @@ export default function Cashier() {
   }, [message]);
 
   // 1-Tap Hardware Toolbar: Web NFC / RFID Tap & Direct ESC/POS Thermal Print
-  const handleNfcTap = async () => {
-    if (nfcListening) {
-      if (stopNfcRef.current) {
-        stopNfcRef.current();
-        stopNfcRef.current = null;
-      }
-      setNfcListening(false);
-      return;
-    }
-    try {
-      const { isWebNfcSupported, startNfcScan, parseCardPayload } = await import(
-        '../../src/lib/commander/nfcReader'
-      );
-      if (!isWebNfcSupported()) {
-        setMessage({ type: 'warning', text: 'Web NFC Unsupported — Use USB RFID Reader Or QR Search' });
-        setShowPlayerSearch(true);
-        return;
-      }
-      setNfcListening(true);
-      setMessage({ type: 'success', text: 'NFC Reader Ready — Tap Member Card' });
-      stopNfcRef.current = startNfcScan(
-        (code) => {
-          if (stopNfcRef.current) {
-            stopNfcRef.current();
-            stopNfcRef.current = null;
-          }
-          setNfcListening(false);
-          const parsed = parseCardPayload(code);
-          if (parsed) handleScanResult(parsed);
-        },
-        (err) => {
-          setNfcListening(false);
-          setMessage({ type: 'error', text: err?.message || 'NFC Scan Failed' });
-        }
-      );
-    } catch {
-      setNfcListening(false);
-      setMessage({ type: 'error', text: 'Unable To Start NFC Reader' });
-    }
-  };
+  // NFC and thermal-printer actions load on first use (device hardware most
+  // cages never touch), keeping them out of the page's first load.
+  const handleNfcTap = () => loadCashierDeviceActions()
+    .then((m) => m.toggleNfcTap({ nfcListening, stopNfcRef, setNfcListening, setMessage, setShowPlayerSearch, handleScanResult }))
+    .catch(() => setMessage({ type: 'error', text: 'Unable To Start NFC Reader' }));
 
-  const handleThermalToolbarPrint = async () => {
-    try {
-      const {
-        isThermalPrinterConnected,
-        connectThermalPrinter,
-        buildEscPosReceipt,
-        printEscPosReceipt,
-      } = await import('../../src/lib/commander/escposPrinter');
-
-      if (!isThermalPrinterConnected()) {
-        const conn = await connectThermalPrinter();
-        if (!conn.connected) {
-          setThermalConnected(false);
-          setMessage({ type: 'warning', text: conn.error || 'Thermal Printer Not Connected' });
-          return;
-        }
-        setThermalConnected(true);
-        setMessage({ type: 'success', text: 'Thermal Printer Connected' });
-        return;
-      }
-
-      setThermalConnected(true);
-      const latestTx = transactions[0] || null;
-      const lines = latestTx
-        ? [
-            { label: 'Receipt', value: String(latestTx.id || '').slice(0, 8).toUpperCase() || 'CAGE' },
-            { label: 'Player', value: latestTx.player_name || selectedPlayer?.player_name || 'Walk-Up' },
-            { label: 'Type', value: String(latestTx.type || 'Transaction').replace(/_/g, ' ').toUpperCase() },
-            { label: 'Method', value: String(latestTx.payment_method || 'Cash').toUpperCase() },
-            { label: 'Time', value: new Date(latestTx.created_at || Date.now()).toLocaleString() },
-          ]
-        : [
-            { label: 'Station', value: 'Cashier Cage' },
-            { label: 'Player', value: selectedPlayer?.player_name || 'Walk-Up Mode' },
-            { label: 'Time', value: new Date().toLocaleString() },
-          ];
-
-      const escpos = buildEscPosReceipt({
-        venueName: venueName || 'Club Commander',
-        title: latestTx ? 'CASHIER RECEIPT COPY' : 'THERMAL PRINTER TEST SLIP',
-        lines,
-        total: latestTx ? formatCurrency(latestTx.amount || 0) : '',
-        footer: ['Club Commander Cage Terminal'],
-      });
-      const res = await printEscPosReceipt(escpos);
-      if (res.printed) {
-        setMessage({ type: 'success', text: 'Thermal Receipt Printed' });
-      } else {
-        setThermalConnected(false);
-        setMessage({ type: 'warning', text: res.error || 'Thermal Print Failed — Reconnect Printer' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Thermal Printer Error' });
-    }
-  };
+  const handleThermalToolbarPrint = () => loadCashierDeviceActions()
+    .then((m) => m.runThermalToolbarPrint({ transactions, selectedPlayer, venueName, formatCurrency, setThermalConnected, setMessage }))
+    .catch(() => setMessage({ type: 'error', text: 'Thermal Printer Error' }));
 
   useEffect(() => () => {
     if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
