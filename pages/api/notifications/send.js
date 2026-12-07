@@ -757,7 +757,7 @@ async function sendPushNotification(notification) {
         title: notification.title || 'Club Commander',
         body: notification.message || '',
         tag: `commander-notification-${notification.id}`,
-        data: { type: notification.type || 'notification', notification_id: notification.id },
+        data: { type: notification.notification_type || 'notification', notification_id: notification.id },
       },
     });
     const delivered = (wp?.sent || 0) > 0;
