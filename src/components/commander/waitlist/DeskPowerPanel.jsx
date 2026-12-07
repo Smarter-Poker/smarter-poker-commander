@@ -219,18 +219,24 @@ export default function DeskPowerPanel({
 
       const gt = String(rec.game_type || '').trim().toUpperCase();
       if (!gt) return;
-      const matchedGroup = waitingGroups.find((g) => normGameType(g.gameType) === normGameType(gt));
-      const stakes = matchedGroup?.stakes || '';
-      const key = makeGameKey(gt, stakes);
+      // The AI recommendation is per game type only. Attach it to the largest
+      // waiting list of that type that has NO game running, and show that
+      // list's own count: a game-type total pinned to a list that is already
+      // dealing told the desk to open a game it already had (QA 2026-12-07).
+      const matchedGroup = waitingGroups.find(
+        (g) => normGameType(g.gameType) === normGameType(gt) && !openGameKeys.keys.has(g.key)
+      );
+      if (!matchedGroup) return;
+      const key = matchedGroup.key;
       if (seen.has(key)) return;
       seen.add(key);
 
       items.push({
         key,
-        gameType: matchedGroup?.gameType || gt,
-        stakes,
-        label: stakes ? `${matchedGroup?.gameType || gt} ${stakes}` : gt,
-        waitingCount: Math.max(recCount, matchedGroup?.count || 0),
+        gameType: matchedGroup.gameType,
+        stakes: matchedGroup.stakes,
+        label: matchedGroup.label,
+        waitingCount: matchedGroup.count,
         badge: 'Ready To Open',
       });
     });

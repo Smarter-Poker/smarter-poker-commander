@@ -116,7 +116,12 @@ async function handleGet(req, res, staff) {
     }
 
     if (status) {
-      query = query.eq('status', status);
+      // The floor dispatch panel asks for several statuses at once
+      // (?status=pending,acknowledged,in_progress). Matched as one literal
+      // string that returned nothing, so every dealer Food / Drink request
+      // was invisible on Floor Calls (QA 2026-12-07).
+      const statuses = String(status).split(',').map((v) => v.trim()).filter(Boolean);
+      query = statuses.length > 1 ? query.in('status', statuses) : query.eq('status', statuses[0] || String(status));
     } else {
       // Default to pending/acknowledged/in_progress
       query = query.in('status', ['pending', 'acknowledged', 'in_progress']);

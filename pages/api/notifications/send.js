@@ -28,6 +28,15 @@ function getSupabase() {
 }
 
 const VALID_TYPES = ['seat_available', 'tournament_starting', 'called_for_seat', 'promotion', 'custom', 'announcement', 'alert'];
+
+// commander_notifications_notification_type_check has no 'announcement' or
+// 'alert'. Written as-is every row of an Announcements broadcast was refused
+// (sent_count 0, failed_count = every recipient). Store them as 'custom' and
+// keep the requested type in metadata.requested_type (QA 2026-12-07).
+const STORED_TYPE = Object.freeze({ announcement: 'custom', alert: 'custom' });
+export function storedNotificationType(type) {
+  return STORED_TYPE[type] || type;
+}
 const VALID_CHANNELS = ['sms', 'push', 'email', 'in_app'];
 const VALID_TARGETS = ['all', 'waitlist', 'seated'];
 const DISPATCH_CONCURRENCY = 8;
@@ -359,7 +368,7 @@ export default async function handler(req, res) {
             const baseRow = {
               venue_id,
               player_id: recipient.player_id,
-              notification_type: type,
+              notification_type: storedNotificationType(type),
               channel,
               title: resolvedTitle,
               message: trimmedMessage,
@@ -367,6 +376,7 @@ export default async function handler(req, res) {
               ...(channel === 'in_app' ? { sent_at: nowIso } : {}),
               metadata: {
                 ...metadata,
+                requested_type: type,
                 target: tgt,
                 game_type: game_type || null,
                 phone: recipient.phone || null
@@ -454,7 +464,7 @@ export default async function handler(req, res) {
           .insert({
             venue_id,
             player_id: player_id || null,
-            notification_type: type,
+            notification_type: storedNotificationType(type),
             channel,
             title: title ? String(title).trim() : getDefaultTitle(type),
             message: String(message).trim(),

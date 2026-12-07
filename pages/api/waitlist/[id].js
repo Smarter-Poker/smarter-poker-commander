@@ -10,6 +10,7 @@ import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueSco
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 
 let _supabase = null;
 function getSupabase() {
@@ -22,6 +23,19 @@ function getSupabase() {
 }
 
 const VALID_PATCH_STATUSES = new Set(['waiting', 'called', 'no_show', 'cancelled']);
+
+// commander_waitlist_status_check only admits waiting/called/seated/passed/removed.
+// The desk's call-timeout sweep and its No-Show button send 'no_show', and
+// 'cancelled' is accepted here too; written as-is both were refused by the
+// database (HTTP 500 on every desk load, the expired player hidden on the desk
+// but still shown as called on every TV and public feed). Store them as the
+// statuses the table accepts: waitlist-metrics already counts 'passed' as a
+// no-show and 'removed' as a removal.
+export const WAITLIST_STATUS_STORAGE = Object.freeze({ no_show: 'passed', cancelled: 'removed' });
+export function storedWaitlistStatus(status) {
+  const s = String(status || '').toLowerCase();
+  return WAITLIST_STATUS_STORAGE[s] || s;
+}
 
 function normalizeStakes(stakes) {
   return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
@@ -90,6 +104,19 @@ export default async function handler(req, res) {
             if (idx >= 0) queuePosition = idx + 1;
           }
         }
+
+        // The estimate stored on the row was taken at join time (and "On My
+        // Way" adds 15 to it), so a player who had moved from #4 to #1 still
+        // read "~60 Min". Re-estimate from the live place in line with the
+        // same room pace the join used (QA 2026-12-07).
+        let liveEstimate = null;
+        if (queuePosition) {
+          try {
+            const pace = await venueMinutesPerPosition(getSupabase(), data.venue_id, { gameType: data.game_type });
+            liveEstimate = estimateWaitMinutes(queuePosition, pace);
+          } catch { liveEstimate = null; }
+        }
+        if (liveEstimate !== null) data.estimated_wait_minutes = liveEstimate;
 
         // Fetch venue call timeout (default 10 min, matching displays/waitlist.js)
         let callTimeoutMinutes = 10;
@@ -222,7 +249,15 @@ export default async function handler(req, res) {
           }
         } catch { /* history logging is non-critical */ }
 
-        const { error: delErr } = await getSupabase().from('commander_waitlist').delete().eq('id', id);
+        // Soft remove: the row stays (status 'removed') so a mistaken removal
+        // can be restored with its original place in line and wait time
+        // (desk Undo and Waitlist History). Every live list reads only
+        // waiting/called rows, and the position trigger renumbers the list
+        // exactly as it did for a delete.
+        const { error: delErr } = await getSupabase()
+          .from('commander_waitlist')
+          .update({ status: 'removed' })
+          .eq('id', id);
         if (delErr) {
           console.warn('Waitlist delete db error:', delErr);
           return res.status(500).json({
@@ -312,7 +347,7 @@ export default async function handler(req, res) {
                 error: { code: 'VALIDATION_ERROR', message: 'Invalid Waitlist Status' }
               });
             }
-            updates[key] = nextStatus;
+            updates[key] = storedWaitlistStatus(nextStatus);
           } else {
             updates[key] = body[key];
           }

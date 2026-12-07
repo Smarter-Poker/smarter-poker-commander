@@ -46,6 +46,7 @@ const DeskPowerPanel = dynamic(() => import('../../../src/components/commander/w
 const WaitlistSecondaryModals = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistSecondaryModals'), { ssr: false });
 const TableDemandAdvisorPanel = dynamic(() => import('../../../src/components/commander/floor/TableDemandAdvisorPanel'), { ssr: false });
 const WaitlistFairnessDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistFairnessDrawer'), { ssr: false });
+const WaitlistHistoryDrawer = dynamic(() => import('../../../src/components/commander/waitlist/WaitlistHistoryDrawer'), { ssr: false });
 const TableRuleTagsDrawer = dynamic(() => import('../../../src/components/commander/tables/TableRuleTagsDrawer'), { ssr: false });
 
 const playSeatCall = () => {
@@ -228,6 +229,7 @@ export default function WaitlistDesk() {
   const [showTableChanges, setShowTableChanges] = useState(false);
   const [showDemandAdvisor, setShowDemandAdvisor] = useState(false);
   const [showFairnessAudit, setShowFairnessAudit] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [showRuleTagsDrawer, setShowRuleTagsDrawer] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
   const [venueName, setVenueName] = useState('');
@@ -738,22 +740,12 @@ export default function WaitlistDesk() {
         label: `Removed ${titleCase(entry.player_name)} From ${String(entry.game_type || 'Waitlist').toUpperCase()} ${entry.stakes || ''}`.trim(),
         detail: 'Tap Undo Within 15s To Restore To Waitlist',
         onUndo: async () => {
-          const staffData = getStaffData();
+          // The remove is a soft remove, so Undo puts the SAME row back:
+          // original join time and place in line, not a new entry at the back.
           const restore = await resilientWrite(
-            '/api/commander/waitlist',
-            {
-              method: 'POST',
-              body: {
-                venue_id: entry.venue_id || staffData?.venue_id,
-                player_name: entry.player_name,
-                game_type: entry.game_type || 'NLH',
-                stakes: entry.stakes || '$1/$3',
-                player_phone: entry.player_phone || null,
-                signup_method: entry.signup_method || 'walk_in',
-                notes: entry.notes || 'Restored via 15s Desk Undo',
-              },
-            },
-            { actionType: 'waitlist_join', label: `Restore ${entry.player_name}` }
+            `/api/commander/waitlist/${entry.id}`,
+            { method: 'PATCH', body: { status: 'waiting' } },
+            { actionType: 'waitlist_update', label: `Restore ${entry.player_name}` }
           );
           if (restore.ok) {
             await fetchData();
@@ -1374,6 +1366,19 @@ export default function WaitlistDesk() {
               }}
             >
               <CheckCircle size={15} /> Fairness Audit
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistory(true)}
+              style={{
+                ...makeBtn(c),
+                background: showHistory ? '#0C55C0' : '#0F2236',
+                border: `2px solid ${showHistory ? '#22D3EE' : c.borderColor}`,
+                color: '#86DAFF',
+                fontSize: '13px', padding: '7px 12px',
+              }}
+            >
+              <Clock size={15} /> History
             </button>
             <button
               type="button"
@@ -2142,6 +2147,18 @@ export default function WaitlistDesk() {
           <WaitlistFairnessDrawer
             isOpen={showFairnessAudit}
             onClose={() => setShowFairnessAudit(false)}
+          />
+        )}
+        {showHistory && (
+          <WaitlistHistoryDrawer
+            isOpen={showHistory}
+            onClose={() => setShowHistory(false)}
+            venueId={venueId}
+            onRestored={(row) => {
+              setToast({ type: 'success', text: `${titleCase(row.player_name || 'Player')} Restored To Waitlist` });
+              fetchData();
+              broadcastChange('waitlist');
+            }}
           />
         )}
 

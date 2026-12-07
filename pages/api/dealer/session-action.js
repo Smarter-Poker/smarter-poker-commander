@@ -132,6 +132,20 @@ export default async function handler(req, res) {
 
           const session = sessions?.[0];
 
+          if (!session && action === 'move') {
+              // Seated from the waitlist desk: the player holds the seat in
+              // commander_table_seats / commander_seats but has no time-billing
+              // session. Move them seat-to-seat the same way (QA 2026-12-07:
+              // every desk-seated player answered 404 to Move / Table Change).
+              return moveSeatOnlyPlayer(res, getSupabase(), {
+                  venueId: resolvedVenueId,
+                  fromTable: tableNum,
+                  fromSeat: seatNum,
+                  targetSeat: target_seat,
+                  targetTable: target_table,
+              });
+          }
+
           if (!session) {
               return res.status(404).json({ success: false, error: 'No Active Session At This Seat' });
           }
@@ -442,4 +456,117 @@ export default async function handler(req, res) {
     console.warn('[API Error]', err);
     if (!res.headersSent) return res.status(500).json({ success: false, error: 'Internal Server Error' });
   }
+}
+
+/**
+ * Move a player who holds a table seat without a time-billing session.
+ * Exported for tests. Writes the same three records the session move writes:
+ * commander_table_seats (out and in) and the running game's commander_seats.
+ */
+export async function moveSeatOnlyPlayer(res, supabase, { venueId, fromTable, fromSeat, targetSeat, targetTable }) {
+  const targetSeatNum = parseInt(targetSeat, 10);
+  const targetTableNum = targetTable ? parseInt(targetTable, 10) : fromTable;
+  if (!Number.isInteger(targetSeatNum) || targetSeatNum < 1) {
+    return res.status(400).json({ success: false, error: 'Valid Target Seat Is Required' });
+  }
+  if (!Number.isInteger(targetTableNum) || targetTableNum < 1) {
+    return res.status(400).json({ success: false, error: 'Valid Target Table Is Required' });
+  }
+  if (targetTableNum === fromTable && targetSeatNum === fromSeat) {
+    return res.status(400).json({ success: false, error: 'Player Is Already In That Seat' });
+  }
+
+  const { data: held, error: heldErr } = await supabase
+    .from('commander_table_seats')
+    .select('player_name, member_id')
+    .eq('venue_id', venueId)
+    .eq('table_number', fromTable)
+    .eq('seat_number', fromSeat)
+    .eq('status', 'occupied')
+    .limit(1);
+  if (heldErr) throw heldErr;
+  const mover = held?.[0] ? { player_name: held[0].player_name, member_id: held[0].member_id } : null;
+  if (!mover) {
+    return res.status(404).json({ success: false, error: 'No Player Is Seated At This Seat' });
+  }
+
+  const { data: destTable, error: destTableErr } = await supabase
+    .from('commander_tables')
+    .select('id, max_seats')
+    .eq('venue_id', venueId)
+    .eq('table_number', targetTableNum)
+    .maybeSingle();
+  if (destTableErr) throw destTableErr;
+  if (!destTable) {
+    return res.status(404).json({ success: false, error: 'Target Table Not Found At This Venue' });
+  }
+  if (destTable.max_seats && targetSeatNum > destTable.max_seats) {
+    return res.status(400).json({ success: false, error: `Seat Must Be Between 1 And ${destTable.max_seats}` });
+  }
+
+  const [{ data: seatTaken, error: seatTakenErr }, { data: sessTaken, error: sessTakenErr }] = await Promise.all([
+    supabase
+      .from('commander_table_seats')
+      .select('player_name')
+      .eq('venue_id', venueId)
+      .eq('table_number', targetTableNum)
+      .eq('seat_number', targetSeatNum)
+      .eq('status', 'occupied')
+      .limit(1),
+    supabase
+      .from('commander_table_sessions')
+      .select('player_name')
+      .eq('venue_id', venueId)
+      .eq('table_number', targetTableNum)
+      .eq('seat_number', targetSeatNum)
+      .in('status', ['active', 'paused', 'meal_break'])
+      .limit(1),
+  ]);
+  if (seatTakenErr) throw seatTakenErr;
+  if (sessTakenErr) throw sessTakenErr;
+  const taken = seatTaken?.[0] || sessTaken?.[0];
+  if (taken) {
+    return res.status(400).json({
+      success: false,
+      error: `Table ${targetTableNum} Seat ${targetSeatNum} Is Occupied By ${taken.player_name || 'Another Player'}`,
+    });
+  }
+
+  const movedOut = await releaseGameSeatForTableSeat(supabase, { venueId, tableNumber: fromTable, seatNumber: fromSeat });
+  noteWrite(movedOut, 'dealer/session-action:seat-only:commander_seats.release', { venueId });
+  noteWrite(await supabase
+    .from('commander_table_seats')
+    .update({ status: 'empty', player_name: null, member_id: null, seated_at: null })
+    .eq('venue_id', venueId)
+    .eq('table_number', fromTable)
+    .eq('seat_number', fromSeat), 'dealer/session-action:seat-only:commander_table_seats.release');
+
+  const player = movedOut.previous?.[0] || { player_id: null, player_name: mover.player_name, buyin_amount: null };
+  noteWrite(await occupyGameSeatForTableSeat(supabase, {
+    venueId, tableNumber: targetTableNum, seatNumber: targetSeatNum, player,
+  }), 'dealer/session-action:seat-only:commander_seats.occupy', { venueId });
+  noteWrite(await supabase
+    .from('commander_table_seats')
+    .upsert({
+      venue_id: venueId,
+      table_number: targetTableNum,
+      seat_number: targetSeatNum,
+      status: 'occupied',
+      player_name: mover.player_name,
+      member_id: mover.member_id,
+      seated_at: new Date().toISOString(),
+    }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/session-action:seat-only:commander_table_seats.occupy');
+
+  return res.status(200).json({
+    success: true,
+    data: {
+      action: 'move',
+      player_name: mover.player_name,
+      from_table: fromTable,
+      to_table: targetTableNum,
+      from_seat: fromSeat,
+      to_seat: targetSeatNum,
+      session_id: null,
+    },
+  });
 }

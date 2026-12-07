@@ -61,16 +61,29 @@ export default async function handler(req, res) {
         const venue_id = _authResult.venue_id;
 
         const includeNoShow = req.query.include_no_show === 'true' || req.query.include_no_show === '1';
-        const statuses = includeNoShow ? ['waiting', 'called', 'no_show'] : ['waiting', 'called'];
+        // Waitlist History (Table Captain "history restore"): names removed,
+        // passed or timed out in the last 24 hours, newest first, so the desk
+        // can put a name back with its original place and wait time.
+        const historyOnly = req.query.history === 'true' || req.query.history === '1';
+        const statuses = historyOnly
+          ? ['removed', 'passed']
+          : (includeNoShow ? ['waiting', 'called', 'passed'] : ['waiting', 'called']);
 
-        const { data, error } = await getSupabase()
+        let listQuery = getSupabase()
           .from('commander_waitlist')
           .select('*')
           .eq('venue_id', venue_id)
-          .in('status', statuses)
-          .order('position', { ascending: true })
-          .order('created_at', { ascending: true })
-          .limit(200);
+          .in('status', statuses);
+        if (historyOnly) {
+          listQuery = listQuery
+            .gte('created_at', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
+            .order('created_at', { ascending: false });
+        } else {
+          listQuery = listQuery
+            .order('position', { ascending: true })
+            .order('created_at', { ascending: true });
+        }
+        const { data, error } = await listQuery.limit(200);
 
         if (error) {
           console.warn('Commander waitlist GET error:', error);
