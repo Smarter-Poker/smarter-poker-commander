@@ -202,7 +202,14 @@ function getSourceBadgeMeta(source) {
 
 function cleanDisplayNotes(notes) {
   if (!notes || typeof notes !== 'string') return '';
-  return notes.replace(/\[SOURCE:[^\]]+\]/gi, '').trim();
+  // Machine tags ([SOURCE:..], [TC:..], arrival-hold and self-action markers)
+  // drive badges; the operator sees only the human part of the note.
+  return notes
+    .replace(/\[(SOURCE|TC):[^\]]+\]/gi, '')
+    .replace(/\[Table Break\]\s*/gi, 'Table Break: ')
+    .replace(/\[(Arrival Hold Expired|Player Self-Pass|On My Way[^\]]*)\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function formatCountdownMMSS(remainingMs) {

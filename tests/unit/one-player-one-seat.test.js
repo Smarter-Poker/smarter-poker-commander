@@ -57,3 +57,11 @@ describe('waitlist/seat wiring', () => {
     expect(src).toMatch(/isSamePlayer\(row, entry\)/);
   });
 });
+
+describe('desk notes hide machine tags', () => {
+  it('strips [TC:], [SOURCE:] and hold markers', () => {
+    const src = fs.readFileSync('pages/commander/waitlist/desk.js', 'utf8');
+    expect(src).toMatch(/\\\[\(SOURCE\|TC\):/);
+    expect(src).toMatch(/Arrival Hold Expired\|Player Self-Pass/);
+  });
+});

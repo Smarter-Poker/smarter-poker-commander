@@ -85,3 +85,11 @@ describe('online join uses the same hold', () => {
     expect(src).not.toMatch(/\.delete\(\)/);
   });
 });
+
+describe('signed-out remote join offers sign-in', () => {
+  it('links to the platform sign-in and back to this page', () => {
+    const src = fs.readFileSync('pages/commander/check-in/[code].js', 'utf8');
+    expect(src).toMatch(/signIn: true/);
+    expect(src).toMatch(/https:\/\/smarter\.poker\/auth\/login\?redirect=\$\{encodeURIComponent\(`\/commander\/check-in\/\$\{code\}`\)\}/);
+  });
+});
