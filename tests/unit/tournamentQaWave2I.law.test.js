@@ -187,3 +187,49 @@ describe('B-29 the cashier pays prizes from Results', () => {
     expect(src).toMatch(/Back To Cashier/);
   });
 });
+
+describe('wave 2 live findings: event end and cancel', () => {
+  it('the last bust finds a survivor still registered (no seat draw) and closes the event', () => {
+    const src = read('pages/api/tournaments/[id]/eliminate.js');
+    expect(src).toMatch(/\.in\('status', \['registered', 'seated', 'active', 'bagged'\]\)\s*\n\s*\.neq\('id', entry_id\)/);
+  });
+
+  it('every way an event ends gives its tables back', () => {
+    expect(read('pages/api/tournaments/[id]/eliminate.js')).toMatch(/releaseEventTables\(getSupabase\(\), \{ tournamentId, venueId: tournament\.venue_id \}\)/);
+    expect(read('pages/api/tournaments/[id].js').match(/releaseEventTables\(getSupabase\(\)/g).length).toBe(2);
+    expect(read('pages/api/tournaments/[id]/clock.js')).toMatch(/updates\.status === 'completed' && tournament\.status !== 'completed'/);
+  });
+
+  it('a cancel sent as a settings save voids the buy-ins like the Cancel button', () => {
+    const src = read('pages/api/tournaments/[id].js');
+    expect(src).toMatch(/if \(isCancelling && tournament\?\.status === 'cancelled' && isPreStart\(existing\.status\)\)/);
+  });
+
+  it('a Day 2 merge may take a table an ended event still holds', () => {
+    const src = read('pages/api/tournaments/[id]/merge-flights.js');
+    expect(src).toMatch(/export function tablesToClaim\(roomTables, tableNumbers, day2Id, sourceIds = \[\], endedHolderIds = \[\]\)/);
+  });
+});
+
+describe('wave 2 live findings: bounty money', () => {
+  it('an entry born with bounty_value 0 carries the event head until it is claimed', async () => {
+    const { entryBountyValue } = await import('../../src/lib/commander/tournamentBounty');
+    const pko = { tournament_type: 'pko', buyin_amount: 100, bounty_amount: 40 };
+    expect(entryBountyValue(pko, { bounty_value: 0, metadata: {} })).toBeGreaterThan(0);
+    expect(entryBountyValue(pko, { bounty_value: 0, metadata: { bounty_claimed_at: '2026-12-07T00:00:00Z' } })).toBe(0);
+    expect(entryBountyValue({ tournament_type: 'bounty', bounty_amount: 50 }, { bounty_value: 0, metadata: {} })).toBe(50);
+    expect(entryBountyValue(pko, { bounty_value: 60, metadata: {} })).toBe(60);
+  });
+
+  it('a mystery bounty draw credits the winning entry once', () => {
+    const src = read('pages/api/tournaments/[id]/mystery-bounty.js');
+    expect(src).toMatch(/mystery_bounty_draw_ids/);
+    expect(src).toMatch(/bounty_winnings: next/);
+  });
+
+  it('dealer pushes without a table say so instead of "Table undefined"', () => {
+    const src = read('pages/api/tournaments/[id]/dealers.js');
+    expect(src).toMatch(/Choose The Table Whose Dealer Goes On Break\./);
+    expect(src).toMatch(/Choose The Table To Push A Dealer To\./);
+  });
+});

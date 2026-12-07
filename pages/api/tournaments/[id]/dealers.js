@@ -359,6 +359,13 @@ async function pushDealers(req, res, tournament, staff) {
   // P1-21: Send Dealer On Break or Dead Spread (Clear Table)
   if (action === 'send_on_break' || action === 'clear_table') {
     const tableNumber = parseInt(req.body?.table_number, 10);
+    // Wave 2: a call without a table answered "Table undefined Is Not Assigned".
+    if (!Number.isInteger(tableNumber) || tableNumber < 1) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Choose The Table Whose Dealer Goes On Break.' }
+      });
+    }
     const tables = await fetchTournamentTables(supabase, tournament.id);
     const table = tables.find(t => t.table_number === tableNumber);
     if (!table) {
@@ -442,6 +449,12 @@ async function pushDealers(req, res, tournament, staff) {
 
   if (action === 'push_table') {
     const tableNumber = parseInt(req.body?.table_number, 10);
+    if (!Number.isInteger(tableNumber) || tableNumber < 1) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'VALIDATION_ERROR', message: 'Choose The Table To Push A Dealer To.' }
+      });
+    }
     const table = tables.find(t => t.table_number === tableNumber);
     if (!table) {
       return res.status(404).json({

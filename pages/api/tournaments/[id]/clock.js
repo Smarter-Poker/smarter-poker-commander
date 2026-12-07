@@ -10,6 +10,8 @@
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardWriteStaff } from '../../../../src/lib/commander/auth';
 import { denyNonDirector } from '../../../../src/lib/commander/tournamentRoles';
+import { releaseEventTables } from '../../../../src/lib/commander/releaseEventTables';
+import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
 import {
   sendPushNotification,
   isOneSignalConfigured
@@ -1276,6 +1278,21 @@ async function handleClockAction(req, res, tournamentId, staff) {
         success: false,
         error: { code: 'DB_ERROR', message: 'Failed To Update Clock State' }
       });
+    }
+
+    // Wave 2: Clock "End" completes the event. It gives its tables back and
+    // counts toward the room's leagues (B-28), like an event played to a winner.
+    if (updates.status === 'completed' && tournament.status !== 'completed') {
+      try {
+        await releaseEventTables(getSupabase(), { tournamentId, venueId: tournament.venue_id });
+      } catch (relErr) {
+        console.error('[clock.js] end: releasing tables failed', relErr?.message || relErr);
+      }
+      try {
+        await applyTournamentToLeagues(getSupabase(), tournamentId);
+      } catch (leagueErr) {
+        console.error('[clock.js] end: league standings update failed', leagueErr?.message || leagueErr);
+      }
     }
 
     // --- Push blinds to active tables if level changed ---

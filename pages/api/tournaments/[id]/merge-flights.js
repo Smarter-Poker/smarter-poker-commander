@@ -968,9 +968,11 @@ async function handleOnlineFlightImport({
  * running cash game holds is never taken; it is reported instead.
  * Exported for the law test.
  */
-export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = []) {
+export function tablesToClaim(roomTables, tableNumbers, day2Id, sourceIds = [], endedHolderIds = []) {
   const wanted = new Set((tableNumbers || []).map(Number));
-  const sources = new Set((sourceIds || []).map(String));
+  // A table still held by an event that has ended (completed or cancelled)
+  // is free in every way that matters, same as one held by a merged flight.
+  const sources = new Set([...(sourceIds || []), ...(endedHolderIds || [])].map(String));
   const claim = [];
   const blocked = [];
   for (const t of roomTables || []) {
@@ -994,11 +996,21 @@ async function claimDay2Tables(supabase, target, tableNumbers, sourceIds, staff)
     .in('table_number', tableNumbers)
     .limit(300);
   if (error) throw error;
-  const { claim, blocked } = tablesToClaim(room, tableNumbers, target.id, sourceIds);
+  const holders = [...new Set((room || []).map((t) => t.tournament_id).filter((id) => id && String(id) !== String(target.id)))];
+  let endedHolders = [];
+  if (holders.length) {
+    const { data: hs, error: hErr } = await supabase
+      .from('commander_tournaments')
+      .select('id, status')
+      .in('id', holders);
+    if (hErr) throw hErr;
+    endedHolders = (hs || []).filter((h) => ['completed', 'cancelled'].includes(h.status)).map((h) => h.id);
+  }
+  const { claim, blocked } = tablesToClaim(room, tableNumbers, target.id, sourceIds, endedHolders);
   const claimed = [];
   const assignedAt = new Date().toISOString();
   const assignedBy = /^[0-9a-f-]{36}$/i.test(String(staff?.id || '')) ? staff.id : null;
-  const guard = ['tournament_id.is.null', ...sourceIds.map((id) => `tournament_id.eq.${id}`)].join(',');
+  const guard = ['tournament_id.is.null', ...[...sourceIds, ...endedHolders].map((id) => `tournament_id.eq.${id}`)].join(',');
   for (const t of claim) {
     const { data, error: upErr } = await supabase
       .from('commander_tables')

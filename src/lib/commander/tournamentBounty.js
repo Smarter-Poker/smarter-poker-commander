@@ -80,11 +80,19 @@ export function defaultBountyValue(tournament) {
  * Column first, metadata fallback, then the tournament default. Never null.
  */
 export function entryBountyValue(tournament, entry) {
-  if (entry && entry.bounty_value !== null && entry.bounty_value !== undefined) {
+  // 2026-12-07 wave 2: bounty_value is NOT NULL DEFAULT 0, so every entry was
+  // born with a recorded head of $0 and no knockout in a bounty or PKO event
+  // ever paid anything (venue 3707 PKO test: $160 of bounty money, $0 paid;
+  // 1 paid entry across 96 bounty-event entries platform-wide). A 0 on the
+  // column means "never set" unless this head was actually claimed, which
+  // applyKnockoutBounty records in metadata.bounty_claimed_at.
+  const claimed = metadataOf(entry).bounty_claimed_at != null;
+  if (entry && entry.bounty_value !== null && entry.bounty_value !== undefined
+      && (toNumber(entry.bounty_value, 0) > 0 || claimed)) {
     return money(Math.max(0, toNumber(entry.bounty_value, 0)));
   }
   const meta = metadataOf(entry).bounty_value;
-  if (meta !== null && meta !== undefined) {
+  if (meta !== null && meta !== undefined && (toNumber(meta, 0) > 0 || claimed)) {
     return money(Math.max(0, toNumber(meta, 0)));
   }
   return defaultBountyValue(tournament);
