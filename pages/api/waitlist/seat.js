@@ -10,6 +10,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isSamePlayer, findSeatedElsewhere } from '../../../src/lib/commander/playerIdentity';
+import { releaseTableSeat, releaseGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -19,18 +21,6 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
-}
-
-function normalizePlayerName(name) {
-  return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
-function normalizePlayerPhone(phone) {
-  const raw = String(phone || '').trim();
-  if (!raw) return '';
-  const digits = raw.replace(/\D/g, '');
-  if (digits.length === 11 && digits.startsWith('1')) return digits.slice(1);
-  return digits || raw.toLowerCase();
 }
 
 // Auth: STAFF_WRITE - requires staff write access
@@ -228,6 +218,66 @@ export default async function handler(req, res) {
         });
       }
 
+      // 5b. One player, one seat (QA wave 2 A13): the same walk-in name could
+      // be seated at two tables at once. Refuse with where they sit; the desk
+      // offers to move them here (move_existing), which frees the old seat.
+      const { seat: alreadySeated, error: dupErr } = await findSeatedElsewhere(getSupabase(), {
+        venueId: entry.venue_id,
+        entry,
+      });
+      if (dupErr) {
+        console.warn('Waitlist seat duplicate lookup error:', dupErr?.message || dupErr);
+        return res.status(500).json({
+          success: false,
+          error: { code: 'DATABASE_ERROR', message: 'Failed To Check Where The Player Is Seated' }
+        });
+      }
+      if (alreadySeated) {
+        if (req.body?.move_existing !== true) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'PLAYER_ALREADY_SEATED',
+              message: `${entry.player_name || 'Player'} Is Already Seated At Table ${alreadySeated.table_number} Seat ${alreadySeated.seat_number}`,
+              table_number: alreadySeated.table_number,
+              seat_number: alreadySeated.seat_number,
+            }
+          });
+        }
+        // A timed (billing) seat is closed out on the tablet, where unused
+        // time is returned; the desk only moves untimed seats.
+        const { data: timed, error: timedErr } = await getSupabase()
+          .from('commander_table_sessions')
+          .select('id')
+          .eq('venue_id', entry.venue_id)
+          .eq('table_number', alreadySeated.table_number)
+          .eq('seat_number', alreadySeated.seat_number)
+          .in('status', ['active', 'paused', 'meal_break'])
+          .limit(1);
+        if (timedErr) {
+          return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Failed To Check The Old Seat' } });
+        }
+        if (timed && timed.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: {
+              code: 'PLAYER_ALREADY_SEATED',
+              message: `${entry.player_name || 'Player'} Has A Timed Seat At Table ${alreadySeated.table_number} Seat ${alreadySeated.seat_number} - Unseat Them There First`,
+            }
+          });
+        }
+        const freed = await releaseTableSeat(getSupabase(), {
+          venueId: entry.venue_id, tableNumber: alreadySeated.table_number, seatNumber: alreadySeated.seat_number,
+        });
+        const freedGame = await releaseGameSeatForTableSeat(getSupabase(), {
+          venueId: entry.venue_id, tableNumber: alreadySeated.table_number, seatNumber: alreadySeated.seat_number,
+        });
+        if (freed?.error || freedGame?.error) {
+          console.warn('Waitlist seat old-seat release error:', (freed?.error || freedGame?.error)?.message);
+          return res.status(500).json({ success: false, error: { code: 'DATABASE_ERROR', message: 'Failed To Free The Old Seat' } });
+        }
+      }
+
       const now = new Date().toISOString();
 
       // 6. Write seat to commander_seats FIRST (so if DB write fails, waitlist entry is preserved)
@@ -359,55 +409,35 @@ export default async function handler(req, res) {
         });
       }
 
-      // 11. Cross-game multi-list auto-clear: cancel other active waitlist rows for the same player at this venue
+      // 11. Cross-game multi-list auto-clear: remove the seated player's other
+      // active waitlist rows at this venue. Same identity rule as the one-seat
+      // check above (QA wave 2 A13): a walk-in with no phone is matched by name.
       let clearedOtherCount = 0;
       if (req.body?.clear_other_lists !== false) {
         try {
-          const hasPlayerId = Boolean(entry.player_id);
-          const targetName = normalizePlayerName(entry.player_name);
-          const targetPhone = normalizePlayerPhone(entry.player_phone);
-          const hasNameAndPhone = Boolean(targetName && targetPhone);
+          const { data: activeOthers, error: othersErr } = await getSupabase()
+            .from('commander_waitlist')
+            .select('id, player_id, player_name, player_phone, status')
+            .eq('venue_id', entry.venue_id)
+            .in('status', ['waiting', 'called'])
+            .limit(500);
 
-          if (hasPlayerId || hasNameAndPhone) {
-            const { data: activeOthers, error: othersErr } = await getSupabase()
-              .from('commander_waitlist')
-              .select('id, player_id, player_name, player_phone, status')
-              .eq('venue_id', entry.venue_id)
-              .in('status', ['waiting', 'called'])
-              .limit(200);
-
-            if (othersErr) {
-              console.warn('Waitlist seat multi-list lookup warning:', othersErr?.message || othersErr);
-            } else if (Array.isArray(activeOthers) && activeOthers.length > 0) {
-              const matchingIds = activeOthers
-                .filter((row) => {
-                  if (!row || String(row.id) === String(waitlist_id)) return false;
-                  if (hasPlayerId && row.player_id && String(row.player_id) === String(entry.player_id)) {
-                    return true;
-                  }
-                  if (hasNameAndPhone) {
-                    const rowName = normalizePlayerName(row.player_name);
-                    const rowPhone = normalizePlayerPhone(row.player_phone);
-                    if (rowName && rowPhone && rowName === targetName && rowPhone === targetPhone) {
-                      return true;
-                    }
-                  }
-                  return false;
-                })
-                .map((row) => row.id);
-
-              if (matchingIds.length > 0) {
-                const { error: clearErr } = await getSupabase()
-                  .from('commander_waitlist')
-                  .update({ status: 'removed' })
-                  .eq('venue_id', entry.venue_id)
-                  .in('id', matchingIds);
-
-                if (clearErr) {
-                  console.warn('Waitlist seat multi-list auto-clear warning:', clearErr?.message || clearErr);
-                } else {
-                  clearedOtherCount = matchingIds.length;
-                }
+          if (othersErr) {
+            console.warn('Waitlist seat multi-list lookup warning:', othersErr?.message || othersErr);
+          } else {
+            const matchingIds = (activeOthers || [])
+              .filter((row) => row && String(row.id) !== String(waitlist_id) && isSamePlayer(row, entry))
+              .map((row) => row.id);
+            if (matchingIds.length > 0) {
+              const { error: clearErr } = await getSupabase()
+                .from('commander_waitlist')
+                .update({ status: 'removed' })
+                .eq('venue_id', entry.venue_id)
+                .in('id', matchingIds);
+              if (clearErr) {
+                console.warn('Waitlist seat multi-list auto-clear warning:', clearErr?.message || clearErr);
+              } else {
+                clearedOtherCount = matchingIds.length;
               }
             }
           }

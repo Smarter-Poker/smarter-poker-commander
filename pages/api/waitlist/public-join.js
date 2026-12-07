@@ -6,7 +6,7 @@
  * Auth: Verifies Supabase JWT from Authorization header (Bearer token).
  * Does NOT require staff auth - only a valid logged-in user.
  *
- * Also: cleans up expired web entries (>1 hour, not checked in) on each call.
+ * Also: expires overdue remote arrival holds (src/lib/commander/remoteHold) on each call.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { captureException } from '../../../src/lib/commander/errorMonitoring';
@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { expireRemoteHolds, loadRemoteHoldMinutes } from '../../../src/lib/commander/remoteHold';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
@@ -34,7 +35,6 @@ const supabaseAnon = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 );
 
-const WEB_EXPIRY_MINUTES = 60; // Default remote call-in window (overridden by venue call_timeout_minutes)
 const MAX_MULTI_GAME_BATCH = 5;
 
 export function normalizePublicJoinGames(body = {}) {
@@ -118,26 +118,16 @@ export default async function handler(req, res) {
           }
 
           // Verify venue exists and has Commander enabled
-          const [{ data: venue, error: venueError }, { data: venueSettings, error: venueSettingsError }] = await Promise.all([
-              getSupabase()
-                  .from('poker_venues')
-                  .select('id, commander_enabled, name')
-                  .eq('id', venue_id)
-                  .maybeSingle(),
-              getSupabase()
-                  .from('commander_venue_settings')
-                  .select('call_timeout_minutes')
-                  .eq('venue_id', venue_id)
-                  .maybeSingle(),
-          ]);
-          if (venueSettingsError) {
-              console.warn('[waitlist/public-join] venue settings lookup warning:', venueSettingsError.message || venueSettingsError);
-          }
+          const { data: venue, error: venueError } = await getSupabase()
+              .from('poker_venues')
+              .select('id, commander_enabled, name')
+              .eq('id', venue_id)
+              .maybeSingle();
 
-          const callInWindowMinutes = Math.min(
-              180,
-              Math.max(15, Number(venueSettings?.call_timeout_minutes) || WEB_EXPIRY_MINUTES)
-          );
+          // One arrival-hold rule for every remote sign-up (QA wave 2 A24):
+          // the room's call_in_hold_minutes, else 60. The desk, TVs and the
+          // status page draw and expire the same hold.
+          const callInWindowMinutes = await loadRemoteHoldMinutes(getSupabase(), venue_id);
 
           if (venueError || !venue) {
               return res.status(404).json({
@@ -153,21 +143,9 @@ export default async function handler(req, res) {
               });
           }
 
-          // ═══ Auto-delete expired web entries (> callInWindowMinutes, not checked in) ═══
-          try {
-              const expiryTime = new Date(Date.now() - callInWindowMinutes * 60 * 1000).toISOString();
-              const { error: cleanupErr } = await getSupabase()
-                  .from('commander_waitlist')
-                  .delete()
-                  .eq('venue_id', venue_id)
-                  .eq('signup_method', 'web')
-                  .eq('status', 'waiting')
-                  .is('checked_in_at', null)
-                  .lt('created_at', expiryTime);
-              if (cleanupErr) console.warn('Waitlist cleanup warning:', cleanupErr?.message || cleanupErr);
-          } catch (cleanupErr) {
-              console.warn('Waitlist cleanup warning:', cleanupErr);
-          }
+          // Expire overdue remote holds (stored as passed, restorable from
+          // Waitlist History) instead of hard-deleting web entries.
+          await expireRemoteHolds(getSupabase(), venue_id);
 
           // Get player's display name and phone from profile
           const { data: profile, error: profileErr } = await getSupabase()

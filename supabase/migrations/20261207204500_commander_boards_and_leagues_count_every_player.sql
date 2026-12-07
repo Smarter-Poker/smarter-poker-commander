@@ -84,6 +84,7 @@ COMMENT ON TABLE public.commander_league_event_results IS
 
 -- Same access posture as the other commander_ tables: service role only.
 ALTER TABLE public.commander_league_event_results ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.commander_league_event_results FROM anon, authenticated;
+REVOKE ALL ON public.commander_league_event_results FROM public, anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.commander_league_event_results TO service_role;
 
 COMMIT;

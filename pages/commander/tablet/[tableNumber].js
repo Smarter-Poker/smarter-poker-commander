@@ -30,6 +30,8 @@ import useClientNow from '../../../src/hooks/useClientNow';
 import ClubArenaTableFelt, { clubArenaRoomStyle, clubArenaDealerPuckStyle, seatScale, seatClass, SEAT_BOX_CLASS, SEAT_BOX_STYLE } from '../../../src/components/commander/shared/ClubArenaTable';
 import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape';
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
+import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
+import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
 
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
@@ -129,6 +131,9 @@ function computeSeatPositions(maxSeats) {
 }
 
 export default function TabletDisplay() {
+    // Start below the app header so its artwork never covers the tablet's controls.
+    const headerOffset = useAppHeaderOffset();
+    const screenStyle = { ...fullScreenStyle, top: headerOffset };
     useEffect(() => { busEmit.sessionStart('commander-tablet-tableNumber'); }, []);
     const router = useRouter();
     const { tableNumber } = router.query;
@@ -141,6 +146,19 @@ export default function TabletDisplay() {
     const [waitlistCount, setWaitlistCount] = useState(0);
     const [venueName, setVenueName] = useState('');
     const [loading, setLoading] = useState(true);
+    // The floor tools bar sits in flow at the top of the screen; the floating
+    // house-rule chips, corner controls and alerts start below it (they were
+    // drawn at top 12 underneath it and could not be tapped).
+    const toolsBarRef = useRef(null);
+    const [toolsBarH, setToolsBarH] = useState(0);
+    useEffect(() => {
+        const el = toolsBarRef.current;
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const ro = new ResizeObserver(() => setToolsBarH(Math.round(el.getBoundingClientRect().height)));
+        ro.observe(el);
+        setToolsBarH(Math.round(el.getBoundingClientRect().height));
+        return () => ro.disconnect();
+    }, [loading]);
     const [error, setError] = useState(null);
     const [loadError, setLoadError] = useState(null);
     const [now, setNow] = useClientNow({ asNumber: true });
@@ -174,6 +192,13 @@ export default function TabletDisplay() {
     // Away / TMW (15m), Meal Lock (45m / 60m) Seat Timers & Table House Rules
     const [seatTimers, setSeatTimers] = useState({});
     const [activeSeatModal, setActiveSeatModal] = useState(null);
+    // Escape closes the topmost tablet dialog (QA wave 2 A18).
+    useEscapeToClose([
+        [pinOpen, () => setPinOpen(false)],
+        [conciergeOpen, () => setConciergeOpen(false)],
+        [serviceOpen, () => setServiceOpen(false)],
+        [activeSeatModal, () => setActiveSeatModal(null)],
+    ]);
     const [houseRules, setHouseRules] = useState({});
     const [houseRuleSaving, setHouseRuleSaving] = useState('');
     const [pickupCallSeat, setPickupCallSeat] = useState(null);
@@ -851,7 +876,7 @@ export default function TabletDisplay() {
     if (!tableNumber) return null;
 
     if (loading) return (
-        <div style={fullScreenStyle}>
+        <div style={screenStyle}>
             <Head><title>Table {tableNumber} | Tablet</title></Head>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
                 <div style={{ width: 48, height: 48, border: '4px solid #1981EC', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
@@ -869,8 +894,8 @@ export default function TabletDisplay() {
                 <meta name="robots" content="noindex, nofollow" />
             </Head>
 
-            <div style={fullScreenStyle}>
-                <div style={{ position: 'relative', zIndex: 30 }}>
+            <div style={screenStyle}>
+                <div ref={toolsBarRef} style={{ position: 'relative', zIndex: 30 }}>
                     <TabletFloorToolsBar
                         venueId={venue || table?.venue_id || getVenueId()}
                         tableNumber={tableNum}
@@ -881,7 +906,7 @@ export default function TabletDisplay() {
                     />
                 </div>
                 {/* Top-Left Compact Table House Rules Toggle Chips */}
-                <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
+                <div style={{ position: 'absolute', top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), left: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', maxWidth: '58%' }}>
                     {TABLE_HOUSE_RULE_CHIPS.map((rule) => {
                         const active = Boolean(houseRules[rule.key]);
                         return (
@@ -906,7 +931,7 @@ export default function TabletDisplay() {
                 </div>
 
                 {/* Corner Floating Controls: Print Seat Slip + QR Table Concierge + Player Service + PIN Dealer Switch */}
-                <div style={{ position: 'absolute', top: isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12, right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ position: 'absolute', top: toolsBarH + (isTabletH4hActive ? 156 : isTournamentTable ? 68 : 12), right: 14, zIndex: 25, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <button
                         type="button"
                         onClick={() => setConciergeOpen(true)}
@@ -1084,7 +1109,7 @@ export default function TabletDisplay() {
                 {/* Automatic Red Escalation Alert — Away / TMW & Meal Lock Timer Expired (0:00) */}
                 {expiredSeatTimers.length > 0 && (
                     <div role="alert" style={{
-                        position: 'absolute', top: isTournamentTable ? 116 : 56, left: '50%', transform: 'translateX(-50%)',
+                        position: 'absolute', top: toolsBarH + (isTournamentTable ? 116 : 56), left: '50%', transform: 'translateX(-50%)',
                         zIndex: 28, width: '92%', maxWidth: 680,
                         background: 'rgba(239,68,68,0.22)', border: '2px solid #EF4444', borderRadius: 14,
                         padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8,
@@ -1396,7 +1421,7 @@ export default function TabletDisplay() {
                 {/* ── Toast / Error Overlays ───────────────────────── */}
                 {toastMsg && (
                     <div style={{
-                        position: 'absolute', top: 64, left: '50%', transform: 'translateX(-50%)',
+                        position: 'absolute', top: toolsBarH + 64, left: '50%', transform: 'translateX(-50%)',
                         padding: '10px 20px', borderRadius: 12, zIndex: 30,
                         background: toastMsg.type === 'success' ? '#31A24C' : '#EF4444',
                         color: '#fff', fontSize: 14, fontWeight: 700, boxShadow: '0 8px 24px rgba(0,0,0,0.5)'

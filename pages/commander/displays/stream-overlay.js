@@ -1,6 +1,6 @@
 /**
  * Transparent OBS / vMix Tournament Stream Overlay
- * /commander/displays/stream-overlay?tournamentId=...&venueId=...&bg=transparent|chroma&position=bottom|top
+ * /commander/displays/stream-overlay?tournamentId=...&venueId=... (or venue / venue_id, QA wave 2 A26)&bg=transparent|chroma&position=bottom|top
  *
  * 16:9 broadcast browser source with #SMARTERDESIGN lower-third ticker and
  * top-right compact prize-pool / chip-leader bug. Strictly zero sensitive PII
@@ -146,7 +146,7 @@ function formatStatusLabel(status, isRunning, isPaused, onBreak) {
 export default function TournamentStreamOverlay() {
   const router = useRouter();
   const queryTournamentId = firstQueryValue(router.query.tournamentId || router.query.tournament_id);
-  const queryVenueId = firstQueryValue(router.query.venueId || router.query.venue_id);
+  const queryVenueId = firstQueryValue(router.query.venueId || router.query.venue_id || router.query.venue);
   const bgMode = firstQueryValue(router.query.bg).toLowerCase() === 'chroma' ? 'chroma' : 'transparent';
   const positionMode = firstQueryValue(router.query.position).toLowerCase() === 'top' ? 'top' : 'bottom';
 

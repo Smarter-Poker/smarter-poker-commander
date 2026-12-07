@@ -144,11 +144,13 @@ async function handleGet(req, res, staff) {
     try {
       const { data: wlEntries, error: wlEntriesErr } = await getSupabase()
         .from('commander_waitlist')
-        .select('game_type, stakes')
+        .select('game_type, stakes, notes')
         .eq('venue_id', venue_id)
         .in('status', ['waiting', 'called']);
       if (wlEntriesErr) console.error('[games/must-move-status] waitlist lookup failed:', wlEntriesErr.message || wlEntriesErr);
-      (wlEntries || []).forEach(w => {
+      // A table-change request ([TC:...]) is a player who already holds a seat
+      // in this game; they are not waiting to be called into it (QA wave 2 A25).
+      (wlEntries || []).filter(w => !isTableChangeRequest(w)).forEach(w => {
         const key = `${(w.game_type || '').toLowerCase()}|${normalizeStakes(w.stakes)}`;
         waitlistCounts[key] = (waitlistCounts[key] || 0) + 1;
       });
@@ -754,4 +756,9 @@ async function handlePost(req, res, staff) {
       error: { code: 'INTERNAL_ERROR', message: 'Internal Server Error' }
     });
   }
+}
+
+/** A waitlist row created by a seated player's table-change request. */
+export function isTableChangeRequest(entry) {
+  return /\[TC:/i.test(String(entry?.notes || ''));
 }

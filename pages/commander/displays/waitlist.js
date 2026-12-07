@@ -32,6 +32,7 @@ import { apiData, asArray } from '../../../src/lib/commander/apiShape';
 import useClientNow from '../../../src/hooks/useClientNow';
 import useDisplayHeartbeat from '../../../src/hooks/useDisplayHeartbeat';
 import { stripPaidTag } from '../../../src/lib/commander/handScore';
+import { entrySource } from '../../../src/lib/commander/remoteHold';
 import { displayPlayerName, displayRefreshMs } from '../../../src/lib/commander/displayPrivacy';
 
 const TvTakeoverOverlay = dynamic(
@@ -556,10 +557,12 @@ export default function WaitlistDisplay() {
                     {entries.map((entry) => {
                       const isCalled = entry.status === 'called';
                       const hasApp = entry.signup_method === 'app';
-                      const isWeb = entry.signup_method === 'web';
+                      // Remote sign-ups (web, call-in, phone) hold their place
+                      // until hold_expires_at, set and enforced by the server.
+                      const isWeb = Boolean(entry.hold_expires_at) || entry.signup_method === 'web';
                       const isCheckedIn = !!entry.checked_in_at;
-                      const webMinutesLeft = isWeb && !isCheckedIn && entry.created_at && nowMs > 0
-                        ? Math.max(0, Math.ceil((new Date(entry.created_at).getTime() + 60 * 60 * 1000 - nowMs) / 60000))
+                      const webMinutesLeft = isWeb && !isCheckedIn && entry.hold_expires_at && nowMs > 0
+                        ? Math.max(0, Math.ceil((new Date(entry.hold_expires_at).getTime() - nowMs) / 60000))
                         : null;
                       const isExpired = webMinutesLeft !== null && webMinutesLeft <= 0;
                       const calledMinutesLeft = isCalled && entry.last_called_at && nowMs > 0
@@ -581,7 +584,7 @@ export default function WaitlistDisplay() {
                             {hasApp && <Smartphone size={16} color={c.accentColor} aria-hidden="true" />}
                             {isWeb && !isCheckedIn && (
                               <span style={{ fontSize: '12px', fontWeight: 800, color: '#fff', background: isExpired ? '#EF4444' : '#3B82F6', padding: '1px 6px', borderRadius: '4px', letterSpacing: '0.5px', lineHeight: '16px' }}>
-                                {isExpired ? 'EXPIRED' : 'WEB'}
+                                {isExpired ? 'EXPIRED' : ({ call_in: 'CALL-IN', phone: 'PHONE' }[entrySource(entry)] || 'WEB')}
                               </span>
                             )}
                             {isWeb && isCheckedIn && (

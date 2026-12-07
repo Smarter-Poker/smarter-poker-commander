@@ -135,7 +135,7 @@ async function handleGet(req, res, staff) {
       try {
         const { data: seats, error: seatsErr } = await getSupabase()
           .from('commander_table_seats')
-          .select('table_number, seat_number, status, player_name, seated_at')
+          .select('table_number, seat_number, status, player_name, seated_at, away_status, away_since, missed_blinds')
           .eq('venue_id', venue_id)
           .eq('status', 'occupied')
           .limit(5000);
