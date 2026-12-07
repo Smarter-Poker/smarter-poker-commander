@@ -215,7 +215,7 @@ export default function DailySummaryReport() {
             cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
             fmtMoney(tx.amount),
             voided ? 'Voided' : 'Active',
-            tx.void_reason || tx.notes || '',
+            tx.void_reason || displayTxNotes(tx.notes) || '',
           ];
         }),
       },
@@ -282,7 +282,7 @@ export default function DailySummaryReport() {
                 tx.type || 'buy_in',
                 cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
                 `${voided || tx.type === 'cash_out' ? '-' : ''}${fmtMoney(tx.amount)}`,
-                tx.void_reason ? `Void: ${tx.void_reason}` : (tx.notes || ''),
+                tx.void_reason ? `Void: ${tx.void_reason}` : displayTxNotes(tx.notes),
               ],
             };
           }),

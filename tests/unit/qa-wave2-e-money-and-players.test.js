@@ -229,3 +229,16 @@ describe('Low: internal tags are not shown to staff', () => {
     expect(isPromoPayout({ notes: '[PROMO PAYOUT] High Hand' })).toBe(true);
   });
 });
+
+describe('Low: no console 404 for /favicon.ico', () => {
+  it('the document declares an icon that this origin serves', () => {
+    const doc = src('pages/_document.js');
+    expect(doc).toContain('rel="icon"');
+    expect(existsSync(join(ROOT, 'public/images/commander/icons/mg-floor-map.png'))).toBe(true);
+  });
+  it('report exports and prints use the stripped note', () => {
+    const ds = src('pages/commander/reports/daily-summary.js');
+    expect(ds).not.toMatch(/tx\.void_reason \|\| tx\.notes/);
+    expect(ds).not.toContain("(tx.notes || '')");
+  });
+});
