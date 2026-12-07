@@ -126,7 +126,9 @@ describe('#SMARTERDESIGN image headers', () => {
 
   it('CommanderLayout renders the slot and _app fills it, plus the standalone routes', () => {
     const layout = read('vendor/commander-shared/src/components/commander/shared/CommanderLayout.jsx');
-    expect(layout).toMatch(/<PageHeaderSlot title=\{title\} \/>\s*\{children\}/);
+    // The page renders under the slot; between them only the manager-override
+    // bar, and the plan-lock card replaces the page (QA wave 2, 2026-12-07).
+    expect(layout).toMatch(/<PageHeaderSlot title=\{title\} \/>\s*\{override && \([\s\S]*?\)\}\s*\{planLocked \? \([\s\S]*?\) : children\}/);
     const app = read('pages/_app.js');
     expect(app).toMatch(/<PageHeaderSlotContext\.Provider value=\{renderPageHeader\}>/);
     expect(app).toMatch(/\{needsAppHeader && <CommanderImageHeader \/>\}/);

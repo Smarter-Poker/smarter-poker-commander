@@ -18,7 +18,7 @@ import {
   Trophy, Users, DollarSign,
   AlertTriangle, ChevronRight, RefreshCw, Loader2,
   LayoutGrid, UserPlus, Monitor,
-  Star, Volume2, X, FileText, Coins, Layers,
+  Star, Volume2, X, FileText, Coins, Layers, History,
   Package, Play, Calendar, ArrowRightLeft, DoorOpen, Ban, Settings,
   Bell, Coffee, Hand, Megaphone, Send, CheckCircle2, TrendingUp
 } from 'lucide-react';
@@ -958,12 +958,16 @@ export default function TDControlCenter() {
                 className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
                 <Monitor className="w-5 h-5 text-[#BDD0E2]" />
               </button>
+              <button onClick={() => setShowActivityLog(true)} title="Activity Log" aria-label="Activity Log"
+                className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]">
+                <History className="w-5 h-5 text-[#BDD0E2]" />
+              </button>
               <button onClick={() => fetchFloor()} className="p-2 rounded-lg hover:bg-[#132A42] active:bg-[#1B3753]" aria-label="Refresh">
                 <RefreshCw className="w-5 h-5 text-[#BDD0E2]" />
               </button>
               <PageHelp
                 title="Tournament Director"
-                summary="The Director Console For This Tournament. The Pills Show Status, Event Day, Hand For Hand, Break And Whether The Screen Is Live. The Icons Toggle Hand For Hand, Broadcast An Announcement, Open The TV Clock In A New Window And Refresh. Below Are The Clock, Floor Stats And Shortcuts To Every Director Tool."
+                summary="The Director Console For This Tournament. The Pills Show Status, Event Day, Hand For Hand, Break And Whether The Screen Is Live. The Icons Toggle Hand For Hand, Push An Alert, Broadcast An Announcement, Open The TV Clock In A New Window, Open The Activity Log And Refresh. Below Are The Clock, Floor Stats And Shortcuts To Every Director Tool."
               />
             </div>
           </div>
@@ -1679,17 +1683,9 @@ export default function TDControlCenter() {
           </div>
         )}
 
-        {/* ===== FLOATING ACTIVITY BUTTON & SHEET ===== */}
-        <div className="fixed bottom-20 left-0 right-0 px-4 z-40 flex justify-center pointer-events-none">
-          <button
-            onClick={() => setShowActivityLog(true)}
-            className="pointer-events-auto bg-[#132A42] border border-[#5A7590] rounded-full px-6 py-3 shadow-lg flex items-center gap-2 active:scale-95 transition-transform"
-          >
-            <RefreshCw className="w-4 h-4 text-[#F2F7FF]" />
-            <span className="text-sm font-bold text-white tracking-widest uppercase">Activity Log</span>
-          </button>
-        </div>
-
+        {/* ===== ACTIVITY LOG SHEET =====
+            Opened from the header icon row. The floating button that used to
+            open it covered the Next Color-Up bar (2026-12-07 QA, B-22). */}
         {showActivityLog && (
           <div className="fixed inset-0 z-50 bg-black/60 flex items-end justify-center" onClick={() => setShowActivityLog(false)}>
             <div className="bg-[#0A1829] rounded-t-2xl w-full max-w-lg max-h-[70vh] flex flex-col pointer-events-auto" onClick={e => e.stopPropagation()}>
