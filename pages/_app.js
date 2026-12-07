@@ -63,6 +63,28 @@ function shouldMountVenuePush(pathname) {
   return Boolean(pathname) && pathname.startsWith('/commander/') && !VENUE_PUSH_EXCLUDED_ROUTES.has(pathname);
 }
 
+// Spanish for staff screens. Player-facing screens (kiosk, lobby, check-in,
+// waitlist status) and room TVs keep their own four-language switch.
+const StaffLanguageBridge = dynamic(
+  () => import('../src/components/commander/shared/StaffLanguageBridge'),
+  { ssr: false }
+);
+const STAFF_LANGUAGE_EXCLUDED_ROUTES = new Set([
+  '/commander/kiosk',
+  '/commander/lobby',
+  '/commander/check-in/[code]',
+  '/commander/waitlist/status/[id]',
+  '/commander/tournaments/[id]/public',
+  '/commander/tournaments/[id]/clock-display',
+  '/commander/tournaments/[id]/seating-display',
+  '/commander/tournaments/[id]/structure-display',
+]);
+export function shouldMountStaffLanguage(pathname) {
+  if (!pathname || !pathname.startsWith('/commander/')) return false;
+  if (pathname.startsWith('/commander/displays/')) return false;
+  return !STAFF_LANGUAGE_EXCLUDED_ROUTES.has(pathname);
+}
+
 function shouldMountPowerHost(pathname) {
   if (!pathname || !pathname.startsWith('/commander/')) return false;
   if (pathname.startsWith('/commander/displays/')) return false;
@@ -147,6 +169,7 @@ export default function CommanderApp({ Component, pageProps }) {
           <Component {...pageProps} />
           {shouldMountPowerHost(router.pathname) && <CommanderPowerHost />}
           {shouldMountVenuePush(router.pathname) && <VenuePushBridge />}
+          {shouldMountStaffLanguage(router.pathname) && <StaffLanguageBridge />}
         </div>
       </PageHeaderSlotContext.Provider>
     </PageHelpHost>

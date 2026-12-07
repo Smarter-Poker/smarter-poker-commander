@@ -69,6 +69,7 @@ const NAV_ITEMS = [
 // A room that lives in a handful of screens can shorten its menu. Nothing is
 // hidden unless staff choose it on this device, and one tap brings it all back.
 const MENU_ESSENTIALS_KEY = 'commander_menu_essentials_only';
+const STAFF_LANG_KEY = 'commander_staff_lang';
 
 // club-page-reminder:start
 // Offered to whoever runs the room, on the dashboard only, at most weekly.
@@ -88,6 +89,20 @@ export default function CommanderLayout({ children, title }) {
   useEffect(() => {
     try { setEssentialsOnly(localStorage.getItem(MENU_ESSENTIALS_KEY) === '1'); } catch (e) { /* storage unavailable */ }
   }, []);
+  // Staff screen language (English or Spanish). The page-level translator
+  // (StaffLanguageBridge in the consumer app) listens for the event below.
+  const [staffLang, setStaffLang] = useState('en');
+  useEffect(() => {
+    try { setStaffLang(localStorage.getItem(STAFF_LANG_KEY) === 'es' ? 'es' : 'en'); } catch (e) { /* storage unavailable */ }
+  }, []);
+  const toggleStaffLang = () => {
+    setStaffLang((prev) => {
+      const next = prev === 'es' ? 'en' : 'es';
+      try { localStorage.setItem(STAFF_LANG_KEY, next); } catch (e) { /* storage unavailable */ }
+      try { window.dispatchEvent(new Event('commander:staff-lang')); } catch (e) { /* no window */ }
+      return next;
+    });
+  };
   const toggleEssentialsOnly = () => {
     setEssentialsOnly((prev) => {
       const next = !prev;
@@ -1368,6 +1383,10 @@ export default function CommanderLayout({ children, title }) {
               <button type="button" className="cmd-menu-item" onClick={toggleEssentialsOnly}>
                 <Layout size={18} />
                 {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
+              </button>
+              <button type="button" className="cmd-menu-item" onClick={toggleStaffLang}>
+                <Globe size={18} />
+                <span data-no-translate="true">{staffLang === 'es' ? 'English' : 'Español'}</span>
               </button>
               {/* Dynamic Club Page Link */}
               <button
