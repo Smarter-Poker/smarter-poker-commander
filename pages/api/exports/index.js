@@ -190,7 +190,8 @@ async function createExport(req, res, staff) {
 
     await logAction(AuditActions.EXPORT_REQUEST, {
       venueId: venue_id,
-      userId: actorUserId,
+      // requested_by takes any actor id; the audit row's user_id is a profile.
+      userId: staff.user_id || staff.linked_user_id || null,
       staffId: staff.id,
       actorType: 'staff',
       targetType: 'export',

@@ -226,22 +226,12 @@ export default async function handler(req, res) {
       // Compute next position using normalized stakes so "$1/$3" and "1/3" never collide
       let position = 1;
       try {
-        const [{ data: positionResult, error: positionError }, { data: existingList, error: listErr }] = await Promise.all([
-          getSupabase().rpc('get_next_waitlist_position', {
-            p_venue_id: venue_id,
-            p_game_type: game_type,
-            p_stakes: stakes
-          }),
-          getSupabase()
-            .from('commander_waitlist')
-            .select('position, stakes')
-            .eq('venue_id', venue_id)
-            .ilike('game_type', game_type)
-            .in('status', ['waiting', 'called'])
-        ]);
-        const rpcPos = (!positionError && Number.isFinite(Number(positionResult)) && Number(positionResult) > 0)
-          ? Number(positionResult)
-          : 1;
+        const { data: existingList, error: listErr } = await getSupabase()
+          .from('commander_waitlist')
+          .select('position, stakes')
+          .eq('venue_id', venue_id)
+          .ilike('game_type', game_type)
+          .in('status', ['waiting', 'called']);
         let normNextPos = 1;
         if (listErr) {
           console.warn('Waitlist position scan warning:', listErr?.message || listErr);
@@ -251,7 +241,7 @@ export default async function handler(req, res) {
             normNextPos = Math.max(...sameGame.map(r => Number(r.position) || 0)) + 1;
           }
         }
-        position = Math.max(rpcPos, normNextPos);
+        position = normNextPos;
       } catch { position = 1; }
 
       const estimated_wait_minutes = estimateWaitMinutes(
