@@ -13,6 +13,8 @@ import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/comm
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { parseBreakMeta, encodeNotesWithBreak, computeNetHoursWorked } from './time-clock';
 import { releaseAllTableSeatsForVenue } from '../../src/lib/commander/tableSeatMirror';
+import { noteWrite } from '../../src/lib/commander/writeGuard';
+import { captureRoomSnapshot, findRestorableSnapshot, restoreRoomSnapshot, summarizeSnapshot, SNAPSHOT_ACTION } from '../../src/lib/commander/roomSnapshot';
 import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../src/lib/commander/tournamentMoney';
 
 let _supabase = null;
@@ -141,6 +143,7 @@ async function handlePost(req, res, staff) {
   if (action === 'force_close') return forceCloseRoom(req, res, staff);
   if (action === 'clock_out_staff') return clockOutRemainingStaff(req, res, staff);
   if (action === 'reopen_day') return reopenBusinessDay(req, res, staff);
+  if (action === 'restore_room') return restoreRoom(req, res, staff);
   return closeDay(req, res, staff);
 }
 
@@ -176,12 +179,30 @@ async function forceCloseRoom(req, res, staff) {
       room_open: false,
     };
 
-    // 1. Close all active games for this venue
+    // 0. Photograph the room first, so a Close Day pressed by mistake can be
+    // put back (src/lib/commander/roomSnapshot.js). Never blocks the close.
+    try {
+      const snapshot = await captureRoomSnapshot(supabase, venueId, nowIso);
+      if (snapshot) {
+        noteWrite(await supabase.from('commander_system_log').insert({
+          venue_id: venueId,
+          action: SNAPSHOT_ACTION,
+          details: snapshot,
+          performed_by: staffId,
+          performed_by_name: staff.display_name || staff.name || 'Staff',
+        }), 'close-day:close_day_snapshot.insert', { venueId });
+      }
+    } catch (snapshotErr) {
+      console.warn('[close-day] Room snapshot skipped:', snapshotErr?.message || snapshotErr);
+    }
+
+    // 1. Close all active games for this venue ('breaking' games are live too;
+    // they were left open by an old filter that named a status the table never had).
     const { data: closedGames, error: gamesErr } = await supabase
       .from('commander_games')
       .update({ status: 'closed', closed_at: nowIso })
       .eq('venue_id', venueId)
-      .in('status', ['waiting', 'running'])
+      .in('status', ['running', 'breaking'])
       .select('id');
     if (gamesErr) throw gamesErr;
     counts.games_closed = (closedGames || []).length;
@@ -534,16 +555,79 @@ async function reopenBusinessDay(req, res, staff) {
       req,
     });
 
+    // Tell the screen whether the room as it stood before the close can be
+    // put back, so it can offer that in the same breath.
+    let restoreAvailable = null;
+    try {
+      const snap = await findRestorableSnapshot(getSupabase(), venueId);
+      restoreAvailable = snap ? summarizeSnapshot(snap.details) : null;
+    } catch (snapErr) {
+      console.warn('[close-day] Snapshot lookup skipped:', snapErr?.message || snapErr);
+    }
+
     return res.status(200).json({
       success: true,
       data: {
         room_open: true,
         reopened_by: authorizedOwner.display_name || authorizedOwner.name || 'Owner',
+        restore_available: restoreAvailable,
       },
     });
   } catch (error) {
     console.warn('Reopen day error:', error);
     return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Reopen Room' } });
+  }
+}
+
+/**
+ * Put tables, seats and the waitlist back as they were just before the last
+ * force close. Only on a room that has been reopened (an owner's decision),
+ * and only once per close.
+ */
+async function restoreRoom(req, res, staff) {
+  const venueId = parseInt((req.body || {}).venue_id ?? staff.venue_id, 10);
+  if (!Number.isInteger(venueId)) {
+    return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+  }
+  if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+
+  try {
+    const supabase = getSupabase();
+    const { data: settings, error: settingsErr } = await supabase
+      .from('commander_venue_settings').select('room_open').eq('venue_id', venueId).maybeSingle();
+    if (settingsErr) throw settingsErr;
+    if (!settings?.room_open) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'ROOM_CLOSED', message: 'Reopen The Room Before Restoring It' },
+      });
+    }
+
+    const snap = await findRestorableSnapshot(supabase, venueId);
+    if (!snap) {
+      return res.status(404).json({
+        success: false,
+        error: { code: 'NOTHING_TO_RESTORE', message: 'There Is No Recent Close To Restore From' },
+      });
+    }
+
+    const counts = await restoreRoomSnapshot(supabase, venueId, snap);
+    await logAudit({
+      venueId,
+      staffId: staff.id || null,
+      actorType: 'staff',
+      action: 'restore_room',
+      actionCategory: 'settings',
+      targetType: 'venue',
+      targetId: venueId,
+      changes: counts,
+      req,
+    });
+    const restored = { success: true, data: counts };
+    return res.status(200).json(restored);
+  } catch (error) {
+    console.warn('Restore room error:', error);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Restore The Room' } });
   }
 }
 

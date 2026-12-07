@@ -1187,7 +1187,7 @@ export default function CommanderLayout({ children, title }) {
           }}>
             <AlertCircle size={16} color="#EF4444" />
             <span style={{ fontSize: 12, color: '#EF4444', fontWeight: 600 }}>
-              You Are Offline - Changes Will Not Save Until Reconnected
+              You Are Offline - Entries Queue And Send On Reconnect; Some Actions Need A Connection
             </span>
           </div>
         )}

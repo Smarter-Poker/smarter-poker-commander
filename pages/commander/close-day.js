@@ -162,6 +162,8 @@ export default function CloseDay() {
   const [reopenPin, setReopenPin] = useState('');
   const [reopenError, setReopenError] = useState('');
   const [reopening, setReopening] = useState(false);
+  const [restoreOffer, setRestoreOffer] = useState(null);
+  const [restoring, setRestoring] = useState(false);
 
   // Accounting & Owner Digest state
   const [digestPhone, setDigestPhone] = useState('');
@@ -566,6 +568,7 @@ export default function CloseDay() {
       setShowReopenModal(false);
       setReopenPin('');
       setToast({ type: 'success', text: 'Business Day Unlocked And Room Reopened' });
+      setRestoreOffer(apiData(json)?.restore_available || null);
       broadcastChange('settings');
       await fetchStatus();
     } catch (err) {
@@ -573,6 +576,34 @@ export default function CloseDay() {
       setReopenError('Connection Error. Please Try Again.');
     } finally {
       setReopening(false);
+    }
+  };
+
+  // Put the room back as it stood before the close (offered after a reopen).
+  const handleRestoreRoom = async () => {
+    setRestoring(true);
+    try {
+      const res = await commanderFetch('/api/commander/close-day', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ venue_id: venueId, action: 'restore_room' }),
+      });
+      const json = await readJson(res);
+      if (apiFailed(res, json)) {
+        setToast({ type: 'error', text: extractErrorMessage(json, 'Failed To Restore The Room') });
+        return;
+      }
+      const c = apiData(json) || {};
+      setRestoreOffer(null);
+      setToast({ type: 'success', text: `Room Restored: ${c.games_reopened || 0} Games, ${c.seats_restored || 0} Players, ${c.waitlist_restored || 0} On The Waitlist` });
+      broadcastChange('tables');
+      broadcastChange('waitlist');
+      await fetchStatus();
+    } catch (err) {
+      console.warn('[CloseDay] Restore error:', err);
+      setToast({ type: 'error', text: 'Connection Error. Please Try Again.' });
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -991,6 +1022,23 @@ export default function CloseDay() {
                   className="px-3 py-2 rounded-lg bg-[#0C55C0] text-xs font-semibold text-white flex items-center gap-1.5 hover:bg-[#0A4AA8]"
                 >
                   <Unlock className="w-3.5 h-3.5" /> Reopen Room
+                </button>
+              </div>
+            </div>
+          )}
+
+          {restoreOffer && (
+            <div className="cmd-panel p-4 flex flex-col sm:flex-row sm:items-center gap-3 border border-[#22D3EE]/50" role="alert">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold text-white">Closed By Mistake? Put The Room Back</p>
+                <p className="text-xs text-[#BDD0E2]">
+                  {`${restoreOffer.games} Games, ${restoreOffer.players} Players And ${restoreOffer.waitlist} On The Waitlist Were Cleared. Time-Billing Sessions Are Not Restored And Are Started Again At The Table.`}
+                </p>
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <button type="button" onClick={() => setRestoreOffer(null)} disabled={restoring} className="cmd-btn cmd-btn-secondary h-11 px-4 text-sm font-bold">Not Now</button>
+                <button type="button" onClick={handleRestoreRoom} disabled={restoring} className="cmd-btn cmd-btn-primary h-11 px-4 text-sm font-bold">
+                  {restoring ? 'Restoring...' : 'Restore The Room'}
                 </button>
               </div>
             </div>
