@@ -16,6 +16,7 @@ import globals from 'globals';
 import reactHooks from 'eslint-plugin-react-hooks';
 import importPlugin from 'eslint-plugin-import';
 import nextPlugin from '@next/eslint-plugin-next';
+import reactPlugin from 'eslint-plugin-react';
 
 export default [
   {
@@ -28,7 +29,7 @@ export default [
     ignores: ['**/*.test.js', '**/*.spec.js'],
     // Registered only so existing `eslint-disable react-hooks/...` and
     // `import/...` directives resolve; their rules are NOT enabled here.
-    plugins: { 'react-hooks': reactHooks, import: importPlugin, '@next/next': nextPlugin },
+    plugins: { 'react-hooks': reactHooks, import: importPlugin, '@next/next': nextPlugin, react: reactPlugin },
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
@@ -45,6 +46,11 @@ export default [
     linterOptions: { reportUnusedDisableDirectives: 'off' },
     rules: {
       'no-undef': 'error',
+      // 2026-12-07: `no-undef` does not look inside JSX tags. A menu row
+      // written as <ClubNavItem> in a file that never imported it passed this
+      // gate, the tests and the build, and white-screened every staff page the
+      // moment the menu was opened. This is the same rule for components.
+      'react/jsx-no-undef': 'error',
       // 2026-09-04: the rest of ESLint's "this is a bug, not a style" set,
       // added the day `next lint` (advisory, no config, prompting
       // interactively in CI) was deleted. Every rule below reported ZERO hits
