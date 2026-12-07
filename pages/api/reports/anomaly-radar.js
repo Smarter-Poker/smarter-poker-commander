@@ -8,6 +8,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -487,6 +488,8 @@ export default async function handler(req, res) {
 
     const staff = await guardStaff(req, res, req.query.venue_id || null);
     if (!staff) return;
+    // Floor and cage anomalies: supervisors and up, not every tablet session.
+    if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Anomaly Radar')) return;
 
     const venueId = req.query.venue_id || staff.venue_id;
     if (!venueId) {

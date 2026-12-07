@@ -6,7 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { businessDayRange, isDateKey, reportRangeStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
@@ -222,7 +222,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res);
+    const staff = await guardManager(req, res);
     if (!staff) return;
 
     const { range = 'today', date, start: customStart, end: customEnd } = req.query;

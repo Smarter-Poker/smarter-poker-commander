@@ -5,6 +5,7 @@
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../src/lib/commander/auth';
+import { denyUnlessRole, MANAGER_ROLES } from '../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -35,6 +36,9 @@ export default async function handler(req, res) {
 
     try {
       if (req.method === 'GET') {
+        // Reading the room's activity log is for owner and manager; any staff
+        // session may still write to it.
+        if (denyUnlessRole(res, staff, MANAGER_ROLES, 'The Activity Log')) return;
         const { venue_id, event_type, table_number, search, limit: lim } = req.query;
         if (venue_id && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 

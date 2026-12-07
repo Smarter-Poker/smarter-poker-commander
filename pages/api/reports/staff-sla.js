@@ -9,7 +9,7 @@
  * - Cashier cage accuracy percentage (non-voided vs voided/discrepant transactions)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -326,7 +326,7 @@ export default async function handler(req, res) {
 
     if (!applyRateLimit(req, res, LIMITS.read)) return;
 
-    const staffSession = await guardStaff(req, res);
+    const staffSession = await guardManager(req, res);
     if (!staffSession) return;
 
     const venueId = req.query?.venue_id || staffSession.venue_id;

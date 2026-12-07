@@ -275,7 +275,7 @@ describe('Wave W: Fail-Closed Security & Wiring Contracts', () => {
   it.each(newStaffApis)('%s enforces guardStaff, denyCrossVenue, rate limiting, and private no-store', (rel) => {
     const src = readSrc(rel);
     expect(src).toContain("res.setHeader('Cache-Control', 'private, no-store')");
-    expect(src).toContain('guardStaff');
+    expect(src).toMatch(/guardStaff|guardManager/);
     expect(src).toContain('denyCrossVenue');
     expect(src).toContain('applyRateLimit');
   });

@@ -538,7 +538,7 @@ describe('Wave U — Behavioral Verification Of Hard-Coded Root-Cause Fixes', ()
     };
 
     vi.doMock('../../src/lib/supabaseServerClient', () => ({ createClient: () => fakeSupabase }));
-    vi.doMock('../../src/lib/commander/auth', () => ({ guardStaff: async () => ({ id: 'st-1', venue_id: 10, role: 'floor' }) }));
+    vi.doMock('../../src/lib/commander/auth', () => ({ guardManager: async () => ({ id: 'st-1', venue_id: 10, role: 'manager' }) }));
     vi.doMock('../../src/lib/apiRateLimit', () => ({ applyRateLimit: () => true, LIMITS: { read: {} } }));
     vi.doMock('../../src/lib/commander/venueTimeZone', () => ({ fetchVenueTimeZone: async () => 'America/Chicago' }));
 

@@ -9,7 +9,7 @@
  */
 import { createHash } from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardStaff } from '../../../src/lib/commander/auth';
+import { guardManager } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -169,7 +169,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    const staff = await guardStaff(req, res, req.query.venue_id || null);
+    const staff = await guardManager(req, res, req.query.venue_id || null);
     if (!staff) return;
 
     const venueId = firstParam(req.query.venue_id) || staff.venue_id;
