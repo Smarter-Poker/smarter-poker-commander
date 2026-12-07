@@ -16,6 +16,7 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -206,6 +207,15 @@ export default async function handler(req, res) {
               return res.status(500).json({
                   success: false,
                   error: { code: 'DATABASE_ERROR', message: 'Failed To Verify Waitlist Status' }
+              });
+          }
+
+          // The room's "Max Waitlist Size" setting (wave-2 QA D-8).
+          const cap = await waitlistCapacity(getSupabase(), venue_id);
+          if (cap.full) {
+              return res.status(409).json({
+                  success: false,
+                  error: { code: 'WAITLIST_FULL', message: WAITLIST_FULL_MESSAGE }
               });
           }
 

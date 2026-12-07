@@ -18,6 +18,7 @@ import {
   startOfWeekKey,
 } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -392,8 +393,8 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
   // 1. 4-Digit PIN punch (Table Captain wall-tablet primary flow)
   if (pin_code) {
     const cleanPin = String(pin_code).trim();
-    if (!/^\d{4}$/.test(cleanPin)) {
-      res.status(400).json({ success: false, error: 'PIN Must Be Exactly 4 Digits' });
+    if (!isEnterableStaffPin(cleanPin)) {
+      res.status(400).json({ success: false, error: STAFF_PIN_ENTRY_MESSAGE });
       return null;
     }
 

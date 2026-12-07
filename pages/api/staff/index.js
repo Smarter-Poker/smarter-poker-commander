@@ -9,6 +9,7 @@ import { verifyManagerSession } from '../../../src/lib/commander/auth';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -193,12 +194,12 @@ async function handlePost(req, res) {
     }
 
     const cleanPin = pin_code ? String(pin_code).trim() : '';
-    if (cleanPin && !/^\d{4}$/.test(cleanPin)) {
+    if (cleanPin && !isSettableStaffPin(cleanPin)) {
       return res.status(400).json({
         success: false,
         error: {
           code: 'VALIDATION_ERROR',
-          message: 'PIN Must Be Exactly 4 Digits'
+          message: STAFF_PIN_SET_MESSAGE
         }
       });
     }

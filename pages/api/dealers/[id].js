@@ -5,6 +5,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { MANAGER_ROLES, denyUnlessRole } from '../../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -147,6 +148,12 @@ export default async function handler(req, res) {
       if (error || !data) {
         return res.status(500).json({ success: false, error: 'Failed To Update Dealer' });
       }
+      await recordStaffAction({
+        staff, req, category: 'dealer', action: updates.is_active === false ? 'archive' : 'update',
+        targetType: 'commander_dealers', targetId: id, targetName: data.name,
+        changes: updates,
+        message: updates.is_active === false ? `Dealer Archived: ${data.name}` : `Dealer Updated: ${data.name}`,
+      });
       return res.status(200).json({ success: true, data: { dealer: data } });
     }
 
@@ -182,6 +189,12 @@ export default async function handler(req, res) {
         }
         return res.status(500).json({ success: false, error: 'Failed To Delete Dealer' });
       }
+      await recordStaffAction({
+        staff, req, category: 'dealer', action: 'delete',
+        targetType: 'commander_dealers', targetId: id, targetName: existing.name || 'Dealer',
+        changes: { deleted: true },
+        message: `Dealer Deleted: ${existing.name || id}`,
+      });
       return res.status(200).json({ success: true, data: { deleted: true } });
     }
   } catch (err) {

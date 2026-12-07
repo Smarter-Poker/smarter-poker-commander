@@ -9,6 +9,8 @@ import { guardStaff } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { loadVenueSettings } from '../../src/lib/commander/venueSettings';
+import { resolveFloorCallReason } from '../../src/lib/commander/floorCallCategories';
 
 let _supabase = null;
 function getSupabase() {
@@ -19,12 +21,6 @@ function getSupabase() {
   }
   return _supabase;
 }
-
-const VALID_REASONS = [
-  'dispute', 'chip_fill', 'buyin', 'player_issue',
-  'security', 'maintenance', 'dealer_relief', 'floor_assistance',
-  'food_beverage', 'table_change', 'floor_request', 'other'
-];
 
 const VALID_PRIORITIES = ['urgent', 'high', 'normal', 'low'];
 const VALID_STATUSES = ['pending', 'acknowledged', 'en_route', 'resolved', 'cancelled'];
@@ -144,7 +140,14 @@ export default async function handler(req, res) {
           return res.status(400).json({ success: false, error: 'Table Number And Reason Are Required' });
         }
 
-        const safeReason = VALID_REASONS.includes(reason) ? reason : 'other';
+        // The reason is a built-in code or one of the room's Floor Call
+        // Categories (Settings); anything else is refused rather than silently
+        // filed as "other" (wave-2 QA D-8).
+        const roomSettings = await loadVenueSettings(scopedVenueId, getSupabase());
+        const safeReason = resolveFloorCallReason(reason, roomSettings.floor_call_types);
+        if (!safeReason) {
+          return res.status(400).json({ success: false, error: 'Unknown Floor Call Category' });
+        }
         const safePriority = VALID_PRIORITIES.includes(priority) ? priority : 'normal';
 
         if (venue_id && String(venue_id) !== String(scopedVenueId)) {

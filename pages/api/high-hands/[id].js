@@ -8,6 +8,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { denyUnlessRole, HIGH_HAND_VIEW_ROLES, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
@@ -47,6 +48,11 @@ export default async function handler(req, res) {
     }
 
     const _g = await guardStaff(req, res); if (!_g) return;
+    // Reading one high hand: the board roles. Verifying, paying, editing or
+    // deleting one: floor and managers only (wave-2 QA D-4).
+    if (req.method === 'GET'
+      ? denyUnlessRole(res, _g, HIGH_HAND_VIEW_ROLES, 'The High-Hand Board')
+      : denyUnlessRole(res, _g, SUPERVISOR_ROLES, 'Changing A High Hand')) return;
 
     const { id } = req.query;
     if (!id) {

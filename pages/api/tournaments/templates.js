@@ -9,6 +9,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { structureRejection, normalizeStructure } from '../../../src/lib/commander/structureValidation';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 
 let _supabase = null;
 function getSupabase() {
@@ -212,17 +213,22 @@ async function createTemplate(req, res, staff) {
         const cleanSettings = (settings && typeof settings === 'object') ? { ...settings } : {};
         delete cleanSettings.clock_state;
 
+        // Missing stack / late-reg levels take the room's Settings values (D-8).
+        const roomSettings = await loadVenueSettings(resolvedVenueId, getSupabase());
+
         const { data: template, error } = await insertTemplateRow({
             venue_id: resolvedVenueId,
             name: String(name).trim(),
             tournament_type: tournament_type || 'freezeout',
             buyin_amount: parsedBuyin,
             buyin_fee: parsedFee,
-            starting_chips: starting_chips ?? 15000,
+            starting_chips: (starting_chips === undefined || starting_chips === null || starting_chips === '')
+                ? roomSettings.default_starting_chips : starting_chips,
             blind_structure: normalizedBlinds,
             break_schedule,
             payout_structure,
-            late_registration_levels,
+            late_registration_levels: (late_registration_levels === undefined || late_registration_levels === null || late_registration_levels === '')
+                ? roomSettings.late_reg_levels : late_registration_levels,
             allows_rebuys: Boolean(allows_rebuys),
             rebuy_amount,
             rebuy_chips,

@@ -7,7 +7,9 @@
  * Client sends: { data: "base64string...", filename: "logo.png", contentType: "image/png" }
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { guardStaff } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
+import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
@@ -61,9 +63,16 @@ export default async function handler(req, res) {
       if (!applyRateLimit(req, res, LIMITS.write)) return;
     }
 
-      // Allow authenticated floor/brush/manager/owner staff (Waitlist Desk Settings is accessible to floor/brush)
-      const staff = await guardWriteStaff(req, res);
+      if (!['POST', 'DELETE'].includes(req.method)) {
+          res.setHeader('Allow', ['POST', 'DELETE']);
+          return res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      }
+      const staff = await guardStaff(req, res);
       if (!staff) return;
+      // The club logo is the room's branding on every TV, kiosk and the desk.
+      // Owner, manager and the floor supervisors who run the desk may change it;
+      // brush, cashier, dealer and security sessions may not (wave-2 QA D-3).
+      if (denyUnlessRole(res, staff, SUPERVISOR_ROLES, 'Changing The Club Logo')) return;
 
       if (!staff.venue_id) {
           return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
@@ -97,6 +106,11 @@ export default async function handler(req, res) {
                   }, { onConflict: 'venue_id' });
 
               if (error) return res.status(500).json({ success: false, error: 'Internal Server Error' });
+              await recordStaffAction({
+                  staff, req, category: 'settings', action: 'logo_remove',
+                  targetType: 'commander_venue_settings', targetId: staff.venue_id, targetName: 'Club Logo',
+                  changes: { club_logo_url: null }, message: 'Club Logo Removed',
+              });
               return res.status(200).json({ success: true, data: { club_logo_url: null } });
           }
 
@@ -179,6 +193,11 @@ export default async function handler(req, res) {
                   return res.status(500).json({ success: false, error: 'Failed To Save Logo Settings' });
               }
 
+              await recordStaffAction({
+                  staff, req, category: 'settings', action: 'logo_upload',
+                  targetType: 'commander_venue_settings', targetId: staff.venue_id, targetName: 'Club Logo',
+                  changes: { club_logo_url: logoUrl }, message: 'Club Logo Replaced',
+              });
               const responseBody = {
                   success: true,
                   data: { club_logo_url: logoUrl }

@@ -4,6 +4,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
+import { denyUnlessRole, SUPERVISOR_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
@@ -191,6 +192,7 @@ async function handlePatch(req, res, gameId) {
         error: { code: authResult.error.code, message: authResult.error.message },
       });
     }
+    if (denyUnlessRole(res, authResult.staff, SUPERVISOR_ROLES, 'Changing A Game')) return;
 
     const { status, current_players, settings } = req.body || {};
 
@@ -298,6 +300,7 @@ async function handleDelete(req, res, gameId) {
         error: { code: authResult.error.code, message: authResult.error.message },
       });
     }
+    if (denyUnlessRole(res, authResult.staff, SUPERVISOR_ROLES, 'Closing A Game')) return;
 
     const { data: game, error: fetchError } = await getSupabase()
       .from('commander_games')

@@ -10,6 +10,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -161,10 +162,10 @@ async function handlePatch(req, res, id) {
     let updatingPin = false;
     if (pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '') {
       const cleanPin = String(pin_code).trim();
-      if (!/^\d{4}$/.test(cleanPin)) {
+      if (!isSettableStaffPin(cleanPin)) {
         return res.status(400).json({
           success: false,
-          error: { code: 'VALIDATION_ERROR', message: 'PIN Must Be Exactly 4 Digits' }
+          error: { code: 'VALIDATION_ERROR', message: STAFF_PIN_SET_MESSAGE }
         });
       }
 
