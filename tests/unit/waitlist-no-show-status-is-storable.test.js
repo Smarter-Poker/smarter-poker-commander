@@ -22,3 +22,13 @@ describe('waitlist PATCH writes only statuses the database accepts', () => {
     for (const st of accepted) expect(DB_ALLOWED.has(storedWaitlistStatus(st))).toBe(true);
   });
 });
+
+// QA sweep 2026-12-07: the player status page read the estimate frozen at
+// join time ("~60 Min" at #2 after moving up from #4).
+describe('waitlist status GET re-estimates the wait from the live place in line', () => {
+  it('overrides the stored estimate with estimateWaitMinutes(queuePosition, pace)', () => {
+    const src = readFileSync(join(process.cwd(), 'pages/api/waitlist/[id].js'), 'utf8');
+    expect(src).toContain('estimateWaitMinutes(queuePosition, pace)');
+    expect(src).toContain('data.estimated_wait_minutes = liveEstimate');
+  });
+});

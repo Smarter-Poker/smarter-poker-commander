@@ -175,9 +175,27 @@ export default function VenueQRCodePage() {
     const filename = `${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${activeMode.fileSuffix}.png`;
     try {
       const imgUrl = buildQrImageUrl(qrUrl, 600);
-      const res = await fetch(imgUrl, { mode: 'cors' });
-      if (!res.ok) throw new Error(`Download Failed (${res.status})`);
-      const blob = await res.blob();
+      // fetch() of the QR service is refused by this app's CSP connect-src
+      // (QA 2026-12-07: every Download PNG fell through to an SVG whose QR is
+      // an external link). img-src allows it, and the service sends
+      // Access-Control-Allow-Origin: *, so draw it to a canvas and save that.
+      const blob = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth || 600;
+            canvas.height = img.naturalHeight || 600;
+            canvas.getContext('2d').drawImage(img, 0, 0);
+            canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Empty Image'))), 'image/png');
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.onerror = () => reject(new Error('QR Image Failed To Load'));
+        img.src = imgUrl;
+      });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = objectUrl;

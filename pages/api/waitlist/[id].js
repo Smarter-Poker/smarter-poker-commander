@@ -10,6 +10,7 @@ import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueSco
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
 
 let _supabase = null;
 function getSupabase() {
@@ -103,6 +104,19 @@ export default async function handler(req, res) {
             if (idx >= 0) queuePosition = idx + 1;
           }
         }
+
+        // The estimate stored on the row was taken at join time (and "On My
+        // Way" adds 15 to it), so a player who had moved from #4 to #1 still
+        // read "~60 Min". Re-estimate from the live place in line with the
+        // same room pace the join used (QA 2026-12-07).
+        let liveEstimate = null;
+        if (queuePosition) {
+          try {
+            const pace = await venueMinutesPerPosition(getSupabase(), data.venue_id, { gameType: data.game_type });
+            liveEstimate = estimateWaitMinutes(queuePosition, pace);
+          } catch { liveEstimate = null; }
+        }
+        if (liveEstimate !== null) data.estimated_wait_minutes = liveEstimate;
 
         // Fetch venue call timeout (default 10 min, matching displays/waitlist.js)
         let callTimeoutMinutes = 10;
