@@ -14,6 +14,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
+import { occupyGameSeatForTableSeat } from '../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
 function getSupabase() {
@@ -225,6 +226,14 @@ export default async function handler(req, res) {
           member_id: member.id,
           seated_at: new Date().toISOString()
         }, { onConflict: 'venue_id,table_number,seat_number' }), 'dealer/seat:commander_table_seats.upsert');
+      // The floor keeps a second seat record per game; seat the player there
+      // too so every screen agrees who is in the seat.
+      noteWrite(await occupyGameSeatForTableSeat(getSupabase(), {
+        venueId: member.venue_id,
+        tableNumber: parseInt(table_number),
+        seatNumber: parseInt(seat_number),
+        player: { player_name: `${member.first_name} ${member.last_name}`.trim() },
+      }), 'dealer/seat:commander_seats.occupy', { venueId: member.venue_id });
 
       // Log check-in
       noteWrite(await getSupabase()
