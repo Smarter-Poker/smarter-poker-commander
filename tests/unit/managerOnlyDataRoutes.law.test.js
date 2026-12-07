@@ -49,6 +49,14 @@ describe('manager-only data routes law', () => {
     expect(hasRole({ role: 'security' }, CASHIER_VIEW_ROLES)).toBe(false);
   });
 
+  it.each([
+    ['fills', 'CASHIER_VIEW_ROLES'], ['receipt', 'CASHIER_VIEW_ROLES'], ['session-totals', 'CASHIER_VIEW_ROLES'],
+    ['player-boxes', 'CASHIER_ROLES'], ['title31', 'CASHIER_ROLES'], ['vault-markers', 'CASHIER_ROLES'],
+  ])('cage route %s is limited to %s', (route, roles) => {
+    const src = fs.readFileSync(`pages/api/cashier/${route}.js`, 'utf8');
+    expect(src).toContain(`if (denyUnlessRole(res, staff, ${roles},`);
+  });
+
   it('table assignments answers the floor roles that are shown the screen', () => {
     const src = fs.readFileSync('pages/api/table-assignments.js', 'utf8');
     expect(src).toMatch(/denyUnlessRole\(res, _g, SUPERVISOR_ROLES/);

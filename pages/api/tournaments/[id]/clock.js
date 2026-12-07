@@ -199,6 +199,26 @@ function claimServerAdvance(tournamentId, level) {
   return true;
 }
 
+// How late an advance may be and still be treated as "the level ended on
+// time". Later than this, the room was not following the clock (nobody had it
+// open); the next level then starts now rather than silently skipping ahead.
+const ON_TIME_ADVANCE_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * When the next level begins. If the old level ran out and the advance is
+ * within the on-time window, that is the moment the old level was due to end;
+ * otherwise (advanced early by hand, paused, or very late) it is now.
+ */
+export function nextLevelStartTime({ priorClockState, priorDurationMs, isRunning, nowMs }) {
+  if (!isRunning || !priorClockState?.isRunning || !priorClockState.levelStartedAt) return nowMs;
+  if (!(Number(priorDurationMs) > 0)) return nowMs;
+  const startedMs = new Date(priorClockState.levelStartedAt).getTime();
+  if (!Number.isFinite(startedMs)) return nowMs;
+  const dueMs = startedMs + (Number(priorClockState.pausedDuration) || 0) + Number(priorDurationMs);
+  const lateMs = nowMs - dueMs;
+  return lateMs >= 0 && lateMs <= ON_TIME_ADVANCE_WINDOW_MS ? dueMs : nowMs;
+}
+
 /** True when a running level ended more than the grace period ago. */
 export function serverAdvanceDue({ status, clockState, levelDurationMs, nowMs, graceMs = SERVER_ADVANCE_GRACE_MS }) {
   if (!['running', 'final_table'].includes(status)) return false;
@@ -747,10 +767,20 @@ async function handleClockAction(req, res, tournamentId, staff) {
           break;
         }
 
+        // The new level starts when the old one was due to end, not when the
+        // advance happened to arrive. A screen or the server is always a few
+        // seconds late, and those seconds used to be added to every level.
+        const priorLevelRow = blindStructure[tournament.current_level || 0];
+        const nextLevelStartMs = nextLevelStartTime({
+          priorClockState: clockState,
+          priorDurationMs: (priorLevelRow?.duration ?? priorLevelRow?.duration_minutes ?? 0) * 60 * 1000,
+          isRunning: isCurrentlyRunning,
+          nowMs: Date.now(),
+        });
         updates = { current_level: nextLevel };
         clockState = {
           isRunning: isCurrentlyRunning,
-          levelStartedAt: new Date().toISOString(),
+          levelStartedAt: new Date(nextLevelStartMs).toISOString(),
           pausedAt: tournament.status === 'paused' ? new Date().toISOString() : null,
           pausedDuration: 0
         };

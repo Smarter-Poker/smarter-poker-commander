@@ -5,6 +5,7 @@
  * NO EMOJIS - Lucide icons only. #SMARTERDESIGN compliant.
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { roomDayStatus } from '../../../lib/commander/roomDayStatus';
 import { useRouter } from 'next/router';
 import {
   Activity,
@@ -275,6 +276,8 @@ export default function DashboardPulseBar({
     }
   };
 
+  const dayStatus = roomDayStatus(pulse);
+
   return (
     <div className="sd-panel cmd-pulse-wrap" aria-label="Live Room Pulse And Quick Search">
       {/* Row 1: Room Status Pill + Live 6-Metric Pulse Strip */}
@@ -286,10 +289,10 @@ export default function DashboardPulseBar({
               <span>Live Room Pulse</span>
             </span>
             <div className="cmd-pulse-status-group">
-              {pulse.roomOpen !== null && (
-                <span className={`cmd-room-pill ${pulse.roomOpen ? 'is-open' : 'is-closed'}`}>
+              {dayStatus && (
+                <span className={`cmd-room-pill ${dayStatus.tone}`} title={dayStatus.hint || undefined}>
                   <span className="cmd-room-dot" aria-hidden="true" />
-                  {pulse.roomOpen ? 'Room Open' : 'Room Closed'}
+                  {dayStatus.label}
                 </span>
               )}
               <button
