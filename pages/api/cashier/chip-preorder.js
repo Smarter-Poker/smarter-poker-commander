@@ -22,8 +22,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const CHIP_PREORDER_STAGES = Object.freeze(['requested', 'racked', 'delivered', 'cancelled']);
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const STAGE_TO_DB_STATUS = Object.freeze({
   requested: 'pending',
   racked: 'acknowledged',
