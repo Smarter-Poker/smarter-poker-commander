@@ -1,0 +1,114 @@
+/**
+ * Go-Live Readiness + Screens This Room Uses (System Info, managers).
+ * Lazy-loaded. Reads /api/commander/readiness and /api/commander/usage.
+ */
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { CheckCircle2, AlertTriangle, Circle } from 'lucide-react';
+import { commanderFetch } from '../../../lib/commander/commanderFetch';
+import { apiData, apiFailed, readJson } from '../../../lib/commander/apiShape';
+
+function screenLabel(path) {
+  return String(path || '')
+    .replace(/^\/commander\/?/, '')
+    .replace(/\/\[(id|n)\]/g, '')
+    .split('/')
+    .filter(Boolean)
+    .map((part) => part.split('-').map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' '))
+    .join(' / ') || 'Home';
+}
+
+export default function GoLiveReadinessCard({ venueId }) {
+  const [readiness, setReadiness] = useState(null);
+  const [usage, setUsage] = useState(null);
+  const [state, setState] = useState('loading');
+
+  useEffect(() => {
+    if (!venueId) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [rRes, uRes] = await Promise.all([
+          commanderFetch(`/api/commander/readiness?venue_id=${venueId}`),
+          commanderFetch(`/api/commander/usage?venue_id=${venueId}&days=30`),
+        ]);
+        const rJson = await readJson(rRes);
+        const uJson = await readJson(uRes);
+        if (cancelled) return;
+        if (apiFailed(rRes, rJson)) { setState(rRes.status === 403 ? 'forbidden' : 'error'); return; }
+        setReadiness(apiData(rJson));
+        setUsage(apiFailed(uRes, uJson) ? null : apiData(uJson));
+        setState('ready');
+      } catch {
+        if (!cancelled) setState('error');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [venueId]);
+
+  if (state === 'forbidden') return null;
+
+  return (
+    <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden" data-go-live-readiness="">
+      <div className="p-4 border-b border-[#445E77] flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-white">Go-Live Readiness</h2>
+          <p className="text-xs text-[#9FB3C8]">Is This Room Set Up To Run A Real Night</p>
+        </div>
+        {readiness && (
+          <span className={`px-3 py-1.5 rounded-full text-xs font-bold border ${readiness.ready ? 'bg-[#10B981]/15 border-[#10B981]/50 text-[#10B981]' : 'bg-[#22D3EE]/10 border-[#22D3EE]/50 text-[#67E8F9]'}`}>
+            {readiness.ready ? 'Ready To Go Live' : `${readiness.blocking.length} To Finish`}
+          </span>
+        )}
+      </div>
+
+      {state === 'loading' && <p className="p-4 text-sm text-[#9FB3C8]">Checking...</p>}
+      {state === 'error' && <p className="p-4 text-sm text-[#FCA5A5]">Could Not Load Readiness. Refresh To Try Again.</p>}
+
+      {readiness && Array.isArray(readiness.items) && (
+        <ul className="divide-y divide-[#445E77]/60">
+          {readiness.items.map((item) => {
+            const Icon = item.ok ? CheckCircle2 : item.required ? AlertTriangle : Circle;
+            const tone = item.ok ? 'text-[#10B981]' : item.required ? 'text-[#67E8F9]' : 'text-[#7F97B0]';
+            return (
+              <li key={item.key} className="flex items-center gap-3 px-4 py-3">
+                <Icon className={`w-5 h-5 shrink-0 ${tone}`} aria-hidden="true" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white">
+                    {item.label}
+                    {!item.required && <span className="ml-2 text-[10px] font-bold uppercase tracking-wider text-[#7F97B0]">Optional</span>}
+                  </p>
+                  <p className="text-xs text-[#BDD0E2]">{item.detail}</p>
+                </div>
+                {!item.ok && item.href && (
+                  <Link href={item.href} className="shrink-0 inline-flex items-center justify-center min-h-[44px] px-3 rounded-lg border border-[#445E77] text-xs font-bold text-white hover:bg-[#132A42]">
+                    Set Up
+                  </Link>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {usage && Array.isArray(usage.screens) && (
+        <div className="p-4 border-t border-[#445E77]">
+          <h3 className="text-sm font-bold text-white">Screens This Room Uses</h3>
+          <p className="text-xs text-[#9FB3C8] mb-2">{`Last ${usage.days} Days, Counted Once Per Device Per Day`}</p>
+          {usage.screens.length === 0 ? (
+            <p className="text-xs text-[#BDD0E2]">No Activity Recorded Yet. Counting Started When This Card Was Added.</p>
+          ) : (
+            <ol className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1">
+              {usage.screens.slice(0, 12).map((s) => (
+                <li key={s.screen} className="flex items-center justify-between gap-3 text-xs">
+                  <span className="text-white truncate">{screenLabel(s.screen)}</span>
+                  <span className="text-[#9FB3C8] tabular-nums shrink-0">{s.opens}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

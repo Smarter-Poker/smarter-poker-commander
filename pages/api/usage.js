@@ -1,0 +1,71 @@
+/**
+ * Screen Usage API
+ * POST /api/commander/usage { screen }         any staff: record one screen open
+ * GET  /api/commander/usage?venue_id=N&days=30  manager: ranked screens
+ *
+ * Stores one commander_system_log row (action `screen_view`) per screen, per
+ * device, per day (the browser de-duplicates). No player data.
+ */
+import { createClient } from '../../src/lib/supabaseServerClient';
+import { guardStaff, guardManager } from '../../src/lib/commander/auth';
+import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
+import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { USAGE_ACTION, normalizeScreenPath, summarizeScreenUsage } from '../../src/lib/commander/screenUsage';
+
+let _supabase;
+const getSupabase = () => {
+  if (!_supabase) _supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  return _supabase;
+};
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  if (!applyRateLimit(req, res, req.method === 'GET' ? LIMITS.read : LIMITS.default)) return;
+  try {
+    if (req.method === 'POST') {
+      const staff = await guardStaff(req, res);
+      if (!staff) return;
+      const screen = normalizeScreenPath(req.body?.screen);
+      if (!screen || screen.length > 120) {
+        return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Screen Required' } });
+      }
+      const { error } = await getSupabase().from('commander_system_log').insert({
+        venue_id: staff.venue_id,
+        action: USAGE_ACTION,
+        details: { screen, role: staff.role || null },
+        performed_by_name: 'screen',
+      });
+      if (error) throw error;
+      return res.status(201).json({ success: true });
+    }
+
+    if (req.method === 'GET') {
+      const staff = await guardManager(req, res);
+      if (!staff) return;
+      const venueId = parseInt(req.query.venue_id ?? staff.venue_id, 10);
+      if (!Number.isInteger(venueId)) {
+        return res.status(400).json({ success: false, error: { code: 'MISSING_FIELDS', message: 'Venue ID Required' } });
+      }
+      if (denyCrossVenue(res, staff, { venue_id: venueId }, 'Venue')) return;
+      const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 30));
+      const since = new Date(Date.now() - days * 86400000).toISOString();
+      const { data, error } = await getSupabase()
+        .from('commander_system_log')
+        .select('details')
+        .eq('venue_id', venueId)
+        .eq('action', USAGE_ACTION)
+        .gte('created_at', since)
+        .limit(5000);
+      if (error) throw error;
+      return res.status(200).json({ success: true, data: { days, screens: summarizeScreenUsage(data || []) } });
+    }
+
+    res.setHeader('Allow', ['GET', 'POST']);
+    return res.status(405).json({ success: false, error: { code: 'METHOD_NOT_ALLOWED', message: 'Method Not Allowed' } });
+  } catch (err) {
+    try { reportApiError(err, req); } catch (_e) { console.warn('[usage] report failed:', _e?.message || _e); }
+    console.warn('[usage] error:', err);
+    return res.status(500).json({ success: false, error: { code: 'SERVER_ERROR', message: 'Failed To Record Usage' } });
+  }
+}

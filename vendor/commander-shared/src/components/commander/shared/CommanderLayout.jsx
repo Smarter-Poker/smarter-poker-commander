@@ -35,15 +35,15 @@ import { mintStaffSession, refreshStaffSession, readStaffSession, isStaffSession
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_COMMANDER_ASSET_PREFIX || '';
 
 const NAV_ITEMS = [
-  { label: 'Dashboard', href: '/commander/dashboard', icon: Layout },
+  { label: 'Dashboard', href: '/commander/dashboard', essential: true, icon: Layout },
   { divider: true },
-  { label: 'Waitlist Desk', href: '/commander/waitlist/desk', icon: Clock },
-  { label: 'Members', href: '/commander/members', icon: Users },
-  { label: 'Tables', href: '/commander/tables', icon: Layout },
-  { label: 'Floor Map', href: '/commander/floor', icon: Map },
-  { label: 'Floor Calls', href: '/commander/floor-calls', icon: Bell },
+  { label: 'Waitlist Desk', href: '/commander/waitlist/desk', essential: true, icon: Clock },
+  { label: 'Members', href: '/commander/members', essential: true, icon: Users },
+  { label: 'Tables', href: '/commander/tables', essential: true, icon: Layout },
+  { label: 'Floor Map', href: '/commander/floor', essential: true, icon: Map },
+  { label: 'Floor Calls', href: '/commander/floor-calls', essential: true, icon: Bell },
   { divider: true },
-  { label: 'Tournaments', href: '/commander/tournaments', icon: Trophy },
+  { label: 'Tournaments', href: '/commander/tournaments', essential: true, icon: Trophy },
   { label: 'Tournament Director', href: '/commander/tournament-controls', icon: Timer },
   { label: 'Print Station', href: '/commander/print-station', icon: Printer },
   { label: 'Dealers', href: '/commander/dealers', icon: Users },
@@ -54,17 +54,21 @@ const NAV_ITEMS = [
   { label: 'Staff Schedule', href: '/commander/schedule', icon: Calendar },
   { label: 'TV Displays', href: '/commander/displays', icon: Tv },
   { label: 'Activity Feed', href: '/commander/activity', icon: Activity },
-  { label: 'Reports', href: '/commander/reports', icon: BarChart3 },
+  { label: 'Reports', href: '/commander/reports', essential: true, icon: BarChart3 },
   { label: 'Incidents', href: '/commander/incidents', icon: AlertTriangle },
   { divider: true },
-  { label: 'Open Cash Game', href: '/commander/open-game', icon: PlusCircle },
-  { label: 'Close Day', href: '/commander/close-day', icon: Lock },
+  { label: 'Open Cash Game', href: '/commander/open-game', essential: true, icon: PlusCircle },
+  { label: 'Close Day', href: '/commander/close-day', essential: true, icon: Lock },
   { label: 'Live Arena Ledger', href: '/commander/arena-ledger', icon: Shield },
   { label: 'Member Import', href: '/commander/member-import', icon: Upload },
   { label: 'Membership Plans', href: '/commander/membership-plans', icon: Crown },
   { label: 'QR Code', href: '/commander/qr-code', icon: QrCode },
-  { label: 'Settings', href: '/commander/settings', icon: Settings },
+  { label: 'Settings', href: '/commander/settings', essential: true, icon: Settings },
 ];
+
+// A room that lives in a handful of screens can shorten its menu. Nothing is
+// hidden unless staff choose it on this device, and one tap brings it all back.
+const MENU_ESSENTIALS_KEY = 'commander_menu_essentials_only';
 
 // club-page-reminder:start
 // Offered to whoever runs the room, on the dashboard only, at most weekly.
@@ -80,6 +84,17 @@ export default function CommanderLayout({ children, title }) {
   useBusBridge();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [essentialsOnly, setEssentialsOnly] = useState(false);
+  useEffect(() => {
+    try { setEssentialsOnly(localStorage.getItem(MENU_ESSENTIALS_KEY) === '1'); } catch (e) { /* storage unavailable */ }
+  }, []);
+  const toggleEssentialsOnly = () => {
+    setEssentialsOnly((prev) => {
+      const next = !prev;
+      try { localStorage.setItem(MENU_ESSENTIALS_KEY, next ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+      return next;
+    });
+  };
   const [commanderAccounts, setCommanderAccounts] = useState([]);
   const [showAccountSwitcher, setShowAccountSwitcher] = useState(false);
 
@@ -1325,7 +1340,7 @@ export default function CommanderLayout({ children, title }) {
               </button>
               <div className="cmd-menu-divider" />
               {NAV_ITEMS.map((item, idx) => {
-                if (item.divider) return <div key={`d-${idx}`} className="cmd-menu-divider" />;
+                if (item.divider) return essentialsOnly ? null : <div key={`d-${idx}`} className="cmd-menu-divider" />;
                 const Icon = item.icon;
                 const isActive = router.asPath === item.href;
                 const isLocked = !canAccessRoute(currentTier, item.href);
@@ -1333,6 +1348,7 @@ export default function CommanderLayout({ children, title }) {
                 const staffRole = staff?.role || 'dealer';
                 const isRoleBlocked = !canRoleAccessRoute(staffRole, item.href);
                 if (isRoleBlocked) return null; // Don't show in menu at all
+                if (essentialsOnly && !item.essential && !isActive) return null;
                 return (
                   <button
                     key={item.href}
@@ -1349,6 +1365,13 @@ export default function CommanderLayout({ children, title }) {
                 );
               })}
               <div className="cmd-menu-divider" />
+              <ClubNavItem
+                className="cmd-menu-item"
+                onClick={toggleEssentialsOnly}
+                icon={<Layout size={18} />}
+              >
+                {essentialsOnly ? 'Show All Screens' : 'Show Essentials Only'}
+              </ClubNavItem>
               {/* Dynamic Club Page Link */}
               <button
                 className="cmd-menu-item"

@@ -13,6 +13,10 @@ const SystemSecurityOpsPanel = dynamic(
   () => import('../../src/components/commander/ops/SystemSecurityOpsPanel'),
   { ssr: false }
 );
+const GoLiveReadinessCard = dynamic(
+  () => import('../../src/components/commander/system/GoLiveReadinessCard'),
+  { ssr: false }
+);
 const DistributionHealthCard = dynamic(
   () => import('../../src/components/commander/DistributionHealthCard'),
   { ssr: false }
@@ -526,6 +530,8 @@ export default function SystemInfoPage() {
                     </button>
                   </div>
                 </div>
+
+                <GoLiveReadinessCard venueId={staff?.venue_id} />
 
                 {/* 5-Minute Room Hardware Checkup */}
                 <section className="bg-[#0A1829] rounded-2xl border border-[#445E77] overflow-hidden">
