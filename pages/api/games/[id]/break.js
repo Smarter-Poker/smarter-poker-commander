@@ -170,10 +170,11 @@ export default async function handler(req, res) {
       // Recover phone / account from the row that seated them today, so a
       // call from the list still reaches them.
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-      const { data: seatedRows } = await sb.from('commander_waitlist')
+      const { data: seatedRows, error: seatedErr } = await sb.from('commander_waitlist')
         .select('player_name, player_phone, player_id, seated_at')
         .eq('venue_id', game.venue_id).eq('status', 'seated').gte('seated_at', since)
         .order('seated_at', { ascending: false }).limit(500);
+      if (seatedErr) throw seatedErr;
       const destGame = destinations[0]?.game_id || null;
       for (let i = 0; i < plan.waitlist.length; i++) {
         const w = plan.waitlist[i];

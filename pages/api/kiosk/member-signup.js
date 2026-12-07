@@ -84,9 +84,11 @@ export default async function handler(req, res) {
       });
     }
 
-    const { data: venue } = await sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+    const { data: venue, error: venueErr } = await sb.from('poker_venues').select('name').eq('id', venueId).maybeSingle();
+    if (venueErr) throw venueErr;
     const prefix = String(venue?.name || 'CLUB').replace(/[^A-Za-z]/g, '').substring(0, 4).toUpperCase() || 'CLUB';
-    const { count } = await sb.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId);
+    const { count, error: countErr } = await sb.from('commander_members').select('id', { count: 'exact', head: true }).eq('venue_id', venueId);
+    if (countErr) throw countErr;
     const nowIso = new Date().toISOString();
     const row = {
       venue_id: venueId,
