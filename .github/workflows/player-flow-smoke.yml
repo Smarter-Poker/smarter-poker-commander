@@ -1,0 +1,39 @@
+name: Player Flow Smoke
+
+# Dispatch only (no schedule): runs the signed-in player waitlist flow once
+# against production with the service identity. scripts/smoke/player-waitlist-flow.mjs
+on:
+  workflow_dispatch:
+    inputs:
+      venue_id:
+        description: Venue to join (a QA room with Commander enabled)
+        required: true
+      game_type:
+        description: Game type
+        required: false
+        default: nlh
+      stakes:
+        description: Stakes
+        required: false
+        default: 1/2
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Signed-in player waitlist flow
+        env:
+          PROBE_EMAIL: ${{ secrets.PROBE_EMAIL }}
+          PROBE_PASSWORD: ${{ secrets.PROBE_PASSWORD }}
+          SMOKE_VENUE_ID: ${{ inputs.venue_id }}
+          SMOKE_GAME_TYPE: ${{ inputs.game_type }}
+          SMOKE_STAKES: ${{ inputs.stakes }}
+        run: node scripts/smoke/player-waitlist-flow.mjs

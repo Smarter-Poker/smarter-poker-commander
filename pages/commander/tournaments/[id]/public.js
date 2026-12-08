@@ -15,7 +15,7 @@
  *
  * No staff login required for viewing.
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/router';
 import Head from 'next/head';
 import { Users, DollarSign, Trophy, Loader2, ChevronDown, ChevronUp, Share2, CheckCircle2, Copy, Search } from 'lucide-react';
@@ -26,6 +26,7 @@ import useTrainingBus from '../../../../src/hooks/useTrainingBus';
 import { getAuthData } from '../../../../src/lib/getAuthToken';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import { apiData, asArray, asObject } from '../../../../src/lib/commander/apiShape';
+import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 
 const parseBlinds = (raw) => {
   if (Array.isArray(raw)) return raw;
@@ -177,6 +178,8 @@ export default function TournamentPublic() {
   const [clock, setClock] = useState(null);
   const [publicPayouts, setPublicPayouts] = useState(null);
   const [entries, setEntries] = useState([]);
+  // The playback refetches when any stack changes, not on a timer of its own.
+  const playbackRefresh = useMemo(() => (Array.isArray(entries) ? entries : []).map((e) => `${e.id}:${e.current_chips ?? ''}:${e.status}`).join('|'), [entries]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [showStructure, setShowStructure] = useState(false);
@@ -641,6 +644,11 @@ export default function TournamentPublic() {
             </div>
           </div>
         )}
+
+        {/* Chip Count Playback (2026-12-08): every recorded stack change, replayable. */}
+        <div className="px-4 mt-3">
+          <ChipPlaybackChart tournamentId={id} refreshKey={playbackRefresh} />
+        </div>
 
         {/* Info cards */}
         <div className="px-4 mt-4 space-y-2">

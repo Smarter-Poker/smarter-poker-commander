@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { commanderFetch } from '../../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../../src/components/commander/shared/PageBar';
+import ChipPlaybackChart from '../../../../src/components/commander/tournaments/ChipPlaybackChart';
 
 /** One shape for this screen's answer, whatever the server sent (2026-11-28). */
 function normalise(d) {
@@ -152,6 +153,8 @@ export default function TDChipCounts() {
   }, [router.isReady, tournamentId, fetchFloor]);
 
   const tables = useMemo(() => floor?.tables || [], [floor]);
+  // The playback refetches when a stack changes, not on a timer of its own.
+  const playbackRefresh = useMemo(() => (floor?.entries || []).map((e) => `${e.id}:${e.current_chips ?? ''}:${e.status}`).join('|'), [floor]);
 
   const entryMetaById = useMemo(() => {
     const map = new Map();
@@ -809,6 +812,11 @@ ${unseatedBlock}
               <p className="text-[#BDD0E2]">No Active Tables</p>
             </div>
           )}
+
+          {/* Chip Count Playback (2026-12-08): the room's own full history, every player. */}
+          <div className="mt-4 mb-4">
+            <ChipPlaybackChart tournamentId={tournamentId} refreshKey={playbackRefresh} top={20} />
+          </div>
         </div>
 
         {/* ===== BOTTOM NAV BAR ===== */}
