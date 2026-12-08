@@ -24,6 +24,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
+import { requireServiceRoleKey } from './serviceRoleKey';
 
 // Constants + pure helpers come from the shared package's client-safe module.
 export {
@@ -40,8 +41,7 @@ let _admin;
 function getAdminClient() {
   if (!_admin) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-             || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('commander-auth');
     _admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
   }
   return _admin;
