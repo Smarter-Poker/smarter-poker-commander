@@ -74,7 +74,8 @@ export default async function handler(req, res) {
         });
       }
 
-      if (game.host_id !== user.id) {
+      const isHost = String(game.host_id) === String(user.id);
+      if (!isHost) {
         // Also check if user is a player with transactions
         const { data: playerTxn, error: playerTxnErr } = await getSupabase()
           .from('commander_escrow_transactions')
@@ -125,8 +126,19 @@ export default async function handler(req, res) {
       }
 
       // Map profile data to player_name for convenience
+      // 2026-12-08 (wave 2): a participant who is not the host received every
+      // other player's whole row, payment method, payment reference and
+      // notes included. The host sees everything; a participant sees their
+      // own rows in full and, for the others, only who has paid how much.
+      const OTHERS_COLUMNS = ['id', 'home_game_id', 'player_id', 'amount', 'status', 'created_at'];
+      const visibleTo = (t) => {
+        if (isHost || String(t.player_id) === String(user.id)) return t;
+        const out = {};
+        for (const k of OTHERS_COLUMNS) if (k in t) out[k] = t[k];
+        return out;
+      };
       const transactions = (data || []).map(t => ({
-        ...t,
+        ...visibleTo(t),
         profiles: profileMap[t.player_id] || null,
         player_name: profileMap[t.player_id]?.display_name || 'Player'
       }));
