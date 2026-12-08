@@ -23,6 +23,30 @@ export const harness = {
   },
   reset(seed = {}) {
     harness.db = createMemoryDb(seed);
+    // upsert(payload, { onConflict: 'col' }) replaces the row that already has
+    // that key, as PostgREST does; the base mock always appends.
+    const db = harness.db;
+    const baseFrom = db.client.from;
+    db.client.from = (name) => {
+      const builder = baseFrom(name);
+      const baseUpsert = builder.upsert;
+      builder.upsert = (payload, options) => {
+        const cols = options && typeof options.onConflict === 'string' ? options.onConflict.split(',').map((c) => c.trim()) : null;
+        if (cols && !Array.isArray(payload)) {
+          const rows = (db.tables[name] = db.tables[name] || []);
+          const hit = rows.find((r) => cols.every((c) => String(r[c]) === String(payload[c])));
+          if (hit) {
+            Object.assign(hit, payload);
+            db.writes.push({ table: name, op: 'upsert', payload });
+            const done = { data: [{ ...hit }], error: null };
+            const settled = { select: () => settled, maybeSingle: async () => ({ data: { ...hit }, error: null }), then: (ok, bad) => Promise.resolve(done).then(ok, bad) };
+            return settled;
+          }
+        }
+        return baseUpsert(payload);
+      };
+      return builder;
+    };
     return harness.db;
   },
 };

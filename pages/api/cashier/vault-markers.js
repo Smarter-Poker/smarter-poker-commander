@@ -15,6 +15,7 @@ import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
+import { normalizeDualApprovalThresholds } from '../../../src/lib/commander/auditChain';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
@@ -427,10 +428,22 @@ export default async function handler(req, res) {
       const tableClosersUsd = Number(body.table_closers_usd ?? body.tableClosersUsd ?? 0);
       const fillsUsd = Number(body.fills_usd ?? body.fillsUsd ?? 0);
       const creditsUsd = Number(body.credits_usd ?? body.creditsUsd ?? 0);
-      const toleranceUsd =
+      // 2026-12-08 (wave 2): the tolerance decides whether a manager must sign
+      // the count, and it came from the request, so a cashier could send a
+      // huge tolerance and skip the sign-off for any shortage. The room's own
+      // configured tolerance (Settings, Dual Approval) is the ceiling; a
+      // request may only make it stricter.
+      const roomToleranceUsd = normalizeDualApprovalThresholds(
+        currentTcConfig.dual_approval_thresholds
+      ).variance_tolerance_usd;
+      const requestedToleranceUsd =
         body.tolerance_usd !== undefined || body.toleranceUsd !== undefined
           ? Number(body.tolerance_usd ?? body.toleranceUsd)
-          : DEFAULT_DROP_TOLERANCE_USD;
+          : NaN;
+      const toleranceUsd =
+        Number.isFinite(requestedToleranceUsd) && requestedToleranceUsd >= 0
+          ? Math.min(requestedToleranceUsd, roomToleranceUsd)
+          : roomToleranceUsd;
 
       if (
         !Number.isFinite(expectedTableDropUsd) ||
@@ -569,9 +582,16 @@ export default async function handler(req, res) {
       const requestedAmountUsd = Number(
         body.requested_amount_usd ?? body.requestedAmountUsd ?? body.amount_usd ?? body.amount ?? 0
       );
-      const dualSignoffThresholdUsd =
+      // 2026-12-08 (wave 2): the amount above which a manager PIN is needed
+      // came from the request, so it could be raised past any marker. A
+      // request may only lower it below the platform threshold.
+      const requestedSignoffThresholdUsd =
         body.dual_signoff_threshold_usd !== undefined || body.dualSignoffThresholdUsd !== undefined
           ? Number(body.dual_signoff_threshold_usd ?? body.dualSignoffThresholdUsd)
+          : NaN;
+      const dualSignoffThresholdUsd =
+        Number.isFinite(requestedSignoffThresholdUsd) && requestedSignoffThresholdUsd >= 0
+          ? Math.min(requestedSignoffThresholdUsd, DEFAULT_MARKER_DUAL_SIGNOFF_USD)
           : DEFAULT_MARKER_DUAL_SIGNOFF_USD;
 
       const ledgerOutstandingUsd = findPlayerOutstandingUsd(nextMarkers, memberId, playerName);
