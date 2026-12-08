@@ -6,7 +6,9 @@
 import crypto from 'node:crypto';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
-import { expireRemoteHolds } from '../../../../src/lib/commander/remoteHold';
+import { expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes } from '../../../../src/lib/commander/remoteHold';
+import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../../src/lib/commander/waitEstimate';
 
@@ -77,15 +79,33 @@ export default async function handler(req, res) {
       }
 
       // Call-in / phone / web arrival holds expire on read (QA wave 2 A24).
-      // This used to hard-DELETE web entries after a fixed hour, so the desk
-      // History drawer could not restore them and call-ins never expired.
-      await expireRemoteHolds(getSupabase(), venueId);
+      // 2026-12-08 (wave 2): that sweep is a WRITE, and this route is public,
+      // so any visitor wrote to the room's waiting list. The stored rows are
+      // now changed only when the reader is the room's own staff session or
+      // paired floor device. Everyone else gets the same answer computed
+      // without a write: an overdue hold is left out of the list.
+      let callerOwnsRoom = false;
+      if (req.headers && (req.headers['x-staff-session'] || req.headers['x-device-credential'])) {
+        const caller = await resolveFloorCaller(req, getSupabase());
+        callerOwnsRoom = (caller.kind === 'staff' || caller.kind === 'device')
+          && isSameVenue(caller, { venue_id: venueId });
+      }
+      let holdMinutes;
+      if (callerOwnsRoom) {
+        ({ holdMinutes } = await expireRemoteHolds(getSupabase(), venueId));
+      } else {
+        try {
+          holdMinutes = await loadRemoteHoldMinutes(getSupabase(), venueId);
+        } catch {
+          holdMinutes = undefined; // the default hold length applies
+        }
+      }
 
       // Get all waiting entries at venue. Sanitized column list - no player_id
       // or player_phone. Ordered by created_at so positions are stable 1..N.
       const { data: entries, error } = await getSupabase()
         .from('commander_waitlist')
-        .select('id, game_type, stakes, status, signup_method, call_count, created_at, player_name')
+        .select('id, game_type, stakes, status, signup_method, call_count, created_at, player_name, notes, checked_in_at')
         .eq('venue_id', venueId)
         .in('status', ['waiting', 'called'])
         // Players see today's list only. 2026-12-07: a room's public list still
@@ -104,7 +124,10 @@ export default async function handler(req, res) {
 
       // Group by normalized game type and stakes so "$1/$3" and "1/3" merge cleanly
       const waitlistMap = {};
+      const nowMs = Date.now();
       (entries || []).forEach(entry => {
+        // An arrival hold that has run out is not on the list (see above).
+        if (isRemoteHoldOverdue(entry, holdMinutes, nowMs)) return;
         const key = `${String(entry.game_type || '').trim().toLowerCase()}|${normalizeStakes(entry.stakes)}`;
         if (!waitlistMap[key]) {
           waitlistMap[key] = {

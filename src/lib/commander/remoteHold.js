@@ -38,6 +38,18 @@ export function remoteHoldExpiresAt(entry, holdMinutes) {
   return new Date(t + (holdMinutes || DEFAULT_REMOTE_HOLD_MINUTES) * 60000).toISOString();
 }
 
+/**
+ * True when the entry's arrival hold has run out. Pure: for read paths that
+ * must not write (2026-12-08). An anonymous GET used to run expireRemoteHolds,
+ * so any visitor to a public list wrote to the room's waiting list. Callers
+ * with no authority over the room now hide or relabel overdue holds with this
+ * and leave the stored row to the room's own (staff or holder) reads.
+ */
+export function isRemoteHoldOverdue(entry, holdMinutes, nowMs = Date.now()) {
+  const at = remoteHoldExpiresAt(entry, holdMinutes);
+  return Boolean(at) && new Date(at).getTime() <= nowMs;
+}
+
 export async function loadRemoteHoldMinutes(supabase, venueId) {
   const { data } = await supabase
     .from('commander_venue_settings')
