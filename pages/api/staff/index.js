@@ -10,6 +10,7 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isSettableStaffPin, STAFF_PIN_SET_MESSAGE } from '../../../src/lib/commander/staffPinRules';
+import { permissionChangeRefusal } from '../../../src/lib/commander/staffPermissionRules';
 
 let _supabase = null;
 function getSupabase() {
@@ -190,6 +191,24 @@ async function handlePost(req, res) {
           code: 'FORBIDDEN',
           message: 'Only Owners Can Create Owner Accounts'
         }
+      });
+    }
+
+    // 2026-12-08: a new row took whatever `permissions` the request carried,
+    // so a manager could create a staff member holding manage_billing (or
+    // `all`) with a PIN the manager chose, then sign in as that member. The
+    // same rule PATCH /api/staff/[id] applies is applied to the new row: it
+    // starts with no overrides, so every override that is on is a grant.
+    const permissionRefusal = permissionChangeRefusal({
+      caller: authResult.staff,
+      target: { id: null, role, permissions: {}, user_id: user_id || null, linked_user_id: null },
+      nextRole: role,
+      nextPermissions: permissions,
+    });
+    if (permissionRefusal) {
+      return res.status(permissionRefusal.status).json({
+        success: false,
+        error: { code: permissionRefusal.code, message: permissionRefusal.message }
       });
     }
 
