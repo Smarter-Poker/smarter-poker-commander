@@ -14,6 +14,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, CASHIER_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { computeAuditEntryHash } from '../../../src/lib/commander/auditChain';
@@ -78,11 +79,25 @@ function buildMarkerNumber() {
   return `MRK-${suffix}`;
 }
 
-async function verifyManagerPin(supabase, venueId, pinCode) {
+// 2026-12-08 (wave 2): every wrong sign-off PIN is counted against the
+// signed-in staff member's guess budget (src/lib/commander/pinGuessBudget.js).
+// `staff` is the verified session row; `venueId` is already bound to it.
+async function verifyManagerPin(supabase, venueId, pinCode, staff) {
   const cleanPin = String(pinCode || '').trim();
   if (!cleanPin) {
     return { verified: false, actorName: '', error: 'Manager PIN Required' };
   }
+
+  const gate = await openPinGate(supabase, { staff, venueId, tag: 'cashier/vault-markers' });
+  if (gate.refusal) {
+    return { verified: false, actorName: '', error: gate.refusal.message, refusal: gate.refusal };
+  }
+  const failed = async (message) => {
+    const down = await gate.fail();
+    return down
+      ? { verified: false, actorName: '', error: down.message, refusal: down }
+      : { verified: false, actorName: '', error: message };
+  };
 
   const { data: staffId, error: rpcErr } = await supabase.rpc('fn_verify_staff_pin', {
     p_venue_id: String(venueId),
@@ -95,7 +110,7 @@ async function verifyManagerPin(supabase, venueId, pinCode) {
   }
 
   if (!staffId) {
-    return { verified: false, actorName: '', error: 'Invalid Manager PIN' };
+    return failed('Invalid Manager PIN');
   }
 
   const { data: managerRow, error: staffErr } = await supabase
@@ -111,16 +126,13 @@ async function verifyManagerPin(supabase, venueId, pinCode) {
   }
 
   if (!managerRow || String(managerRow.venue_id) !== String(venueId)) {
-    return { verified: false, actorName: '', error: 'Invalid Manager PIN For This Venue' };
+    return failed('Invalid Manager PIN For This Venue');
   }
 
   const role = String(managerRow.role || '').toLowerCase();
   if (!MANAGER_SIGNOFF_ROLES.has(role)) {
-    return {
-      verified: false,
-      actorName: '',
-      error: 'Manager Or Owner PIN Required',
-    };
+    // A valid PIN of somebody who may not sign off is a failure too.
+    return failed('Manager Or Owner PIN Required');
   }
 
   const actorName = managerRow.display_name || role.charAt(0).toUpperCase() + role.slice(1);
@@ -454,12 +466,13 @@ export default async function handler(req, res) {
           });
         }
 
-        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput);
+        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput, staff);
         if (!pinCheck.verified) {
-          return res.status(403).json({
+          if (pinCheck.refusal?.retryAfter) res.setHeader('Retry-After', pinCheck.refusal.retryAfter);
+          return res.status(pinCheck.refusal ? pinCheck.refusal.status : 403).json({
             success: false,
             error: pinCheck.error || 'Invalid Manager PIN',
-            code: 'INVALID_MANAGER_PIN',
+            code: pinCheck.refusal ? pinCheck.refusal.code : 'INVALID_MANAGER_PIN',
           });
         }
 
@@ -603,12 +616,13 @@ export default async function handler(req, res) {
           });
         }
 
-        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput);
+        const pinCheck = await verifyManagerPin(supabase, venue_id, managerPinInput, staff);
         if (!pinCheck.verified) {
-          return res.status(403).json({
+          if (pinCheck.refusal?.retryAfter) res.setHeader('Retry-After', pinCheck.refusal.retryAfter);
+          return res.status(pinCheck.refusal ? pinCheck.refusal.status : 403).json({
             success: false,
             error: pinCheck.error || 'Invalid Manager PIN',
-            code: 'INVALID_MANAGER_PIN',
+            code: pinCheck.refusal ? pinCheck.refusal.code : 'INVALID_MANAGER_PIN',
           });
         }
 

@@ -12,6 +12,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { guardStaff, guardWriteStaff } from '../../../src/lib/commander/auth';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
@@ -163,11 +164,26 @@ export function advanceFillTicket(
   return { ok: true, ticket: nextTicket };
 }
 
-async function verifyCoSignManagerPin(supabase, venueId, pinCode) {
+// 2026-12-08 (wave 2): every wrong co-sign PIN is counted against the signed-in
+// staff member's guess budget (src/lib/commander/pinGuessBudget.js). Before
+// this a cashier session could try all 10,000 manager PINs here unthrottled.
+// `staff` is the verified session row; `venueId` is already bound to it.
+async function verifyCoSignManagerPin(supabase, venueId, pinCode, staff) {
   const cleanPin = String(pinCode || '').trim();
   if (!cleanPin) {
     return { verified: false, actorName: '', error: 'Manager PIN Is Required' };
   }
+
+  const gate = await openPinGate(supabase, { staff, venueId, tag: 'cashier/fills' });
+  if (gate.refusal) {
+    return { verified: false, actorName: '', error: gate.refusal.message, refusal: gate.refusal };
+  }
+  const failed = async (message) => {
+    const down = await gate.fail();
+    return down
+      ? { verified: false, actorName: '', error: down.message, refusal: down }
+      : { verified: false, actorName: '', error: message };
+  };
 
   const { data: staffId, error: rpcErr } = await supabase.rpc('fn_verify_staff_pin', {
     p_venue_id: String(venueId),
@@ -180,7 +196,7 @@ async function verifyCoSignManagerPin(supabase, venueId, pinCode) {
   }
 
   if (!staffId) {
-    return { verified: false, actorName: '', error: 'Invalid Manager PIN' };
+    return failed('Invalid Manager PIN');
   }
 
   const { data: coSignStaff, error: staffErr } = await supabase
@@ -196,16 +212,13 @@ async function verifyCoSignManagerPin(supabase, venueId, pinCode) {
   }
 
   if (!coSignStaff || String(coSignStaff.venue_id) !== String(venueId)) {
-    return { verified: false, actorName: '', error: 'Invalid Manager PIN For This Venue' };
+    return failed('Invalid Manager PIN For This Venue');
   }
 
   const role = String(coSignStaff.role || '').toLowerCase();
   if (!CO_SIGN_ALLOWED_ROLES.has(role)) {
-    return {
-      verified: false,
-      actorName: '',
-      error: 'Dual-Custody Co-Sign Requires Manager Or Owner PIN',
-    };
+    // A valid PIN of somebody who may not co-sign is a failure too.
+    return failed('Dual-Custody Co-Sign Requires Manager Or Owner PIN');
   }
 
   const actorName = coSignStaff.display_name || role.charAt(0).toUpperCase() + role.slice(1);
@@ -400,11 +413,13 @@ export default async function handler(req, res) {
 
       if (targetStatus === 'verified_signed' && ticketAmount >= DUAL_SIGNOFF_THRESHOLD) {
         if (co_sign_pin) {
-          const pinResult = await verifyCoSignManagerPin(supabase, venue_id, co_sign_pin);
+          const pinResult = await verifyCoSignManagerPin(supabase, venue_id, co_sign_pin, staff);
           if (!pinResult.verified) {
-            return res.status(403).json({
+            if (pinResult.refusal?.retryAfter) res.setHeader('Retry-After', pinResult.refusal.retryAfter);
+            return res.status(pinResult.refusal ? pinResult.refusal.status : 403).json({
               success: false,
               error: pinResult.error || 'Dual-Custody Manager PIN Verification Failed',
+              ...(pinResult.refusal ? { code: pinResult.refusal.code } : {}),
             });
           }
           coSignPinVerified = true;
