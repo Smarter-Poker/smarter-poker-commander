@@ -7,6 +7,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { makeRes, makeDb, filterValue, staffRows } from '../helpers/c2Harness';
 
 process.env.COMMANDER_STAFF_SESSION_SECRET = 'c2-test-staff-session-secret';
+// The server client refuses to run without its service key (never the anon key), so the tests name one.
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'c2-test-service-key';
 
 let db = makeDb();
 vi.mock('../../src/lib/supabaseServerClient', () => ({ createClient: () => ({
