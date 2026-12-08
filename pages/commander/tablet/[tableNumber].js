@@ -337,7 +337,7 @@ export default function TabletDisplay() {
         } catch (err) {
             if (err?.name !== 'AbortError') {
                 console.warn('[tablet/[tableNumber]] fetch error:', err);
-                setError('Connection Lost — Retrying...');
+                setError('Connection Lost - Retrying...');
                 setLoadError('Could Not Load Table Display');
             }
         } finally {
@@ -572,7 +572,7 @@ export default function TabletDisplay() {
                     : `Table ${parsedTableNum} Reverted To Hand In Progress`
             });
         } catch {
-            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+            setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
             setH4hBusy(false);
         }
@@ -602,7 +602,7 @@ export default function TabletDisplay() {
                 },
                 {
                     actionType: 'service_request',
-                    label: `${label} — Table ${tableNumber}`,
+                    label: `${label} - Table ${tableNumber}`,
                     fetchImpl: fetch,
                 }
             );
@@ -613,13 +613,13 @@ export default function TabletDisplay() {
             setToastMsg({
                 type: 'success',
                 text: wr.queuedOffline
-                    ? `Offline — ${label} Queued For Auto-Sync`
+                    ? `Offline - ${label} Queued For Auto-Sync`
                     : `${label} Requested For Table ${tableNumber}!`,
             });
             setServiceOpen(false);
             setServiceNotes('');
         } catch {
-            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+            setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
             setServiceBusy(false);
         }
@@ -656,7 +656,7 @@ export default function TabletDisplay() {
                 setPinError(extractErr(json, 'Invalid Staff PIN'));
             }
         } catch {
-            setPinError('Network Error — Try Again');
+            setPinError('Network Error - Try Again');
         } finally {
             setPinBusy(false);
         }
@@ -721,7 +721,7 @@ export default function TabletDisplay() {
                     request_type: 'floor',
                     source: 'table_tablet',
                     details: {
-                        notes: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 — Call Floor To Pick Up Chips`,
+                        notes: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 - Call Floor To Pick Up Chips`,
                     },
                 }),
             });
@@ -734,7 +734,7 @@ export default function TabletDisplay() {
             broadcastChange('tables');
             setToastMsg({ type: 'success', text: `Floor Called To Pick Up Seat ${seatNum}` });
         } catch {
-            setToastMsg({ type: 'error', text: 'Connection Error — Try Again' });
+            setToastMsg({ type: 'error', text: 'Connection Error - Try Again' });
         } finally {
             setPickupCallSeat(null);
         }
@@ -784,7 +784,7 @@ export default function TabletDisplay() {
             setToastMsg({ type: 'success', text: `${ruleLabel} ${nextValue ? 'Enabled' : 'Disabled'}` });
         } catch {
             setHouseRules(prevRules);
-            setToastMsg({ type: 'error', text: `Connection Error — Failed To Update ${ruleLabel}` });
+            setToastMsg({ type: 'error', text: `Connection Error - Failed To Update ${ruleLabel}` });
         } finally {
             setHouseRuleSaving('');
         }
@@ -1151,7 +1151,7 @@ export default function TabletDisplay() {
                                     </div>
                                     <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9 }}>
                                         {isThisTableComplete
-                                            ? (allTablesComplete ? 'All Tables Complete — Wait For Floor' : 'Tap To Revert To Hand In Progress')
+                                            ? (allTablesComplete ? 'All Tables Complete - Wait For Floor' : 'Tap To Revert To Hand In Progress')
                                             : 'Tap When Hand Is Complete'}
                                     </div>
                                 </div>

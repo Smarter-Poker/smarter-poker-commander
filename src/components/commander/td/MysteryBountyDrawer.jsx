@@ -203,7 +203,7 @@ export default function MysteryBountyDrawer({ tournamentId, tournament, entries 
               <div>
                 <div className="text-xs uppercase font-bold tracking-wider text-[#86DAFF]">Latest Reveal</div>
                 <div className="text-lg font-extrabold text-white">
-                  {lastDraw.winner_name} — ${Number(lastDraw.amount_usd || 0).toLocaleString()} ({lastDraw.label})
+                  {lastDraw.winner_name} - ${Number(lastDraw.amount_usd || 0).toLocaleString()} ({lastDraw.label})
                 </div>
               </div>
             </div>

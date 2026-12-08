@@ -630,7 +630,7 @@ export default function TDControlCenter() {
       setH4hState(nextData);
       setToast({
         type: 'success',
-        text: `Round #${nextData.round_number || 1} Active — Deal Next Hand.`
+        text: `Round #${nextData.round_number || 1} Active - Deal Next Hand.`
       });
       broadcastChange('tournaments');
     } catch (err) {
@@ -1128,7 +1128,7 @@ export default function TDControlCenter() {
                 <div className="px-3.5 py-2.5 rounded-xl bg-[#31A24C]/15 border border-[#31A24C]/50 flex items-center gap-2">
                   <CheckCircle2 className="w-5 h-5 text-[#31A24C] flex-shrink-0" />
                   <span className="text-sm font-bold text-[#31A24C]">
-                    All Tables Complete — Ready To Deal Next Hand
+                    All Tables Complete - Ready To Deal Next Hand
                   </span>
                 </div>
               )}

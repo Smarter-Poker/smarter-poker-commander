@@ -16,6 +16,7 @@ import { sendWebPushToVenue } from '../../../../src/lib/commander/webPushSender'
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 let _supabase = null;
 function getSupabase() {
@@ -162,7 +163,7 @@ export default async function handler(req, res) {
                   // Everyone still in the event, including 'bagged'. A bagged
                   // player is between days, not out: the resume-time
                   // announcement is aimed squarely at them.
-                  .in('status', ['registered', 'seated', 'active', 'bagged'])
+                  .in('status', LIVE_ENTRY_STATUSES)
                   .limit(5000);
 
               if (eErr) {

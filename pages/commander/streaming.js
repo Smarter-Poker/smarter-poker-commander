@@ -1204,7 +1204,7 @@ export default function StreamingPage() {
                     <div>
                       <h2 className="text-base font-bold text-white flex items-center gap-2">
                         <Tv className="w-5 h-5 text-[#00D4FF]" />
-                        Feature Table {selectedStream.table_number} — OBS Overlay & Live Roster
+                        Feature Table {selectedStream.table_number} - OBS Overlay & Live Roster
                       </h2>
                       <p className="text-xs text-[#93A9C0] mt-0.5">
                         {selectedStream.game_info || 'No Active Game'} • Delay: {selectedStream.delay_minutes ?? 15}m
@@ -1347,7 +1347,7 @@ export default function StreamingPage() {
                         <div key={`${item.table_id}-${item.ended_at}`} className="p-4 flex flex-wrap items-center justify-between gap-2 text-sm">
                           <div>
                             <p className="font-semibold text-white">
-                              Table {item.table_number}{item.stream_title ? ` — ${item.stream_title}` : ''}
+                              Table {item.table_number}{item.stream_title ? ` - ${item.stream_title}` : ''}
                             </p>
                             <p className="text-xs text-[#93A9C0]">
                               Started: {formatClientDateTime(item.started_at)} • Ended: {formatClientDateTime(item.ended_at)}

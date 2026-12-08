@@ -1114,11 +1114,11 @@ export default function DealerTablet() {
         },
         {
           actionType: 'floor_call',
-          label: `${label} — Table ${tableNumber}`,
+          label: `${label} - Table ${tableNumber}`,
         }
       );
       if (wr.queuedOffline) {
-        setToast({ type: 'success', text: `Offline — ${label} Queued For Auto-Sync` });
+        setToast({ type: 'success', text: `Offline - ${label} Queued For Auto-Sync` });
       } else if (wr.ok) {
         broadcastChange('floor_calls');
         setToast({ type: 'success', text: `${label} Dispatched To Table ${tableNumber}` });
@@ -1126,7 +1126,7 @@ export default function DealerTablet() {
         setToast({ type: 'error', text: wr.error || `${label} Request Failed` });
       }
     } catch {
-      setToast({ type: 'error', text: 'Network Error — Try Again' });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setQuickCallBusy('');
     }
@@ -1153,7 +1153,7 @@ export default function DealerTablet() {
         setToast({ type: 'error', text: apiMessage(json, 'Service Request Failed') });
       }
     } catch {
-      setToast({ type: 'error', text: 'Network Error — Try Again' });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setQuickCallBusy('');
     }
@@ -1186,7 +1186,7 @@ export default function DealerTablet() {
       setHhDescription('');
       setToast({ type: 'success', text: `High Hand Alert Sent For Table ${tableNumber}!` });
     } catch {
-      setToast({ type: 'error', text: 'Network Error — Try Again' });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setHhSubmitting(false);
     }
@@ -1228,7 +1228,7 @@ export default function DealerTablet() {
       setToast({ type: 'success', text: apiData(json).message || 'Dealer Rotation Updated' });
       await fetchTable();
     } catch {
-      setToast({ type: 'error', text: 'Network Error — Try Again' });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setQuickCallBusy('');
     }
@@ -1288,7 +1288,7 @@ export default function DealerTablet() {
           table_number: parseInt(tableNumber, 10),
           reason: 'player_issue',
           priority: 'urgent',
-          description: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 — Call Floor To Pick Up Chips`,
+          description: `Seat ${seatNum} (${timerInfo?.playerName || 'Player'}) ${timerInfo?.label || 'Away / TMW'} Expired 0:00 - Call Floor To Pick Up Chips`,
           called_by: 'dealer',
         }),
       });
@@ -1301,7 +1301,7 @@ export default function DealerTablet() {
         setToast({ type: 'error', text: apiMessage(json, 'Floor Pick Up Call Failed') });
       }
     } catch {
-      setToast({ type: 'error', text: 'Network Error — Try Again' });
+      setToast({ type: 'error', text: 'Network Error - Try Again' });
     } finally {
       setPickupCallSeat(null);
     }
@@ -1363,7 +1363,7 @@ export default function DealerTablet() {
   return (
     <>
       <SEOHead
-        title={`Dealer Tablet — Table ${tableNumber || ''} | Club Commander`}
+        title={`Dealer Tablet - Table ${tableNumber || ''} | Club Commander`}
         description="Club Commander Dealer Tablet Console For Live Cash And Tournament Table Management."
         noindex={true}
       />
@@ -1580,7 +1580,7 @@ export default function DealerTablet() {
                   </span>
                   <span className="block text-xs font-semibold text-[#F2F7FF]/90">
                     {isThisTableComplete
-                      ? (allTablesComplete ? 'All Tables Complete — Wait For Floor' : 'Tap To Revert To Hand In Progress')
+                      ? (allTablesComplete ? 'All Tables Complete - Wait For Floor' : 'Tap To Revert To Hand In Progress')
                       : 'Tap When Hand Is Complete'}
                   </span>
                 </div>

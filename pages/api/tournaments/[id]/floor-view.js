@@ -19,6 +19,7 @@ import { collectedPrizePool, collectedBountyPool, bountyPortionPerEntry } from '
 import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/commander/tournamentBounty';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak } from './clock';
+import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 let _supabase = null;
 function getSupabase() {
@@ -309,7 +310,9 @@ export default async function handler(req, res) {
       // are not sitting anywhere.
       const activeEntries = entries.filter(e => ['active', 'seated'].includes(e.status));
       const baggedEntries = entries.filter(e => e.status === 'bagged');
-      const remainingEntries = entries.filter(e => ['active', 'seated', 'bagged'].includes(e.status));
+      // 'registered' counts too (2026-12-08): one definition for the whole app,
+      // src/lib/commander/tournamentEntryStatus.js.
+      const remainingEntries = entries.filter(isLiveEntry);
       const eliminatedEntries = entries.filter(e => e.status === 'eliminated');
       const registeredEntries = entries.filter(e => e.status === 'registered');
 

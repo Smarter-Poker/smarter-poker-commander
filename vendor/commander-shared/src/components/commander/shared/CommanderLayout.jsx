@@ -22,6 +22,7 @@ import FloorCallAlert from './FloorCallAlert';
 import { canAccessRoute, getTierConfig, getMinimumTier, hasFeature, NAV_ROUTE_FEATURES } from '../../../lib/commander/tierConfig';
 import { saveStaffOverride, readStaffOverride, clearStaffOverride } from '../../../lib/commander/staffOverride';
 import { canRoleAccessRoute, isSensitiveRoute, sensitiveRootFor } from '../../../lib/commander/roleAccess';
+import { pinGateOutcome } from '../../../lib/commander/pinGateResponse';
 import useClubBranding from '../../../lib/commander/useClubBranding';
 import { supabase } from '../../../lib/supabase';
 import { useHeaderPortrait } from '../../../lib/commander/headerPortrait';
@@ -652,9 +653,16 @@ export default function CommanderLayout({ children, title }) {
           ...(canRoleAccessRoute(staff?.role, router.asPath.split('?')[0]) ? {} : { purpose: 'override' }),
         }),
       });
-      if (!res.ok) throw new Error(`Request Failed (${res.status})`);
-      const data = await res.json();
-      if (!res.ok || !data.data?.staff) {
+      const data = await res.json().catch(() => ({}));
+      // A wrong PIN, a rate limit and a server fault each say what they are
+      // (lib/commander/pinGateResponse.js); only a wrong PIN counts.
+      const verdict = pinGateOutcome(res.status, data);
+      if (verdict.outcome === 'throttled' || verdict.outcome === 'error') {
+        setPinError(verdict.message);
+        setPinLoading(false);
+        return;
+      }
+      if (verdict.outcome !== 'granted') {
         const nextAttempts = pinAttempts + 1;
         setPinAttempts(nextAttempts);
         if (nextAttempts >= 5) {
@@ -662,7 +670,7 @@ export default function CommanderLayout({ children, title }) {
           setPinError('Too Many Failed Attempts - Locked For 30 Seconds');
           setTimeout(() => { setPinLockout(false); setPinAttempts(0); setPinError(''); }, 30000);
         } else {
-          setPinError(data.error || `Invalid PIN (${5 - nextAttempts} Attempts Remaining)`);
+          setPinError(`Invalid PIN (${5 - nextAttempts} Attempts Remaining)`);
         }
         setPinLoading(false);
         return;

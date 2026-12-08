@@ -423,7 +423,7 @@ describe('Wave D — UI Integration Contracts Across Hardware, TV, Bilingual & S
     expect(src).toContain('isSandboxMode');
     expect(src).toContain('toggleSandboxMode');
     expect(src).toContain('Training Sandbox');
-    expect(src).toContain('Training Sandbox Mode Active — Simulated Practice Session');
+    expect(src).toContain('Training Sandbox Mode Active - Simulated Practice Session');
     expect(src).toContain('Exit Sandbox');
   });
 });

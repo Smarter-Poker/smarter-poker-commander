@@ -28,7 +28,7 @@
  * Called via /api/commander/my-commander-accounts (next.config rewrite).
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { signStaffSession, DEFAULT_PERMISSIONS } from '../../src/lib/commander/auth';
+import { signStaffSession, sessionVenueName, DEFAULT_PERMISSIONS } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -222,6 +222,7 @@ export default async function handler(req, res) {
                 user_id: user.id,
                 venue_id: subscription.venue_id,
                 role: 'owner',
+                venue_name: sessionVenueName(subscription),
             });
             // Audit trail: venue-context switches mint new sessions, so they
             // are logged like logins (same category the PIN verifier uses)
@@ -287,6 +288,7 @@ export default async function handler(req, res) {
             venue_id: staffRow.venue_id,
             role: staffRow.role,
             display_name: name,
+            venue_name: sessionVenueName(subscription),
         });
 
         try {

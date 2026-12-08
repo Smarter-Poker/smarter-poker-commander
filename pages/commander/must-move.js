@@ -308,7 +308,7 @@ export default function MustMoveManager() {
       setMessage({
         type: 'success',
         text: nextName
-          ? `Decline Recorded — Next Must-Move: ${nextName} (Seat ${nextCandidate.seat_number})`
+          ? `Decline Recorded - Next Must-Move: ${nextName} (Seat ${nextCandidate.seat_number})`
           : 'Must-Move Decline Recorded & Seat Updated',
       });
       setSelectedPlayerByGame(prev => ({ ...prev, [mustMoveGameId]: null }));
@@ -800,7 +800,7 @@ export default function MustMoveManager() {
                                       border: '1px solid rgba(239,68,68,0.45)', opacity: moveLoading === game.id ? 0.6 : 1
                                     }}
                                   >
-                                    Declined Move — Lock Seat &amp; Advance Next
+                                    Declined Move - Lock Seat &amp; Advance Next
                                   </button>
                                 )}
 

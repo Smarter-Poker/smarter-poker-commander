@@ -31,6 +31,7 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { publishVenueSocialEvent } from '../../../../src/lib/commander/socialAutoPost';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 
 // Inlined to avoid a broken CJS re-export shim (src/lib/parseBlindStructure ->
 // @smarter-poker/commander-shared) that resolved to undefined at runtime and
@@ -1435,7 +1436,7 @@ async function fireTournamentStartNotification(tournamentId, tournamentName) {
     // Everyone still in the event. 'bagged' included: on a multi-day event the
     // players who need "the tournament is starting, take your seat" MOST are
     // the ones who bagged the night before.
-    .in('status', ['registered', 'seated', 'active', 'bagged'])
+    .in('status', LIVE_ENTRY_STATUSES)
     .limit(5000);
 
   if (entriesErr) {

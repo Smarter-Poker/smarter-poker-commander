@@ -18,6 +18,7 @@ import { getVenueId } from '../../../src/lib/commander/clientAuth';
 import { commanderFetch, commanderFetchJSON } from '../../../src/lib/commander/commanderFetch';
 import PageBar from '../../../src/components/commander/shared/PageBar';
 import { apiData, asArray } from '../../../src/lib/commander/apiShape';
+import { tableDisplayName } from '../../../src/lib/commander/tableLabel';
 
 const DISPLAY_STEPS = [
   {
@@ -977,7 +978,7 @@ export default function DisplayManagement() {
                   <DisplayCard
                     key={tbl.id || tNum}
                     icon={Timer}
-                    title={`Table ${tNum}${tbl.table_name ? ` - ${tbl.table_name}` : ''} - Player View`}
+                    title={`${tableDisplayName(tNum, tbl.table_name)} - Player View`}
                     description={`Live Countdown Timers For Seated Players At Table ${tNum}`}
                     url={`${getBaseUrl()}${tablePath}`}
                     path={tablePath}

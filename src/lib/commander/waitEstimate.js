@@ -87,3 +87,50 @@ export async function venueMinutesPerPosition(supabase, venueId, { gameType } = 
   _cache.set(key, { at: nowMs, value: result });
   return result;
 }
+
+/** "$1/$2", "1/2" and "1 / 2" are the same game. */
+export function normalizeWaitStakes(stakes) {
+  return String(stakes || '').replace(/\$/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+/**
+ * Each waiting entry's live wait (2026-12-08).
+ *
+ * The player's status page re-estimated from the live place in line with the
+ * room's pace, but the TV waitlist board used a fixed 12 minutes a player and
+ * the desk an AI figure with a 12-minute fallback, so one list read ~15, ~36
+ * and ~41 minutes on three screens. Every screen now reads live_wait_minutes
+ * from the list API: place in line for the same game and stakes times the
+ * room's pace, the same rule as pages/api/waitlist/[id].js. Rows must arrive
+ * in list order (position, then joined).
+ */
+export async function withLiveWaits(supabase, venueId, rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const paceByGame = new Map();
+  const placeByGroup = new Map();
+  const out = [];
+  for (const r of list) {
+    if (!r || r.status !== 'waiting') { out.push(r); continue; }
+    const game = String(r.game_type || '').toLowerCase();
+    const group = `${game}|${normalizeWaitStakes(r.stakes)}`;
+    const place = (placeByGroup.get(group) || 0) + 1;
+    placeByGroup.set(group, place);
+    if (!paceByGame.has(game)) {
+      let pace = null;
+      try { pace = await venueMinutesPerPosition(supabase, venueId, { gameType: r.game_type }); } catch { pace = null; }
+      paceByGame.set(game, pace);
+    }
+    out.push({ ...r, place_in_line: place, live_wait_minutes: estimateWaitMinutes(place, paceByGame.get(game)) });
+  }
+  return out;
+}
+
+/** A game's list wait on a board: the wait of its last waiting player. */
+export function groupWaitMinutes(entries) {
+  let max = 0;
+  for (const e of entries || []) {
+    const m = Number(e && e.live_wait_minutes);
+    if (Number.isFinite(m) && m > max) max = m;
+  }
+  return max;
+}

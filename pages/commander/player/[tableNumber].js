@@ -176,7 +176,7 @@ export default function PlayerTableDisplay() {
         return fetchData(signal);
       }
       if (!res.ok || !json.success) {
-        setFetchError(extractErr(json, 'Connection Issue — Retrying...'));
+        setFetchError(extractErr(json, 'Connection Issue - Retrying...'));
         setLoading(false);
         return;
       }
@@ -194,7 +194,7 @@ export default function PlayerTableDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[player/[tableNumber]]', err);
-        setFetchError('Connection Lost — Retrying...');
+        setFetchError('Connection Lost - Retrying...');
       }
     } finally {
       setLoading(false);
@@ -495,7 +495,7 @@ export default function PlayerTableDisplay() {
         setPinError(extractErr(json, 'Invalid Staff PIN'));
       }
     } catch {
-      setPinError('Network Error — Try Again');
+      setPinError('Network Error - Try Again');
     } finally {
       setPinBusy(false);
     }
@@ -531,7 +531,7 @@ export default function PlayerTableDisplay() {
   return (
     <>
       <SEOHead
-        title={`Table ${tableNumber || ''} — Player Display | Club Commander`}
+        title={`Table ${tableNumber || ''} - Player Display | Club Commander`}
         description="Read-Only Player Table Display With Live Timers, High Hand, And Service Requests."
         noindex={true}
       />

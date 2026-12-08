@@ -22,7 +22,7 @@ function getSupabase() {
   return _supabase;
 }
 
-import { estimateWaitMinutes, venueMinutesPerPosition } from '../../../src/lib/commander/waitEstimate';
+import { estimateWaitMinutes, venueMinutesPerPosition, withLiveWaits } from '../../../src/lib/commander/waitEstimate';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
 const ALLOWED_SIGNUP_METHODS = new Set([
   'walk_in', 'call_in', 'phone', 'app', 'web', 'staff', 'kiosk', 'table_change'
@@ -99,7 +99,8 @@ export default async function handler(req, res) {
           });
         }
 
-        return res.status(200).json({ success: true, data: withHoldExpiry(data, holdMinutes), hold_minutes: holdMinutes });
+        const rows = historyOnly ? data : await withLiveWaits(getSupabase(), venue_id, data);
+        return res.status(200).json({ success: true, data: withHoldExpiry(rows, holdMinutes), hold_minutes: holdMinutes });
       } catch (error) {
         captureException(error, { action: 'waitlist_get', endpoint: '/api/commander/waitlist' });
         return res.status(500).json({

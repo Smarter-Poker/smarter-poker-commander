@@ -147,3 +147,63 @@ Every production defect fixed across Waves 1–5 and every adversarial red-team 
 - **How It Broke (found 2026-12-08):** The Felt Society (venue 1996, a real public room) logged 36 owner "settings changed" entries overnight, all `{"room_open": true}` from user agent `node`. Each one also made every screen in that room refetch. Earlier reports read this as the room "being very active setting up". The probe comment said "synthetic probe venue", which was wrong.
 - **Permanent Root-Cause Source Fix:** `pages/api/settings.js` compares the save against the stored row (`changedSettingsKeys`, a stable deep compare). When nothing differs it returns the current settings with `unchanged: true`, skips the upsert and the audit entry, and calls `markNoVenueChange(res)`. `src/lib/commander/venuePush.js` sends no broadcast for a response marked that way. Unsure comparisons count as changed, so a real edit is never skipped. Any other route that can receive no-op writes should use the same `markNoVenueChange` hook.
 - **Permanent Law Guard:** `tests/unit/noChangeSettingsSave.law.test.js` (an unchanged save writes, logs and pushes nothing; a real change still does all three; the same for extended `tc_config` keys; a marked response sends no push). It fails 3 of 4 on the old code.
+
+---
+
+## Classes 12-22 — Page-By-Page Audit, 2026-12-08
+
+Method, as for every class above: every page was opened in a real browser at 1366px (manager, PIN unlocked) and 390px (floor), each finding traced to its source, fixed there (no patches), then the reason it broke written down and a guard added that fails on the old code. Law test: `tests/unit/pageAudit20261208.law.test.js` unless named otherwise. Changelog: `docs/changelog/2026-12-08-page-audit-fixes.md`.
+
+### Class 12 — Readers Of A Field Nobody Writes (Room Name)
+- **Why:** About 40 screens read `staff.venue_name` from the stored staff session, and `useClubBranding` read `json.data.venue_name` from settings. No session mint and no settings response ever carried that field.
+- **How:** TVs, the lobby and the waitlist header fell back to the placeholder "Poker Room" in every room.
+- **Fix:** `sessionVenueName()` in `src/lib/commander/auth.js`; every `signStaffSession({` site in `pages/api` passes `venue_name` (unsigned, display only; renew stays DB-free per the login-bridge law). `useClubBranding.resolveClubName()` reads `venue_profile.name`, then `commander_venue.name`, and caches `club_name`.
+- **Guard:** every mint site carries `venue_name`; `venue_name` is not in the signed claims; `useClubBranding` never reads the nonexistent fields.
+
+### Class 13 — Hand-Joined Table Labels
+- **Why:** Five screens each built "Table N · name" themselves; tables named "Table 1" read "Table 1 · Table 1".
+- **Fix/Guard:** `tableDisplayName()` in `src/lib/commander/tableLabel.js` drops a name equal to the number; no hand-joined labels remain.
+
+### Class 14 — Dead Counter Columns
+- **Why:** `commander_tables.player_count` / `occupied_seats` are never maintained; shift handover and the demand advisor read them as live counts (always 0).
+- **Fix:** handover counts occupied rows in `commander_table_seats`; the demand engine uses the game's own counts.
+- **Guard:** no `commander_tables` select names either column.
+
+### Class 15 — Audit Rows Without An Actor
+- **Why:** `log_audit_event` never fills `actor_name`, so the Activity page showed blank actors.
+- **Fix:** migration `20261208170000` (BEFORE INSERT trigger fills it from the staff or profile row, backfills history).
+- **Guard:** migration content test; DB trigger makes every future write carry it.
+
+### Class 16 — A Closed Game Keeps Its Table
+- **Why:** closing a game and freeing its table were two writes in different routes; when the second was missed the table stayed "in use" forever, and closed games without `closed_at` vanished from hours.
+- **Fix:** migration `20261208170100`: AFTER UPDATE trigger releases the table in the same statement; CHECK `commander_games_closed_has_closed_at`.
+- **Guard:** the constraint and trigger live in the database; migration content test.
+
+### Class 17 — Three Definitions Of "Players Remaining"
+- **Why:** clock, eliminate, register, entries, notify, floor-view and `update_tournament_stats` each listed live entry statuses by hand; some left out `bagged`, so the TV read "Players In 0" with six registered.
+- **Fix:** `LIVE_ENTRY_STATUSES` in `src/lib/commander/tournamentEntryStatus.js`; migration `20261208170200` uses the same list.
+- **Guard:** the constant equals the migration's lists; no literal list remains in `pages/api`.
+
+### Class 18 — Hours Only From Timed Sessions
+- **Why:** table hours and cash players came only from time-billing sessions, so a rake room read 0 hours and 0 players.
+- **Fix:** `gamesAsTableIntervals()` in `periodMetrics.js`; desk seatings count as players; used by period metrics, daily analytics and table utilization.
+- **Guard:** mocked room with one game and two desk seatings reads 3 table hours and 2 players.
+
+### Class 19 — "Bagged" Meant "Not Seated"
+- **Why:** the TD Chips status line labelled every unseated live player "Bagged".
+- **Fix:** separate Bagged and Not Seated counts in `pages/commander/td/[tournamentId]/chips.js`.
+
+### Class 20 — Three Wait Estimates For One List
+- **Why:** the player page used the room's measured pace, the TV a fixed 12 minutes a player, the desk an AI figure with a 12-minute fallback; one list read ~15, ~36 and ~41 minutes.
+- **Fix:** `withLiveWaits()` in `src/lib/commander/waitEstimate.js` stamps `live_wait_minutes` on every waiting row of the list API with the same rule as the player page; TV and desk read it (`groupWaitMinutes`).
+- **Guard:** no screen multiplies a waiting count by a fixed figure; the list API stamps live waits.
+
+### Class 21 — Staff Docs Behind A Manager PIN; PIN Gate Swallowing Its Answer
+- **Why:** `ROLE_ROUTE_ACCESS` never listed `/commander/docs` or `/commander/downloads` for any non-manager role, so the Staff Guide asked floor staff for a manager PIN. The gate threw on every non-2xx verify-pin answer, so a rate limit read "Verification Failed", and its fallback rendered the `{ code, message }` error object.
+- **Fix (upstream first, commander-shared #114, then synced):** Docs for every role, Downloads for dualrate and floor; `pinGateOutcome()` in `lib/commander/pinGateResponse.js` decides granted / wrong PIN / throttled / fault.
+- **Guard:** `commander-shared/tests/roleAccessDocs.test.mjs`.
+
+### Class 22 — Em Dashes In Product Copy
+- **Why:** owner rule, but nothing checked it; 109 had entered toasts, banners, tickers and titles.
+- **Fix:** replaced in `pages/commander`, `src/components/commander` and the staff translation table.
+- **Guard:** the law test scans both trees (comments excluded) and `staff-es.json`.

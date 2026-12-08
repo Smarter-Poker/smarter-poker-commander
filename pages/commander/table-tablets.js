@@ -1291,7 +1291,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                 };
                 waitForVideo();
             } catch {
-                setToast({ type: 'error', text: 'Camera Unavailable — Enter Member Number Or QR Below' });
+                setToast({ type: 'error', text: 'Camera Unavailable - Enter Member Number Or QR Below' });
             }
         }, 300);
     };
@@ -1970,7 +1970,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                                     if (j.success) {
                                                         setCallFloorSent(true);
                                                         setCallFloorId(apiData(j).id || null);
-                                                        setToast({ type: 'success', text: `Floor Called — Table ${n}` });
+                                                        setToast({ type: 'success', text: `Floor Called - Table ${n}` });
                                                         broadcastChange('floor_calls');
                                                     } else {
                                                         setToast({ type: 'error', text: j.error || 'Floor Call Failed' });

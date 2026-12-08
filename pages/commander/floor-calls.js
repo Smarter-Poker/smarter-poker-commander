@@ -446,7 +446,7 @@ export default function FloorCalls() {
       if (wr.queuedOffline) {
         setToast({
           type: 'success',
-          text: `Offline — Floor Call For Table ${parsedTable} Queued For Auto-Sync`,
+          text: `Offline - Floor Call For Table ${parsedTable} Queued For Auto-Sync`,
         });
         return;
       }

@@ -48,9 +48,9 @@ function csvCell(val) {
 }
 
 function safeDate(raw, withTime = false) {
-  if (!raw) return '—';
+  if (!raw) return '-';
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   return withTime ? d.toLocaleString('en-US') : d.toLocaleDateString('en-US');
 }
 
@@ -456,8 +456,8 @@ export default function LeadManagementPage() {
                             </div>
                           </td>
                           <td className="px-4 py-3">
-                            <div className="text-white text-sm">{lead.contact_name || '—'}</div>
-                            <div className="text-xs text-[#BDD0E2]">{lead.email || '—'}</div>
+                            <div className="text-white text-sm">{lead.contact_name || '-'}</div>
+                            <div className="text-xs text-[#BDD0E2]">{lead.email || '-'}</div>
                           </td>
                           <td className="px-4 py-3">
                             {locationStr ? (
@@ -466,10 +466,10 @@ export default function LeadManagementPage() {
                                 {locationStr}
                               </div>
                             ) : (
-                              <span className="text-xs text-[#9FB3C8]">—</span>
+                              <span className="text-xs text-[#9FB3C8]">-</span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-sm text-[#A9BDD1]">{lead.table_count || '—'}</td>
+                          <td className="px-4 py-3 text-sm text-[#A9BDD1]">{lead.table_count || '-'}</td>
                           <td className="px-4 py-3">
                             <div className="relative" onClick={(e) => e.stopPropagation()}>
                               <button

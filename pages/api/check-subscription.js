@@ -3,7 +3,7 @@
  * Uses service role key to bypass RLS
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { signStaffSession } from '../../src/lib/commander/auth';
+import { signStaffSession, sessionVenueName } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -159,6 +159,7 @@ export default async function handler(req, res) {
                           role: prefStaff.role || 'staff',
                           display_name: prefStaff.display_name || user.user_metadata?.full_name || user.email,
                           permissions: prefStaff.permissions || {},
+                          venue_name: sessionVenueName(resolvedSub),
                       });
                       return res.status(200).json({ subscription: resolvedSub, staff_session });
                   }
@@ -185,6 +186,7 @@ export default async function handler(req, res) {
                   user_id: userId,
                   venue_id: subscription.venue_id,
                   role: 'owner',
+                  venue_name: sessionVenueName(subscription),
               });
 
               return res.status(200).json({ subscription, staff_session });
@@ -227,6 +229,7 @@ export default async function handler(req, res) {
                           role: staffRow.role || 'staff',
                           display_name: staffRow.display_name || user.user_metadata?.full_name || user.email,
                           permissions: staffRow.permissions || {},
+                          venue_name: sessionVenueName(resolvedSub),
                       });
                       return res.status(200).json({ subscription: resolvedSub, staff_session });
                   }

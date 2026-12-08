@@ -466,7 +466,7 @@ describe('Wave T.4 — Waitlist Anti-Ghosting & Floor Dispatch Requests', () => 
     const wlStatus = read('pages/commander/waitlist/status/[id].js');
     expect(wlStatus).toContain('/api/commander/waitlist/checkin');
     expect(wlStatus).toContain('On My Way (+15m)');
-    expect(wlStatus).toContain("I'm Here — Check In");
+    expect(wlStatus).toContain("I'm Here - Check In");
 
     const floorCalls = read('pages/commander/floor-calls.js');
     expect(floorCalls).toContain("import('../../src/components/commander/FloorRequestsPanel')");

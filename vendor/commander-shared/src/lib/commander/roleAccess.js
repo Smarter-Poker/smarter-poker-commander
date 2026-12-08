@@ -144,11 +144,16 @@ export function sensitiveRootFor(href) {
 // ── Role-Based Route Access Map ──
 // Each role maps to an array of allowed route prefixes.
 // Owner and manager get '*' (all routes).
+// Every role reads the docs (the Staff Guide is written for floor, brush,
+// cage and dealers) and the roles that set up stations reach Downloads. Both
+// sat behind a manager PIN for every non-manager role until 2026-12-08;
+// tests/roleAccessDocs.test.mjs keeps them open.
 export const ROLE_ROUTE_ACCESS = {
   owner: ['*'],
   manager: ['*'],
   dualrate: [
     '/commander/dashboard',
+    '/commander/docs', '/commander/downloads',
     '/commander/waitlist', '/commander/members', '/commander/kiosk', '/commander/member-import',
     '/commander/membership-plans',
     '/commander/displays',
@@ -171,6 +176,7 @@ export const ROLE_ROUTE_ACCESS = {
   ],
   floor: [
     '/commander/dashboard',
+    '/commander/docs', '/commander/downloads',
     '/commander/waitlist', '/commander/members', '/commander/kiosk',
     '/commander/displays',
     '/commander/tournaments', '/commander/tournament-settings', '/commander/tournament-clocks',
@@ -191,6 +197,7 @@ export const ROLE_ROUTE_ACCESS = {
   ],
   brush: [
     '/commander/dashboard',
+    '/commander/docs',
     '/commander/waitlist', '/commander/kiosk',
     '/commander/displays',
     '/commander/table-tablets', '/commander/print-station',
@@ -198,16 +205,19 @@ export const ROLE_ROUTE_ACCESS = {
   ],
   cashier: [
     '/commander/dashboard',
+    '/commander/docs',
     '/commander/cashier', '/commander/time-clock', '/commander/time-billing',
     '/commander/members',
   ],
   dealer: [
     '/commander/dashboard',
+    '/commander/docs',
     '/commander/table-tablets',
     '/commander/time-clock',
   ],
   security: [
     '/commander/dashboard',
+    '/commander/docs',
     '/commander/incidents', '/commander/floor-calls',
     '/commander/time-clock',
   ],

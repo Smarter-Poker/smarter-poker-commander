@@ -28,7 +28,7 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import {
-  DEFAULT_PERMISSIONS, signStaffSession, STAFF_SESSION_TTLS, verifyStaffSession,
+  DEFAULT_PERMISSIONS, signStaffSession, sessionVenueName, STAFF_SESSION_TTLS, verifyStaffSession,
   signPinDeviceToken, verifyPinDeviceToken, PIN_DEVICE_TTL_SECONDS,
 } from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
@@ -376,6 +376,7 @@ export default async function handler(req, res) {
             avatar_url: staff.profiles?.avatar_url || null,
             auth_type: 'pin',
             pin_verified: true,
+            venue_name: sessionVenueName(venueRes.error ? null : venueRes.data),
             ...(isOverride ? overrideSessionFields() : {}),
           }),
           permissions,

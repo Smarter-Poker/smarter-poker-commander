@@ -642,7 +642,7 @@ export default function MemberProfile() {
                       <ShieldAlert className="w-5 h-5 text-[#EF4444] flex-shrink-0 mt-0.5" />
                       <div>
                         <p className="text-sm font-bold text-[#EF4444]">
-                          {isExcluded ? 'Active Self-Exclusion — Do Not Seat' : 'Member Is Banned — Do Not Seat'}
+                          {isExcluded ? 'Active Self-Exclusion - Do Not Seat' : 'Member Is Banned - Do Not Seat'}
                         </p>
                         {isExcluded && (
                           <p className="text-xs text-[#F2F7FF] mt-0.5">
@@ -670,7 +670,7 @@ export default function MemberProfile() {
                   {rgError && !isExcluded && (
                     <div className="bg-[#132A42] border border-[#445E77] rounded-xl p-2.5 flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 text-[#22D3EE] flex-shrink-0" />
-                      <p className="text-xs text-[#BDD0E2]">Responsible Gaming Check Unavailable — Verify Manually Before Seating</p>
+                      <p className="text-xs text-[#BDD0E2]">Responsible Gaming Check Unavailable - Verify Manually Before Seating</p>
                     </div>
                   )}
                 </div>
@@ -945,7 +945,7 @@ export default function MemberProfile() {
                               </div>
                               <p className="text-[11px] text-[#BDD0E2] mt-0.5">
                                 {tx.created_at ? new Date(tx.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}
-                                {displayTxNotes(tx.notes) ? ` — ${displayTxNotes(tx.notes)}` : ''}
+                                {displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : ''}
                               </p>
                             </div>
                             <span className={`text-sm font-bold flex-shrink-0 ${isVoided ? 'line-through text-[#7F97B0]' : isCashOut ? 'text-[#22D3EE]' : 'text-[#31A24C]'}`}>
@@ -982,7 +982,7 @@ export default function MemberProfile() {
                             <div className="min-w-0">
                               <p className="text-sm font-semibold text-[#F2F7FF]">
                                 {formatStatus(entry.type || 'Award')}
-                                {entry.reason ? ` — ${entry.reason}` : ''}
+                                {entry.reason ? ` - ${entry.reason}` : ''}
                               </p>
                               <p className="text-[11px] text-[#BDD0E2]">
                                 {entry.created_at ? new Date(entry.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''}

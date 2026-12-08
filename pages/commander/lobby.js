@@ -119,7 +119,7 @@ export default function LobbyDisplay() {
       ]);
 
       if (!tablesRes.ok && !waitlistRes.ok) {
-        setFetchError(`Connection Issue (${tablesRes.status}) — Retrying Automatically`);
+        setFetchError(`Connection Issue (${tablesRes.status}) - Retrying Automatically`);
         setLoading(false);
         return;
       }
@@ -173,7 +173,7 @@ export default function LobbyDisplay() {
     } catch (err) {
       if (err?.name !== 'AbortError') {
         console.warn('[lobby.js]', err);
-        setFetchError('Connection Lost — Retrying Automatically');
+        setFetchError('Connection Lost - Retrying Automatically');
       }
     } finally {
       setLoading(false);
@@ -247,12 +247,12 @@ export default function LobbyDisplay() {
   const tickerItems = useMemo(() => {
     const items = [];
     if (highHand) {
-      const prize = highHand.prize_amount ? ` — $${Number(highHand.prize_amount).toLocaleString()}` : '';
+      const prize = highHand.prize_amount ? ` - $${Number(highHand.prize_amount).toLocaleString()}` : '';
       items.push(`Current High Hand: ${highHand.notes || highHand.cards || 'Active'}${highHand.player_name ? ` (${highHand.player_name})` : ''}${prize}`);
     }
     promotions.forEach(p => {
       const title = p.title || p.name || 'Room Promotion';
-      const prize = p.prize_value ? ` — $${Number(p.prize_value).toLocaleString()}` : (p.prize_description ? ` — ${p.prize_description}` : '');
+      const prize = p.prize_value ? ` - $${Number(p.prize_value).toLocaleString()}` : (p.prize_description ? ` - ${p.prize_description}` : '');
       items.push(`${title}${prize}`);
     });
     if (items.length === 0) {
@@ -269,7 +269,7 @@ export default function LobbyDisplay() {
   return (
     <>
       <SEOHead
-        title={`${clubName || 'Poker Room'} — Lobby Display | Club Commander`}
+        title={`${clubName || 'Poker Room'} - Lobby Display | Club Commander`}
         description="Live Poker Room Lobby Display Showing Running Games, Waitlist, High Hand And Promotions."
         noindex={true}
       />
@@ -292,7 +292,7 @@ export default function LobbyDisplay() {
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-white">
                 {clubName && clubName !== 'Poker Room'
-                  ? `${clubName} — ${t(lang, 'nowPlaying', 'Now Playing')}`
+                  ? `${clubName} - ${t(lang, 'nowPlaying', 'Now Playing')}`
                   : t(lang, 'liveLobby', 'Live Lobby')}
               </h1>
               <p className="text-sm text-white/85">

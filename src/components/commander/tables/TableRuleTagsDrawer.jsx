@@ -153,7 +153,7 @@ export default function TableRuleTagsDrawer({ open, onClose, venueId, initialTab
             >
               {tables.map((t) => (
                 <option key={t.table_id} value={t.table_id}>
-                  Table {t.table_number} {t.stakes ? `— ${t.stakes} ${t.game_type || ''}` : ''} ({(t.tags || []).length} Tags)
+                  Table {t.table_number} {t.stakes ? `- ${t.stakes} ${t.game_type || ''}` : ''} ({(t.tags || []).length} Tags)
                 </option>
               ))}
             </select>

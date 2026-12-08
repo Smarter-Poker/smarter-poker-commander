@@ -206,6 +206,22 @@ function canonicalSessionString(s) {
  * Only ever call this AFTER the caller's identity has been verified
  * (PIN checked, or Supabase JWT validated against the subscription/staff row).
  */
+/**
+ * The room name a staff session carries for display (2026-12-08).
+ *
+ * About forty screens, printed receipts, the W-2G payer name and every report
+ * header read `staff.venue_name`, but no session ever carried it, so they all
+ * fell back to "Poker Room", "Venue" or a blank. Every place that mints a
+ * session passes the subscription or venue row it already loaded through this.
+ * The name is display-only: it is not part of the signed claims
+ * (canonicalSessionString), so it cannot widen access.
+ */
+export function sessionVenueName(subscriptionOrVenue) {
+  const v = subscriptionOrVenue && (subscriptionOrVenue.venue || subscriptionOrVenue);
+  const name = v && typeof v.name === 'string' ? v.name.trim() : '';
+  return name || null;
+}
+
 export function signStaffSession(payload) {
   const session_ts = payload.session_ts || Date.now();
   const body = { ...payload, session_ts };

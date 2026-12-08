@@ -1244,8 +1244,8 @@ export default function MembershipKiosk() {
       });
       setSuccessMsg(
         receipt.added_to_active_session
-          ? `${titleCase(displayName)} — +${selectedMinutes} Min Added To Active Seat!`
-          : `${titleCase(displayName)} — +${selectedMinutes} Min Added To Card!`
+          ? `${titleCase(displayName)} - +${selectedMinutes} Min Added To Active Seat!`
+          : `${titleCase(displayName)} - +${selectedMinutes} Min Added To Card!`
       );
       setMode('success');
     } catch (err) {
@@ -1349,7 +1349,7 @@ export default function MembershipKiosk() {
         </div>
       )}
       <SEOHead
-        title={displayVenueName ? `${displayVenueName} — Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
+        title={displayVenueName ? `${displayVenueName} - Player Kiosk | Club Commander` : 'Player Kiosk | Club Commander'}
         description="Self-Service Player Check-In, Waitlist Registration, And Time Purchase Kiosk."
         noindex={true}
       />
@@ -1486,7 +1486,7 @@ export default function MembershipKiosk() {
                     }`}
                   >
                     <Nfc className="w-5 h-5" aria-hidden="true" />
-                    {nfcListening ? 'Hold NFC Member Card Near Reader — Tap To Cancel' : '1-Tap NFC Member Check-In'}
+                    {nfcListening ? 'Hold NFC Member Card Near Reader - Tap To Cancel' : '1-Tap NFC Member Check-In'}
                   </button>
                 </div>
               )}
@@ -2294,7 +2294,7 @@ export default function MembershipKiosk() {
                   className="w-full py-5 rounded-2xl bg-[#31A24C] text-white text-xl font-semibold active:bg-[#28883F] disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   <ChevronRight className="w-6 h-6" />
-                  {t(lang, 'nextSelectGame', 'Next — Select Game')}
+                  {t(lang, 'nextSelectGame', 'Next - Select Game')}
                 </button>
               </div>
             )}
