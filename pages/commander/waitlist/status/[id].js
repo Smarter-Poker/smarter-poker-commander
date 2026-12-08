@@ -513,7 +513,7 @@ export default function WaitlistStatus() {
       const res = await fetch(`/api/commander/waitlist/${id}`, {
         method: 'DELETE',
         headers,
-        body: JSON.stringify({ self_leave: true })
+        body: JSON.stringify({ self_leave: true, k: selfKey })
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success) {
