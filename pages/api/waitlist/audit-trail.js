@@ -18,12 +18,13 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
 import { redactPlayerNameForSocial } from '../../../src/lib/commander/socialAutoPost';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('waitlist/audit-trail');
     _supabase = createClient(url, key);
   }
   return _supabase;

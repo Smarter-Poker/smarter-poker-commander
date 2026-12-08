@@ -30,6 +30,7 @@ import {
   computeMarkerAgeing,
 } from '../../../src/lib/commander/cageVault';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const MAX_DROP_RECONCILIATIONS = 200;
 const MAX_PLAYER_MARKERS = 500;
@@ -42,7 +43,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('cashier/vault-markers');
     _supabase = createClient(url, key);
   }
   return _supabase;

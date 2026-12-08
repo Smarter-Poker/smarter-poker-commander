@@ -28,13 +28,14 @@ import { applyKnockoutBounty } from '../../../../src/lib/commander/tournamentBou
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/eliminate');
         _supabase = createClient(url, key);
     }
     return _supabase;

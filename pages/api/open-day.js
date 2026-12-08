@@ -11,6 +11,7 @@ import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, zonedTimeToDate } from '../../src/lib/commander/businessDate';
 import { fetchVenueBusinessContext } from '../../src/lib/commander/venueTimeZone';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 const OPEN_ROOM_ROLES = ['owner', 'manager', 'dualrate', 'floor', 'admin'];
 const DEVICE_ONLINE_WINDOW_MS = 2 * 60 * 1000;
@@ -20,7 +21,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('open-day');
     _supabase = createClient(url, key);
   }
   return _supabase;

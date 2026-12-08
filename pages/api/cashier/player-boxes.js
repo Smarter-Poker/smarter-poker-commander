@@ -22,6 +22,7 @@ import {
   toUuidOrNull,
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const VALID_ACTIONS = ['deposit', 'withdraw', 'close'];
 const MIN_BOX_AMOUNT = 0.01;
@@ -31,7 +32,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('cashier/player-boxes');
     _supabase = createClient(url, key);
   }
   return _supabase;

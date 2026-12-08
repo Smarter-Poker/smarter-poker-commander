@@ -28,12 +28,13 @@ import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { fetchSeatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
 import { resolveFloorCaller, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('dealer/tablet-data');
         _supabase = createClient(url, key);
     }
     return _supabase;

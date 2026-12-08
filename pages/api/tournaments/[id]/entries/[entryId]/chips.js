@@ -10,6 +10,7 @@ import { applyRateLimit, LIMITS } from '../../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../../src/lib/apiErrorHandler';
 import { logAction } from '../../../../../../src/lib/commander/audit';
 import { denyCrossVenue } from '../../../../../../src/lib/commander/venueScope';
+import { requireServiceRoleKey } from '../../../../../../src/lib/commander/serviceRoleKey';
 
 // Chip counts feed ICM equity, i.e. money. Bound them below the integer
 // current_chips column so a hostile value cannot overflow it.
@@ -25,7 +26,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/entries/[entryId]/chips');
         _supabase = createClient(url, key);
     }
     return _supabase;

@@ -13,6 +13,7 @@ import { comparableHandScore, stripPaidTag } from '../../../../src/lib/commander
 import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
 import { isSameVenue } from '../../../../src/lib/commander/venueScope';
 import { readVenueListing } from '../../../../src/lib/commander/listedVenue';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 // What a caller with no staff session and no paired-device credential never
 // receives (2026-12-08): database row ids, account ids and member photos.
@@ -36,7 +37,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('displays/[deviceId]/content');
         _supabase = createClient(url, key);
     }
     return _supabase;

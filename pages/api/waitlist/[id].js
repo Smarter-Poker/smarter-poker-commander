@@ -16,12 +16,13 @@ import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
 import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('waitlist/[id]');
     _supabase = createClient(url, key);
   }
   return _supabase;

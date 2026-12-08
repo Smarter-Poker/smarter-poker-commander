@@ -16,6 +16,7 @@ import {
   venueTimeZone,
   DEFAULT_TIME_ZONE,
 } from '../../../src/lib/commander/businessDate';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const ACTIVE_GAME_STATUSES = new Set(['waiting', 'running', 'active']);
 const ACTIVE_WAITLIST_STATUSES = new Set(['waiting', 'called']);
@@ -26,7 +27,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('admin/group-dashboard');
     _supabase = createClient(url, key);
   }
   return _supabase;

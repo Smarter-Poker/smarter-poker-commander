@@ -20,12 +20,13 @@ import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUM
 import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('close-day');
     _supabase = createClient(url, key);
   }
   return _supabase;

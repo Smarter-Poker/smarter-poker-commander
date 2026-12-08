@@ -12,6 +12,7 @@ import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
 import { CASH_TX_PAYMENT_METHODS } from '../../../../../src/lib/commander/paymentMethods';
 import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
+import { requireServiceRoleKey } from '../../../../../src/lib/commander/serviceRoleKey';
 
 function escapeLikePattern(str) {
   return String(str || '').replace(/[\\%_]/g, '\\$&');
@@ -39,7 +40,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('time-billing/sessions/[id]/payment');
     _supabase = createClient(url, key);
   }
   return _supabase;

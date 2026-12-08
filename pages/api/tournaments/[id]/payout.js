@@ -26,6 +26,7 @@ import {
   evaluateW2GTournamentPayout,
   evaluateTournamentPayoutCompliance,
 } from '../../../../src/lib/commander/complianceGuard';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 /**
  * Non-blocking Automated ITM Payout Cage-Window Slip Dispatch.
@@ -148,7 +149,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/payout');
         _supabase = createClient(url, key);
     }
     return _supabase;

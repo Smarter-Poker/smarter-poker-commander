@@ -16,7 +16,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('waitlist/index');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -24,6 +24,7 @@ function getSupabase() {
 
 import { estimateWaitMinutes, venueMinutesPerPosition, withLiveWaits } from '../../../src/lib/commander/waitEstimate';
 import { waitlistCapacity, WAITLIST_FULL_MESSAGE } from '../../../src/lib/commander/venueSettings';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 const ALLOWED_SIGNUP_METHODS = new Set([
   'walk_in', 'call_in', 'phone', 'app', 'web', 'staff', 'kiosk', 'table_change'
 ]);

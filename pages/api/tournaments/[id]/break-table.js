@@ -16,6 +16,7 @@ import { LIVE_SEAT_STATUSES } from '../../../../src/lib/commander/tournamentSeat
 import { sendSMS, isTwilioConfigured } from '../../../../src/lib/commander/twilio';
 import { sendPushNotification, isOneSignalConfigured } from '../../../../src/lib/commander/pushNotifications';
 import { sendWebPushToPlayer } from '../../../../src/lib/commander/webPushSender';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 /**
  * Non-blocking Automated Seat-Move Slip Dispatch for table breaks.
@@ -164,7 +165,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/break-table');
         _supabase = createClient(url, key);
     }
     return _supabase;

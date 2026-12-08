@@ -19,6 +19,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { createPinSession, buildSessionCookie } from '../../../src/lib/auth/pinSession.js';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 export const runtime = 'nodejs';
 
@@ -26,7 +27,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('admin/pin-verify');
     _supabase = createClient(url, key);
   }
   return _supabase;

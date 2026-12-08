@@ -18,12 +18,13 @@ import {
   aggregateSeriesLeaderboard,
   formatLeaderboardCsv,
 } from '../../../src/lib/commander/seriesPointsEngine';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('tournaments/series-poy');
     _supabase = createClient(url, key);
   }
   return _supabase;

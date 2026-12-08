@@ -23,6 +23,7 @@ import {
   DEFAULT_DUAL_APPROVAL_THRESHOLDS,
   normalizeDualApprovalThresholds,
 } from '../../../src/lib/commander/auditChain';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -32,7 +33,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('reports/anomaly-radar');
     _supabase = createClient(url, key);
   }
   return _supabase;

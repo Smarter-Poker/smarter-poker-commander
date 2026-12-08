@@ -13,12 +13,13 @@ import { businessDateKey, businessDayRange, isDateKey, zonedParts } from '../../
 import { tournamentMoney, TOURNAMENT_ENTRY_MONEY_COLUMNS } from '../../../src/lib/commander/tournamentMoney';
 import { fetchVenueBusinessContext } from '../../../src/lib/commander/venueTimeZone';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('reports/daily');
     _supabase = createClient(url, key);
   }
   return _supabase;
