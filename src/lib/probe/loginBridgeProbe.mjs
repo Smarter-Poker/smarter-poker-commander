@@ -331,9 +331,13 @@ export async function runLoginBridgeProbe(opts = {}) {
     const okErrDetail = ok.status !== 200 ? ` error=${String(ok.json?.error?.message || ok.json?.error || ok.text || '').slice(0, 80)}` : '';
     record(leg, 'guarded API accepts the signed session (200)', ok.status === 200 && ok.json?.success === true, `status=${ok.status}${okErrDetail}`, { code: 'commander_settings_db', durationMs: ok.durationMs });
 
-    // Idempotent write-path round-trip canary on the synthetic probe venue:
-    // writes back the exact unchanged `room_open` boolean and verifies 200 + readback,
-    // plus asserts oversized venue_profile.hours (>80 chars) is rejected with 400.
+    // Write-path canary on the probe account's own room. That is a REAL room
+    // (the probe signs in as an owner of The Felt Society, venue 1996), not a
+    // synthetic one. It sends back the unchanged `room_open` boolean and checks
+    // 200 + readback, plus that oversized venue_profile.hours (>80 chars) is
+    // rejected with 400. Since 2026-12-08 an unchanged settings save is a no-op
+    // (no write, no audit entry, no screen push), so this canary no longer shows
+    // up as owner activity on that room.
     if (ok.status === 200 && ok.json?.data) {
       const currentRoomOpen = Boolean(ok.json.data.room_open);
       const putOk = await http(`${CMD}/api/commander/settings`, {
