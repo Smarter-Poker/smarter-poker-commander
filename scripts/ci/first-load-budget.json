@@ -1,13 +1,13 @@
 {
-  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog.",
+  "_comment": "First Load JS (kB, gzip, as `next build` prints it) of the busiest staff screens after the 2026-11-28 speed change (docs/changelog/2026-11-28-staff-screens-speed.md). scripts/check-first-load-budget.mjs fails CI above budget + 5%. Lower a number when a route gets smaller; raise one only with the reason in a changelog. Raised 2026-12-08 by exactly the per-route cost of the Next 14.2.35 -> 16.5.1 security upgrade, measured on identical application source (Next's own main runtime chunk went from 38.9 to 44.3 kB gzip): docs/changelog/2026-12-08-zap-next-16-upgrade.md.",
   "budgets": {
-    "/commander/tables": 196.3,
-    "/commander/waitlist/desk": 190.0,
-    "/commander/cashier": 203.7,
-    "/commander/dashboard": 195.2,
-    "/commander/login": 164.8,
-    "/commander/system-info": 207.5,
-    "/commander/tablet/[tableNumber]": 196.5,
-    "/commander/waitlist/status/[id]": 178.0
+    "/commander/tables": 198.2,
+    "/commander/waitlist/desk": 193.2,
+    "/commander/cashier": 205.5,
+    "/commander/dashboard": 197.5,
+    "/commander/login": 168.1,
+    "/commander/system-info": 209.5,
+    "/commander/tablet/[tableNumber]": 199.7,
+    "/commander/waitlist/status/[id]": 181.5
   }
 }

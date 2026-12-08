@@ -90,9 +90,16 @@ function b64url(buf) {
 function generateTestVapidKeyPair() {
   const ecdh = crypto.createECDH('prime256v1');
   ecdh.generateKeys();
+  // 2026-12-08: ECDH#getPrivateKey() returns the scalar WITHOUT leading zero
+  // bytes, so about 1 key in 256 came back 31 bytes long and the sender
+  // (correctly) refused it as "Expected 32-Byte P-256 Scalar". That made this
+  // file fail at random in the required check. A VAPID private key is the
+  // fixed-width 32-byte scalar, so left-pad it to that width.
+  const scalar = ecdh.getPrivateKey();
+  const privateKey = Buffer.concat([Buffer.alloc(32 - scalar.length), scalar]);
   return {
     publicKey: b64url(ecdh.getPublicKey()),
-    privateKey: b64url(ecdh.getPrivateKey()),
+    privateKey: b64url(privateKey),
     rawPublic: ecdh.getPublicKey(),
   };
 }

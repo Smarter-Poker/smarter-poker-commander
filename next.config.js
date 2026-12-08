@@ -4,7 +4,9 @@ const COMMANDER_ASSET_PREFIX =
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  swcMinify: true,
+  // `swcMinify: true` was removed here on 2026-12-08 with the Next 16 upgrade:
+  // SWC has been the only minifier since Next 15 and the key no longer exists
+  // (Next 16 rejects it as an unrecognized option). Minification is unchanged.
   // ⚠️  CRITICAL — DO NOT REMOVE. @smarter-poker/commander-shared ships raw
   // JSX source (no pre-compilation). Without this line the build crashes:
   //   "Module parse failed: Unexpected token" on any .jsx in node_modules.
@@ -57,38 +59,59 @@ const nextConfig = {
   // Supabase SSR sets cookies with domain=.smarter.poker in prod.
   poweredByHeader: false,
 
+  // ─── AGENTS.md belongs to the owner policy, not to the framework ───────────
+  // From Next 16, `next dev` writes two managed blocks into the root AGENTS.md
+  // (agent rules and upgrade reminders) and re-adds them on every run. Here
+  // AGENTS.md is the owner-policy entrypoint every agent reads first; a dev
+  // server must not edit it or leave it modified in a working tree. Both
+  // writers are switched off. The bundled docs the block pointed at are still
+  // in node_modules/next/dist/docs/. The version floor that replaces the
+  // upgrade reminder is tests/integrity/next-security-floor.test.mjs.
+  // (2026-12-08)
+  agentRules: false,
+
+  // ─── Server External Packages ────────────────────────────────────────────────
+  // Keep heavy runtime-only packages out of the webpack bundle.
+  // These must be require()d at runtime but must NOT be compiled into
+  // the serverless function chunk — doing so inflates the webpack
+  // analysis phase and cold-start latency.
+  // NOTE: In Next.js 14 this lived under
+  // `experimental.serverComponentsExternalPackages`; it was promoted to the
+  // top-level key `serverExternalPackages` in Next.js 15+. Moved 2026-12-08
+  // with the Next 16 upgrade (the experimental name is no longer read).
+  serverExternalPackages: [
+    'twilio',
+    'stripe',
+    'openai',
+  ],
+
+  // ─── Output File Tracing Exclusions ──────────────────────────────────────────
+  // Explicitly exclude large dev-only packages from the file-system
+  // tracer so they are never included in the deployed serverless bundle.
+  // Match Phase 1.1 of World Hub.
+  // Top-level since Next.js 15 (was `experimental.outputFileTracingExcludes`
+  // in Next.js 14). Moved 2026-12-08 with the Next 16 upgrade.
+  outputFileTracingExcludes: {
+    '*': [
+      'node_modules/puppeteer/**',
+      'node_modules/canvas/**',
+      'node_modules/three/examples/**',
+    ],
+  },
+
   experimental: {
     // ─── Parallel webpack workers ──────────────────────────────────────────────────
     // Two parallel workers each compile half the pages, cutting wall-clock
     // build time ~50% and reducing Vercel Build Minutes billed.
     // Matches World Hub cpus:2 already in production.
     // Revert to cpus: 1 if Commander deploys OOM.
+    // Still `experimental.cpus` in Next.js 16. The production build stays on
+    // webpack (`next build --webpack` in package.json and vercel.json; Next 16
+    // defaults to Turbopack), so this keeps applying.
     cpus: 2,
 
-    // ─── Server External Packages ──────────────────────────────────────────────
-    // Keep heavy runtime-only packages out of the webpack bundle.
-    // These must be require()d at runtime but must NOT be compiled into
-    // the serverless function chunk — doing so inflates the webpack
-    // analysis phase and cold-start latency.
-    // NOTE: In Next.js 14 this lives under experimental; it was promoted
-    // to the top-level key `serverExternalPackages` in Next.js 15+.
-    serverComponentsExternalPackages: [
-      'twilio',
-      'stripe',
-      'openai',
-    ],
-
-    // ─── Output File Tracing Exclusions ────────────────────────────────────────
-    // Explicitly exclude large dev-only packages from the file-system
-    // tracer so they are never included in the deployed serverless bundle.
-    // Match Phase 1.1 of World Hub.
-    outputFileTracingExcludes: {
-      '*': [
-        'node_modules/puppeteer/**',
-        'node_modules/canvas/**',
-        'node_modules/three/examples/**',
-      ],
-    },
+    // See `agentRules` above: the second AGENTS.md writer. (2026-12-08)
+    agentUpgrade: false,
   },
 
   // ───────────────────────────────────────────────────────────────────────────────

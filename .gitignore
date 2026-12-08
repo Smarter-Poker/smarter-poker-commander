@@ -29,3 +29,9 @@ test_output.png
 # deploys. Build output, so never committed.
 public/zxing/
 public/tesseract/
+
+# Written by Next.js on every `next dev` and `next build`, with different
+# contents for each from Next 16 (.next/dev/types vs .next/types), so a
+# tracked copy is modified by whichever ran last. The Next 16 TypeScript docs
+# say to ignore it and remove it from Git. Untracked 2026-12-08.
+next-env.d.ts

@@ -8,7 +8,7 @@ Read root `AGENTS.md`, `AGENT-PLAYBOOK.md` and `docs/agent-policy/REFERENCE-INDE
 
 ## 1. What this repo is
 
-The Club Commander app (`commander.smarter.poker`), a Next.js 14 Pages Router
+The Club Commander app (`commander.smarter.poker`), a Next.js 16 Pages Router
 app on Vercel (project `smarter-poker-commander`). The World Hub rewrites
 `smarter.poker/commander/*` and `smarter.poker/api/commander/*` here, so the
 same code is reachable from both origins. Production `assetPrefix` pins every
