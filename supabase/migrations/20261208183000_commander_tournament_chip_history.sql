@@ -53,6 +53,9 @@ BEGIN
 END;
 $function$;
 
+-- A trigger function only; nobody calls it directly.
+REVOKE EXECUTE ON FUNCTION public.commander_tournament_entries_record_chips() FROM PUBLIC, anon, authenticated;
+
 DROP TRIGGER IF EXISTS commander_tournament_entries_record_chips ON public.commander_tournament_entries;
 CREATE TRIGGER commander_tournament_entries_record_chips
   AFTER INSERT OR UPDATE OF current_chips ON public.commander_tournament_entries
