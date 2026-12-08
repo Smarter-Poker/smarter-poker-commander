@@ -8,13 +8,16 @@
  *  - N / NO / DROP / CANCEL / LEAVE -> cancel active waitlist entry (`status: 'removed'`)
  *  - STATUS / POS             -> reply with current queue position
  *
- * Auth: PUBLIC (Twilio HMAC-SHA1 X-Twilio-Signature validated via crypto.timingSafeEqual
- * when TWILIO_AUTH_TOKEN is configured, plus write rate limiting)
+ * Auth: PUBLIC (Twilio HMAC-SHA1 X-Twilio-Signature validated via crypto.timingSafeEqual,
+ * plus write rate limiting). With TWILIO_AUTH_TOKEN unset the request cannot be
+ * verified and is refused (2026-12-08): it used to be accepted unsigned, which
+ * let anyone cancel or check in a waitlist entry by phone number.
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import {
   normalizePhoneDigits,
   parseSmsReplyCommand,
@@ -28,7 +31,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('waitlist/sms-reply');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -96,9 +99,17 @@ export default async function handler(req, res) {
     const params = req.body && typeof req.body === 'object' ? req.body : {};
     const useTwiml = wantsTwiml(req, params);
 
-    // Validate Twilio signature whenever TWILIO_AUTH_TOKEN is configured
+    // Validate the Twilio signature on EVERY request. No token means no way to
+    // tell Twilio from anybody else, so refuse, like webhooks/twilio/inbound.
     const twilioAuthToken = process.env.TWILIO_AUTH_TOKEN;
-    if (twilioAuthToken) {
+    if (!twilioAuthToken) {
+      console.error('[waitlist/sms-reply] TWILIO_AUTH_TOKEN not configured - rejecting webhook');
+      return res.status(500).json({
+        success: false,
+        error: { code: 'WEBHOOK_NOT_CONFIGURED', message: 'Webhook Auth Token Not Configured' },
+      });
+    }
+    {
       const twilioSignature = req.headers?.['x-twilio-signature'];
       if (!twilioSignature || typeof twilioSignature !== 'string') {
         return res.status(403).json({

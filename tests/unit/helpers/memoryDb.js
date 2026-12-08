@@ -1,0 +1,158 @@
+/**
+ * A small in-memory stand-in for the Supabase client, for handler tests that
+ * must show what a route WROTE, not only what it answered (2026-12-08).
+ *
+ * Rows live in db.tables[name]; filters are applied for real, so a handler
+ * that forgets a filter changes rows a test can see. Supports the builder
+ * calls the security handlers use: select / insert / update / delete / upsert,
+ * eq / neq / ilike / in / is / or / gt / gte / lt / limit / order /
+ * maybeSingle, rpc, and auth.getUser / auth.admin.*.
+ */
+export function createMemoryDb(seed = {}) {
+  const db = {
+    tables: {},
+    writes: [],
+    rpcCalls: [],
+    rpcHandlers: {},
+    failTables: {},
+    users: {},
+    nextId: 1000,
+    authAdmin: { created: [], deleted: [], updated: [] },
+  };
+  for (const [name, rows] of Object.entries(seed)) db.tables[name] = rows.map((r) => ({ ...r }));
+
+  const matches = (row, filters) => filters.every(([kind, col, val]) => {
+    const cell = row[col];
+    if (kind === 'eq') return cell !== null && cell !== undefined && String(cell) === String(val);
+    if (kind === 'neq') return String(cell) !== String(val);
+    if (kind === 'ilike') return typeof cell === 'string' && cell.toLowerCase() === String(val).toLowerCase();
+    if (kind === 'in') return val.map(String).includes(String(cell));
+    if (kind === 'is') return val === null ? (cell === null || cell === undefined) : cell === val;
+    if (kind === 'gt') return cell > val;
+    if (kind === 'gte') return cell >= val;
+    if (kind === 'lt') return cell < val;
+    if (kind === 'or') {
+      return String(col).split(',').some((part) => {
+        const [c, op, ...rest] = part.split('.');
+        const v = rest.join('.');
+        if (op === 'eq') return String(row[c]) === v;
+        if (op === 'is' && v === 'null') return row[c] === null || row[c] === undefined;
+        return false;
+      });
+    }
+    return true;
+  });
+
+  function from(name) {
+    const ctx = { op: 'select', filters: [], payload: null, limit: null, returning: false };
+    const run = () => {
+      if (db.failTables[name]) return { data: null, error: { message: `forced failure on ${name}` } };
+      const rows = (db.tables[name] = db.tables[name] || []);
+      if (ctx.op === 'select') {
+        let out = rows.filter((r) => matches(r, ctx.filters)).map((r) => ({ ...r }));
+        if (ctx.limit !== null) out = out.slice(0, ctx.limit);
+        return { data: out, error: null, count: out.length };
+      }
+      if (ctx.op === 'insert' || ctx.op === 'upsert') {
+        const list = Array.isArray(ctx.payload) ? ctx.payload : [ctx.payload];
+        const made = list.map((p) => ({ id: db.nextId++, ...p }));
+        if (ctx.unique) {
+          for (const m of made) {
+            if (rows.some((r) => ctx.unique.every((c) => String(r[c]) === String(m[c])))) {
+              return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } };
+            }
+          }
+        }
+        rows.push(...made);
+        db.writes.push({ table: name, op: ctx.op, payload: ctx.payload });
+        return { data: made.map((r) => ({ ...r })), error: null };
+      }
+      if (ctx.op === 'update') {
+        const hit = rows.filter((r) => matches(r, ctx.filters));
+        hit.forEach((r) => Object.assign(r, ctx.payload));
+        db.writes.push({ table: name, op: 'update', payload: ctx.payload, filters: ctx.filters, matched: hit.length });
+        return { data: hit.map((r) => ({ ...r })), error: null };
+      }
+      if (ctx.op === 'delete') {
+        const keep = rows.filter((r) => !matches(r, ctx.filters));
+        const gone = rows.length - keep.length;
+        db.tables[name] = keep;
+        db.writes.push({ table: name, op: 'delete', filters: ctx.filters, matched: gone });
+        return { data: null, error: null };
+      }
+      return { data: null, error: null };
+    };
+    const one = () => {
+      const res = run();
+      if (res.error) return res;
+      const list = res.data || [];
+      if (list.length > 1) return { data: null, error: { code: 'PGRST116', message: 'multiple rows' } };
+      return { data: list[0] || null, error: null };
+    };
+    const b = {
+      select() { ctx.returning = true; return b; },
+      insert(p) { ctx.op = 'insert'; ctx.payload = p; ctx.unique = (db.uniqueKeys || {})[name] || null; return b; },
+      upsert(p) { ctx.op = 'upsert'; ctx.payload = p; return b; },
+      update(p) { ctx.op = 'update'; ctx.payload = p; return b; },
+      delete() { ctx.op = 'delete'; return b; },
+      eq(c, v) { ctx.filters.push(['eq', c, v]); return b; },
+      neq(c, v) { ctx.filters.push(['neq', c, v]); return b; },
+      ilike(c, v) { ctx.filters.push(['ilike', c, v]); return b; },
+      in(c, v) { ctx.filters.push(['in', c, v]); return b; },
+      is(c, v) { ctx.filters.push(['is', c, v]); return b; },
+      or(v) { ctx.filters.push(['or', v]); return b; },
+      gt(c, v) { ctx.filters.push(['gt', c, v]); return b; },
+      gte(c, v) { ctx.filters.push(['gte', c, v]); return b; },
+      lt(c, v) { ctx.filters.push(['lt', c, v]); return b; },
+      order() { return b; },
+      limit(n) { ctx.limit = n; return b; },
+      maybeSingle() { return Promise.resolve(one()); },
+      then(ok, bad) { return Promise.resolve(run()).then(ok, bad); },
+    };
+    return b;
+  }
+
+  db.client = {
+    from,
+    rpc: async (fn, args) => {
+      db.rpcCalls.push({ fn, args });
+      const h = db.rpcHandlers[fn];
+      if (!h) return { data: null, error: null };
+      return h(args);
+    },
+    auth: {
+      getUser: async (token) => {
+        const user = db.users[token];
+        return user ? { data: { user }, error: null } : { data: { user: null }, error: { message: 'invalid token' } };
+      },
+      resend: async () => ({ data: null, error: null }),
+      admin: {
+        createUser: async (p) => {
+          const user = { id: `new-user-${db.authAdmin.created.length + 1}`, email: p.email };
+          db.authAdmin.created.push(user);
+          return { data: { user }, error: null };
+        },
+        deleteUser: async (id) => { db.authAdmin.deleted.push(id); return { data: null, error: null }; },
+        updateUserById: async (id, p) => { db.authAdmin.updated.push({ id, ...p }); return { data: null, error: null }; },
+        listUsers: async () => ({ data: { users: [] }, error: null }),
+      },
+    },
+  };
+  return db;
+}
+
+export function mockRes() {
+  const res = {
+    statusCode: 200,
+    headers: {},
+    body: undefined,
+    headersSent: false,
+    setHeader(k, v) { res.headers[String(k).toLowerCase()] = v; return res; },
+    getHeader(k) { return res.headers[String(k).toLowerCase()]; },
+    status(c) { res.statusCode = c; return res; },
+    json(b) { res.body = b; res.headersSent = true; return res; },
+    send(b) { res.body = b; res.headersSent = true; return res; },
+    end() { res.headersSent = true; return res; },
+  };
+  return res;
+}

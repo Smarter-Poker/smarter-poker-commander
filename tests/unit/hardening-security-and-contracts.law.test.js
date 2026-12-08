@@ -271,7 +271,10 @@ describe('Law 10: Admin PIN overwrite guard, webhook retry & escrow financial in
     const stripeSrc = read('pages/api/webhooks/stripe/events.js');
     expect(stripeSrc).not.toMatch(/applyRateLimit\(req,\s*res,\s*LIMITS\.write\)/);
     expect(stripeSrc).toMatch(/constructEvent/);
-    expect(stripeSrc).toMatch(/hasProcessedEvent/);
+    // 2026-12-08 (F3.12): de-duplication moved from a per-process Map to the
+    // shared database claim; behaviour is exercised in stripeWebhookIdempotency.test.js.
+    expect(stripeSrc).toMatch(/claim_stripe_webhook_event/);
+    expect(stripeSrc).not.toMatch(/processedEvents = new Map/);
     expect(stripeSrc).toMatch(/status\(500\)/);
     expect(stripeSrc).not.toMatch(/\.in\(\s*['"]status['"]\s*,\s*\[\s*['"]active['"]\s*,\s*['"]trialing['"]\s*,\s*['"]past_due['"]\s*\]\s*\)/);
 

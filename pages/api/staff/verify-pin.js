@@ -1,23 +1,47 @@
 /**
  * Commander Verify PIN API - POST /api/commander/staff/verify-pin
  * Verify staff PIN for terminal login
- * 
- * SECURITY:
- * - Rate limited: 5 attempts per minute per IP
- * - Lockout after 10 consecutive failures (5 min cooldown)
+ *
+ * SECURITY (2026-12-08, F2.2). A staff PIN is four digits and the PIN picks
+ * the staff member, so the only thing between an outsider and a staff session
+ * is how many guesses a room allows. Every attempt is one of three callers:
+ *
+ *   staff    carries a valid signed x-staff-session for this venue (the
+ *            override prompts inside signed-in pages);
+ *   device   carries the PIN-device cookie this route set the last time a
+ *            correct PIN was entered on that browser;
+ *   unknown  neither. Quick-PIN on a browser that has never signed anyone in,
+ *            and every remote guesser.
+ *
+ * Failures are counted in Postgres (fn_rate_limit_hit) per caller class:
+ *   - unknown callers share ONE budget per venue across all source addresses,
+ *     in three tiers that escalate: more than 6 in 10 minutes locks 15
+ *     minutes, more than 15 in an hour locks 2 hours, more than 30 in a day
+ *     locks 24 hours. Sustained guessing drops from about 5,000 PINs a day
+ *     (25 per 7 minutes) to about 30 (measured in staffPinGuessing.test.js);
+ *   - a device or a staff session has its own budget, so a room's own typos
+ *     never draw on the venue budget and an outsider cannot lock the room's
+ *     working terminals out by guessing.
+ * A limiter that cannot answer refuses (503) every caller except a verified
+ * staff session: "could not count" is never "allowed". A wrong PIN and an
+ * unknown venue get the same answer.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { DEFAULT_PERMISSIONS, signStaffSession, sessionVenueName, STAFF_SESSION_TTLS } from '../../../src/lib/commander/auth';
+import {
+  DEFAULT_PERMISSIONS, signStaffSession, sessionVenueName, STAFF_SESSION_TTLS, verifyStaffSession,
+  signPinDeviceToken, verifyPinDeviceToken, PIN_DEVICE_TTL_SECONDS,
+} from '../../../src/lib/commander/auth';
 import { OVERRIDE_TTL_MS } from '../../../src/lib/commander/staffOverride';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('staff/verify-pin');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -32,71 +56,169 @@ const MAX_PER_MINUTE = 5;
 const WINDOW_MINUTES = 1;
 const LOCKOUT_MINUTES = 5;
 
+const VENUE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
 function getKey(req, venueId) {
   const fwd = req.headers['x-forwarded-for'];
   const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
   return `${ip}:${venueId}`;
 }
 
+/** { ok: true } | { ok: false, retry, reason } | { unavailable: true } */
 async function checkRate(key) {
-  const { data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
-    p_identifier: key,
-    p_endpoint: 'staff/verify-pin',
-    p_max_requests: MAX_PER_MINUTE,
-    p_window_minutes: WINDOW_MINUTES,
-    p_lockout_minutes: LOCKOUT_MINUTES,
-  });
-
-  // Fail OPEN if the limiter itself errors: PIN verification depends on this same
-  // database, so a hard failure here would lock out every legitimate staff member
-  // without adding any protection. Log loudly instead.
-  if (error) {
-    console.warn('[verify-pin] rate limiter unavailable:', error.message || error);
-    return { ok: true };
+  let data, error;
+  try {
+    ({ data, error } = await getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: key,
+      p_endpoint: 'staff/verify-pin',
+      p_max_requests: MAX_PER_MINUTE,
+      p_window_minutes: WINDOW_MINUTES,
+      p_lockout_minutes: LOCKOUT_MINUTES,
+    }));
+  } catch (e) {
+    error = e;
   }
-
-  if (data && data.allowed === false) {
+  if (error || !data || typeof data.allowed !== 'boolean') {
+    console.error('[verify-pin] rate limiter unavailable:', error?.message || error || 'no answer');
+    return { unavailable: true };
+  }
+  if (data.allowed === false) {
     return { ok: false, retry: data.retry_after || 60, reason: data.reason || 'RATE_LIMITED' };
   }
   return { ok: true };
 }
 
-// Venue-scoped FAILURE throttle. Per-IP limiting alone does not stop a
-// distributed attack: a burst from a rotating pool of source IPs gives each IP
-// its own counter, so none reaches the threshold (measured against production).
-// The venue being guessed cannot be rotated, so it is throttled too. Only
-// FAILURES count, so a busy room's successful logins never trip it, and the
-// threshold is generous so an attacker cannot cheaply lock a room's staff out.
-const VENUE_MAX_FAILURES = 25;
-const VENUE_WINDOW_MINUTES = 5;
-const VENUE_LOCKOUT_MINUTES = 2;
-const VENUE_FAIL_ENDPOINT = 'staff/verify-pin:fail';
+// Venue-scoped FAILURE budget for callers this route cannot place. Per-IP
+// limiting alone does not stop a distributed attack: a rotating pool of source
+// addresses gives each its own counter. The venue being guessed cannot be
+// rotated. Only FAILURES count. The tiers escalate: each is its own counter
+// row (endpoint suffix), every unknown failure increments all three, and an
+// attempt is refused while any one of them is locked.
+export const VENUE_FAILURE_TIERS = Object.freeze([
+  { endpoint: 'staff/verify-pin:fail', max: 6, windowMinutes: 10, lockoutMinutes: 15 },
+  { endpoint: 'staff/verify-pin:fail:hour', max: 15, windowMinutes: 60, lockoutMinutes: 120 },
+  { endpoint: 'staff/verify-pin:fail:day', max: 30, windowMinutes: 1440, lockoutMinutes: 1440 },
+]);
+// A caller this route can place (enrolled device, signed staff session) draws
+// on its own budget instead.
+export const KNOWN_CALLER_TIERS = Object.freeze([
+  { endpoint: 'staff/verify-pin:known-fail', max: 8, windowMinutes: 10, lockoutMinutes: 10 },
+  { endpoint: 'staff/verify-pin:known-fail:day', max: 60, windowMinutes: 1440, lockoutMinutes: 720 },
+]);
 
-async function venueLockoutSeconds(venueId) {
-  const { data, error } = await getSupabase().rpc('fn_rate_limit_blocked', {
-    p_identifier: `venue:${venueId}`,
-    p_endpoint: VENUE_FAIL_ENDPOINT,
-    p_identifier_type: 'venue',
-  });
-  if (error) {
-    console.warn('[verify-pin] venue lockout check unavailable:', error.message || error);
-    return 0;
+function budgetFor(caller, venueId) {
+  if (caller.kind === 'unknown') {
+    return { identifier: `venue:${venueId}`, type: 'venue', tiers: VENUE_FAILURE_TIERS, code: 'VENUE_LOCKED_OUT' };
   }
-  return Number(data) || 0;
+  return { identifier: `${caller.kind}:${caller.id}:${venueId}`, type: 'ip', tiers: KNOWN_CALLER_TIERS, code: 'LOCKED_OUT' };
 }
 
-async function recordVenueFailure(venueId) {
-  const { error } = await getSupabase().rpc('fn_rate_limit_hit', {
-    p_identifier: `venue:${venueId}`,
-    p_endpoint: VENUE_FAIL_ENDPOINT,
-    p_max_requests: VENUE_MAX_FAILURES,
-    p_window_minutes: VENUE_WINDOW_MINUTES,
-    p_lockout_minutes: VENUE_LOCKOUT_MINUTES,
-    p_identifier_type: 'venue',
-  });
-  if (error) {
-    console.warn('[verify-pin] venue failure counter unavailable:', error.message || error);
+/** Seconds this budget is still locked (0 = open), or null when it cannot be read. */
+async function lockoutSeconds(budget) {
+  try {
+    const results = await Promise.all(budget.tiers.map((tier) => getSupabase().rpc('fn_rate_limit_blocked', {
+      p_identifier: budget.identifier,
+      p_endpoint: tier.endpoint,
+      p_identifier_type: budget.type,
+    })));
+    let worst = 0;
+    for (const { data, error } of results) {
+      if (error) {
+        console.error('[verify-pin] lockout check unavailable:', error.message || error);
+        return null;
+      }
+      const n = Number(data);
+      if (!Number.isFinite(n)) return null;
+      worst = Math.max(worst, n);
+    }
+    return worst;
+  } catch (e) {
+    console.error('[verify-pin] lockout check unavailable:', e?.message || e);
+    return null;
   }
+}
+
+/** Count one failure on every tier. Returns false when any tier could not be written. */
+async function recordFailure(budget, venueId) {
+  try {
+    const results = await Promise.all(budget.tiers.map((tier) => getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: budget.identifier,
+      p_endpoint: tier.endpoint,
+      p_max_requests: tier.max,
+      p_window_minutes: tier.windowMinutes,
+      p_lockout_minutes: tier.lockoutMinutes,
+      p_identifier_type: budget.type,
+    })));
+    let counted = true;
+    results.forEach(({ data, error }, i) => {
+      if (error) {
+        counted = false;
+        console.error('[verify-pin] failure counter unavailable:', error.message || error);
+      } else if (data && data.allowed === false && data.reason === 'RATE_LIMITED') {
+        // The attempt that crossed the line. One line per lock, at error level.
+        console.error(`[verify-pin] PIN LOGIN LOCKED: venue ${venueId} budget ${budget.identifier} tier ${budget.tiers[i].endpoint} for ${budget.tiers[i].lockoutMinutes} minutes after ${budget.tiers[i].max} failed attempts`);
+      }
+    });
+    return counted;
+  } catch (e) {
+    console.error('[verify-pin] failure counter unavailable:', e?.message || e);
+    return false;
+  }
+}
+
+function pinDeviceCookieName(venueId) {
+  return `cmd_pin_dev_${venueId}`;
+}
+
+function readCookie(req, name) {
+  if (req.cookies && typeof req.cookies[name] === 'string') return req.cookies[name];
+  const raw = req.headers?.cookie;
+  if (typeof raw !== 'string') return null;
+  for (const part of raw.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
+}
+
+/** Which failure budget this attempt draws on. Never a credential. */
+async function classifyCaller(req, venueId) {
+  if (req.headers['x-staff-session']) {
+    try {
+      const { staff } = await verifyStaffSession(req);
+      if (staff && String(staff.venue_id) === String(venueId)) {
+        return { kind: 'staff', id: String(staff.id || staff.user_id) };
+      }
+    } catch (e) {
+      console.warn('[verify-pin] staff session check failed:', e?.message || e);
+    }
+  }
+  const deviceId = verifyPinDeviceToken(venueId, readCookie(req, pinDeviceCookieName(venueId)));
+  if (deviceId) return { kind: 'device', id: deviceId };
+  return { kind: 'unknown' };
+}
+
+function setPinDeviceCookie(req, res, venueId, caller) {
+  const token = signPinDeviceToken(venueId, caller.kind === 'device' ? caller.id : undefined);
+  if (!token) return;
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${pinDeviceCookieName(venueId)}=${token}; Path=/; Max-Age=${PIN_DEVICE_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}`);
+}
+
+function waitText(seconds) {
+  if (seconds >= 7200) return `${Math.ceil(seconds / 3600)} Hours`;
+  if (seconds >= 120) return `${Math.ceil(seconds / 60)} Minutes`;
+  return `${seconds} Seconds`;
+}
+
+const INVALID_ANSWER = { success: true, data: { valid: false, staff: null, permissions: null } };
+
+function limiterDown(res) {
+  res.setHeader('Retry-After', 30);
+  return res.status(503).json({
+    success: false,
+    error: { code: 'LIMITER_UNAVAILABLE', message: 'PIN Sign-In Is Temporarily Unavailable. Try Again Shortly, Or Sign In With Your Email.' },
+  });
 }
 
 /**
@@ -133,9 +255,20 @@ export default async function handler(req, res) {
         return res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message: 'Venue ID And PIN Code Are Required' } });
       }
 
+      // A venue id is a short token. Anything else cannot name a room and
+      // gets the same answer as a wrong PIN, without creating counter rows.
+      if (!VENUE_ID_RE.test(String(venue_id)) || String(pin_code).length > 32) {
+        return res.status(200).json(INVALID_ANSWER);
+      }
+
+      const caller = await classifyCaller(req, String(venue_id));
+      const budget = budgetFor(caller, String(venue_id));
+
       const key = getKey(req, venue_id);
       const rl = await checkRate(key);
-      if (!rl.ok) {
+      if (rl.unavailable) {
+        if (caller.kind !== 'staff') return limiterDown(res);
+      } else if (!rl.ok) {
         res.setHeader('Retry-After', rl.retry);
         return res.status(429).json({
           success: false,
@@ -143,14 +276,18 @@ export default async function handler(req, res) {
         });
       }
 
-      // Distributed-attack guard: too many recent FAILURES against this venue
-      // from any source. Peek only - this check never increments the counter.
-      const venueLock = await venueLockoutSeconds(venue_id);
-      if (venueLock > 0) {
-        res.setHeader('Retry-After', venueLock);
+      // Failure-budget gate. Peek only - this check never increments.
+      const locked = await lockoutSeconds(budget);
+      if (locked === null) {
+        if (caller.kind !== 'staff') return limiterDown(res);
+      } else if (locked > 0) {
+        res.setHeader('Retry-After', locked);
         return res.status(429).json({
           success: false,
-          error: { code: 'VENUE_LOCKED_OUT', message: `Too Many Failed Attempts. Try Again In ${venueLock}s.` }
+          error: {
+            code: budget.code,
+            message: `Too Many Failed PIN Attempts. Try Again In ${waitText(locked)}, Or Sign In With Your Email.`,
+          }
         });
       }
 
@@ -177,9 +314,16 @@ export default async function handler(req, res) {
       }
 
       if (error || !staff) {
-        await recordVenueFailure(venue_id);
-        return res.status(200).json({ success: true, data: { valid: false, staff: null, permissions: null } });
+        const counted = await recordFailure(budget, String(venue_id));
+        // A failure that could not be counted is a free guess: refuse rather
+        // than answer, for everyone except a verified staff session.
+        if (!counted && caller.kind !== 'staff') return limiterDown(res);
+        return res.status(200).json(INVALID_ANSWER);
       }
+
+      // A correct PIN on this browser: enrol it (or renew its enrolment), so
+      // its later typos draw on its own budget, not the venue's.
+      setPinDeviceCookie(req, res, String(staff.venue_id), caller);
 
       const permissions = { ...DEFAULT_PERMISSIONS[staff.role], ...(staff.permissions || {}) };
       const name = staff.profiles?.display_name || staff.display_name || staff.role.charAt(0).toUpperCase() + staff.role.slice(1);
