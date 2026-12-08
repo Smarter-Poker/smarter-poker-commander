@@ -25,7 +25,7 @@ Status words:
 | Registration, re-entry, rebuys, add-ons | Built | Re-entry finishing places fixed (Wave 2). |
 | Bounties, PKO and mystery bounties | Built | Knockouts paid $0 until Wave 2I. |
 | Chip counts | Built | Shown on the public event page. |
-| Chip-count "Playback" graph | Not built | A PokerAtlas Tour broadcast feature, not a Table Captain room module. Chip counts are stored as the current stack only; a history graph needs a new history table fed by a database trigger, applied through the Club Arena migration window. |
+| Chip-count "Playback" graph | Built | Every stack change is recorded by the database in the same statement (`commander_tournament_chip_history`, trigger on `current_chips`). The public event page and TD Chips draw one line per player with Play and a scrubber that replays the standings at any moment (`/api/commander/tournaments/[id]/chip-history`, public names redacted like the entries list). (2026-12-08) |
 | Payouts and deals | Built | Day 2 prize pool and deal calculator fixed (Wave 2I). |
 | Redraws | Built | Final-table and flight-merge redraws, published live on the TV Seating Chart (`/commander/tournaments/[id]/seating-display`) by table and by name. |
 | Player database | Built | |
@@ -64,4 +64,4 @@ Status words:
 4. **Hardware and phone push**: a person with a printer, a card reader, a tablet and a phone (`docs/runbooks/`).
 5. **Compliance review**: a gaming attorney or experienced cage manager (`docs/runbooks/`).
 6. **Wallet pass**: Apple and Google wallet signing accounts.
-7. **Build when wanted**: a chip-count Playback graph (needs a migration-window change), a casino patron/POS link (needs a named casino system to connect to).
+7. **Build when wanted**: a casino patron/POS link (needs a named casino system to connect to).
