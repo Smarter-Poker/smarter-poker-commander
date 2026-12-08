@@ -138,3 +138,12 @@ Every production defect fixed across Waves 1–5 and every adversarial red-team 
   - Hardened `pages/api/setup-stripe-products.js` to require `POST`, header/body secret (never query string), and `crypto.timingSafeEqual`.
   - Replaced the placeholder stub in `pages/api/hands/[handId]/analyze.js` with `guardUser`, real hand participation / venue staff ownership verification, and honest HTTP `501 NOT_CONFIGURED` when AI provider credentials are absent.
 - **Permanent Law Guard:** `tests/unit/hardening-security-and-contracts.law.test.js` (asserts zero `pages/api/debug*` routes exist, `setup-stripe-products.js` is POST-only with `timingSafeEqual`, `broadcast.js` rejects `//`, and `manage-subscription.js` validates `returnUrl`).
+
+---
+
+## Class 11 — Writes That Change Nothing Still Count As Activity
+
+- **Why It Broke:** The settings PUT always upserted, wrote an audit entry and sent a venue push, whether or not any value changed. The login-bridge probe's write-path canary signs in as an owner of a real room and saves the value it just read, about three times an hour (Open Claw at :22, plus the GitHub workflow every 30 minutes).
+- **How It Broke (found 2026-12-08):** The Felt Society (venue 1996, a real public room) logged 36 owner "settings changed" entries overnight, all `{"room_open": true}` from user agent `node`. Each one also made every screen in that room refetch. Earlier reports read this as the room "being very active setting up". The probe comment said "synthetic probe venue", which was wrong.
+- **Permanent Root-Cause Source Fix:** `pages/api/settings.js` compares the save against the stored row (`changedSettingsKeys`, a stable deep compare). When nothing differs it returns the current settings with `unchanged: true`, skips the upsert and the audit entry, and calls `markNoVenueChange(res)`. `src/lib/commander/venuePush.js` sends no broadcast for a response marked that way. Unsure comparisons count as changed, so a real edit is never skipped. Any other route that can receive no-op writes should use the same `markNoVenueChange` hook.
+- **Permanent Law Guard:** `tests/unit/noChangeSettingsSave.law.test.js` (an unchanged save writes, logs and pushes nothing; a real change still does all three; the same for extended `tc_config` keys; a marked response sends no push). It fails 3 of 4 on the old code.
