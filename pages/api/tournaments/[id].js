@@ -6,6 +6,8 @@
  * DELETE /api/commander/tournaments/[id] - Cancel tournament
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
+import { applyTournamentToLeagues } from '../../../src/lib/commander/leagueStandings';
+import { releaseEventTables } from '../../../src/lib/commander/releaseEventTables';
 import { guardWriteStaff, verifyStaffSession } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction } from '../../../src/lib/commander/audit';
@@ -358,7 +360,52 @@ async function updateTournament(req, res, id, staff) {
       req
     });
 
-    const responseBody = { success: true, data: { tournament } };
+    // 2026-12-07 wave 2: a cancel sent as PUT { status: 'cancelled' } (the
+    // generic save) skipped the refund the DELETE route does, so the drawer
+    // kept counting every buy-in of an event that never ran. Same rule here:
+    // cancelled before play, every buy-in is voided and the entries cancelled.
+    let refund = null;
+    if (isCancelling && tournament?.status === 'cancelled' && isPreStart(existing.status)) {
+      try {
+        refund = await refundTournamentMoney(getSupabase(), {
+          tournamentId: id,
+          venueId: existing.venue_id,
+          staffId: staff.id,
+          reason: 'Tournament Cancelled Before Start'
+        });
+        const { error: entErr } = await getSupabase()
+          .from('commander_tournament_entries')
+          .update({ status: 'cancelled', cancelled_at: new Date().toISOString(), notes: 'Tournament cancelled, buy-in refunded' })
+          .eq('tournament_id', id)
+          .in('status', ['registered', 'alternate', 'seated']);
+        if (entErr) console.error('[tournaments/[id]] PUT cancel: entry update failed', entErr.message || entErr);
+      } catch (refundErr) {
+        console.error('[tournaments/[id]] PUT cancel: refund failed', refundErr?.message || refundErr);
+        refund = { error: 'Refund Not Recorded. Void The Buy-Ins From The Cashier Screen.' };
+      }
+    }
+
+    // Wave 2: an event that ends here (completed or cancelled) gives its tables back.
+    if (['completed', 'cancelled'].includes(tournament?.status) && !['completed', 'cancelled'].includes(existing.status)) {
+      try {
+        await releaseEventTables(getSupabase(), { tournamentId: id, venueId: existing.venue_id });
+      } catch (relErr) {
+        console.error('[tournaments/[id]] releasing tables failed', relErr?.message || relErr);
+      }
+    }
+
+    // B-28 (2026-12-07): an event closed from the settings/TD "End" control
+    // counts toward the room's active leagues, same as one played out to a
+    // winner. Idempotent; a failure never undoes the save.
+    if (tournament?.status === 'completed' && existing.status !== 'completed') {
+      try {
+        await applyTournamentToLeagues(getSupabase(), id);
+      } catch (leagueErr) {
+        console.error('[tournaments/[id]] league standings update failed', leagueErr?.message || leagueErr);
+      }
+    }
+
+    const responseBody = { success: true, data: { tournament, ...(refund ? { refund } : {}) } };
     return res.status(200).json(responseBody);
   } catch (error) {
     try { reportApiError(error, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
@@ -432,6 +479,13 @@ async function cancelTournament(req, res, id, staff) {
         console.error('[tournaments/[id]] cancel: refund failed', refundErr?.message || refundErr);
         refund = { error: 'Refund Not Recorded. Void The Buy-Ins From The Cashier Screen.' };
       }
+    }
+
+    // Wave 2: a cancelled event gives its tables back.
+    try {
+      await releaseEventTables(getSupabase(), { tournamentId: id, venueId: existing.venue_id });
+    } catch (relErr) {
+      console.error('[tournaments/[id]] cancel: releasing tables failed', relErr?.message || relErr);
     }
 
     // Audit log (guard: .maybeSingle() can return null even without error)

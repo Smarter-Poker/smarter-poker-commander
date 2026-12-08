@@ -831,11 +831,12 @@ export default function LeaguesAndFreerollsManagement() {
                                 <p className="text-xs text-[#9FB3C8] font-semibold uppercase tracking-wider mb-2">Standings</p>
                                 <div className="space-y-1">
                                   {leagueStandings.slice(0, 25).map((s, i) => (
-                                    <div key={s.player_id || i} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${i < 3 ? 'bg-[#0C55C0]/10 border border-[#1981EC]/25' : 'bg-[#0D192E]'}`}>
+                                    <div key={s.player_key || s.player_id || i} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm ${i < 3 ? 'bg-[#0C55C0]/10 border border-[#1981EC]/25' : 'bg-[#0D192E]'}`}>
                                       <span className={`font-bold text-base min-w-[24px] ${i === 0 ? 'text-[#22D3EE]' : i === 1 ? 'text-[#86DAFF]' : i === 2 ? 'text-[#38BDF8]' : 'text-[#9FB3C8]'}`}>
                                         {s.rank ?? i + 1}
                                       </span>
                                       <span className="flex-1 font-medium text-white">{s.player_name || s.display_name || 'Player'}</span>
+                                      <span className="text-xs text-[#9FB3C8]">{Number(s.events_played || 0)} Event{Number(s.events_played || 0) === 1 ? '' : 's'}</span>
                                       <span className="font-bold text-[#86DAFF]">{s.points || s.total_points || 0} Pts</span>
                                     </div>
                                   ))}
@@ -843,7 +844,7 @@ export default function LeaguesAndFreerollsManagement() {
                               </div>
                             ) : (
                               <div className="mt-3 p-4 text-center text-[#9FB3C8] text-sm bg-[#0D192E] rounded-lg">
-                                No Standings Yet -- Players Join Via The App
+                                No Standings Yet. Every Finished Event In This Season Adds Points Here.
                               </div>
                             )}
                           </div>

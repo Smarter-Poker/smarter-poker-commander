@@ -230,6 +230,41 @@ export default async function handler(req, res) {
       });
     }
 
+    // 2026-12-07 wave 2: a draw only wrote the envelope into the tournament
+    // settings. The winner's entry never got the money, so the cage's Pay
+    // (which pays payout_amount plus bounty_winnings) could not pay it and the
+    // reconciliation never saw it. The envelope is now credited to the
+    // winning entry's bounty_winnings once (keyed on the draw id).
+    let credited = null;
+    if (drawRecord?.winner_entry_id && Number(drawRecord.amount_usd) > 0) {
+      try {
+        const { data: winner, error: wErr } = await supabase
+          .from('commander_tournament_entries')
+          .select('id, bounty_winnings, metadata')
+          .eq('id', drawRecord.winner_entry_id)
+          .eq('tournament_id', tournament.id)
+          .maybeSingle();
+        if (wErr) throw wErr;
+        const meta = (winner?.metadata && typeof winner.metadata === 'object') ? winner.metadata : {};
+        const seen = Array.isArray(meta.mystery_bounty_draw_ids) ? meta.mystery_bounty_draw_ids : [];
+        if (winner && !seen.includes(drawRecord.id)) {
+          const next = Math.round(((Number(winner.bounty_winnings) || 0) + Number(drawRecord.amount_usd)) * 100) / 100;
+          const { error: cErr } = await supabase
+            .from('commander_tournament_entries')
+            .update({
+              bounty_winnings: next,
+              metadata: { ...meta, mystery_bounty_draw_ids: [...seen, drawRecord.id] },
+            })
+            .eq('id', winner.id)
+            .eq('tournament_id', tournament.id);
+          if (cErr) throw cErr;
+          credited = { entry_id: winner.id, amount: Number(drawRecord.amount_usd), bounty_winnings: next };
+        }
+      } catch (creditErr) {
+        console.error('[mystery-bounty] crediting the winner failed', { tournamentId, code: creditErr?.code, message: creditErr?.message });
+      }
+    }
+
     try {
       await logAction(
         {
@@ -258,6 +293,7 @@ export default async function handler(req, res) {
         tournament_id: tournament.id,
         updated_at: updatedAt,
         draw: drawRecord,
+        credited,
         mystery_bounty: summarizeMysteryBountyPool(nextConfig),
       },
     };

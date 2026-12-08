@@ -417,6 +417,7 @@ export default function ClockDisplay() {
   }, [rotationEnabled, rotationScreens, rotationIntervalSec]);
 
   // Fetch clock preset
+  const loadingPresetRef = useRef(null);
   const fetchPreset = useCallback(async (presetId) => {
     try {
       const json = await commanderFetchJSON('/api/commander/clock-presets', {});
@@ -425,8 +426,12 @@ export default function ClockDisplay() {
         const found = list.find(p => p.id === presetId);
         // Saved colours are read through normalizeSdColor (#SMARTERDESIGN).
         if (found) setPreset(normalizeClockPreset(found));
+        else loadingPresetRef.current = null;
+      } else {
+        loadingPresetRef.current = null;
       }
     } catch (err) {
+      loadingPresetRef.current = null;
       console.warn(err);
     }
   }, []);
@@ -527,7 +532,8 @@ export default function ClockDisplay() {
               })),
             },
             alerts: {
-              on_break: Boolean(curBlind?.isBreak),
+              on_break: Boolean(curBlind?.isBreak) || Boolean(clockInfo.onBreak),
+              break_ends_at: clockInfo.breakEndsAt || null,
               hand_for_hand: false,
               final_table: mergedTourney.status === 'final_table',
             },
@@ -659,7 +665,11 @@ export default function ClockDisplay() {
 
       // Load preset if tournament has clock_preset_id and no ?preset query override (staff mode only)
       const presetId = presetQueryParam || tourney.clock_preset_id || tourney.settings?.clock_preset_id;
-      if (!publicFallbackUsed && !presetRef.current && presetId) {
+      // Wave 2: a preset chosen (or changed) while the TV is on now applies on
+      // the next poll. It used to load once, so a live clock kept the old look
+      // until somebody reloaded the screen.
+      if (!publicFallbackUsed && presetId && presetRef.current?.id !== presetId && loadingPresetRef.current !== presetId) {
+        loadingPresetRef.current = presetId;
         fetchPreset(presetId);
       }
     } catch (err) {
@@ -952,8 +962,14 @@ export default function ClockDisplay() {
   };
   const msgStyle = messageStyleMap[currentMessage?.type] || messageStyleMap.announcement;
 
-  const displaySeconds = seconds ?? clockState.remaining_seconds ?? 0;
   const isBreak = Boolean(alerts.on_break) || t.status === 'break';
+  // B-30 (2026-12-07): a manual break shows its own countdown instead of the
+  // frozen level timer, so the room can see when play resumes.
+  const manualBreakEndsMs = isBreak && alerts.break_ends_at ? new Date(alerts.break_ends_at).getTime() : NaN;
+  const manualBreakSeconds = Number.isFinite(manualBreakEndsMs) && effectiveNowMs
+    ? Math.max(0, Math.floor((manualBreakEndsMs - effectiveNowMs) / 1000))
+    : null;
+  const displaySeconds = manualBreakSeconds ?? seconds ?? clockState.remaining_seconds ?? 0;
   const isH4H = Boolean(alerts.hand_for_hand) || t.status === 'hand_for_hand';
   const blindStructure = parseBlinds(t.blind_structure);
   const currentLevelIdx = clock.current_level || 0;
@@ -1359,13 +1375,13 @@ export default function ClockDisplay() {
               <div style={S.centerPanel}>
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', width: '100%' }}>
                   {isH4H && <div style={S.h4hBanner}>HAND FOR HAND</div>}
-                  {isBreak && !isH4H && <div style={S.breakBanner}>BREAK</div>}
+                  {isBreak && !isH4H && <div style={S.breakBanner}>{manualBreakSeconds != null ? 'BREAK - PLAY RESUMES IN' : 'BREAK'}</div>}
 
                   <div style={{ ...S.timer, color: theme.text, cursor: 'pointer' }} onClick={toggleControls}>
                     {formatClock(displaySeconds)}
                   </div>
 
-                  {clockState.status === 'paused' && !['scheduled', 'registration', 'registering'].includes(t.status) && (
+                  {clockState.status === 'paused' && manualBreakSeconds == null && !['scheduled', 'registration', 'registering'].includes(t.status) && (
                     <div style={S.pausedBanner}>PAUSED</div>
                   )}
                   {['scheduled', 'registration', 'registering'].includes(t.status) && clockState.status !== 'running' && (

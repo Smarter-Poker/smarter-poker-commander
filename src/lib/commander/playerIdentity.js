@@ -1,17 +1,49 @@
 /**
- * One rule for "is this the same player" across the waitlist desk
- * (QA wave 2 A13, 2026-12-07).
- *
- * Used both to refuse seating a player who already holds a seat and to clear
- * a seated player's other lists, so the two can never disagree.
- *
- *   - Both rows carry a platform player_id: same player when the ids match.
- *   - Otherwise the normalized names must match, and the phones must not
- *     contradict each other (equal, or at least one side has no phone).
- *
- * A walk-in typed in by name alone therefore matches the same name. Two
- * different people who share a name are told apart by phone or account.
+ * Shared player identity helpers across Commander:
+ * - Boards & leagues (B-27/B-28): `p:<profile>`, `m:<member>`, `n:<name>`.
+ * - Waitlist & seating dedupe (A13): `normalizePlayerName`, `isSamePlayer`,
+ *   `findSeatedElsewhere`.
  */
+
+export function normalizeName(name) {
+  return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function profileKey(id) { return id ? `p:${id}` : null; }
+export function memberKey(id) { return id ? `m:${id}` : null; }
+export function nameKey(name) {
+  const n = normalizeName(name);
+  return n ? `n:${n}` : null;
+}
+
+/** Identity of a commander_tournament_entries row. */
+export function entryIdentity(entry) {
+  if (!entry) return null;
+  const memberId = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata.member_id : null;
+  const name = String(entry.player_name || '').trim() || null;
+  if (entry.player_id) {
+    return { player_key: profileKey(entry.player_id), player_id: entry.player_id, member_id: memberId || null, player_name: name };
+  }
+  if (memberId) {
+    return { player_key: memberKey(memberId), player_id: null, member_id: memberId, player_name: name };
+  }
+  const key = nameKey(name);
+  if (!key) return null;
+  return { player_key: key, player_id: null, member_id: null, player_name: name };
+}
+
+/** Split a player_key back into the column it came from. */
+export function parsePlayerKey(key) {
+  const s = String(key || '');
+  const kind = s.slice(0, 2);
+  const rest = s.slice(2);
+  if (!rest) return null;
+  if (kind === 'p:') return { kind: 'profile', player_id: rest, member_id: null };
+  if (kind === 'm:') return { kind: 'member', player_id: null, member_id: rest };
+  if (kind === 'n:') return { kind: 'name', player_id: null, member_id: null };
+  return null;
+}
+
 export function normalizePlayerName(name) {
   return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
@@ -65,8 +97,6 @@ export async function findSeatedElsewhere(supabase, { venueId, entry }) {
   const known = (seatedRows || []).filter((r) => normalizePlayerName(r.player_name) === name && String(r.id) !== String(entry.id));
 
   for (const seat of sameName) {
-    // No record of how this seat was filled (floor map, tablet): the name is
-    // all there is, so it counts as the same player.
     if (known.length === 0 || known.some((r) => isSamePlayer(r, entry))) {
       return { seat: { table_number: seat.table_number, seat_number: seat.seat_number, player_name: seat.player_name }, error: null };
     }

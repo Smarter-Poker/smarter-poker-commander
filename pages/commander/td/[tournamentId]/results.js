@@ -116,6 +116,14 @@ export default function TDResults() {
     const router = useRouter();
     const { tournamentId } = router.query;
     const [clientNow] = useClientNow({ intervalMs: 60000 });
+    // B-29 (2026-12-07): the cashier pays prizes from this screen. The cage
+    // gets a pay-only view: the per-place Pay / Void controls and the exports,
+    // without Finalize, Publish or the Tournament Director navigation (other
+    // TD screens stay closed to the cashier role).
+    const [isCashier, setIsCashier] = useState(false);
+    useEffect(() => {
+        try { setIsCashier((getStaffData() || {}).role === 'cashier'); } catch (e) { setIsCashier(false); }
+    }, []);
 
     const [tournament, setTournament] = useState(null);
     const [payoutData, setPayoutData] = useState(null);
@@ -766,14 +774,14 @@ export default function TDResults() {
                         >
                             <FileSpreadsheet className="w-4 h-4 text-[#31A24C]" /> Official Results CSV
                         </button>
-                        <button
+                        {!isCashier && <button
                             onClick={publishToClubPage}
                             disabled={publishing || !tournament}
                             className="col-span-2 min-h-[44px] px-4 rounded-xl bg-[#0C55C0]/20 border border-[#1981EC]/40 text-[#86DAFF] text-xs font-bold flex items-center justify-center gap-2 active:bg-[#0C55C0]/30 disabled:opacity-50"
                         >
                             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
                             {publishing ? 'Publishing Results...' : 'Publish Official Results To Club Page'}
-                        </button>
+                        </button>}
                     </div>
 
                     {/* Money summary */}
@@ -1006,7 +1014,7 @@ export default function TDResults() {
                     </div>
 
                     {/* P1-23: Pre-Close Checklist & Finalize */}
-                    {!isCompleted && (
+                    {!isCompleted && !isCashier && (
                         <div className="bg-[#0A1829] rounded-xl border border-[#445E77] p-4 space-y-3 no-print">
                             <h3 className="text-sm font-bold text-white">Pre-Close Checklist &amp; Finalize</h3>
                             <p className="text-xs text-[#BDD0E2]">
@@ -1150,7 +1158,17 @@ export default function TDResults() {
                     </div>
                 )}
 
-                {/* Bottom Nav */}
+                {/* Bottom Nav (the cashier gets one way back to the cage instead) */}
+                {isCashier ? (
+                <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
+                    <div className="flex items-center justify-center h-16 max-w-2xl mx-auto">
+                        <button onClick={() => router.push('/commander/cashier')}
+                            className="min-h-[44px] px-6 rounded-xl bg-[#0C55C0] text-white text-sm font-bold flex items-center justify-center gap-2 active:opacity-90">
+                            <DollarSign className="w-4 h-4" /> Back To Cashier
+                        </button>
+                    </div>
+                </nav>
+                ) : (
                 <nav className="fixed bottom-0 left-0 right-0 bg-[#0A1829] border-t border-[#445E77] z-40 no-print">
                     <div className="flex items-center justify-around h-16 max-w-2xl mx-auto">
                         {NAV_ITEMS.map(item => {
@@ -1166,6 +1184,7 @@ export default function TDResults() {
                         })}
                     </div>
                 </nav>
+                )}
             </div>
         </CommanderLayout>
     );

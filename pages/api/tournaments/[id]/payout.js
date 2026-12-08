@@ -9,6 +9,8 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { parsePayoutStructure } from '../../../../src/lib/parseBlindStructure';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { applyTournamentToLeagues } from '../../../../src/lib/commander/leagueStandings';
+import { roundPayoutsToDenomination } from '../../../../src/lib/commander/payoutRounding';
 // W-2G is assessed on NET winnings (payout minus THAT ENTRY's own buy-in), not
 // gross. See src/lib/commander/taxEvents.js for the rule and why one entry is
 // one wager.
@@ -294,64 +296,9 @@ export function payoutDenomination(tournament) {
   return denom;
 }
 
-/**
- * Round a payout table to a cash denomination.
- *
- * Real rooms do not pay $1,247.33. Every place is floored to the denomination
- * and the whole rounding remainder is pushed up to 1st place, which is the
- * standard practice and keeps the total exactly equal to the pool.
- *
- * @param {number[]} amounts       per-place amounts, index 0 = 1st place.
- * @param {number}   pool          the exact total the result must sum to.
- * @param {number}   denomination  5, 25, 100 ... ; anything <= 1 is a no-op.
- * @returns {{ amounts: number[], remainder: number, denomination: number }}
- *          remainder is what 1st place gained (or gave up, when negative)
- *          because of the rounding.
- *
- * Guarantees, fuzz-verified over 20,000 random tables:
- *   - sum(amounts) === Math.round(pool), exactly.
- *   - every place below 1st is an exact multiple of the denomination.
- *   - no amount is ever negative.
- *   - a place that was paying something does not round away to nothing; it is
- *     bumped to one denomination unit, funded from 1st place, and the bump is
- *     only taken while 1st can still be paid at least one unit itself.
- */
-export function roundPayoutsToDenomination(amounts, pool, denomination) {
-  const source = (Array.isArray(amounts) ? amounts : []).map(a => {
-    const n = Math.round(Number(a) || 0);
-    return n > 0 ? n : 0;
-  });
-  const denom = Math.floor(Number(denomination) || 0);
-  const target = Math.round(Number(pool) || 0);
-
-  if (source.length === 0) return { amounts: [], remainder: 0, denomination: 1 };
-  if (!Number.isFinite(denom) || denom <= 1) {
-    return { amounts: source, remainder: 0, denomination: 1 };
-  }
-
-  const rounded = source.map(a => Math.floor(a / denom) * denom);
-  const flooredFirst = rounded[0];
-
-  // Everything below 1st place is fixed by the floor. 1st place absorbs
-  // whatever is left, which is what makes the total exact.
-  let othersTotal = rounded.slice(1).reduce((s, a) => s + a, 0);
-
-  // Never let a paying place round away to nothing. One denomination unit is
-  // the smallest note the cage can hand over, so that is the floor. Better
-  // places are bumped first.
-  for (let i = 1; i < rounded.length; i++) {
-    if (source[i] > 0 && rounded[i] === 0 && (target - (othersTotal + denom)) >= denom) {
-      rounded[i] = denom;
-      othersTotal += denom;
-    }
-  }
-
-  // Keep the total honest rather than paying a negative first place. Only
-  // reachable when the caller passes a pool smaller than the amounts.
-  rounded[0] = Math.max(0, target - othersTotal);
-
-  return { amounts: rounded, remainder: rounded[0] - flooredFirst, denomination: denom };
-}
+// Moved to src/lib/commander/payoutRounding.js (2026-12-07, B-26) so the TD
+// Deal Calculator shows the exact amounts the cage will pay before Apply.
+export { roundPayoutsToDenomination };
 
 // ---------------------------------------------------------------------------
 // Satellites
@@ -1367,6 +1314,17 @@ async function handleBulkPayouts(req, res, tournamentId, staff) {
         });
       } catch (spErr) {
         console.warn('[payout] social auto-post warning:', spErr?.message || spErr);
+      }
+    }
+
+    // B-28 (2026-12-07): finalized payouts change earnings and places, so the
+    // room's leagues are brought up to date (only once the event is completed;
+    // idempotent, so a second save changes nothing).
+    if (!dealOnly && !explicitClear && results.length > 0) {
+      try {
+        await applyTournamentToLeagues(getSupabase(), tournamentId);
+      } catch (leagueErr) {
+        console.error('[payout] league standings update failed', leagueErr?.message || leagueErr);
       }
     }
 

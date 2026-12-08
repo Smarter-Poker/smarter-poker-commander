@@ -14,6 +14,7 @@ import { businessDayRange } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore } from '../../../../src/lib/commander/handScore';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { entryIdentity, profileKey, memberKey, parsePlayerKey } from '../../../../src/lib/commander/playerIdentity';
 
 let _supabase = null;
 function getSupabase() {
@@ -23,6 +24,55 @@ function getSupabase() {
     _supabase = createClient(url, key);
   }
   return _supabase;
+}
+
+/**
+ * B-27 (2026-12-07): a board row is keyed on player_key, not player_id.
+ * player_id is a foreign key to profiles, so venue members (commander_members
+ * ids, which every table session carries) and tournament walk-ins could never
+ * be stored and never appeared. See src/lib/commander/playerIdentity.js.
+ *
+ * An id from the venue's own member list is a member; anything else is taken
+ * as a platform profile id.
+ */
+async function classifyIds(ids, venueId) {
+  const unique = [...new Set((ids || []).filter(Boolean).map(String))];
+  const members = {};
+  for (let i = 0; i < unique.length; i += 200) {
+    const { data, error } = await getSupabase()
+      .from('commander_members')
+      .select('id, first_name, last_name, venue_id')
+      .in('id', unique.slice(i, i + 200));
+    if (error) throw error;
+    (data || []).forEach(m => {
+      if (venueId == null || String(m.venue_id) === String(venueId)) members[m.id] = m;
+    });
+  }
+  return members;
+}
+
+function memberName(m) {
+  return m ? `${m.first_name || ''} ${m.last_name || ''}`.trim() || null : null;
+}
+
+function identityForId(id, members) {
+  if (!id) return null;
+  const m = members[id];
+  if (m) return { player_key: memberKey(id), player_id: null, member_id: id, player_name: memberName(m) };
+  return { player_key: profileKey(id), player_id: id, member_id: null, player_name: null };
+}
+
+/** Identity from a request body: player_key, member_id or player_id. */
+async function identityFromBody(body, venueId) {
+  if (body.player_key) {
+    const parsed = parsePlayerKey(body.player_key);
+    if (!parsed) return null;
+    return { player_key: String(body.player_key), player_id: parsed.player_id, member_id: parsed.member_id, player_name: body.player_name || null };
+  }
+  const id = body.member_id || body.player_id;
+  if (!id) return null;
+  const members = await classifyIds([id], venueId);
+  return identityForId(String(id), members);
 }
 
 const TOURNAMENT_FINISH_POINTS = {
@@ -123,7 +173,7 @@ async function listEntries(req, res, leaderboardId, staff) {
 
     if (error) throw error;
 
-    const playerIds = [...new Set((entries || []).map(e => e.player_id).filter(Boolean))];
+    const playerIds = [...new Set((entries || []).flatMap(e => [e.member_id, e.player_id]).filter(Boolean))];
     const memberMap = {};
     if (playerIds.length > 0) {
       const { data: members, error: membersErr } = await getSupabase()
@@ -137,12 +187,12 @@ async function listEntries(req, res, leaderboardId, staff) {
     }
 
     const enriched = (entries || []).map(e => {
-      const member = memberMap[e.player_id];
+      const member = memberMap[e.member_id] || memberMap[e.player_id];
       const profileName = e.profiles?.display_name;
       const memberName = member ? `${member.first_name || ''} ${member.last_name || ''}`.trim() : null;
       return {
         ...e,
-        player_name: memberName || profileName || 'Player',
+        player_name: memberName || profileName || e.player_name || 'Player',
         photo_url: member?.photo_url || e.profiles?.avatar_url || null,
         membership_tier: member?.membership_tier || null,
       };
@@ -216,15 +266,16 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
     }
 
     if (action === 'adjust') {
-      const { player_id, score_delta = 0, hours_delta = 0, sessions_delta = 0 } = body;
-      if (!player_id) {
+      const { score_delta = 0, hours_delta = 0, sessions_delta = 0 } = body;
+      const who = await identityFromBody(body, leaderboard.venue_id);
+      if (!who) {
         return res.status(400).json({ success: false, error: 'Player ID Required' });
       }
       const { data: current, error: currentErr } = await getSupabase()
         .from('commander_leaderboard_entries')
         .select('*')
         .eq('leaderboard_id', leaderboardId)
-        .eq('player_id', player_id)
+        .eq('player_key', who.player_key)
         .maybeSingle();
       if (currentErr) {
         console.error('[leaderboards/entries] current entry lookup error:', currentErr.message || currentErr);
@@ -239,14 +290,17 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
         .from('commander_leaderboard_entries')
         .upsert({
           leaderboard_id: leaderboardId,
-          player_id,
+          player_key: who.player_key,
+          player_id: who.player_id,
+          member_id: who.member_id,
+          player_name: who.player_name || current?.player_name || null,
           score: Math.round(nextScore * 100) / 100,
           hours_played: Math.round(nextHours * 100) / 100,
           sessions_count: Math.round(nextSessions),
           points_earned: Math.round(nextScore * 100) / 100,
           qualifying_events: current?.qualifying_events || 0,
           last_updated: new Date().toISOString(),
-        }, { onConflict: 'leaderboard_id,player_id' })
+        }, { onConflict: 'leaderboard_id,player_key' })
         .select('*')
         .maybeSingle();
 
@@ -257,7 +311,6 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
 
     // Manual entry add / update
     const {
-      player_id,
       score,
       hours_played,
       sessions_count,
@@ -265,14 +318,18 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
       qualifying_events,
     } = body;
 
-    if (!player_id) {
+    const who = await identityFromBody(body, leaderboard.venue_id);
+    if (!who) {
       return res.status(400).json({ success: false, error: 'Player ID Required' });
     }
 
     const numericScore = Number(score) || 0;
     const entryData = {
       leaderboard_id: leaderboardId,
-      player_id,
+      player_key: who.player_key,
+      player_id: who.player_id,
+      member_id: who.member_id,
+      player_name: who.player_name,
       score: numericScore,
       hours_played: Number(hours_played) || 0,
       sessions_count: parseInt(sessions_count, 10) || 0,
@@ -283,7 +340,7 @@ async function addOrUpdateEntry(req, res, leaderboardId, staff) {
 
     const { data: entry, error } = await getSupabase()
       .from('commander_leaderboard_entries')
-      .upsert(entryData, { onConflict: 'leaderboard_id,player_id' })
+      .upsert(entryData, { onConflict: 'leaderboard_id,player_key' })
       .select(`
         *,
         profiles:player_id (id, display_name, avatar_url)
@@ -332,8 +389,9 @@ async function deleteEntry(req, res, leaderboardId, staff) {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const entryId = req.query.entry_id || body.entry_id;
     const playerId = req.query.player_id || body.player_id;
+    const playerKey = req.query.player_key || body.player_key;
 
-    if (!entryId && !playerId) {
+    if (!entryId && !playerId && !playerKey) {
       return res.status(400).json({ success: false, error: 'Entry ID Or Player ID Required' });
     }
 
@@ -344,8 +402,13 @@ async function deleteEntry(req, res, leaderboardId, staff) {
 
     if (entryId) {
       delQuery = delQuery.eq('id', entryId);
+    } else if (playerKey) {
+      delQuery = delQuery.eq('player_key', String(playerKey));
     } else {
-      delQuery = delQuery.eq('player_id', playerId);
+      if (!/^[0-9a-f-]{36}$/i.test(String(playerId))) {
+        return res.status(400).json({ success: false, error: 'Invalid Player ID' });
+      }
+      delQuery = delQuery.or(`player_id.eq.${playerId},member_id.eq.${playerId}`);
     }
 
     const { error } = await delQuery;
@@ -383,7 +446,15 @@ async function calculateAllEntries(req, res, leaderboard) {
       ? leaderboard.eligible_games.map(normalizeGameName).filter(Boolean)
       : [];
 
+    // Keyed on player_key (B-27): p:<profile>, m:<member>, n:<walk-in name>.
     const playerData = {};
+    const identities = {};
+    const ensureIdentity = (who) => {
+      if (!who?.player_key) return null;
+      if (!identities[who.player_key]) identities[who.player_key] = { ...who };
+      else if (!identities[who.player_key].player_name && who.player_name) identities[who.player_key].player_name = who.player_name;
+      return ensurePlayer(who.player_key);
+    };
     const ensurePlayer = (playerId) => {
       if (!playerData[playerId]) {
         playerData[playerId] = {
@@ -414,7 +485,7 @@ async function calculateAllEntries(req, res, leaderboard) {
 
       (hands || []).forEach(h => {
         if (!h.player_id) return;
-        const p = ensurePlayer(h.player_id);
+        const p = ensureIdentity({ player_key: profileKey(h.player_id), player_id: h.player_id, member_id: null, player_name: null });
         p.qualifying_events += 1;
         p.points_earned += Number(h.prize_amount || 0) > 0 ? Number(h.prize_amount) : 100;
         const rankNum = comparableHandScore(h.hand_rank);
@@ -436,17 +507,28 @@ async function calculateAllEntries(req, res, leaderboard) {
       if (tournamentIds.length > 0) {
         const { data: tEntries, error: teErr } = await getSupabase()
           .from('commander_tournament_entries')
-          .select('player_id, tournament_id, finish_position, payout_amount')
+          .select('player_id, player_name, metadata, status, tournament_id, finish_position, payout_amount')
           .in('tournament_id', tournamentIds);
         if (teErr) throw teErr;
 
+        // Every player counts: account holders, venue members and walk-ins.
+        // A player with re-entries played ONE event: their best place counts.
+        const perEvent = {};
         (tEntries || []).forEach(entry => {
-          if (!entry.player_id) return;
-          const p = ensurePlayer(entry.player_id);
+          if (entry.status === 'cancelled' || entry.status === 'alternate') return;
+          const who = entryIdentity(entry);
+          if (!who) return;
+          const k = `${entry.tournament_id}|${who.player_key}`;
+          const pos = parseInt(entry.finish_position, 10);
+          const prev = perEvent[k];
+          if (!prev) perEvent[k] = { who, pos: Number.isFinite(pos) ? pos : null };
+          else if (Number.isFinite(pos) && (prev.pos == null || pos < prev.pos)) prev.pos = pos;
+        });
+        Object.values(perEvent).forEach(({ who, pos }) => {
+          const p = ensureIdentity(who);
           p.qualifying_events += 1;
           p.sessions_count += 1;
-          const pos = parseInt(entry.finish_position, 10);
-          const finishBonus = Number.isFinite(pos) && TOURNAMENT_FINISH_POINTS[pos] ? TOURNAMENT_FINISH_POINTS[pos] : 0;
+          const finishBonus = pos != null && TOURNAMENT_FINISH_POINTS[pos] ? TOURNAMENT_FINISH_POINTS[pos] : 0;
           p.points_earned += 10 + finishBonus;
         });
       }
@@ -520,12 +602,18 @@ async function calculateAllEntries(req, res, leaderboard) {
 
       // Prefer commander_table_sessions rows; merge commander_player_sessions for any
       // player not already represented by table sessions to avoid double counting.
+      // Table sessions carry commander_members ids; player sessions may carry
+      // either, so both are classified against the venue's member list.
+      const sessionMembers = await classifyIds(
+        [...tableSessions.map(s => s.member_id), ...playerSessions.map(s => s.player_id)],
+        leaderboard.venue_id
+      );
       const tablePlayersSeen = new Set();
       tableSessions.forEach(s => {
         const inferredGame = s.table_number != null ? tableGameTypeMap[s.table_number] : '';
         if (!s.member_id || !matchesGame(s, inferredGame)) return;
         tablePlayersSeen.add(String(s.member_id));
-        const p = ensurePlayer(s.member_id);
+        const p = ensureIdentity(identityForId(String(s.member_id), sessionMembers));
         p.hours_played += sessionDurationMinutes(s) / 60;
         p.sessions_count += 1;
       });
@@ -533,7 +621,7 @@ async function calculateAllEntries(req, res, leaderboard) {
       playerSessions.forEach(s => {
         if (!s.player_id || !matchesGame(s)) return;
         if (tablePlayersSeen.has(String(s.player_id))) return;
-        const p = ensurePlayer(s.player_id);
+        const p = ensureIdentity(identityForId(String(s.player_id), sessionMembers));
         p.hours_played += sessionDurationMinutes(s) / 60;
         p.sessions_count += 1;
       });
@@ -565,9 +653,13 @@ async function calculateAllEntries(req, res, leaderboard) {
             score = Math.round(data.hours_played * 100) / 100;
         }
 
+        const who = identities[playerId] || {};
         return {
           leaderboard_id: leaderboard.id,
-          player_id: playerId,
+          player_key: playerId,
+          player_id: who.player_id || null,
+          member_id: who.member_id || null,
+          player_name: who.player_name || null,
           score,
           hours_played: Math.round(data.hours_played * 100) / 100,
           sessions_count: data.sessions_count,
@@ -580,7 +672,7 @@ async function calculateAllEntries(req, res, leaderboard) {
     if (entries.length > 0) {
       const { error } = await getSupabase()
         .from('commander_leaderboard_entries')
-        .upsert(entries, { onConflict: 'leaderboard_id,player_id' });
+        .upsert(entries, { onConflict: 'leaderboard_id,player_key' });
       if (error) throw error;
 
       await updateRankings(leaderboard.id);
