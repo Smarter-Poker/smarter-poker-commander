@@ -606,9 +606,12 @@ const headers = { };
     // Unpair every tablet of this room (lost or retired device). Each tablet
     // drops to shortened names until a staff PIN pairs it again.
     const [unpairing, setUnpairing] = useState(false);
+    const [confirmUnpair, setConfirmUnpair] = useState(false);
     const unpairAllTablets = async () => {
         if (unpairing) return;
-        if (typeof window !== 'undefined' && !window.confirm('Unpair Every Tablet In This Room? Each Tablet Shows Shortened Names Until A Staff PIN Pairs It Again.')) return;
+        // Two taps: the first arms the button, the second unpairs.
+        if (!confirmUnpair) { setConfirmUnpair(true); return; }
+        setConfirmUnpair(false);
         setUnpairing(true);
         try {
             const res = await commanderFetch('/api/commander/dealer/device-token', { method: 'DELETE' });
@@ -1626,7 +1629,7 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                                             background: 'transparent', color: '#EF4444',
                                             border: '1px solid rgba(239,68,68,0.5)', cursor: unpairing ? 'default' : 'pointer' }}
                                     >
-                                        {unpairing ? 'Unpairing...' : 'Unpair All Tablets'}
+                                        {unpairing ? 'Unpairing...' : confirmUnpair ? 'Tap Again To Unpair Every Tablet' : 'Unpair All Tablets'}
                                     </button>
                                 </div>
                                 <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 8 }}>
