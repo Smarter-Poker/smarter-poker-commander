@@ -58,6 +58,15 @@ async function resolveServiceWorkerRegistration(timeoutMs = 3000) {
   }
 }
 
+/** The `k` capability of the waitlist status link this page was opened from, or ''. */
+function currentLinkCapability() {
+  try {
+    return new URLSearchParams(window.location.search).get('k') || '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Requests permission and registers a native PushManager subscription with
  * `/api/commander/notifications/push-subscribe`.
@@ -66,6 +75,7 @@ export async function subscribeToCommanderPush({
   venueId,
   scope = 'waitlist', // 'waitlist' | 'floor_staff'
   waitlistEntryId = null,
+  waitlistCapability = '',
   headers = {},
   fetchImpl = typeof fetch === 'function' ? fetch : null,
   swReadyTimeoutMs = 3000,
@@ -118,6 +128,9 @@ export async function subscribeToCommanderPush({
         venue_id: venueId || null,
         scope,
         waitlist_entry_id: waitlistEntryId || null,
+        // The holder's capability from the status link. The server requires it
+        // (or a sign-in as the entry's own account) since 2026-12-08.
+        ...(scope === 'waitlist' ? { k: waitlistCapability || currentLinkCapability() } : {}),
         subscription: typeof subscription.toJSON === 'function' ? subscription.toJSON() : subscription,
       }),
     });

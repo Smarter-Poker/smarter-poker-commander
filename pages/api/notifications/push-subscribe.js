@@ -11,7 +11,7 @@
  */
 import crypto from 'crypto';
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { verifyStaffSession } from '../../../src/lib/commander/auth';
+import { verifyStaffSession, verifyWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { createServerTimer } from '../../../src/lib/commander/concurrencyAndSchema';
@@ -19,6 +19,35 @@ import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SUBSCRIPTIONS_PER_VENUE = 500;
+// One waiting player needs one or two devices. Without a per-entry cap a
+// single entry could fill the room's whole list.
+const MAX_SUBSCRIPTIONS_PER_ENTRY = 3;
+
+/**
+ * Newest first. Keeps at most MAX_SUBSCRIPTIONS_PER_ENTRY per waitlist entry,
+ * and when the room's list is full drops player (waitlist) subscriptions
+ * before any floor-staff one, so players registering can never push the
+ * floor's own alerts out.
+ */
+export function trimSubscriptions(subs) {
+  const perEntry = new Map();
+  const kept = [];
+  for (const s of subs) {
+    if (!s || typeof s !== 'object') continue;
+    if (s.scope === 'waitlist' && s.waitlist_entry_id) {
+      const n = (perEntry.get(s.waitlist_entry_id) || 0) + 1;
+      perEntry.set(s.waitlist_entry_id, n);
+      if (n > MAX_SUBSCRIPTIONS_PER_ENTRY) continue;
+    }
+    kept.push(s);
+  }
+  if (kept.length <= MAX_SUBSCRIPTIONS_PER_VENUE) return kept;
+  const staff = kept.filter((s) => s.scope !== 'waitlist');
+  const players = kept.filter((s) => s.scope === 'waitlist');
+  const room = Math.max(0, MAX_SUBSCRIPTIONS_PER_VENUE - staff.length);
+  const keepPlayers = new Set(players.slice(0, room));
+  return kept.filter((s) => s.scope !== 'waitlist' || keepPlayers.has(s)).slice(0, MAX_SUBSCRIPTIONS_PER_VENUE);
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -102,7 +131,7 @@ export default async function handler(req, res) {
       }
       const { data: entry, error: entryErr } = await supabase
         .from('commander_waitlist')
-        .select('id, venue_id, status')
+        .select('id, venue_id, status, player_id')
         .eq('id', entryId)
         .maybeSingle();
 
@@ -118,6 +147,25 @@ export default async function handler(req, res) {
         return res.status(404).json({
           success: false,
           error: { code: 'NOT_FOUND', message: 'Waitlist Entry Not Found For Venue' },
+        });
+      }
+      // 2026-12-08 (wave 2): knowing an entry id was the whole authorization,
+      // and each call rewrites the room's settings document. Anyone holding
+      // one entry id (their own, from joining the list) could register
+      // endpoints until the room's floor-staff alerts were pushed out of the
+      // list. The caller must now prove the entry is theirs: the capability
+      // from the holder's status link (`k`), or a sign-in as the entry's
+      // own account.
+      let holdsEntry = verifyWaitlistSelfToken(entry.id, typeof body.k === 'string' ? body.k : '');
+      if (!holdsEntry && entry.player_id && req.headers?.authorization) {
+        const user = await getUser(req, res);
+        holdsEntry = !!(user && String(user.id) === String(entry.player_id));
+      }
+      if (!holdsEntry) {
+        timer.flush();
+        return res.status(403).json({
+          success: false,
+          error: { code: 'FORBIDDEN', message: 'Open Your Waitlist Link To Turn On Alerts For This Entry' },
         });
       }
       authorizedVenueId = rawVenueId;
@@ -171,10 +219,7 @@ export default async function handler(req, res) {
         waitlist_entry_id: waitlistEntryId,
         registered_at: new Date().toISOString(),
       };
-      nextSubs = [record, ...existingSubs.filter((s) => s?.endpoint_hash !== endpointHash)].slice(
-        0,
-        MAX_SUBSCRIPTIONS_PER_VENUE
-      );
+      nextSubs = trimSubscriptions([record, ...existingSubs.filter((s) => s?.endpoint_hash !== endpointHash)]);
     }
 
     const nextDesk = {
