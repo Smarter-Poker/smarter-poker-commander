@@ -7,7 +7,18 @@
  * - Active player sessions with time remaining
  * - Current dealer assignment
  * 
- * No auth required - tablet is unauthenticated.
+ * WHO MAY READ WHAT (2026-12-08). This feed used to say "No auth required"
+ * and answered anyone, for any room named in the query string, with full
+ * player names, member ids, member numbers and dealer employee ids, and it
+ * registered a display row for that room on the way.
+ *   - paired device (x-device-credential, src/lib/commander/deviceCredential.js)
+ *     or signed-in staff (x-staff-session): the room and table come from the
+ *     credential; full table view; the tablet's heartbeat row is written.
+ *   - nobody: the minimized view only ("First L." names, no ids, no tier),
+ *     and NOTHING is written. An unpaired tablet keeps running on that view
+ *     until a staff member pairs it.
+ * No response carries member_number, dealer employee id or skill rating;
+ * member_id goes to staff sessions only.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
@@ -16,6 +27,7 @@ import { businessDayStartISO } from '../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { fetchSeatOnlyPlayers } from '../../../src/lib/commander/tableSeatMirror';
+import { resolveFloorCaller, shortDisplayName } from '../../../src/lib/commander/deviceCredential';
 
 let _supabase = null;
 function getSupabase() {
@@ -25,6 +37,34 @@ function getSupabase() {
         _supabase = createClient(url, key);
     }
     return _supabase;
+}
+
+const VIEW_STAFF = 'staff';
+const VIEW_DEVICE = 'device';
+const VIEW_PUBLIC = 'public';
+
+/**
+ * One seat, shaped for who is asking. The tablet pages render the name, tier,
+ * seat, status and clock; nothing renders member_id or member_number.
+ */
+export function shapePlayerForView(player, view) {
+    if (view === VIEW_STAFF) {
+        const { member_number: _mn, ...staffView } = player;
+        return staffView;
+    }
+    const { member_id: _mid, member_number: _mn, ...deviceView } = player;
+    if (view === VIEW_DEVICE) return deviceView;
+    return {
+        ...deviceView,
+        // No row id for a stranger: a stable per-seat key keeps list rendering steady.
+        session_id: `seat-${player.table_number}-${player.seat_number}`,
+        player_name: shortDisplayName(player.player_name),
+        membership_tier: null,
+    };
+}
+
+function wrongScope(res, code, message) {
+    return res.status(403).json({ success: false, error: { code, message } });
 }
 
 // Only the columns the tablet actually renders, plus the pause/status columns the
@@ -88,13 +128,39 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const { table, venue_id } = req.query;
+      const { table } = req.query;
+      let { venue_id } = req.query;
 
       if (!table) {
           return res.status(400).json({ success: false, error: 'table parameter is required' });
       }
 
-      const tableNum = parseInt(table);
+      const tableNum = parseInt(table, 10);
+      if (!Number.isInteger(tableNum) || tableNum < 1) {
+          return res.status(400).json({ success: false, error: 'Valid Table Number Is Required' });
+      }
+
+      // Who is asking. A refused device credential is told so (it must be
+      // paired again); it is never quietly served as a stranger.
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+          return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      const view = caller.kind === 'staff' ? VIEW_STAFF : caller.kind === 'device' ? VIEW_DEVICE : VIEW_PUBLIC;
+      const trusted = view !== VIEW_PUBLIC;
+      if (trusted) {
+          // The room is the credential's room. A request naming another room
+          // is refused, never answered from the query string.
+          if (venue_id !== undefined && venue_id !== null && venue_id !== ''
+              && String(venue_id) !== String(caller.venue_id)) {
+              return wrongScope(res, 'WRONG_VENUE', 'Table Belongs To A Different Venue');
+          }
+          venue_id = caller.venue_id;
+          if (caller.kind === 'device' && caller.device.kind === 'tablet'
+              && caller.device.table_number !== tableNum) {
+              return wrongScope(res, 'WRONG_TABLE', 'This Tablet Is Paired With A Different Table');
+          }
+      }
 
       try {
           // 1. Get table details
@@ -133,7 +199,9 @@ export default async function handler(req, res) {
           const noRows = { data: null, error: null };
 
           const isTournamentTable = tableData?.mode === 'tournament' && !!tableData?.tournament_id;
-          const heartbeatDeviceId = resolvedVenueId
+          // The display row is a write: only a paired device or a staff
+          // session registers or refreshes it. A stranger's GET writes nothing.
+          const heartbeatDeviceId = trusted && resolvedVenueId
               ? `tablet-${resolvedVenueId}-table-${tableNum}`
               : null;
           const heartbeatMode = heartbeatDeviceId
@@ -142,7 +210,9 @@ export default async function handler(req, res) {
           const heartbeatNow = new Date().toISOString();
           const heartbeatStaleBefore = new Date(Date.now() - HEARTBEAT_MIN_INTERVAL_MS).toISOString();
 
-          const withVenue = (q) => (resolvedVenueId ? q.eq('venue_id', resolvedVenueId) : q);
+          // No room resolved means no room's rows: an unscoped read here would
+          // answer with every room's players at this table number.
+          const withVenue = (q) => (resolvedVenueId ? q.eq('venue_id', resolvedVenueId) : Promise.resolve(noRows));
           const venueTimeZone = resolvedVenueId
               ? await fetchVenueTimeZone(getSupabase(), resolvedVenueId)
               : undefined;
@@ -324,18 +394,12 @@ export default async function handler(req, res) {
               let rotationData = rotationRes.data;
               const rotationError = rotationRes.error;
 
-              // If columns don't exist, try minimal column set
-              if (rotationError && rotationError.message?.includes('does not exist')) {
-                  // Old schema: try without dealer_name and table_number in SELECT
-                  // Note: table_number may not exist as WHERE column either
-                  const { data: fallbackData, error: fallbackErr } = await getSupabase()
-                      .from('commander_dealer_rotations')
-                      .select('id, dealer_id, started_at')
-                      .is('ended_at', null)
-                      .order('started_at', { ascending: false })
-                      .limit(1);
-                  if (fallbackErr) console.error('[dealer/tablet-data] fallback rotation lookup failed:', fallbackErr.message || fallbackErr);
-                  rotationData = fallbackData;
+              // A rotation read that failed shows "No Dealer". The old fallback
+              // re-read the newest open rotation with no room or table filter,
+              // which could put another room's dealer on this tablet.
+              if (rotationError) {
+                  console.warn('[dealer/tablet-data] rotation lookup failed:', rotationError.message || rotationError);
+                  rotationData = null;
               }
 
               const rotation = rotationData?.[0] || null;
@@ -343,11 +407,12 @@ export default async function handler(req, res) {
               if (rotation) {
                   // Fetch dealer details from the correct table
                   let dealerDetails = null;
-                  if (rotation.dealer_id) {
+                  if (rotation.dealer_id && !rotation.dealer_name) {
                       const { data: dealerRow, error: dealerRowErr } = await getSupabase()
                           .from('commander_dealers')
-                          .select('id, name, employee_id, skill_level')
+                          .select('id, name')
                           .eq('id', rotation.dealer_id)
+                          .eq('venue_id', resolvedVenueId)
                           .maybeSingle();
                       if (dealerRowErr) console.error('[dealer/tablet-data] dealer details lookup failed:', dealerRowErr.message || dealerRowErr);
                       dealerDetails = dealerRow;
@@ -355,14 +420,18 @@ export default async function handler(req, res) {
 
                   const dealerName = rotation.dealer_name || dealerDetails?.name || null;
 
-                  dealer = {
-                      id: rotation.dealer_id,
-                      name: dealerName,
-                      employee_id: dealerDetails?.employee_id || null,
-                      skill_level: dealerDetails?.skill_level || null,
-                      started_at: rotation.started_at,
-                      rotation_id: rotation.id
-                  };
+                  // Never the employee id or skill rating: no tablet shows them.
+                  dealer = trusted
+                      ? {
+                          id: rotation.dealer_id,
+                          name: dealerName,
+                          started_at: rotation.started_at,
+                          rotation_id: rotation.id
+                      }
+                      : {
+                          name: dealerName ? shortDisplayName(dealerName, 'Dealer') : null,
+                          started_at: rotation.started_at
+                      };
               }
           } catch (e) {
               console.warn('Dealer rotation query failed:', e.message);
@@ -397,6 +466,7 @@ export default async function handler(req, res) {
           const highHand = rawHighHand
               ? {
                   ...rawHighHand,
+                  player_name: trusted ? rawHighHand.player_name : shortDisplayName(rawHighHand.player_name),
                   notes: stripPaidTag(rawHighHand.notes || ''),
                   hand_description: stripPaidTag(rawHighHand.notes || '') || rawHighHand.hand_rank || '',
               }
@@ -473,8 +543,10 @@ export default async function handler(req, res) {
                       stakes: '',
                       venue_id: resolvedVenueId
                   },
-                  players: allPlayers,
+                  players: allPlayers.map((p) => shapePlayerForView(p, view)),
                   dealer: dealer,
+                  // 'public' tells the tablet it is unpaired and on the minimized view.
+                  access: view,
                   venue_type: venueType,
                   venue_name,
                   promotions,

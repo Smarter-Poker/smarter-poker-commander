@@ -256,6 +256,19 @@ export function verifyWaitlistSelfToken(entryId, token) {
 }
 
 /**
+ * Key material for another signed credential, derived from the one
+ * staff-session secret (2026-12-08, floor device credential in
+ * deviceCredential.js). A labelled HMAC of the secret, so a signature made
+ * for one purpose can never be replayed as another, and there is still exactly
+ * one secret to configure and rotate. Throws when no secret is configured;
+ * callers must treat that as "cannot sign, cannot verify".
+ */
+export function deriveSessionSubkey(label) {
+  if (typeof label !== 'string' || !label) throw new Error('[commander-auth] subkey label required');
+  return crypto.createHmac('sha256', sessionSecret()).update(`subkey|${label}`).digest();
+}
+
+/**
  * Re-sign an OWNER session without touching the database.
  *
  * The full path (check-subscription) verifies the JWT with GoTrue and reads

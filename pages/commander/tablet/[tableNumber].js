@@ -32,6 +32,7 @@ import { apiData, asArray, apiError } from '../../../src/lib/commander/apiShape'
 import { resilientWrite } from '../../../src/lib/commander/resilientWrite';
 import useAppHeaderOffset from '../../../src/hooks/useAppHeaderOffset';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import { deviceCredentialHeaders, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const TableConciergeQueuePanel = dynamic(
     () => import('../../../src/components/commander/floor/TableConciergeQueuePanel'),
@@ -185,6 +186,8 @@ export default function TabletDisplay() {
 
     // PIN-Protected Dealer Mode Switch
     const [pinOpen, setPinOpen] = useState(false);
+    // 'dealer' switches to Dealer Mode after the PIN; 'pair' only pairs this tablet.
+    const [pinPurpose, setPinPurpose] = useState('dealer');
     const [pinValue, setPinValue] = useState('');
     const [pinError, setPinError] = useState('');
     const [pinBusy, setPinBusy] = useState(false);
@@ -206,6 +209,8 @@ export default function TabletDisplay() {
 
     const [fallbackVenueId] = useState(() => getVenueId());
     const venueId = venue || data?.table?.venue_id || fallbackVenueId || '';
+    const venueIdRef = useRef(venueId);
+    useEffect(() => { venueIdRef.current = venueId; }, [venueId]);
 
     const seatTimerStorageKey = tableNumber
         ? `commander_seat_timers_${venueId || 'default'}_t${tableNumber}`
@@ -303,8 +308,16 @@ export default function TabletDisplay() {
             const vidParam = venue || fallbackVenueId || '';
             const url = `/api/commander/dealer/tablet-data?table=${tableNumber}${vidParam ? `&venue_id=${encodeURIComponent(vidParam)}` : ''}`;
             const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-            const res = await fetch(url, fetchOpts);
+            // A paired tablet proves its room and table with its device
+            // credential; an unpaired one gets the minimized view.
+            const credentialVenue = vidParam || venueIdRef.current || '';
+            const res = await fetch(url, { ...fetchOpts, headers: deviceCredentialHeaders(credentialVenue, tableNumber) });
             const json = await res.json().catch(() => ({}));
+            if (isDeviceCredentialRefusal(res.status, json) && getDeviceCredential(credentialVenue, tableNumber)) {
+                // Unpaired by the room or expired: drop it and carry on unpaired.
+                clearDeviceCredential(credentialVenue, tableNumber);
+                return fetchData(signal);
+            }
             if (!res.ok || !json.success) {
                 setError(extractErr(json, 'Failed To Load Table Data'));
                 setLoadError(apiError(res, json, 'Table Display'));
@@ -355,6 +368,20 @@ export default function TabletDisplay() {
             clearInterval(poll);
         };
     }, [router.isReady, tableNumber, fetchData]);
+
+    // Pair this tablet silently when the browser already holds a staff session
+    // for this room (opened from Table Tablets, or a signed-in floor device).
+    useEffect(() => {
+        if (!router.isReady || !tableNumber || !venueId) return undefined;
+        if (getDeviceCredential(venueId, tableNumber)) return undefined;
+        const staffSess = getStaffSession();
+        if (!staffSess) return undefined;
+        let cancelled = false;
+        pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: staffSess, bearer: getToken() })
+            .then((ok) => { if (ok && !cancelled) fetchData(); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [router.isReady, tableNumber, venueId, fetchData]);
 
     // 1-second local clock for drift-free countdowns
     useEffect(() => {
@@ -528,6 +555,7 @@ export default function TabletDisplay() {
                 setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Hand-For-Hand' });
                 setPinValue('');
                 setPinError('');
+                setPinPurpose('dealer');
                 setPinOpen(true);
                 return;
             }
@@ -612,8 +640,17 @@ export default function TabletDisplay() {
             });
             const json = await res.json().catch(() => ({}));
             if (res.ok && json.success && apiData(json).staff) {
+                // Any staff PIN entered on this tablet pairs it with its table.
+                const paired = await pairDevice({ venueId, tableNumber: Number(tableNumber), staffSession: apiData(json).staff });
                 setPinOpen(false);
                 setPinValue('');
+                if (pinPurpose === 'pair') {
+                    setToastMsg(paired
+                        ? { type: 'success', text: 'Tablet Paired With This Table' }
+                        : { type: 'error', text: 'Could Not Pair This Tablet - Try Again' });
+                    fetchData();
+                    return;
+                }
                 router.push(`/commander/dealer/${tableNumber}`);
             } else {
                 setPinError(extractErr(json, 'Invalid Staff PIN'));
@@ -729,6 +766,7 @@ export default function TabletDisplay() {
                 setToastMsg({ type: 'error', text: 'Enter Staff PIN To Update Table House Rules' });
                 setPinValue('');
                 setPinError('');
+                setPinPurpose('dealer');
                 setPinOpen(true);
                 return;
             }
@@ -983,7 +1021,7 @@ export default function TabletDisplay() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => { setPinValue(''); setPinError(''); setPinOpen(true); }}
+                        onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('dealer'); setPinOpen(true); }}
                         aria-label="Switch To Dealer Mode"
                         title="Switch To Dealer Mode (PIN Required)"
                         style={{
@@ -995,6 +1033,22 @@ export default function TabletDisplay() {
                     >
                         <Lock size={14} /> Dealer
                     </button>
+                    {data?.access === 'public' && (
+                        <button
+                            type="button"
+                            onClick={() => { setPinValue(''); setPinError(''); setPinPurpose('pair'); setPinOpen(true); }}
+                            aria-label="Pair This Tablet"
+                            title="This Tablet Is Not Paired - Names Are Shortened Until A Staff PIN Pairs It"
+                            style={{
+                                padding: '8px 12px', borderRadius: 10,
+                                background: 'rgba(10,24,41,0.88)', border: '1px solid #22D3EE',
+                                color: '#22D3EE', fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                                display: 'flex', alignItems: 'center', gap: 6
+                            }}
+                        >
+                            <Lock size={14} /> Pair Tablet
+                        </button>
+                    )}
                 </div>
 
                 {/* ── Tournament header (tournament tables only) ─────────── */}
@@ -1625,7 +1679,7 @@ export default function TabletDisplay() {
                         <div onClick={e => e.stopPropagation()} style={{ background: '#0A1829', border: '2px solid #445E77', borderRadius: 18, padding: 24, width: '100%', maxWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
                             <div style={{ textAlign: 'center' }}>
                                 <Lock size={28} color="#86DAFF" style={{ margin: '0 auto 8px' }} />
-                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>Switch To Dealer Mode</h3>
+                                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: '#F2F7FF' }}>{pinPurpose === 'pair' ? 'Pair This Tablet' : 'Switch To Dealer Mode'}</h3>
                                 <p style={{ margin: '4px 0 0', fontSize: 12, color: '#BDD0E2' }}>Enter Staff 4-Digit PIN</p>
                             </div>
                             <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
