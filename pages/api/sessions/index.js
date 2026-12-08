@@ -10,6 +10,7 @@ import { captureException } from '../../../src/lib/commander/errorMonitoring';
 import { verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -131,6 +132,10 @@ async function handlePost(req, res, staff, user) {
         error: { code: 'VALIDATION_ERROR', message: 'venue_id is required' }
       });
     }
+
+    // 2026-12-08: a staff session checked a player in at whatever room the
+    // request named. Staff create sessions in their own room only.
+    if (staff && denyCrossVenue(res, staff, { venue_id }, 'Venue')) return;
 
     if (isSelfService) {
       player_id = user.id; // ignore any client-supplied player_id

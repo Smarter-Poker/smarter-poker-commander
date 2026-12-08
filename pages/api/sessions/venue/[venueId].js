@@ -8,6 +8,7 @@ import { captureException } from '../../../../src/lib/commander/errorMonitoring'
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -47,13 +48,8 @@ export default async function handler(req, res) {
       });
     }
 
-    if (_authResult.venue_id !== undefined && _authResult.venue_id !== null
-        && String(_authResult.venue_id) !== String(venueId)) {
-      return res.status(403).json({
-        success: false,
-        error: { code: 'FORBIDDEN', message: 'You Are Not Staff At This Venue' }
-      });
-    }
+    // 2026-12-08 (F3.10): the shared fail-closed check.
+    if (denyCrossVenue(res, _authResult, { venue_id: venueId }, 'Venue')) return;
 
     try {
       const { status = 'active', limit = 100 } = req.query;

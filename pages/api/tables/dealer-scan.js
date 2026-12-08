@@ -4,7 +4,8 @@
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
-import { guardWriteStaff } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 
 let _supabase = null;
@@ -17,7 +18,7 @@ function getSupabase() {
     return _supabase;
 }
 
-// Auth: STAFF_WRITE - requires manager or owner role
+// Auth: a staff session or a paired device credential; the room is the caller's room.
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -26,20 +27,43 @@ export default async function handler(req, res) {
     }
 
 
-    // Auth guard
-    if (['POST','PUT','PATCH','DELETE'].includes(req.method)) {
-      const _staff = await guardWriteStaff(req, res);
-      if (!_staff) return;
-    }
-
       if (req.method !== 'POST') {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
+      // 2026-12-08 (security wave F3.8): the room used to come from the
+      // request body and was never compared to the caller. It now comes from
+      // the caller: a staff session, or a device credential paired with the
+      // room (a table tablet may assign the dealer at its own table only).
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+          return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind === 'none') {
+          const authError = caller.staffError
+              || { status: 401, code: 'AUTH_REQUIRED', message: 'Staff Authentication Required' };
+          return res.status(authError.status || 401).json({ success: false, error: authError });
+      }
+
       try {
-          const { venue_id, qr_code, table_number, game_id } = req.body || {};
-          if (!venue_id || !qr_code) {
-              return res.status(400).json({ success: false, error: 'venue_id and qr_code required' });
+          const { venue_id: bodyVenueId, qr_code, game_id } = req.body || {};
+          let { table_number } = req.body || {};
+          const venue_id = caller.venue_id;
+          // A request that names another room is refused, not silently re-pointed.
+          if (bodyVenueId !== undefined && bodyVenueId !== null && bodyVenueId !== ''
+              && denyCrossVenue(res, { venue_id }, { venue_id: bodyVenueId }, 'Table')) return;
+          if (!qr_code) {
+              return res.status(400).json({ success: false, error: 'QR Code Is Required' });
+          }
+          if (caller.kind === 'device' && caller.device.kind === 'tablet') {
+              if (game_id || (table_number !== undefined && table_number !== null && table_number !== ''
+                  && Number(table_number) !== caller.device.table_number)) {
+                  return res.status(403).json({
+                      success: false,
+                      error: { code: 'WRONG_TABLE', message: 'This Tablet Is Paired With A Different Table' }
+                  });
+              }
+              table_number = caller.device.table_number;
           }
 
           // Look up dealer by QR code
@@ -69,6 +93,7 @@ export default async function handler(req, res) {
                       .from('commander_staff')
                       .select('id, display_name, role, venue_id')
                       .eq('member_id', memberList[0].id)
+                      .eq('venue_id', venue_id)
                       .eq('is_active', true)
                       .limit(1);
                   if (linkedStaffErr) throw linkedStaffErr;
