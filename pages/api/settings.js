@@ -17,6 +17,7 @@ import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { hasRole, MANAGER_ROLES, WAITLIST_ROLES } from '../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { normalizeGameRateOverrides, clearVenueSettingsCache } from '../../src/lib/commander/venueSettings';
+import { markNoVenueChange } from '../../src/lib/commander/venuePush';
 import {
   VENUE_PROFILE_SELECT,
   ALLOWED_VENUE_PROFILE_FIELDS,
@@ -332,6 +333,27 @@ export function interestListOnlyUpdate(updates) {
     .filter(Boolean))].slice(0, 60);
 }
 
+function stableJson(value) {
+  if (value === undefined) return 'null';
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  return `{${Object.keys(value).sort().filter((k) => value[k] !== undefined)
+    .map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`).join(',')}}`;
+}
+
+/**
+ * The settings columns this save would actually change against the stored row.
+ * A save that changes nothing writes nothing, records no audit entry and tells
+ * no screen to refetch (2026-12-08: the hourly sign-in probe's unchanged
+ * room_open save was logged as an owner settings change on a real room three
+ * times an hour). Unsure comparisons count as changed, so a real edit is never
+ * skipped.
+ */
+export function changedSettingsKeys(existingRow, filtered) {
+  if (!existingRow || typeof existingRow !== 'object') return Object.keys(filtered || {});
+  return Object.keys(filtered || {}).filter((k) => stableJson(existingRow[k]) !== stableJson(filtered[k]));
+}
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -485,17 +507,17 @@ export default async function handler(req, res) {
         }
 
         // Persist Table Captain extended settings safely inside desk_customization.tc_config
+        const { data: existingRow, error: existingErr } = await supabase
+          .from('commander_venue_settings')
+          .select('*')
+          .eq('venue_id', staff.venue_id)
+          .maybeSingle();
+        if (existingErr) {
+          return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
+        }
+
         const hasExtended = EXTENDED_CONFIG_KEYS.some((k) => updates[k] !== undefined) || updates.clear_kiosk_exit_pin === true;
         if (hasExtended || filtered.desk_customization !== undefined) {
-          const { data: existingRow, error: existingErr } = await supabase
-            .from('commander_venue_settings')
-            .select('desk_customization')
-            .eq('venue_id', staff.venue_id)
-            .maybeSingle();
-          if (existingErr) {
-            return res.status(500).json({ success: false, error: 'Failed To Load Existing Settings' });
-          }
-
           const currentDesk =
             existingRow?.desk_customization && typeof existingRow.desk_customization === 'object'
               ? { ...existingRow.desk_customization }
@@ -563,6 +585,19 @@ export default async function handler(req, res) {
             ...incomingDeskColors,
             tc_config: nextTcConfig,
           };
+        }
+
+        const venueProfileRequested = Boolean(
+          updates.venue_profile && typeof updates.venue_profile === 'object'
+          && Object.keys(normalizeVenueProfilePatch(updates.venue_profile)).length > 0
+        );
+        if (existingRow && !venueProfileRequested && changedSettingsKeys(existingRow, filtered).length === 0) {
+          markNoVenueChange(res);
+          return res.status(200).json({
+            success: true,
+            unchanged: true,
+            data: settingsForRole(hydrateExtendedSettings(existingRow), staff),
+          });
         }
 
         const { data, error } = await supabase
