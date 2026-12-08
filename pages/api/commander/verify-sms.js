@@ -14,6 +14,8 @@
 import crypto from 'crypto';
 import twilio from 'twilio';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
+import { createClient } from '../../../src/lib/supabaseServerClient';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 import { smsStatusCallbackUrl } from '../../../src/lib/commander/smsSafety';
 
 const SMS_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
@@ -131,6 +133,57 @@ async function checkPreludeOtp(apiKey, formattedPhone, cleanCode) {
   };
 }
 
+// Durable send limits (Postgres, fn_rate_limit_hit). Per number: the same 3
+// per 10 minutes the in-memory limit states. Per caller address: 10 an hour,
+// which a room registering several staff phones from one connection stays
+// under and a script walking a number range does not.
+export const SMS_SEND_LIMITS = Object.freeze({
+  phone: { endpoint: 'commander/verify-sms:send:phone', max: 3, windowMinutes: 10, lockoutMinutes: 10 },
+  address: { endpoint: 'commander/verify-sms:send:address', max: 10, windowMinutes: 60, lockoutMinutes: 60 },
+});
+
+let _limiterClient = null;
+function limiterClient() {
+  if (!_limiterClient) {
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
+    _limiterClient = createClient(url, requireServiceRoleKey('commander/verify-sms'));
+  }
+  return _limiterClient;
+}
+
+/** { ok: true } | { ok: false, retry } | { unavailable: true } */
+async function durableSendLimit(req, formattedPhone) {
+  const fwd = req.headers?.['x-forwarded-for'];
+  const address = (typeof fwd === 'string' && fwd.split(',')[0].trim()) || req.socket?.remoteAddress || 'unknown';
+  const phoneKey = crypto.createHash('sha256').update(`sms-send|${formattedPhone}`).digest('hex').slice(0, 32);
+  try {
+    const client = limiterClient();
+    const checks = [
+      ['phone', phoneKey, SMS_SEND_LIMITS.phone],
+      ['address', address, SMS_SEND_LIMITS.address],
+    ];
+    let worst = 0;
+    for (const [kind, identifier, limit] of checks) {
+      const { data, error } = await client.rpc('fn_rate_limit_hit', {
+        p_identifier: `${kind}:${identifier}`,
+        p_endpoint: limit.endpoint,
+        p_max_requests: limit.max,
+        p_window_minutes: limit.windowMinutes,
+        p_lockout_minutes: limit.lockoutMinutes,
+      });
+      if (error || !data || typeof data.allowed !== 'boolean') {
+        console.error('[verify-sms] send limiter unavailable:', error?.message || error || 'no answer');
+        return { unavailable: true };
+      }
+      if (data.allowed === false) worst = Math.max(worst, Number(data.retry_after) || limit.lockoutMinutes * 60);
+    }
+    return worst > 0 ? { ok: false, retry: worst } : { ok: true };
+  } catch (e) {
+    console.error('[verify-sms] send limiter unavailable:', e?.message || e);
+    return { unavailable: true };
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'private, no-store');
 
@@ -163,6 +216,22 @@ export default async function handler(req, res) {
       // Additional per-phone throttle to prevent SMS toll pumping
       if (!applyRateLimit(req, res, { max: 3, windowMs: 10 * 60_000, scope: `:sms-send:${formattedPhone}` })) {
         return;
+      }
+
+      // 2026-12-08 (wave 2): the limits above live in one server instance's
+      // memory, so they reset on every deploy and are multiplied by however
+      // many instances are warm. This route sends a paid text message to any
+      // number for anyone, which is what SMS-pumping fraud looks for. The
+      // same limits are now also counted in the database, per phone number
+      // and per caller address, and a limiter that cannot answer refuses.
+      const durable = await durableSendLimit(req, formattedPhone);
+      if (durable.unavailable) {
+        res.setHeader('Retry-After', 30);
+        return res.status(503).json({ error: 'SMS Verification Service Is Unavailable.' });
+      }
+      if (!durable.ok) {
+        res.setHeader('Retry-After', durable.retry);
+        return res.status(429).json({ error: 'Too Many Verification Requests. Please Try Again Later.' });
       }
 
       const preludeApiKey = getPreludeApiKey();
