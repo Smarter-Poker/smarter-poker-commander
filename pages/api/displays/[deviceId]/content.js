@@ -10,6 +10,27 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { businessDayStartISO } from '../../../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone';
 import { comparableHandScore, stripPaidTag } from '../../../../src/lib/commander/handScore';
+import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { isSameVenue } from '../../../../src/lib/commander/venueScope';
+import { readVenueListing } from '../../../../src/lib/commander/listedVenue';
+
+// What a caller with no staff session and no paired-device credential never
+// receives (2026-12-08): database row ids, account ids and member photos.
+const PUBLIC_VIEW_DROPPED_KEYS = new Set(['id', 'display_id', 'player_id', 'member_id', 'avatar', 'avatar_url', 'photo_url']);
+
+/** Deep copy of `value` without the keys a public lobby screen has no use for. */
+export function publicDisplayView(value) {
+  if (Array.isArray(value)) return value.map(publicDisplayView);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (PUBLIC_VIEW_DROPPED_KEYS.has(k)) continue;
+      out[k] = publicDisplayView(v);
+    }
+    return out;
+  }
+  return value;
+}
 
 let _supabase = null;
 function getSupabase() {
@@ -34,8 +55,27 @@ export default async function handler(req, res) {
     }
 
     const { deviceId, screen } = req.query;
+    if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 128) {
+      return res.status(400).json({
+        success: false,
+        error: { code: 'BAD_REQUEST', message: 'Device ID Is Required' }
+      });
+    }
 
     try {
+      // 2026-12-08 (wave 2): a table tablet's device id is
+      // `tablet-<room>-table-<n>`, so the id proves nothing. Who is asking is
+      // decided by a staff session or a paired floor device credential:
+      //   - same-room staff or device: the full screen payload, as before;
+      //   - staff or device of another room: refused;
+      //   - nobody: the public lobby view only (already "First L." names; no
+      //     row ids, account ids or photos), and only for a listed room.
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+        return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      const trusted = caller.kind === 'staff' || caller.kind === 'device';
+
       // Get display config
       const { data: display, error: displayError } = await getSupabase()
         .from('commander_table_displays')
@@ -48,6 +88,31 @@ export default async function handler(req, res) {
           success: false,
           error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
         });
+      }
+
+      if (trusted && !isSameVenue(caller, display)) {
+        return res.status(403).json({
+          success: false,
+          error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' }
+        });
+      }
+
+      if (!trusted) {
+        // A hidden (unlisted) room has no public screens, exactly like its
+        // public waiting list. A failed lookup is "could not tell": refuse.
+        const listing = await readVenueListing(getSupabase(), display.venue_id);
+        if (listing.error) {
+          return res.status(503).json({
+            success: false,
+            error: { code: 'UPSTREAM_UNAVAILABLE', message: 'Display Lookup Is Temporarily Unavailable. Try Again Shortly.' }
+          });
+        }
+        if (!listing.listed) {
+          return res.status(404).json({
+            success: false,
+            error: { code: 'NOT_FOUND', message: 'Display Not Registered' }
+          });
+        }
       }
 
       // 2026-07-25 audit fix: removed the per-request last_heartbeat write -
@@ -90,18 +155,21 @@ export default async function handler(req, res) {
           break;
       }
 
+      const data = {
+        display_id: display.id,
+        screen: currentScreen,
+        rotation_screens: display.rotation_screens,
+        rotation_interval: display.rotation_interval,
+        venue_id: display.venue_id,
+        table: display.commander_tables,
+        content,
+        timestamp: new Date().toISOString()
+      };
+
       return res.status(200).json({
         success: true,
-        data: {
-          display_id: display.id,
-          screen: currentScreen,
-          rotation_screens: display.rotation_screens,
-          rotation_interval: display.rotation_interval,
-          venue_id: display.venue_id,
-          table: display.commander_tables,
-          content,
-          timestamp: new Date().toISOString()
-        }
+        access: trusted ? caller.kind : 'public',
+        data: trusted ? data : publicDisplayView(data)
       });
     } catch (error) {
       console.warn('Display content error:', error);

@@ -3,14 +3,17 @@
  * POST /api/commander/displays/heartbeat
  *
  * Tablets ping this every 30s so the admin knows which are online.
- * 2026-07-25 audit fix: no longer auto-registers devices - an unauthenticated
- * endpoint must not create display rows for arbitrary venues. Registration
+ * 2026-07-25 audit fix: no longer auto-registers devices. Registration
  * happens via the authenticated displays API; this endpoint only updates
  * existing rows.
+ * 2026-12-08: requires a staff session or a paired floor device credential
+ * (src/lib/commander/deviceCredential.js); the room is the caller's.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { isSameVenue } from '../../../src/lib/commander/venueScope';
 
 let _supabase = null;
 function getSupabase() {
@@ -33,10 +36,35 @@ export default async function handler(req, res) {
           return res.status(405).json({ success: false, error: 'Method Not Allowed' });
       }
 
-      const { table_number, device_id: rawDeviceId, venue_id } = req.body || {};
+      // 2026-12-08 (wave 2): this write was open to anyone. The device id of a
+      // table tablet is `tablet-<room>-table-<n>`, so a stranger could mark any
+      // room's tablets and TVs online. A heartbeat is now accepted only from a
+      // signed-in staff session or a paired floor device, and the room is the
+      // caller's, never the request's.
+      const caller = await resolveFloorCaller(req, getSupabase());
+      if (caller.kind === 'error') {
+          return res.status(caller.error.status).json({ success: false, error: caller.error });
+      }
+      if (caller.kind !== 'staff' && caller.kind !== 'device') {
+          return res.status(401).json({
+              success: false,
+              error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' }
+          });
+      }
+      const venue_id = caller.venue_id;
 
-      if ((!table_number && !rawDeviceId) || !venue_id) {
-          return res.status(400).json({ success: false, error: 'Table Number Or Device ID And Venue ID Are Required' });
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { table_number, device_id: rawDeviceId, venue_id: bodyVenueId } = body;
+
+      if (!table_number && !rawDeviceId) {
+          return res.status(400).json({ success: false, error: 'Table Number Or Device ID Is Required' });
+      }
+      if (bodyVenueId !== undefined && bodyVenueId !== null && bodyVenueId !== ''
+          && !isSameVenue({ venue_id }, { venue_id: bodyVenueId })) {
+          return res.status(403).json({
+              success: false,
+              error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' }
+          });
       }
 
       let deviceId = '';
@@ -50,6 +78,15 @@ export default async function handler(req, res) {
           }
           // Deterministic device_id from venue + table (matches registration)
           deviceId = `tablet-${venue_id}-table-${tableNum}`;
+      }
+
+      // A table tablet's credential is bound to one table: it reports itself only.
+      if (caller.kind === 'device' && caller.device.kind === 'tablet'
+          && deviceId !== `tablet-${venue_id}-table-${caller.device.table_number}`) {
+          return res.status(403).json({
+              success: false,
+              error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
+          });
       }
 
       try {
