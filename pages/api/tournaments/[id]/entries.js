@@ -21,15 +21,8 @@ import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
 import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
+import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 
-function publicAlias(name) {
-  const n = (name || '').trim();
-  if (!n) return 'Player';
-  const parts = n.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0];
-  const lastInitial = parts[parts.length - 1][0];
-  return `${parts[0]} ${lastInitial.toUpperCase()}.`;
-}
 
 // Display play-level number (1-indexed, skipping interleaved is_break rows)
 function displayPlayLevelNumber(blindStructure, currentLevelIdx) {

@@ -1,0 +1,5 @@
+# 2026-12-08 Chip-Count Playback And The Signed-In Player Flow Smoke
+
+- **Chip-count Playback.** `commander_tournament_chip_history` (Club Arena migration `20261208183000`) gets one row for every stack change, written by an AFTER INSERT/UPDATE OF `current_chips` trigger on `commander_tournament_entries`, so no route can skip it and no job rebuilds it. `GET /api/commander/tournaments/[id]/chip-history` serves it with the entries list's redaction (`src/lib/commander/publicAlias.js`, now the one copy). `ChipPlaybackChart` draws it on the public event page (top 10) and TD Chips (top 20), with Play and a scrubber that replays standings. It refetches when a stack changes, not on a timer. Law: `tests/unit/chipPlayback.law.test.js`.
+- **Signed-in player flow.** `scripts/smoke/player-waitlist-flow.mjs`, run by the dispatch-only `player-flow-smoke.yml` with the service identity: sign in, join remotely, status page with a live wait, I Have Arrived, arrival recorded, leave, sign out (local).
+- Player flow smoke run 48130978419 on 2026-12-08: all eight steps passed in production (QA room 3708, enabled only for the run).

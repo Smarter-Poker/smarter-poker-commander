@@ -25,7 +25,7 @@ Status words:
 | Registration, re-entry, rebuys, add-ons | Built | Re-entry finishing places fixed (Wave 2). |
 | Bounties, PKO and mystery bounties | Built | Knockouts paid $0 until Wave 2I. |
 | Chip counts | Built | Shown on the public event page. |
-| Chip-count "Playback" graph | Not built | A PokerAtlas Tour broadcast feature, not a Table Captain room module. Chip counts are stored as the current stack only; a history graph needs a new history table fed by a database trigger, applied through the Club Arena migration window. |
+| Chip-count "Playback" graph | Built | Every stack change is recorded by the database in the same statement (`commander_tournament_chip_history`, trigger on `current_chips`). The public event page and TD Chips draw one line per player with Play and a scrubber that replays the standings at any moment (`/api/commander/tournaments/[id]/chip-history`, public names redacted like the entries list). (2026-12-08) |
 | Payouts and deals | Built | Day 2 prize pool and deal calculator fixed (Wave 2I). |
 | Redraws | Built | Final-table and flight-merge redraws, published live on the TV Seating Chart (`/commander/tournaments/[id]/seating-display`) by table and by name. |
 | Player database | Built | |
@@ -39,7 +39,7 @@ Status words:
 | Staff IDs, PINs and roles | Built | Checked role by role, including the manager PIN override. |
 | Audit log | Built | Since 2026-12-08, saves that change nothing are no longer logged. |
 | Table tablets, dealer buttons, kiosk, TV boards | Built, unproven | Every screen opens and works in a browser; none has been tried on real hardware. |
-| Text messages (seat ready, replies) | Built, unproven | No Twilio account or number exists on any project. |
+| Text messages (seat ready, replies) | Built, unproven | No Twilio number is configured; verification codes use Prelude. |
 | Time billing (seat rental) | Built, better | Table Captain has nothing public here. |
 
 ## Player side (smarter.poker, where PokerAtlas is strongest)
@@ -47,8 +47,8 @@ Status words:
 | PokerAtlas feature | smarter.poker | Notes |
 |---|---|---|
 | Live "games running" per room | Built | Listed rooms, today only. |
-| Join a waitlist before arriving | Built, unproven | The signed-in player path has never run: there is no test player account, and the owner's own account is not used. |
-| "I have arrived" check-in | Built, unproven | Arrive button on the waitlist status page; same gap as the row above. |
+| Join a waitlist before arriving | Built, proven | Run end to end in production on 2026-12-08 with the service identity (`player-flow-smoke.yml`, run 48130978419): sign in, remote join, status page with a live 15-minute wait, leave. |
+| "I have arrived" check-in | Built, proven | Same run: I Have Arrived recorded `checked_in_at` on the entry. |
 | Seat-ready push alerts | Built, unproven | Sends correctly; never received on a real phone. |
 | Public clock, structure, chip counts and payouts | Built | Public tournament page. |
 | Waitlist aliases | Built, better | Free (a paid PRO perk on PokerAtlas). |
@@ -58,10 +58,10 @@ Status words:
 
 ## Left, and what each one needs
 
-1. **Text messages**: a Twilio account and number. Only the owner can create one.
+1. **Text messages**: verification codes go through Prelude (configured in production). Seat-ready and reply texts still need a Twilio number or a Prelude transactional template; web push alerts work without either.
 2. **Real $1 first-month payment**: one real card checkout.
-3. **Signed-in player flows** (remote join, Arrive) and **Promo Codes "Load 25 Pre-Made"**: a dedicated test player account and a test owner account.
+3. **Promo Codes "Load 25 Pre-Made"**: an owner account signed in on a real room (the route is wired: `/api/promo/*` rewrites to the World Hub and answers 401 without one).
 4. **Hardware and phone push**: a person with a printer, a card reader, a tablet and a phone (`docs/runbooks/`).
 5. **Compliance review**: a gaming attorney or experienced cage manager (`docs/runbooks/`).
 6. **Wallet pass**: Apple and Google wallet signing accounts.
-7. **Build when wanted**: a chip-count Playback graph (needs a migration-window change), a casino patron/POS link (needs a named casino system to connect to).
+7. **Build when wanted**: a casino patron/POS link (needs a named casino system to connect to).
