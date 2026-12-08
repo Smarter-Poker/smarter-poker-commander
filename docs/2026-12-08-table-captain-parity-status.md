@@ -19,17 +19,17 @@ Status words:
 | Must-move and feeder games | Built | Decline fixed in Phase 2. |
 | Break a cash table and move players | Built | Wave 2 A22. |
 | Tournament scheduling | Built | |
-| "Copy Days" recurring schedule | Partial | One event can be copied to up to 12 dates or every N days. There is no "copy this whole day's schedule to next week" action. |
+| "Copy Days" recurring schedule | Built | "Copy A Day" on the Tournaments screen copies every event of one day to another day, once, daily or weekly (up to 14 days), at the same venue times. Repeats are skipped, never duplicated. Single events can still be copied to up to 12 dates. (2026-12-08) |
 | Blind structure builder | Built | |
 | Live tournament clock | Built | Moves to the next level on its own, with no lost time. |
 | Registration, re-entry, rebuys, add-ons | Built | Re-entry finishing places fixed (Wave 2). |
 | Bounties, PKO and mystery bounties | Built | Knockouts paid $0 until Wave 2I. |
 | Chip counts | Built | Shown on the public event page. |
-| Chip-count "Playback" graph | Not built | |
+| Chip-count "Playback" graph | Not built | A PokerAtlas Tour broadcast feature, not a Table Captain room module. Chip counts are stored as the current stack only; a history graph needs a new history table fed by a database trigger, applied through the Club Arena migration window. |
 | Payouts and deals | Built | Day 2 prize pool and deal calculator fixed (Wave 2I). |
-| Redraws | Partial | Final-table and flight-merge redraws exist. There is no TV "redraw ceremony" screen. |
+| Redraws | Built | Final-table and flight-merge redraws, published live on the TV Seating Chart (`/commander/tournaments/[id]/seating-display`) by table and by name. |
 | Player database | Built | |
-| Digital player card | Partial | A member QR card works. The "wallet pass" downloads a JSON file that no phone wallet accepts, though the screen says "Apple & Google Wallet Format". A real pass needs an Apple Pass Type ID certificate and a Google Wallet issuer account. |
+| Digital player card | Partial | The member QR card works (print station and cashier). The wallet section now says "Phone Wallet Signing Not Set Up" and "Issue Pass Record" instead of claiming an Apple/Google format (2026-12-08). A real phone wallet pass needs an Apple Pass Type ID certificate and a Google Wallet issuer account. |
 | Loyalty across venues | Built, better | One smarter.poker profile across all rooms. |
 | Promotions | Built | |
 | Virtual Drawings | Built | Fair, recorded random draw (Wave 2E). |
@@ -63,5 +63,5 @@ Status words:
 3. **Signed-in player flows** (remote join, Arrive) and **Promo Codes "Load 25 Pre-Made"**: a dedicated test player account and a test owner account.
 4. **Hardware and phone push**: a person with a printer, a card reader, a tablet and a phone (`docs/runbooks/`).
 5. **Compliance review**: a gaming attorney or experienced cage manager (`docs/runbooks/`).
-6. **Wallet pass**: Apple and Google wallet signing accounts. Until then the screen should not claim Apple/Google format.
-7. **Build when wanted**: a "copy this day" schedule action, a chip-count Playback graph, a TV redraw screen, a casino patron/POS link.
+6. **Wallet pass**: Apple and Google wallet signing accounts.
+7. **Build when wanted**: a chip-count Playback graph (needs a migration-window change), a casino patron/POS link (needs a named casino system to connect to).

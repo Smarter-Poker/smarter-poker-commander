@@ -34,6 +34,7 @@ export function isBountyFormat(type) {
 }
 
 const UnfinishedEventsBanner = dynamic(() => import('../../../src/components/commander/tournaments/UnfinishedEventsBanner'), { ssr: false });
+const CopyDayModal = dynamic(() => import('../../../src/components/commander/tournaments/CopyDayModal'), { ssr: false });
 
 /* ─── Status Config ─────────────────────────────────────────── */
 const STATUS_CONFIG = {
@@ -180,6 +181,7 @@ export default function CommanderTournamentsPage() {
 
   // Clone modal state
   const [cloneModal, setCloneModal] = useState(null);
+  const [copyDayOpen, setCopyDayOpen] = useState(false);
   const [cloneStart, setCloneStart] = useState('');
   const [cloneName, setCloneName] = useState('');
   const [cloneFlight, setCloneFlight] = useState('');
@@ -568,6 +570,12 @@ export default function CommanderTournamentsPage() {
               style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
             >
               <Sparkles size={15} /> From Template
+            </button>
+            <button
+              onClick={() => setCopyDayOpen(true)}
+              style={{ padding: '8px 14px', borderRadius: 10, background: '#132A42', border: '1px solid #2A4560', color: '#86DAFF', fontSize: 13, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+            >
+              <Calendar size={15} /> Copy A Day
             </button>
             <button
               onClick={() => setShowCreate(true)}
@@ -1132,6 +1140,19 @@ export default function CommanderTournamentsPage() {
             )}
           </div>
         </div>
+      )}
+
+      {copyDayOpen && (
+        <CopyDayModal
+          today={businessToday}
+          onClose={() => setCopyDayOpen(false)}
+          onDone={(text) => {
+            setCopyDayOpen(false);
+            setToast({ type: 'success', text });
+            broadcastChange('tournaments');
+            fetchTournaments(true);
+          }}
+        />
       )}
 
       {/* ── Clone Tournament Modal ── */}

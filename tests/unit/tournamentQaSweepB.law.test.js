@@ -23,7 +23,8 @@ function extractFunction(src, name) {
 }
 
 describe('copying a multi-day flight keeps it in its event', () => {
-  const src = read('pages/api/tournaments/[id]/clone.js');
+  // Moved to the shared copy library on 2026-12-08 (clone + copy-day use it).
+  const src = read('src/lib/commander/tournamentClone.js');
   const flightLinkForClone = extractFunction(src, 'flightLinkForClone');
   const day2 = { scheduled_start: '2026-12-20T01:00:00Z' };
   const flight = { is_multi_day: true, current_day: 1, parent_tournament_id: 'p1', flight_label: 'Day 1A' };
@@ -44,7 +45,8 @@ describe('copying a multi-day flight keeps it in its event', () => {
   });
 
   it('is applied to every inserted copy and the modal offers a flight label', () => {
-    expect(src).toMatch(/\.\.\.flightLinkForClone\(source, parentEvent, startAt, cloneFlightLabel\)/);
+    expect(src).toMatch(/\.\.\.flightLinkForClone\(source, parentEvent, startAt, flightLabel\)/);
+    expect(read('pages/api/tournaments/[id]/clone.js')).toMatch(/buildCloneRows\(source, targetDates, \{[\s\S]*?flightLabel: cloneFlightLabel/);
     const page = read('pages/commander/tournaments/index.js');
     expect(page).toMatch(/body\.flight_label = cloneFlight\.trim\(\)/);
   });
