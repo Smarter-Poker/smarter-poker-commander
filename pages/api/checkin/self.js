@@ -1,17 +1,32 @@
 /**
- * Public Player Self-Check-In API
+ * Player Self-Check-In API
  * POST /api/checkin/self  { code }
  *
- * 2026-07-25 audit fix: the QR self-check-in page (/commander/check-in/[code])
- * previously called the staff-guarded /api/commander/dealer/scan and always
- * 401'd (players have no staff session). This endpoint is intentionally
- * PUBLIC (the QR code IS the authentication), IP rate-limited, and returns
- * only the minimum the page needs - no member PII beyond first name.
+ * WHO MAY ASK FOR WHAT (2026-12-08, security wave F3.5). This route used to
+ * accept a bare member number or phone number as the credential and answered
+ * with the member's balances and a signed capability for each of their
+ * waitlist spots. Member numbers and phone numbers are not secrets.
+ *
+ *   floor caller  - a staff session or a paired device credential (a kiosk in
+ *                   the room): may look a member of ITS OWN room up by card QR,
+ *                   member number or phone; full answer.
+ *   the member    - a signed-in Smarter.Poker session whose account is the
+ *                   member's linked account, presenting the card QR: full answer.
+ *   card QR only  - the secret printed on the member's card (CMD-<room>-<code>),
+ *                   no sign-in: the status view only. Never balances, never
+ *                   waitlist entry ids or capabilities.
+ *   anything else - refused (401). A member number or phone number from a
+ *                   caller with no credential is not looked up at all.
+ *
+ * Wrong card codes are counted per room in the shared limiter
+ * (fn_rate_limit_hit), and that check fails CLOSED: if the limiter cannot be
+ * read, the no-sign-in path is refused.
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
-import { signWaitlistSelfToken } from '../../../src/lib/commander/auth';
+import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
+import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
 
 let _supabase = null;
 function getSupabase() {
@@ -27,7 +42,51 @@ function getSupabase() {
 // 30s - without this window every poll would inflate visit counts).
 const CHECKIN_DEDUP_MS = 6 * 60 * 60 * 1000; // 6 hours
 
-// Auth: PUBLIC - QR code is the credential; IP rate-limited.
+// The card secret every member row is created with: CMD-<room id>-<code>
+// (members/index.js, members/import.js, kiosk/member-signup.js).
+const CARD_QR = /^CMD-(\d{1,10})-([A-Za-z0-9]{6,64})$/i;
+
+// Wrong card codes, counted per room across every instance (the same limiter
+// and call shape staff/verify-pin.js uses for its per-room failure throttle).
+const MISS_ENDPOINT = 'checkin/self:fail';
+const MISS_MAX = 30;
+const MISS_WINDOW_MINUTES = 5;
+const MISS_LOCKOUT_MINUTES = 5;
+
+/** Seconds the room's no-sign-in check-in is locked for, or null when that cannot be read. */
+async function cardLockoutSeconds(venueId) {
+  try {
+    const { data, error } = await getSupabase().rpc('fn_rate_limit_blocked', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: MISS_ENDPOINT,
+      p_identifier_type: 'venue',
+    });
+    if (error) return null;
+    const seconds = Number(data);
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function recordCardMiss(venueId) {
+  try {
+    const { error } = await getSupabase().rpc('fn_rate_limit_hit', {
+      p_identifier: `venue:${venueId}`,
+      p_endpoint: MISS_ENDPOINT,
+      p_max_requests: MISS_MAX,
+      p_window_minutes: MISS_WINDOW_MINUTES,
+      p_lockout_minutes: MISS_LOCKOUT_MINUTES,
+      p_identifier_type: 'venue',
+    });
+    if (error) console.warn('[api/checkin/self] miss counter unavailable:', error.message || error);
+  } catch (e) {
+    console.warn('[api/checkin/self] miss counter unavailable:', e?.message || e);
+  }
+}
+
+const NOT_FOUND = { success: false, error: 'Member Not Found. QR Code Not Recognized.' };
+
 export default async function handler(req, res) {
   try {
     res.setHeader('Cache-Control', 'private, no-store');
@@ -35,19 +94,25 @@ export default async function handler(req, res) {
       return res.status(405).json({ success: false, error: 'Method Not Allowed' });
     }
 
-    // Rate limit: 15 requests per minute per IP (page polls every 30s)
+    // Rate limit: 15 requests per minute per IP (page polls every 30s). A
+    // limiter that throws refuses the request rather than letting it through.
     const fwd = req.headers['x-forwarded-for'];
-    const ip = fwd ? fwd.split(',')[0].trim() : req.socket?.remoteAddress || '0';
-    const rl = checkMemoryRateLimit(`selfcheckin:${ip}`, 15, 60000);
-    if (!rl.allowed) { return res.status(429).json({ success: false, error: 'Too Many Requests' }); }
+    const ip = fwd ? String(fwd).split(',')[0].trim() : req.socket?.remoteAddress || '0';
+    let rl;
+    try {
+      rl = checkMemoryRateLimit(`selfcheckin:${ip}`, 15, 60000);
+    } catch (rlErr) {
+      console.warn('[api/checkin/self] rate limiter failed:', rlErr?.message || rlErr);
+      rl = null;
+    }
+    if (!rl || rl.allowed !== true) { return res.status(429).json({ success: false, error: 'Too Many Requests' }); }
 
     const { code } = req.body || {};
     if (!code || typeof code !== 'string') {
       return res.status(400).json({ success: false, error: 'Code Is Required' });
     }
 
-    // Same lookup as dealer/scan.js: accept raw code (CMD-XXXX-XXXXXXXX),
-    // member number, phone, or a full check-in URL containing the code.
+    // Accept the raw code or a full check-in URL containing the code.
     let lookupCode = code.trim();
     if (lookupCode.includes('/check-in/')) {
       const parts = lookupCode.split('/');
@@ -59,44 +124,82 @@ export default async function handler(req, res) {
       return res.status(400).json({ success: false, error: 'Invalid Check-In Code Format' });
     }
 
+    // Who is asking. A refused device credential is told so.
+    const caller = await resolveFloorCaller(req, getSupabase());
+    if (caller.kind === 'error') {
+      return res.status(caller.error.status).json({ success: false, error: caller.error });
+    }
+    const floorVenueId = caller.kind === 'staff' || caller.kind === 'device' ? caller.venue_id : null;
+    const isFloorCaller = floorVenueId !== null && floorVenueId !== undefined && floorVenueId !== '';
+
     // Parameterized sequential equality lookups (ZERO .or() template interpolation)
     let member = null;
-    {
+    const cardMatch = CARD_QR.exec(lookupCode);
+
+    if (isFloorCaller) {
+      // A kiosk or staff terminal in the room: card QR, member number or
+      // phone, and only ever a member of that room.
+      const lookups = [['qr_code', lookupCode], ['member_number', lookupCode]];
+      const digits = lookupCode.replace(/\D/g, '');
+      if (digits.length >= 10 && digits.length <= 15) lookups.push(['phone', digits]);
+      for (const [column, value] of lookups) {
+        const { data: rows, error: lookupErr } = await getSupabase()
+          .from('commander_members')
+          .select('*')
+          .eq(column, value)
+          .eq('venue_id', floorVenueId)
+          .limit(1);
+        if (lookupErr) throw lookupErr;
+        member = rows?.[0] || null;
+        if (member) break;
+      }
+      if (!member) return res.status(404).json(NOT_FOUND);
+    } else {
+      // No floor credential: only the card secret is a credential. A member
+      // number or a phone number is not looked up at all.
+      if (!cardMatch) {
+        return res.status(401).json({
+          success: false,
+          error: { code: 'CREDENTIAL_REQUIRED', message: 'Scan The QR Code On Your Member Card, Or Check In At The Kiosk' },
+        });
+      }
+      const cardVenueId = cardMatch[1];
+      const locked = await cardLockoutSeconds(cardVenueId);
+      if (locked === null) {
+        // Could not tell whether this room is being guessed at: refuse.
+        return res.status(503).json({
+          success: false,
+          error: { code: 'CHECKIN_UNAVAILABLE', message: 'Check-In Is Temporarily Unavailable - Please See The Front Desk' },
+        });
+      }
+      if (locked > 0) {
+        res.setHeader('Retry-After', String(Math.ceil(locked)));
+        return res.status(429).json({ success: false, error: 'Too Many Requests' });
+      }
       const { data: byQr, error: qrErr } = await getSupabase()
         .from('commander_members')
         .select('*')
         .eq('qr_code', lookupCode)
+        .eq('venue_id', cardVenueId)
         .limit(1);
       if (qrErr) throw qrErr;
       member = byQr?.[0] || null;
-    }
-
-    if (!member) {
-      const { data: byNumber, error: numErr } = await getSupabase()
-        .from('commander_members')
-        .select('*')
-        .eq('member_number', lookupCode)
-        .limit(1);
-      if (numErr) throw numErr;
-      member = byNumber?.[0] || null;
-    }
-
-    if (!member) {
-      const digits = lookupCode.replace(/\D/g, '');
-      if (digits.length >= 10 && digits.length <= 15) {
-        const { data: byPhone, error: phoneErr } = await getSupabase()
-          .from('commander_members')
-          .select('*')
-          .eq('phone', digits)
-          .limit(1);
-        if (phoneErr) throw phoneErr;
-        member = byPhone?.[0] || null;
+      if (!member) {
+        await recordCardMiss(cardVenueId);
+        return res.status(404).json(NOT_FOUND);
       }
     }
 
-    if (!member) {
-      return res.status(404).json({ success: false, error: 'Member Not Found. QR Code Not Recognized.' });
+    // The member's own signed-in account, when one is presented and linked.
+    let isOwnAccount = false;
+    if (!isFloorCaller && member.user_id) {
+      const auth = req.headers.authorization || req.headers.Authorization;
+      if (typeof auth === 'string' && /^Bearer\s+\S/i.test(auth)) {
+        const user = await getUser(req, res);
+        isOwnAccount = !!(user && user.id && String(user.id) === String(member.user_id));
+      }
     }
+    const fullAccess = isFloorCaller || isOwnAccount;
 
     // Membership status (same rules as dealer/scan.js)
     const membershipActive =
@@ -223,40 +326,46 @@ export default async function handler(req, res) {
           (member.user_id && w.player_id && String(w.player_id) === String(member.user_id))
           || (fullName && (w.player_name || '').trim().toLowerCase() === fullName)
         );
-        waitlistEntries = mine.map(w => ({
-          id: w.id,
-          status_token: signWaitlistSelfToken(w.id),
+        waitlistEntries = mine.map(w => {
+          const linkedToAccount = !!(member.user_id && w.player_id && String(w.player_id) === String(member.user_id));
+          // The entry id and its capability go only to a caller with full
+          // access; an entry matched by name alone gets one only on the floor.
+          const mayAct = fullAccess && (linkedToAccount || isFloorCaller);
+          return {
+          ...(mayAct ? { id: w.id, status_token: signWaitlistSelfToken(w.id) } : {}),
           game_type: w.game_type,
           stakes: w.stakes,
           status: w.status,
           checked_in_at: w.checked_in_at || null,
           estimated_wait_minutes: w.estimated_wait_minutes ?? null,
-        }));
+          };
+        });
       } catch (wlErr) {
         console.warn('[api/checkin/self] waitlist lookup warning:', wlErr?.message || wlErr);
       }
     }
 
     // Minimal, PII-free response: first name only, no member id/number/DOB/etc.
-    return res.status(200).json({
-      success: true,
-      data: {
-        member: {
-          first_name: member.first_name || '',
-          membership_tier: member.membership_tier || 'standard',
-          membership_status: member.membership_status || 'active',
-          total_visits: member.total_visits || 0,
-          last_visit: member.last_visit || null,
-        },
-        membership_active: membershipActive && !isExpiredByDate,
-        time_balance_minutes: member.time_balance_minutes || 0,
-        comp_balance: Number(member.comp_balance || 0),
-        already_seated: alreadySeated,
-        venue,
-        active_games: activeGames,
-        waitlist_entries: waitlistEntries,
-      }
-    });
+    // Balances and visit history only with full access (see header).
+    const data = {
+      member: {
+        first_name: member.first_name || '',
+        membership_tier: member.membership_tier || 'standard',
+        membership_status: member.membership_status || 'active',
+        ...(fullAccess ? { total_visits: member.total_visits || 0, last_visit: member.last_visit || null } : {}),
+      },
+      membership_active: membershipActive && !isExpiredByDate,
+      already_seated: alreadySeated,
+      venue,
+      active_games: activeGames,
+      waitlist_entries: waitlistEntries,
+      limited: !fullAccess,
+    };
+    if (fullAccess) {
+      data.time_balance_minutes = member.time_balance_minutes || 0;
+      data.comp_balance = Number(member.comp_balance || 0);
+    }
+    return res.status(200).json({ success: true, data });
   } catch (err) {
     try { reportApiError(err, req); } catch (_loggingErr) { console.warn('[App] Handled exception:', _loggingErr?.message || _loggingErr); }
     console.warn('[api/checkin/self]', err);
