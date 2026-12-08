@@ -27,12 +27,13 @@ import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { signWaitlistSelfToken, getUser } from '../../../src/lib/commander/auth';
 import { resolveFloorCaller } from '../../../src/lib/commander/deviceCredential';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('checkin/self');
         _supabase = createClient(url, key);
     }
     return _supabase;

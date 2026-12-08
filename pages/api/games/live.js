@@ -6,6 +6,7 @@
 import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 /** Live means now: nothing older than a day is shown to players as live. */
 const LIVE_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -14,7 +15,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('games/live');
         _supabase = createClient(url, key);
     }
     return _supabase;

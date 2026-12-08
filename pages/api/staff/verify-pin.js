@@ -36,6 +36,9 @@ import { logAction, AuditActions } from '../../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+import {
+  VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS, pinBudgetFor, pinLockoutSeconds, recordPinFailure, pinWaitText,
+} from '../../../src/lib/commander/pinGuessBudget';
 
 let _supabase = null;
 function getSupabase() {
@@ -88,83 +91,15 @@ async function checkRate(key) {
   return { ok: true };
 }
 
-// Venue-scoped FAILURE budget for callers this route cannot place. Per-IP
-// limiting alone does not stop a distributed attack: a rotating pool of source
-// addresses gives each its own counter. The venue being guessed cannot be
-// rotated. Only FAILURES count. The tiers escalate: each is its own counter
-// row (endpoint suffix), every unknown failure increments all three, and an
-// attempt is refused while any one of them is locked.
-export const VENUE_FAILURE_TIERS = Object.freeze([
-  { endpoint: 'staff/verify-pin:fail', max: 6, windowMinutes: 10, lockoutMinutes: 15 },
-  { endpoint: 'staff/verify-pin:fail:hour', max: 15, windowMinutes: 60, lockoutMinutes: 120 },
-  { endpoint: 'staff/verify-pin:fail:day', max: 30, windowMinutes: 1440, lockoutMinutes: 1440 },
-]);
-// A caller this route can place (enrolled device, signed staff session) draws
-// on its own budget instead.
-export const KNOWN_CALLER_TIERS = Object.freeze([
-  { endpoint: 'staff/verify-pin:known-fail', max: 8, windowMinutes: 10, lockoutMinutes: 10 },
-  { endpoint: 'staff/verify-pin:known-fail:day', max: 60, windowMinutes: 1440, lockoutMinutes: 720 },
-]);
+// The failure budgets (venue-wide for callers this route cannot place, a
+// separate one per enrolled device or signed staff session) live in
+// src/lib/commander/pinGuessBudget.js since 2026-12-08, because every other
+// route that checks a staff PIN now draws on the same budget.
+export { VENUE_FAILURE_TIERS, KNOWN_CALLER_TIERS };
 
-function budgetFor(caller, venueId) {
-  if (caller.kind === 'unknown') {
-    return { identifier: `venue:${venueId}`, type: 'venue', tiers: VENUE_FAILURE_TIERS, code: 'VENUE_LOCKED_OUT' };
-  }
-  return { identifier: `${caller.kind}:${caller.id}:${venueId}`, type: 'ip', tiers: KNOWN_CALLER_TIERS, code: 'LOCKED_OUT' };
-}
-
-/** Seconds this budget is still locked (0 = open), or null when it cannot be read. */
-async function lockoutSeconds(budget) {
-  try {
-    const results = await Promise.all(budget.tiers.map((tier) => getSupabase().rpc('fn_rate_limit_blocked', {
-      p_identifier: budget.identifier,
-      p_endpoint: tier.endpoint,
-      p_identifier_type: budget.type,
-    })));
-    let worst = 0;
-    for (const { data, error } of results) {
-      if (error) {
-        console.error('[verify-pin] lockout check unavailable:', error.message || error);
-        return null;
-      }
-      const n = Number(data);
-      if (!Number.isFinite(n)) return null;
-      worst = Math.max(worst, n);
-    }
-    return worst;
-  } catch (e) {
-    console.error('[verify-pin] lockout check unavailable:', e?.message || e);
-    return null;
-  }
-}
-
-/** Count one failure on every tier. Returns false when any tier could not be written. */
-async function recordFailure(budget, venueId) {
-  try {
-    const results = await Promise.all(budget.tiers.map((tier) => getSupabase().rpc('fn_rate_limit_hit', {
-      p_identifier: budget.identifier,
-      p_endpoint: tier.endpoint,
-      p_max_requests: tier.max,
-      p_window_minutes: tier.windowMinutes,
-      p_lockout_minutes: tier.lockoutMinutes,
-      p_identifier_type: budget.type,
-    })));
-    let counted = true;
-    results.forEach(({ data, error }, i) => {
-      if (error) {
-        counted = false;
-        console.error('[verify-pin] failure counter unavailable:', error.message || error);
-      } else if (data && data.allowed === false && data.reason === 'RATE_LIMITED') {
-        // The attempt that crossed the line. One line per lock, at error level.
-        console.error(`[verify-pin] PIN LOGIN LOCKED: venue ${venueId} budget ${budget.identifier} tier ${budget.tiers[i].endpoint} for ${budget.tiers[i].lockoutMinutes} minutes after ${budget.tiers[i].max} failed attempts`);
-      }
-    });
-    return counted;
-  } catch (e) {
-    console.error('[verify-pin] failure counter unavailable:', e?.message || e);
-    return false;
-  }
-}
+const budgetFor = pinBudgetFor;
+const lockoutSeconds = (budget) => pinLockoutSeconds(getSupabase(), budget, 'verify-pin');
+const recordFailure = (budget, venueId) => recordPinFailure(getSupabase(), budget, venueId, 'verify-pin');
 
 function pinDeviceCookieName(venueId) {
   return `cmd_pin_dev_${venueId}`;
@@ -205,11 +140,7 @@ function setPinDeviceCookie(req, res, venueId, caller) {
   res.setHeader('Set-Cookie', `${pinDeviceCookieName(venueId)}=${token}; Path=/; Max-Age=${PIN_DEVICE_TTL_SECONDS}; HttpOnly; SameSite=Lax${secure}`);
 }
 
-function waitText(seconds) {
-  if (seconds >= 7200) return `${Math.ceil(seconds / 3600)} Hours`;
-  if (seconds >= 120) return `${Math.ceil(seconds / 60)} Minutes`;
-  return `${seconds} Seconds`;
-}
+const waitText = pinWaitText;
 
 const INVALID_ANSWER = { success: true, data: { valid: false, staff: null, permissions: null } };
 

@@ -2500,6 +2500,12 @@
         "event"
       ]
     },
+    "fn_ca_player_session_live": {
+      "params": [
+        "p_user_id",
+        "p_session_id"
+      ]
+    },
     "fn_rate_limit_blocked": {
       "params": [
         "p_identifier",
@@ -2639,5 +2645,5 @@
       ]
     }
   },
-  "rpcCount": 38
+  "rpcCount": 39
 }

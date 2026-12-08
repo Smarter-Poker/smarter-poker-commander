@@ -11,12 +11,13 @@ import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('sessions/[id]/checkout');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -102,29 +103,45 @@ export default async function handler(req, res) {
         });
       }
 
-      // Free any seats the player occupies
+      // Free the seats the player occupies IN THIS ROOM.
+      // 2026-12-08 (wave 2): this emptied every occupied commander_seats row
+      // with the player's id, in any room. commander_seats has no venue
+      // column, so the room is the game's: only seats of this room's games
+      // are read and emptied. A room whose games cannot be read frees
+      // nothing here (the checkout itself has already been recorded).
       if (session.player_id) {
-        // Read which seats before emptying them, so the table-side record of
-        // the same seats can be emptied too (seating checks both).
-        const { data: heldSeats, error: heldSeatsErr } = await getSupabase()
-          .from('commander_seats')
-          .select('game_id, seat_number')
-          .eq('player_id', session.player_id)
-          .eq('status', 'occupied')
-          .limit(20);
-        if (heldSeatsErr) console.warn('Commander session checkout seat lookup warning:', heldSeatsErr?.message || heldSeatsErr);
-        noteWrite(await getSupabase()
-          .from('commander_seats')
-          .update({
-            status: 'empty',
-            player_id: null,
-            player_name: null,
-            seated_at: null
-          })
-          .eq('player_id', session.player_id)
-          .eq('status', 'occupied'), 'sessions/[id]/checkout:commander_seats.update');
-        noteWrite(await releaseTableSeatsForGameSeats(getSupabase(), heldSeats || []),
-          'sessions/[id]/checkout:commander_table_seats.update', { venueId: session.venue_id });
+        const { data: roomGames, error: roomGamesErr } = await getSupabase()
+          .from('commander_games')
+          .select('id')
+          .eq('venue_id', session.venue_id)
+          .limit(2000);
+        if (roomGamesErr) console.warn('Commander session checkout game lookup warning:', roomGamesErr?.message || roomGamesErr);
+        const roomGameIds = (roomGames || []).map((g) => g.id).filter((gid) => gid !== null && gid !== undefined);
+        if (!roomGamesErr && roomGameIds.length > 0) {
+          // Read which seats before emptying them, so the table-side record of
+          // the same seats can be emptied too (seating checks both).
+          const { data: heldSeats, error: heldSeatsErr } = await getSupabase()
+            .from('commander_seats')
+            .select('game_id, seat_number')
+            .eq('player_id', session.player_id)
+            .eq('status', 'occupied')
+            .in('game_id', roomGameIds)
+            .limit(20);
+          if (heldSeatsErr) console.warn('Commander session checkout seat lookup warning:', heldSeatsErr?.message || heldSeatsErr);
+          noteWrite(await getSupabase()
+            .from('commander_seats')
+            .update({
+              status: 'empty',
+              player_id: null,
+              player_name: null,
+              seated_at: null
+            })
+            .eq('player_id', session.player_id)
+            .eq('status', 'occupied')
+            .in('game_id', roomGameIds), 'sessions/[id]/checkout:commander_seats.update');
+          noteWrite(await releaseTableSeatsForGameSeats(getSupabase(), heldSeats || []),
+            'sessions/[id]/checkout:commander_table_seats.update', { venueId: session.venue_id });
+        }
       }
 
       return res.status(200).json({

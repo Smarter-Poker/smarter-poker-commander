@@ -18,12 +18,13 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('arena-ledger');
     _supabase = createClient(url, key);
   }
   return _supabase;

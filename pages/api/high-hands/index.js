@@ -14,6 +14,7 @@ import { businessDayRange } from '../../../src/lib/commander/businessDate';
 import { resolveHighHandIntervalStart, periodWinner, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
 import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
 import { normalizeHandRank, comparableHandScore, stripPaidTag } from '../../../src/lib/commander/handScore';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 export { normalizeHandRank, comparableHandScore };
 
@@ -21,7 +22,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('high-hands/index');
     _supabase = createClient(url, key);
   }
   return _supabase;

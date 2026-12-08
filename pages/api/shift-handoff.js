@@ -7,18 +7,20 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
 import { denyUnlessRole, SUPERVISOR_ROLES } from '../../src/lib/commander/roleGuard';
 import { recordStaffAction } from '../../src/lib/commander/staffAudit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('shift-handoff');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -378,8 +380,13 @@ async function acknowledgeHandoff(req, res, staff) {
     let verifiedIncomingName = String(staff_name || staff.display_name || staff.name || '').trim();
 
     if (pin_code !== undefined && pin_code !== null && String(pin_code).trim() !== '') {
+      // 2026-12-08 (wave 2): wrong counter-sign PINs draw on the session's guess budget.
+      const pinGate = await openPinGate(supabase, { staff, venueId: target.venue_id, tag: 'shift-handoff' });
+      if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
       const pinStaff = await verifyPin(target.venue_id, String(pin_code).trim());
       if (!pinStaff) {
+        const down = await pinGate.fail();
+        if (down) return sendPinRefusal(res, down);
         return res.status(401).json({
           success: false,
           error: { code: 'INVALID_PIN', message: 'Invalid Staff PIN. Please Try Again.' },

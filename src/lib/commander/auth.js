@@ -197,8 +197,55 @@ function sessionSecret() {
   throw new Error('[commander-auth] no signing secret configured');
 }
 
+/**
+ * PLATFORM-SESSION BINDING (2026-12-08, F2.8)
+ *
+ * A staff session derived from a Smarter.Poker sign-in (check-subscription,
+ * my-commander-accounts, staff-session/renew) used to prove only "this account
+ * was signed in when the token was minted". Signing out, changing the password
+ * or an admin force-logout left a copied `commander_staff` value working for
+ * the rest of its 12 or 24 hours.
+ *
+ * Those issuers now put the Supabase `session_id` of the sign-in that minted
+ * the token inside the signed payload as `sid`, and verifyStaffSession asks
+ * the database whether that platform session is still live
+ * (public.fn_ca_player_session_live, the same function the World Hub API asks
+ * on every request). Not live is 401, which is the case CLAUDE.md 3.4 reserves
+ * for a real sign-in: commanderFetch still re-mints silently while the
+ * platform session lives, and the re-minted token carries the new `sid`.
+ * "Could not tell" is 503, never "allowed".
+ *
+ * The canonical string is VERSIONED BY PRESENCE: a session with no `sid` signs
+ * and verifies exactly as before, so every session in circulation at deploy
+ * stays valid until its own TTL, and PIN sessions (no parent platform
+ * session) are untouched. A `sid` can be neither added to nor stripped from a
+ * signed session without breaking its signature.
+ */
+const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function cleanSessionId(value) {
+  return typeof value === 'string' && SESSION_ID_RE.test(value) ? value.toLowerCase() : null;
+}
+
+/**
+ * The `session_id` claim of a Supabase access token, or null.
+ * Reads claims WITHOUT verifying: call it only on a token the caller has
+ * already verified (getUser / verifySupabaseJwt succeeded for it).
+ */
+export function tokenSessionId(token) {
+  try {
+    const part = String(token || '').split('.')[1];
+    if (!part) return null;
+    const claims = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    return cleanSessionId(claims && claims.session_id);
+  } catch {
+    return null;
+  }
+}
+
 function canonicalSessionString(s) {
-  return [s.id || '', s.user_id || '', s.venue_id ?? '', s.role || '', s.session_ts ?? ''].join('|');
+  const base = [s.id || '', s.user_id || '', s.venue_id ?? '', s.role || '', s.session_ts ?? ''].join('|');
+  return s.sid ? `${base}|sid:${s.sid}` : base;
 }
 
 /**
@@ -225,6 +272,9 @@ export function sessionVenueName(subscriptionOrVenue) {
 export function signStaffSession(payload) {
   const session_ts = payload.session_ts || Date.now();
   const body = { ...payload, session_ts };
+  // `sid` is either a real platform session id or absent, never an empty value.
+  const sid = cleanSessionId(body.sid);
+  if (sid) body.sid = sid; else delete body.sid;
   const sig = crypto.createHmac('sha256', sessionSecret())
     .update(canonicalSessionString(body))
     .digest('hex');
@@ -351,7 +401,7 @@ export const PIN_DEVICE_TTL_SECONDS = PIN_DEVICE_TTL_MS / 1000;
  *
  * Returns the re-signed session, or { error: { status, code, message } }.
  */
-export function renewOwnerSession(sessionData, userId) {
+export function renewOwnerSession(sessionData, userId, platformSessionId = null) {
   if (!sessionData || typeof sessionData !== 'object') {
     return { error: { status: 400, code: 'INVALID_SESSION', message: 'Invalid Session Format' } };
   }
@@ -368,8 +418,47 @@ export function renewOwnerSession(sessionData, userId) {
   if (!(age >= 0) || age > OWNER_SESSION_RENEW_WINDOW_MS) {
     return { error: { status: 401, code: 'RENEW_WINDOW_PASSED', message: 'Session Too Old To Renew - Subscription Must Be Re-Checked' } };
   }
-  const { sig: _oldSig, session_ts: _oldTs, ...claims } = sessionData;
-  return signStaffSession({ ...claims, session_ts: Date.now() });
+  const { sig: _oldSig, session_ts: _oldTs, sid: oldSid, ...claims } = sessionData;
+  // Bind the renewed session to the platform session that is renewing it (the
+  // caller verified that token). A session issued before binding existed is
+  // bound here on its first renewal; one already bound stays bound.
+  const sid = cleanSessionId(platformSessionId) || cleanSessionId(oldSid);
+  return signStaffSession({ ...claims, ...(sid ? { sid } : {}), session_ts: Date.now() });
+}
+
+// Live verdicts are remembered briefly per platform session so a screen that
+// polls does not ask the database on every request. Only "alive" is ever
+// remembered; "revoked" and "could not tell" are asked again every time.
+const PLATFORM_SESSION_ALIVE_TTL_MS = 30 * 1000;
+const _platformSessionAlive = new Map();
+
+/** 'alive' | 'revoked' | 'unknown' for the platform session a staff session is bound to. */
+export async function platformSessionVerdict(userId, sid, now = Date.now()) {
+  const sessionId = cleanSessionId(sid);
+  if (!userId || !sessionId) return 'unknown';
+  const key = `${userId}|${sessionId}`;
+  const remembered = _platformSessionAlive.get(key);
+  if (remembered && remembered > now) return 'alive';
+  try {
+    const { data, error } = await getAdminClient().rpc('fn_ca_player_session_live', {
+      p_user_id: userId,
+      p_session_id: sessionId,
+    });
+    if (error || typeof data !== 'boolean') {
+      console.error('[commander-auth] platform session check unavailable:', error?.message || error || 'no answer');
+      return 'unknown';
+    }
+    if (!data) {
+      _platformSessionAlive.delete(key);
+      return 'revoked';
+    }
+    if (_platformSessionAlive.size > 5000) _platformSessionAlive.clear();
+    _platformSessionAlive.set(key, now + PLATFORM_SESSION_ALIVE_TTL_MS);
+    return 'alive';
+  } catch (e) {
+    console.error('[commander-auth] platform session check unavailable:', e?.message || e);
+    return 'unknown';
+  }
 }
 
 function verifySessionSignature(sessionData) {
@@ -530,6 +619,18 @@ export async function verifyStaffSession(req) {
   // before the 2026-07-25 deploy lack `sig`; those users must log in again.
   if (!verifySessionSignature(sessionData)) {
     return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
+  }
+
+  // 2026-12-08 (F2.8): a session minted from a platform sign-in carries that
+  // sign-in's session id inside the signature. It ends when the sign-in ends.
+  if (sessionData.sid) {
+    const verdict = await platformSessionVerdict(sessionData.user_id, sessionData.sid);
+    if (verdict === 'revoked') {
+      return { error: { status: 401, code: 'SESSION_EXPIRED', message: 'Session Expired - Please Sign In Again' } };
+    }
+    if (verdict !== 'alive') {
+      return { error: { status: 503, code: 'SESSION_CHECK_UNAVAILABLE', message: 'Could Not Verify Your Session - Try Again' } };
+    }
   }
 
   // Path 1: PIN-based staff terminal - session contains staff row `id`

@@ -16,12 +16,13 @@ import {
   computeOptimalDealerPush,
 } from '../../../src/lib/commander/dealerFairness';
 import { normalizeAuditCategory } from '../../../src/lib/commander/auditCategory';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('dealers/fairness');
     _supabase = createClient(url, key);
   }
   return _supabase;

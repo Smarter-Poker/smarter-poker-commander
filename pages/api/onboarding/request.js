@@ -13,6 +13,7 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { escapeHtml as sharedEscapeHtml } from '../../../src/lib/commander/reportExport';
 import { sendCommanderEmail, emailConfigured } from '../../../src/lib/commander/emailSender';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 function escapeHtml(raw) {
   return sharedEscapeHtml(raw);
@@ -22,7 +23,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('onboarding/request');
     _supabase = createClient(url, key);
   }
   return _supabase;

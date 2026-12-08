@@ -20,6 +20,7 @@ import { fetchVenueTimeZone } from '../../../../src/lib/commander/venueTimeZone'
 import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { isPreStart, refundTournamentMoney } from '../../../../src/lib/commander/tournamentRefunds';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { publicAlias } from '../../../../src/lib/commander/publicAlias';
 
 
@@ -39,7 +40,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/entries');
         _supabase = createClient(url, key);
     }
     return _supabase;

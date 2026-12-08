@@ -11,11 +11,13 @@ import { guardStaff, guardManager } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 import { USAGE_ACTION, normalizeScreenPath, summarizeScreenUsage } from '../../src/lib/commander/screenUsage';
 
 let _supabase;
 const getSupabase = () => {
-  if (!_supabase) _supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  // The shared client substitutes the anon key for a missing one; requireServiceRoleKey refuses instead.
+  if (!_supabase) _supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, requireServiceRoleKey('usage'));
   return _supabase;
 };
 

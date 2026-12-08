@@ -11,6 +11,7 @@ import { guardStaff } from '../../../src/lib/commander/auth';
 import { resolveAdminScope } from '../../../src/lib/commander/adminAuth';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const ALLOWED_ADMIN_ROLES = ['owner', 'admin'];
 const DEVICE_ONLINE_WINDOW_MS = 5 * 60 * 1000;
@@ -20,7 +21,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('admin/telemetry');
     _supabase = createClient(url, key);
   }
   return _supabase;

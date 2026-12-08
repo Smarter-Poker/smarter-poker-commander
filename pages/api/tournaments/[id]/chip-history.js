@@ -11,6 +11,7 @@
  * so a 300-runner field stays readable; ?all=1 (staff only) returns everyone.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 import { verifyStaffSession } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
@@ -21,7 +22,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('tournaments/[id]/chip-history');
     _supabase = createClient(url, key);
   }
   return _supabase;

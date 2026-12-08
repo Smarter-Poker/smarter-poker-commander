@@ -69,7 +69,10 @@ export default function useDisplayHeartbeat({
       // 1. Send heartbeat when venueId is known
       if (venueId) {
         try {
-          await fetch('/api/commander/displays/heartbeat', {
+          // 2026-12-08: the heartbeat route needs a staff session (or a paired
+          // floor device), so it goes through commanderFetch like the config
+          // poll below; a plain fetch carried no session and is now refused.
+          await commanderFetch('/api/commander/displays/heartbeat', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ device_id: deviceId, venue_id: venueId }),

@@ -25,6 +25,7 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { verifyPinSession, readSessionCookieFromHeader } from '../../../src/lib/auth/pinSession.js';
 import { isPlatformSuperAdmin, hasActiveDbPlatformAdminRole } from '../../../src/lib/commander/adminAuth';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +33,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('admin/pin-setup');
     _supabase = createClient(url, key);
   }
   return _supabase;

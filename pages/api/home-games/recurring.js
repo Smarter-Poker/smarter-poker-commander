@@ -20,6 +20,7 @@ import {
   computeAttendanceReliability,
   MAX_SERIES_OCCURRENCES,
 } from '../../../src/lib/commander/recurringSeries';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,7 +28,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('home-games/recurring');
     _supabase = createClient(url, key);
   }
   return _supabase;

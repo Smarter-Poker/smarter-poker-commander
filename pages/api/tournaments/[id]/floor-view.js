@@ -20,12 +20,13 @@ import { entryBountyValue, entryBountyWinnings } from '../../../../src/lib/comma
 import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { advanceOverdueLevel, endOverdueBreak } from './clock';
 import { isLiveEntry } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/floor-view');
         _supabase = createClient(url, key);
     }
     return _supabase;

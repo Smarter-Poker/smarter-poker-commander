@@ -8,16 +8,20 @@
  * only { success, timestamp }. It previously handed the display's display_mode,
  * rotation_screens, rotation_interval and full `config` jsonb to ANY caller who
  * could guess or read a device_id. It has never created rows, and still does not.
+ * 2026-12-08: requires a staff session or a paired floor device credential.
  */
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { resolveFloorCaller } from '../../../../src/lib/commander/deviceCredential';
+import { isSameVenue } from '../../../../src/lib/commander/venueScope';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('displays/[deviceId]/heartbeat');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -39,7 +43,7 @@ export default async function handler(req, res) {
     }
 
     const { deviceId } = req.query;
-    const { venue_id } = req.body || {};
+    const { venue_id } = (req.body && typeof req.body === 'object') ? req.body : {};
 
     // 2026-07-28 audit fix: bound and validate every input.
     if (!deviceId || typeof deviceId !== 'string' || deviceId.length > 128) {
@@ -49,11 +53,32 @@ export default async function handler(req, res) {
       });
     }
 
-    const venueId = Number(venue_id);
-    if (!Number.isInteger(venueId) || venueId < 1) {
-      return res.status(400).json({
+    // 2026-12-08 (wave 2): the route was open to anyone who could guess a
+    // device id (`tablet-<room>-table-<n>`). It now needs a signed-in staff
+    // session or a paired floor device, and the room is the caller's.
+    const caller = await resolveFloorCaller(req, getSupabase());
+    if (caller.kind === 'error') {
+      return res.status(caller.error.status).json({ success: false, error: caller.error });
+    }
+    if (caller.kind !== 'staff' && caller.kind !== 'device') {
+      return res.status(401).json({
         success: false,
-        error: { code: 'BAD_REQUEST', message: 'Venue ID Is Required' }
+        error: { code: 'AUTH_REQUIRED', message: 'A Staff Session Or A Paired Device Is Required' }
+      });
+    }
+    const venueId = caller.venue_id;
+    if (venue_id !== undefined && venue_id !== null && venue_id !== ''
+        && !isSameVenue({ venue_id: venueId }, { venue_id })) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_VENUE', message: 'Display Belongs To A Different Venue' }
+      });
+    }
+    if (caller.kind === 'device' && caller.device.kind === 'tablet'
+        && deviceId !== `tablet-${venueId}-table-${caller.device.table_number}`) {
+      return res.status(403).json({
+        success: false,
+        error: { code: 'WRONG_DEVICE', message: 'This Device Can Only Report Itself' }
       });
     }
 

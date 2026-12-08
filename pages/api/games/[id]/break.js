@@ -22,12 +22,13 @@ import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { planTableBreak, normalizeStakesKey } from '../../../../src/lib/commander/breakTable';
 import { releaseTableSeat, releaseGameSeatForTableSeat, occupyGameSeatForTableSeat } from '../../../../src/lib/commander/tableSeatMirror';
 import { normalizePlayerName } from '../../../../src/lib/commander/playerIdentity';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('games/[id]/break');
     _supabase = createClient(url, key);
   }
   return _supabase;

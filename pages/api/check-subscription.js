@@ -3,10 +3,11 @@
  * Uses service role key to bypass RLS
  */
 import { createClient } from '../../src/lib/supabaseServerClient';
-import { signStaffSession, sessionVenueName } from '../../src/lib/commander/auth';
+import { signStaffSession, sessionVenueName, tokenSessionId } from '../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { checkMemoryRateLimit } from '../../src/lib/commander/rateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 // Note: No auth guard - this route is called during login BEFORE staff session exists.
 // It has its own inline JWT validation below.
 
@@ -14,7 +15,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('check-subscription');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -105,6 +106,9 @@ export default async function handler(req, res) {
 
       // Always use the authenticated user's ID, ignore body.userId
       const userId = user.id;
+      // 2026-12-08 (F2.8): the staff session is bound to this verified sign-in
+      // and ends with it (see PLATFORM-SESSION BINDING in auth.js).
+      const sid = tokenSessionId(token);
 
       try {
           const preferredVenueId = req.body?.preferred_venue_id;
@@ -153,6 +157,7 @@ export default async function handler(req, res) {
 
                   if (resolvedSub) {
                       const staff_session = signStaffSession({
+                          sid,
                           id: prefStaff.id,
                           user_id: userId,
                           venue_id: prefStaff.venue_id,
@@ -183,6 +188,7 @@ export default async function handler(req, res) {
 
           if (subscription) {
               const staff_session = signStaffSession({
+                          sid,
                   user_id: userId,
                   venue_id: subscription.venue_id,
                   role: 'owner',
@@ -223,6 +229,7 @@ export default async function handler(req, res) {
 
                   if (resolvedSub) {
                       const staff_session = signStaffSession({
+                          sid,
                           id: staffRow.id,
                           user_id: userId,
                           venue_id: staffRow.venue_id,

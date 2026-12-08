@@ -11,12 +11,13 @@ import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { businessDayRange, isDateKey, venueTimeZone } from '../../../src/lib/commander/businessDate';
 import { escapeCsvCell } from '../../../src/lib/commander/reportExport';
 import { isCompAwardReversal } from '../../../src/lib/commander/compVoids';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('reports/export');
     _supabase = createClient(url, key);
   }
   return _supabase;

@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.test.js'],
+    // Routes refuse to run without the service-role key (never the anon key).
+    setupFiles: ['tests/setup/serviceRoleKey.js'],
     exclude: ['node_modules/**', 'tests/e2e/**', '.next/**'],
     reporters: 'default',
   },

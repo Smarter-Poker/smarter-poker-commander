@@ -8,6 +8,7 @@ import { createClient } from '../../src/lib/supabaseServerClient';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { guardStaff, verifyManagerSession } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { openPinGate } from '../../src/lib/commander/pinGuessBudget';
 import { logAction, AuditActions } from '../../src/lib/commander/audit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
 import {
@@ -19,12 +20,13 @@ import {
 } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { isEnterableStaffPin, STAFF_PIN_ENTRY_MESSAGE } from '../../src/lib/commander/staffPinRules';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('time-clock');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -387,7 +389,7 @@ async function handleGet(req, res, authStaff) {
   }
 }
 
-async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
+async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authStaff) {
   const sb = getSupabase();
 
   // 1. 4-Digit PIN punch (Table Captain wall-tablet primary flow)
@@ -405,10 +407,32 @@ async function resolveStaffForPunch(req, res, venue_id, qr_code, pin_code) {
       return null;
     }
 
+    // 2026-12-08 (wave 2): the per-address limiter above failed open and only
+    // slowed a guesser to 8 PINs a minute, so a signed-in session could walk
+    // all 10,000 PINs here and learn every staff member's. Wrong PINs now
+    // draw on the session's guess budget (src/lib/commander/pinGuessBudget.js).
+    const gate = await openPinGate(sb, { staff: authStaff, venueId: venue_id, tag: 'time-clock' });
+    if (gate.refusal) {
+      if (gate.refusal.retryAfter) res.setHeader('Retry-After', gate.refusal.retryAfter);
+      res.status(gate.refusal.status).json({ success: false, error: gate.refusal.message, code: gate.refusal.code });
+      return null;
+    }
+
     const { data: matchedStaffId, error: rpcError } = await sb
       .rpc('fn_verify_staff_pin', { p_venue_id: String(venue_id), p_pin: cleanPin });
 
-    if (rpcError || !matchedStaffId) {
+    if (rpcError) {
+      console.error('[time-clock] PIN check failed:', rpcError.message || rpcError);
+      res.status(503).json({ success: false, error: 'PIN Check Is Temporarily Unavailable. Try Again Shortly.' });
+      return null;
+    }
+    if (!matchedStaffId) {
+      const down = await gate.fail();
+      if (down) {
+        res.setHeader('Retry-After', down.retryAfter);
+        res.status(down.status).json({ success: false, error: down.message, code: down.code });
+        return null;
+      }
       res.status(401).json({ success: false, error: 'Invalid 4-Digit PIN' });
       return null;
     }
@@ -503,7 +527,7 @@ async function handlePost(req, res, authStaff) {
       });
     }
 
-    const staff = await resolveStaffForPunch(req, res, venue_id, qr_code, pin_code);
+    const staff = await resolveStaffForPunch(req, res, venue_id, qr_code, pin_code, authStaff);
     if (!staff) return; // response already sent
 
     const staffId = staff.id;

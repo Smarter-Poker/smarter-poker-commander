@@ -6,6 +6,7 @@
 import { createClient } from '../../src/lib/supabaseServerClient';
 import { guardStaff, guardManager, verifyPin } from '../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../src/lib/commander/venueScope';
+import { openPinGate, sendPinRefusal } from '../../src/lib/commander/pinGuessBudget';
 import { logAudit } from '../../src/lib/commander/audit';
 import { applyRateLimit, LIMITS } from '../../src/lib/apiRateLimit';
 import { reportApiError } from '../../src/lib/apiErrorHandler';
@@ -19,12 +20,13 @@ import { tournamentMoney, TOURNAMENT_MONEY_COLUMNS, TOURNAMENT_ENTRY_MONEY_COLUM
 import { isCompAwardReversal } from '../../src/lib/commander/compVoids';
 import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
 import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('close-day');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -549,8 +551,13 @@ async function reopenBusinessDay(req, res, staff) {
   try {
     let authorizedOwner = staff.role === 'owner' ? staff : null;
     if (owner_pin) {
+      // 2026-12-08 (wave 2): a manager session could try every owner PIN here.
+      const pinGate = await openPinGate(getSupabase(), { staff, venueId, tag: 'close-day/reopen' });
+      if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
       const pinStaff = await verifyPin(venueId, String(owner_pin));
       if (!pinStaff || pinStaff.role !== 'owner') {
+        const down = await pinGate.fail();
+        if (down) return sendPinRefusal(res, down);
         return res.status(403).json({
           success: false,
           error: { code: 'OWNER_PIN_REQUIRED', message: 'Valid Owner PIN Required To Reopen Closed Day' },
@@ -706,8 +713,13 @@ async function closeDay(req, res, staff) {
     let verifiedCloserName = closed_by_name || (staff && staff.display_name) || null;
 
     if (override_owner_pin) {
+      // 2026-12-08 (wave 2): a manager session could try every owner PIN here.
+      const pinGate = await openPinGate(supabase, { staff, venueId, tag: 'close-day/amend' });
+      if (pinGate.refusal) return sendPinRefusal(res, pinGate.refusal);
       const pinStaff = await verifyPin(venueId, String(override_owner_pin));
       if (!pinStaff || pinStaff.role !== 'owner') {
+        const down = await pinGate.fail();
+        if (down) return sendPinRefusal(res, down);
         return res.status(403).json({
           success: false,
           error: {

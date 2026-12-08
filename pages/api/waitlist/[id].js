@@ -15,13 +15,14 @@ import { loadVenueSettings } from '../../../src/lib/commander/venueSettings';
 import { planTimeoutSms } from '../../../src/lib/commander/seatCallNotify';
 import { sendSMS, isTwilioConfigured } from '../../../src/lib/commander/twilio';
 import { estimateWaitMinutes, venueMinutesPerPosition, normalizeWaitStakes } from '../../../src/lib/commander/waitEstimate';
-import { HOLD_EXPIRED_NOTE, expireRemoteHolds, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
+import { HOLD_EXPIRED_NOTE, expireRemoteHolds, isRemoteHoldOverdue, loadRemoteHoldMinutes, remoteHoldExpiresAt } from '../../../src/lib/commander/remoteHold';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('waitlist/[id]');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -77,18 +78,6 @@ export default async function handler(req, res) {
           });
         }
 
-        // Arrival hold for call-in / phone / web sign-ups, expired on read
-        // (QA wave 2 A24) so the player's status page agrees with the desk.
-        if (data.status === 'waiting' && !data.checked_in_at && data.venue_id) {
-          const { expiredIds, holdMinutes } = await expireRemoteHolds(getSupabase(), data.venue_id);
-          if (expiredIds.some((x) => String(x) === String(data.id))) {
-            data.status = 'passed';
-            data.hold_expired = true;
-          } else {
-            data.hold_expires_at = remoteHoldExpiresAt(data, holdMinutes);
-          }
-        }
-
         const sessionResult = await verifyStaffSession(req);
         const staff = sessionResult.error ? null : sessionResult.staff;
         const isVenueStaff = !!(staff && isSameVenue(staff, data));
@@ -97,6 +86,37 @@ export default async function handler(req, res) {
         if (!isVenueStaff && data.player_id) {
           const user = await getUser(req, res);
           isOwnEntry = !!(user && String(user.id) === String(data.player_id));
+        }
+
+        // Arrival hold for call-in / phone / web sign-ups, expired on read
+        // (QA wave 2 A24) so the player's status page agrees with the desk.
+        // 2026-12-08 (wave 2): the sweep writes to every overdue entry of the
+        // room, and this GET answers anyone who has an entry id. Only the
+        // room's own staff or the entry's own signed-in holder now cause the
+        // write; any other reader gets the same status computed, unwritten.
+        if (data.status === 'waiting' && !data.checked_in_at && data.venue_id) {
+          if (isVenueStaff || isOwnEntry) {
+            const { expiredIds, holdMinutes } = await expireRemoteHolds(getSupabase(), data.venue_id);
+            if (expiredIds.some((x) => String(x) === String(data.id))) {
+              data.status = 'passed';
+              data.hold_expired = true;
+            } else {
+              data.hold_expires_at = remoteHoldExpiresAt(data, holdMinutes);
+            }
+          } else {
+            let holdMinutes;
+            try {
+              holdMinutes = await loadRemoteHoldMinutes(getSupabase(), data.venue_id);
+            } catch {
+              holdMinutes = undefined; // the default hold length applies
+            }
+            if (isRemoteHoldOverdue(data, holdMinutes)) {
+              data.status = 'passed';
+              data.hold_expired = true;
+            } else {
+              data.hold_expires_at = remoteHoldExpiresAt(data, holdMinutes);
+            }
+          }
         }
 
         // Place in line among players still waiting for the same game + stakes

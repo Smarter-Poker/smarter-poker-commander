@@ -25,6 +25,7 @@ import {
   normalizeVenueProfilePatch,
   formatVenueProfile,
 } from '@smarter-poker/commander-shared/lib/commander/pokerVenuesSchema';
+import { requireServiceRoleKey } from '../../src/lib/commander/serviceRoleKey';
 
 export { VENUE_PROFILE_SELECT, ALLOWED_VENUE_PROFILE_FIELDS };
 
@@ -32,7 +33,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('settings');
     _supabase = createClient(url, key);
   }
   return _supabase;

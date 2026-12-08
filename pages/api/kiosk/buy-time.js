@@ -11,8 +11,10 @@ import { createClient } from '../../../src/lib/supabaseServerClient';
 import { checkMemoryRateLimit } from '../../../src/lib/commander/rateLimit';
 import { guardStaff } from '../../../src/lib/commander/auth';
 import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
+import { openPinGate } from '../../../src/lib/commander/pinGuessBudget';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const MIN_PURCHASE_MINUTES = 15;
 const MAX_PURCHASE_MINUTES = 720;
@@ -22,7 +24,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('kiosk/buy-time');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -203,15 +205,29 @@ export default async function handler(req, res) {
         });
       }
 
+      // 2026-12-08 (wave 2): wrong approval PINs draw on the kiosk session's
+      // guess budget (src/lib/commander/pinGuessBudget.js). Before this the
+      // only limit was an in-memory ten a minute per address.
+      const pinGate = await openPinGate(getSupabase(), { staff: _staff, venueId: member.venue_id, tag: 'kiosk/buy-time' });
+      if (pinGate.refusal) {
+        if (pinGate.refusal.retryAfter) res.setHeader('Retry-After', pinGate.refusal.retryAfter);
+        return res.status(pinGate.refusal.status).json({ success: false, error: pinGate.refusal.message, code: pinGate.refusal.code });
+      }
+      const pinFailed = async () => {
+        const down = await pinGate.fail();
+        if (down) {
+          res.setHeader('Retry-After', down.retryAfter);
+          return res.status(down.status).json({ success: false, error: down.message, code: down.code });
+        }
+        return res.status(403).json({ success: false, error: 'Invalid Staff Approval PIN' });
+      };
+
       const { data: verifiedStaffId, error: pinRpcErr } = await getSupabase()
         .rpc('fn_verify_staff_pin', { p_venue_id: String(member.venue_id), p_pin: cleanPin });
 
       if (pinRpcErr) throw pinRpcErr;
       if (!verifiedStaffId) {
-        return res.status(403).json({
-          success: false,
-          error: 'Invalid Staff Approval PIN'
-        });
+        return pinFailed();
       }
 
       const { data: approvingStaff, error: staffLookupErr } = await getSupabase()
@@ -224,10 +240,7 @@ export default async function handler(req, res) {
 
       if (staffLookupErr) throw staffLookupErr;
       if (!approvingStaff) {
-        return res.status(403).json({
-          success: false,
-          error: 'Invalid Staff Approval PIN'
-        });
+        return pinFailed();
       }
 
       const { data: result, error: purchaseError } = await getSupabase()

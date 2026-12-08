@@ -19,6 +19,7 @@ import {
   updateDedicatedRow,
   toVenueIdInt,
 } from '../../../src/lib/commander/dedicatedLedgerAdapter';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
 
 const VALID_KINDS = ['high_hand', 'bbj', 'break', 'announcement'];
 const MIN_DURATION_SECONDS = 5;
@@ -90,7 +91,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('displays/takeover');
     _supabase = createClient(url, key);
   }
   return _supabase;

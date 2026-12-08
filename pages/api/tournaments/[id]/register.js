@@ -28,6 +28,7 @@ import { parseBlindStructure } from '../../../../src/lib/parseBlindStructure';
 import { checkPlayerSelfExclusion } from '../../../../src/lib/commander/selfExclusionGuard';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
 import { LIVE_ENTRY_STATUSES } from '../../../../src/lib/commander/tournamentEntryStatus';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 function displayPlayLevelNumber(blindStructure, currentLevelIdx) {
   const rows = parseBlindStructure(blindStructure);
@@ -44,7 +45,7 @@ let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('tournaments/[id]/register');
         _supabase = createClient(url, key);
     }
     return _supabase;
