@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useCommanderSync } from '../../../src/lib/commander/useCommanderSync';
 import { busEmit } from '../../../src/engine/EventBus';
-import { getStaffData } from '../../../src/lib/commander/clientAuth';
+import { getStaffData, getStaffSession, getToken } from '../../../src/lib/commander/clientAuth';
 import { createClient } from '@supabase/supabase-js';
 import InlineStyle from '../../../src/components/commander/shared/InlineStyle';
 import useClientNow, { formatClientTime } from '../../../src/hooks/useClientNow';
@@ -27,6 +27,7 @@ import {
   estimateConciergeEtaMinutes,
 } from '../../../src/lib/commander/tableConcierge';
 import useEscapeToClose from '../../../src/hooks/useEscapeToClose';
+import { deviceCredentialHeaders, getDeviceCredential, clearDeviceCredential, isDeviceCredentialRefusal, pairDevice } from '../../../src/lib/commander/deviceCredentialClient';
 
 const supabaseUrl = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
 const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
@@ -166,8 +167,14 @@ export default function PlayerTableDisplay() {
       const vid = queryVenue || venueIdRef.current || '';
       const venueParam = vid ? `&venue_id=${encodeURIComponent(vid)}` : '';
       const fetchOpts = signal && typeof signal === 'object' && 'aborted' in signal ? { signal } : {};
-      const res = await fetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, fetchOpts);
+      // A paired tablet proves its room and table with its device credential;
+      // an unpaired one gets the minimized view.
+      const res = await fetch(`/api/commander/dealer/tablet-data?table=${tableNumber}${venueParam}`, { ...fetchOpts, headers: deviceCredentialHeaders(vid, tableNumber) });
       const json = await res.json().catch(() => ({}));
+      if (isDeviceCredentialRefusal(res.status, json) && getDeviceCredential(vid, tableNumber)) {
+        clearDeviceCredential(vid, tableNumber);
+        return fetchData(signal);
+      }
       if (!res.ok || !json.success) {
         setFetchError(extractErr(json, 'Connection Issue - Retrying...'));
         setLoading(false);
@@ -193,6 +200,19 @@ export default function PlayerTableDisplay() {
       setLoading(false);
     }
   }, [router.isReady, tableNumber, queryVenue]);
+
+  // Pair this tablet silently when the browser already holds a staff session for this room.
+  useEffect(() => {
+    if (!router.isReady || !tableNumber || !effectiveVenueId) return undefined;
+    if (getDeviceCredential(effectiveVenueId, tableNumber)) return undefined;
+    const staffSess = getStaffSession();
+    if (!staffSess) return undefined;
+    let cancelled = false;
+    pairDevice({ venueId: effectiveVenueId, tableNumber: Number(tableNumber), staffSession: staffSess, bearer: getToken() })
+      .then((ok) => { if (ok && !cancelled) fetchData(); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [router.isReady, tableNumber, effectiveVenueId, fetchData]);
 
   useEffect(() => {
     if (!router.isReady || !tableNumber) return;
@@ -466,6 +486,8 @@ export default function PlayerTableDisplay() {
       const json = await res.json().catch(() => ({}));
       const staffObj = apiData(json).staff;
       if (res.ok && json.success && staffObj) {
+        // Any staff PIN entered on this tablet pairs it with its table.
+        await pairDevice({ venueId: effectiveVenueId, tableNumber: Number(tableNumber), staffSession: staffObj });
         setPinModalOpen(false);
         setPinValue('');
         router.push(`/commander/dealer/${tableNumber}`);

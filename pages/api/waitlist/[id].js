@@ -5,7 +5,7 @@
  * DELETE /api/commander/waitlist/[id] - Remove player from waitlist (player or staff)
  */
 import { createClient } from '../../../src/lib/supabaseServerClient';
-import { guardWriteStaff, verifyStaffSession, getUser } from '../../../src/lib/commander/auth';
+import { guardWriteStaff, verifyStaffSession, getUser, verifyWaitlistSelfToken } from '../../../src/lib/commander/auth';
 import { hasRole, denyUnlessRole, WAITLIST_ROLES } from '../../../src/lib/commander/roleGuard';
 import { isSameVenue, denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { logAction, AuditActions } from '../../../src/lib/commander/audit';
@@ -239,8 +239,18 @@ export default async function handler(req, res) {
           }
         }
 
-        // Allow walk-in / kiosk entries (no player_id) to leave cleanly from their private status link
+        // Walk-in / kiosk entries (no player_id) leave from their private status
+        // link. 2026-12-08 (security wave F3.6): the entry id alone used to be
+        // enough here; the caller must hold the capability minted into the
+        // holder's own link, as self-action and check-in already require.
         if (!authorized && !entry.player_id && req.body?.self_leave === true && ['waiting', 'called'].includes(entry.status)) {
+          const selfKey = typeof req.body?.k === 'string' ? req.body.k.trim() : '';
+          if (!verifyWaitlistSelfToken(id, selfKey)) {
+            return res.status(403).json({
+              success: false,
+              error: { code: 'LINK_REQUIRED', message: 'Open Your Waitlist Link From The Kiosk Or Text Message To Do This' }
+            });
+          }
           authorized = true;
         }
 

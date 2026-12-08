@@ -7,6 +7,7 @@ import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 
 // Upper bound on a single buy-in. Guards against fat-fingered and hostile
 // amounts, and against overflowing the integer total_buyin column.
@@ -84,6 +85,24 @@ export default async function handler(req, res) {
       const idempotencyKey = typeof req.body?.idempotency_key === 'string' && req.body.idempotency_key.trim()
         ? req.body.idempotency_key.trim().slice(0, 200)
         : null;
+
+      // 2026-12-08 (security wave F3.2): the buy-in function takes a session
+      // id and checks no room, so a cashier at one room could add a buy-in to
+      // another room's player session. The session's room is read first and
+      // must be the caller's room.
+      const { data: owner, error: ownerErr } = await getSupabase()
+        .from('commander_player_sessions')
+        .select('id, venue_id')
+        .eq('id', id)
+        .maybeSingle();
+      if (ownerErr) throw ownerErr;
+      if (!owner) {
+        return res.status(404).json({
+          success: false,
+          error: { code: 'NOT_FOUND', message: 'Session Not Found' }
+        });
+      }
+      if (denyCrossVenue(res, _staff, owner, 'Session')) return;
 
       const { data: result, error: rpcError } = await getSupabase()
         .rpc('commander_txn_session_buyin', {

@@ -603,6 +603,31 @@ const headers = { };
         };
     }, [venueId, fetchAll, fetchDisplayStatus]);
 
+    // Unpair every tablet of this room (lost or retired device). Each tablet
+    // drops to shortened names until a staff PIN pairs it again.
+    const [unpairing, setUnpairing] = useState(false);
+    const [confirmUnpair, setConfirmUnpair] = useState(false);
+    const unpairAllTablets = async () => {
+        if (unpairing) return;
+        // Two taps: the first arms the button, the second unpairs.
+        if (!confirmUnpair) { setConfirmUnpair(true); return; }
+        setConfirmUnpair(false);
+        setUnpairing(true);
+        try {
+            const res = await commanderFetch('/api/commander/dealer/device-token', { method: 'DELETE' });
+            const json = await parseApiResponse(res);
+            if (res.ok && json.success) {
+                setToast({ type: 'success', text: 'All Tablets Unpaired' });
+            } else {
+                const msg = json?.error && typeof json.error === 'object' ? json.error.message : json?.error;
+                setToast({ type: 'error', text: msg || 'Could Not Unpair Tablets' });
+            }
+        } catch {
+            setToast({ type: 'error', text: 'Network Error - Try Again' });
+        }
+        setUnpairing(false);
+    };
+
     const copyTabletUrl = (tableNum) => {
         const url = `${window.location.origin}/commander/tablet/${tableNum}${venueId ? `?venue=${venueId}` : ''}`;
         navigator.clipboard.writeText(url).then(() => {
@@ -1591,6 +1616,22 @@ const res = await commanderFetch('/api/commander/dealer/player-scan-in', {
                         </button>
                         {showAssignPanel && (
                             <div style={{ padding: '0 16px 16px', borderTop: '1px solid #2A4560' }}>
+                                <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                                    <div style={{ fontSize: 11, color: '#BDD0E2', flex: 1, minWidth: 220 }}>
+                                        A Tablet Shows Full Names Once It Is Paired: Open Its Link While Signed In, Or Enter Any Staff PIN On The Tablet.
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={unpairAllTablets}
+                                        disabled={unpairing}
+                                        style={{
+                                            padding: '6px 12px', borderRadius: 8, fontSize: 11, fontWeight: 600,
+                                            background: 'transparent', color: '#EF4444',
+                                            border: '1px solid rgba(239,68,68,0.5)', cursor: unpairing ? 'default' : 'pointer' }}
+                                    >
+                                        {unpairing ? 'Unpairing...' : confirmUnpair ? 'Tap Again To Unpair Every Tablet' : 'Unpair All Tablets'}
+                                    </button>
+                                </div>
                                 <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 8 }}>
                                     {tables.map(table => {
                                         const tNum = table.table_number || table.number;

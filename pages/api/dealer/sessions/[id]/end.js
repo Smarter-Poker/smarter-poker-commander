@@ -9,6 +9,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { denyCrossVenue } from '../../../../../src/lib/commander/venueScope';
 import { releaseGameSeatForTableSeat } from '../../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
@@ -52,9 +53,9 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Active Session Not Found' });
       }
 
-      if (_staff.venue_id && session.venue_id && String(session.venue_id) !== String(_staff.venue_id)) {
-        return res.status(403).json({ success: false, error: 'You Are Not Staff At This Venue' });
-      }
+      // 2026-12-08 (F3.10): this compared only when BOTH sides had a venue, so
+      // a session row with no venue was open to every room's staff.
+      if (denyCrossVenue(res, _staff, session, 'Table Session')) return;
 
       const now = new Date();
       const totalAllocatedSeconds = ((session.time_allocated_minutes || 0) + (session.time_added_minutes || 0)) * 60;

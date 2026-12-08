@@ -158,8 +158,11 @@ describe('P0: GET /api/dealer/current enforces strict venue_id scoping', () => {
       return b;
     };
 
+    // 2026-12-08: this route is no longer public (security wave F1.2); the
+    // dealer tablet that calls it holds a staff session of the room.
+    mockVerifyStaffResult = { staff: { id: 'staff-1', venue_id: 'venue-42', role: 'dealer' } };
     const { default: handler } = await import('../../pages/api/dealer/current.js');
-    const req = { method: 'GET', headers: {}, query: { table: '1', venue_id: 'venue-42' } };
+    const req = { method: 'GET', headers: { 'x-staff-session': 'signed-pin-token' }, query: { table: '1', venue_id: 'venue-42' } };
     const res = makeRes();
     await handler(req, res);
 
@@ -319,8 +322,12 @@ describe('P0: Paused & Meal-Break sessions never vanish and are never overcharge
       return makeQueryBuilder({ data: null, error: null });
     };
 
+    // 2026-12-08: balances are answered only to a floor caller of the room or
+    // the member's own account (security wave F3.5), so this presents the
+    // room's staff session, as a kiosk does.
+    mockVerifyStaffResult = { staff: { id: 'staff-1', venue_id: 'venue-42', role: 'brush' } };
     const { default: handler } = await import('../../pages/api/checkin/self.js');
-    const req = { method: 'POST', headers: {}, socket: { remoteAddress: '127.0.0.1' }, body: { code: 'CMD-1234-ABCD' } };
+    const req = { method: 'POST', headers: { 'x-staff-session': 'signed-pin-token' }, socket: { remoteAddress: '127.0.0.1' }, body: { code: 'CMD-1234-ABCD' } };
     const res = makeRes();
     await handler(req, res);
 

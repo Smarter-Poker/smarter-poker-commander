@@ -9,6 +9,7 @@ import { guardStaff } from '../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../../src/lib/commander/writeGuard';
+import { denyCrossVenue } from '../../../../src/lib/commander/venueScope';
 import { releaseTableSeatsForGameSeats } from '../../../../src/lib/commander/tableSeatMirror';
 
 let _supabase = null;
@@ -63,6 +64,11 @@ export default async function handler(req, res) {
           error: { code: 'NOT_FOUND', message: 'Session Not Found' }
         });
       }
+
+      // 2026-12-08 (security wave F3.2): staff of one room could end another
+      // room's player session and free its seats. The session must be the
+      // caller's room; a session with no room is refused, never waved through.
+      if (denyCrossVenue(res, _staff, session, 'Session')) return;
 
       if (session.status !== 'active') {
         return res.status(400).json({

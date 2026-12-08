@@ -77,6 +77,7 @@ export default function PlayerCheckIn() {
   const [joiningGameId, setJoiningGameId] = useState(null);
   const [joinNotice, setJoinNotice] = useState(null);
   const [lang, setLang] = useState('en');
+  const [limitedView, setLimitedView] = useState(false);
 
   useEffect(() => {
     setLang(getCommanderLang());
@@ -100,6 +101,10 @@ export default function PlayerCheckIn() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code })
       };
+      // A signed-in member proves the card is theirs, which unlocks balances
+      // and waitlist links; the card alone shows status only.
+      const sessionToken = getToken();
+      if (sessionToken) fetchOpts.headers.Authorization = `Bearer ${sessionToken}`;
       if (signal && typeof signal === 'object' && 'aborted' in signal) {
         fetchOpts.signal = signal;
       }
@@ -116,6 +121,7 @@ export default function PlayerCheckIn() {
       setError(null);
       setMember(d.member || null);
       setMembershipActive(!!d.membership_active);
+      setLimitedView(!!d.limited);
       setTimeBalance(Number(d.time_balance_minutes) || 0);
       setCompBalance(Number(d.comp_balance) || 0);
       const seated = d.already_seated || null;
@@ -350,7 +356,13 @@ export default function PlayerCheckIn() {
           </div>
         </div>
 
-        {/* Time Balance & Comp Balance */}
+        {/* Time Balance & Comp Balance (only with a signed-in account or at the kiosk) */}
+        {limitedView && (
+          <div className="rounded-xl p-3 mb-3 bg-[#0A1829] border border-[#445E77] text-center">
+            <p className="text-xs text-[#BDD0E2] font-medium">Sign In To Smarter.Poker Or Visit The Kiosk To See Your Balances</p>
+          </div>
+        )}
+        {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div className={`rounded-2xl p-4 border text-center ${timeBalance > 0
             ? 'bg-[#0C55C0]/10 border-[#1981EC]/30'
@@ -366,7 +378,8 @@ export default function PlayerCheckIn() {
             <p className="text-xs text-[#BDD0E2]">{translate(lang, 'compBalance', 'Comp Balance')}</p>
           </div>
         </div>
-        {timeBalance === 0 && !activeSession && (
+        )}
+        {!limitedView && timeBalance === 0 && !activeSession && (
           <div className="rounded-xl p-3 mb-3 bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-center">
             <p className="text-xs text-[#22D3EE] font-medium">{translate(lang, 'addTimeAtKiosk', 'Visit The Kiosk Or Front Desk To Add Time')}</p>
           </div>
@@ -421,11 +434,12 @@ export default function PlayerCheckIn() {
               <Clock className="w-4 h-4 text-[#86DAFF]" />
               <h2 className="text-sm font-bold text-white">{translate(lang, 'yourWaitlistEntries', 'Your Waitlist Entries')}</h2>
             </div>
-            {waitlistEntries.map(wl => (
+            {waitlistEntries.map((wl, wlIndex) => (
               <button
-                key={wl.id}
+                key={wl.id || `wl-${wlIndex}`}
                 type="button"
-                onClick={() => router.push(`/commander/waitlist/status/${wl.id}${wl.status_token ? `?k=${wl.status_token}` : ''}`)}
+                disabled={!wl.id}
+                onClick={() => { if (wl.id) router.push(`/commander/waitlist/status/${wl.id}${wl.status_token ? `?k=${wl.status_token}` : ''}`); }}
                 className="w-full p-3 rounded-xl bg-[#132A42] border border-[#445E77] flex items-center justify-between text-left active:bg-[#1B3753]"
               >
                 <div>
@@ -438,13 +452,14 @@ export default function PlayerCheckIn() {
                         : translate(lang, 'waitingInQueue', 'Waiting In Queue')}
                   </p>
                 </div>
-                <ChevronRight className="w-5 h-5 text-[#86DAFF]" />
+                {wl.id && <ChevronRight className="w-5 h-5 text-[#86DAFF]" />}
               </button>
             ))}
           </div>
         )}
 
         {/* Quick Stats */}
+        {!limitedView && (
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div className="bg-[#0A1829] border border-[#445E77] rounded-xl p-3 text-center">
             <p className="text-lg font-bold text-white">{member?.total_visits || 0}</p>
@@ -459,6 +474,7 @@ export default function PlayerCheckIn() {
             <p className="text-xs text-[#BDD0E2]">{translate(lang, 'lastVisit', 'Last Visit')}</p>
           </div>
         </div>
+        )}
 
         {/* Ready Banner */}
         {!activeSession && timeBalance > 0 && membershipActive && (
