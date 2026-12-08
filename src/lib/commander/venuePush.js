@@ -134,6 +134,17 @@ export async function sendVenuePush(venueId, entities, { fetchImpl = globalThis.
 }
 
 const HOOKED = Symbol.for('commander.venuePush.hooked');
+const NO_CHANGE = Symbol.for('commander.venuePush.noChange');
+
+/**
+ * A handler calls this when a write request turned out to change nothing (for
+ * example a settings save with the values already stored). Screens are then
+ * not told to refetch. Until 2026-12-08 the hourly sign-in probe's no-change
+ * settings save pinged every screen of a real public room three times an hour.
+ */
+export function markNoVenueChange(res) {
+  if (res) res[NO_CHANGE] = true;
+}
 
 /**
  * Arrange for a successful mutating request to announce its change just before
@@ -151,7 +162,7 @@ export function attachVenuePush(req, res) {
   res.end = function venuePushEnd(...args) {
     res.end = originalEnd;
     const status = Number(res.statusCode) || 200;
-    const venueId = status < 400 ? venueIdForRequest(req) : null;
+    const venueId = status < 400 && !res[NO_CHANGE] ? venueIdForRequest(req) : null;
     if (!venueId) return originalEnd.apply(res, args);
     sendVenuePush(venueId, entities).then(
       () => originalEnd.apply(res, args),
