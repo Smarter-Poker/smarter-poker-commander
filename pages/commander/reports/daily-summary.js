@@ -23,6 +23,7 @@ import { apiData, apiError, apiFailed, asArray, asNumber, asObject, readJson } f
 import { addDaysToKey, formatDateKey, zonedParts } from '../../../src/lib/commander/businessDate';
 import useVenueTimeZone, { useBusinessToday } from '../../../src/hooks/useVenueTimeZone';
 import { cashTxPaymentMethodLabel } from '../../../src/lib/commander/paymentMethods';
+import { displayTxNotes } from '../../../src/components/commander/cashier/cashierUtils';
 import {
   computeZReportCashier,
   downloadCsv,
@@ -214,7 +215,7 @@ export default function DailySummaryReport() {
             cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
             fmtMoney(tx.amount),
             voided ? 'Voided' : 'Active',
-            tx.void_reason || tx.notes || '',
+            tx.void_reason || displayTxNotes(tx.notes) || '',
           ];
         }),
       },
@@ -281,7 +282,7 @@ export default function DailySummaryReport() {
                 tx.type || 'buy_in',
                 cashTxPaymentMethodLabel(tx.payment_method || 'cash'),
                 `${voided || tx.type === 'cash_out' ? '-' : ''}${fmtMoney(tx.amount)}`,
-                tx.void_reason ? `Void: ${tx.void_reason}` : (tx.notes || ''),
+                tx.void_reason ? `Void: ${tx.void_reason}` : displayTxNotes(tx.notes),
               ],
             };
           }),
@@ -521,7 +522,7 @@ export default function DailySummaryReport() {
                           <p className="text-xs text-[#93A9C0] mt-0.5 truncate">
                             {cashTxPaymentMethodLabel(tx.payment_method || 'cash')}
                             {tx.created_at ? ` - ${new Date(tx.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}` : ''}
-                            {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (tx.notes ? ` - ${tx.notes}` : '')}
+                            {tx.void_reason ? ` - Void Reason: ${tx.void_reason}` : (displayTxNotes(tx.notes) ? ` - ${displayTxNotes(tx.notes)}` : '')}
                           </p>
                         </div>
                         <span className={`text-sm font-bold shrink-0 ${voided ? 'text-[#EF4444] line-through' : isOut ? 'text-[#86DAFF]' : 'text-[#31A24C]'}`}>

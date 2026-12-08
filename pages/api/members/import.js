@@ -17,6 +17,7 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey, businessDateKey } from '../../../src/lib/commander/businessDate';
+import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 
 let _supabase = null;
 function getSupabase() {
@@ -252,7 +253,9 @@ export default async function handler(req, res) {
       }
       const phone = raw.phone ? String(raw.phone).trim() : null;
       const memberNumberRaw = raw.member_number ? String(raw.member_number).trim() : '';
-      const tier = raw.membership_tier ? String(raw.membership_tier).trim().toLowerCase() : 'daily';
+      // A paid plan comes across only with its expiry date; otherwise the
+      // member starts with no plan (O-8: imports were given open-ended plans).
+      const tier = startingMembershipTier(raw.membership_tier, memExpiry.value);
       const notes = raw.notes ? String(raw.notes).trim() : null;
 
       // Address handling (either object or flat street/city/state/zip)

@@ -10,6 +10,8 @@ import { denyCrossVenue } from '../../../src/lib/commander/venueScope';
 import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { isDateKey } from '../../../src/lib/commander/businessDate';
+import { denyUnlessRole, CASHIER_VIEW_ROLES } from '../../../src/lib/commander/roleGuard';
+import { startingMembershipTier } from '../../../src/lib/commander/memberDefaults';
 
 function escapeIlike(val) {
   return String(val || '').replace(/[\\%_]/g, '\\$&');
@@ -60,6 +62,9 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       return handleList(req, res, _authResult);
     } else if (req.method === 'POST') {
+      // Signing up members is desk work (floor, cashier, managers); a dealer
+      // or brush tablet session may look members up but not create them.
+      if (_authResult !== true && denyUnlessRole(res, _authResult, CASHIER_VIEW_ROLES, 'Creating Members')) return;
       return handleCreate(req, res, _authResult);
     }
     return res.status(405).json({ success: false, error: 'Method Not Allowed' });
@@ -199,7 +204,7 @@ async function handleCreate(req, res, staff) {
     photo_url,
     address,
     member_number: rawMemberNumber,
-    membership_tier = 'daily',
+    membership_tier,
     membership_status: rawStatus = 'active',
     membership_expires,
     time_balance_minutes,
@@ -337,7 +342,8 @@ async function handleCreate(req, res, staff) {
       id_expiry: idExpiryResult.value ?? null,
       photo_url: photo_url || null,
       address: address || {},
-      membership_tier: membership_tier || 'daily',
+      // A new member has no paid plan until one is sold (O-8).
+      membership_tier: startingMembershipTier(membership_tier, memExpiryResult.value),
       membership_status: normalizedStatus,
       notes: notes ? String(notes).trim() || null : null,
       created_by: staff?.id || null,

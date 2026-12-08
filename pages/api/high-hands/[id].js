@@ -13,6 +13,10 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { normalizeHandRank, stripPaidTag } from '../../../src/lib/commander/handScore';
 import { publishVenueSocialEvent } from '../../../src/lib/commander/socialAutoPost';
+import { recordPromoPayout } from '../../../src/lib/commander/cageTags';
+import { resolveHighHandIntervalStart, isPaidHighHand } from '../../../src/lib/commander/highHandInterval';
+import { fetchVenueTimeZone } from '../../../src/lib/commander/venueTimeZone';
+import { recomputePromotionTotals } from '../../../src/lib/commander/promotionTotals';
 
 let _supabase = null;
 function getSupabase() {
@@ -193,6 +197,34 @@ async function updateHighHand(req, res, id, staff) {
         if (promoRow && denyCrossVenue(res, staff, promoRow, 'Promotion')) return;
       }
 
+      // Close Period pays the interval's winner once. When a hand in this
+      // interval was already paid (from its row), refuse a second payout (O-9).
+      if (req.body?.close_period) {
+        const timeZone = await fetchVenueTimeZone(getSupabase(), existing.venue_id);
+        const intervalStart = await resolveHighHandIntervalStart(getSupabase(), {
+          venueId: existing.venue_id,
+          promotionId: targetPromoId,
+          timeZone,
+        });
+        let paidQ = getSupabase()
+          .from('commander_high_hands')
+          .select('id, status, notes, verified_at')
+          .eq('venue_id', existing.venue_id)
+          .gte('created_at', intervalStart)
+          .neq('id', existing.id)
+          .limit(200);
+        if (targetPromoId) paidQ = paidQ.eq('promotion_id', targetPromoId);
+        const { data: intervalHands, error: intervalErr } = await paidQ;
+        if (intervalErr) throw intervalErr;
+        if ((intervalHands || []).some(isPaidHighHand)) {
+          return res.status(409).json({
+            success: false,
+            code: 'PERIOD_ALREADY_PAID',
+            error: 'This Period Already Has A Paid Winner - Close The Period Without A Second Payout',
+          });
+        }
+      }
+
       const finalPrize = prize_amount !== undefined && prize_amount !== null && prize_amount !== ''
         ? Number(prize_amount)
         : Number(existing.prize_amount || 0);
@@ -267,7 +299,21 @@ async function updateHighHand(req, res, id, staff) {
             createdAward = awardRow;
           }
         }
+        // Counters come from the award rows (promotionTotals.js).
+        await recomputePromotionTotals(getSupabase(), targetPromoId, 'high-hands/[id]', existing.venue_id);
       }
+
+      // The prize leaves the cage: record it so the drawer reconciles
+      // (QA 2026-12-07: high hand payouts left no cage row).
+      const cagePayout = await recordPromoPayout(getSupabase(), {
+        venueId: existing.venue_id,
+        amount: finalPrize,
+        playerName: existing.player_name,
+        label: `High Hand${existing.table_number ? ` Table ${existing.table_number}` : ''}`,
+        sourceKey: `high-hand:${existing.id}`,
+        staffId: staff.id || null,
+        tableNumber: existing.table_number,
+      });
 
       const enriched = enrichHighHandRow({ ...finalRow, paid_at: finalRow?.paid_at || nowIso });
       // Non-blocking PII-redacted social feed auto-publish
@@ -293,7 +339,8 @@ async function updateHighHand(req, res, id, staff) {
         high_hand: enriched,
         award: createdAward,
         social_post: socialPost,
-        data: { high_hand: enriched, award: createdAward, social_post: socialPost },
+        cage_recorded: cagePayout.recorded || cagePayout.duplicate,
+        data: { high_hand: enriched, award: createdAward, social_post: socialPost, cage_recorded: cagePayout.recorded || cagePayout.duplicate },
         message: 'High Hand Marked Paid',
       });
     } else {

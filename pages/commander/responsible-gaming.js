@@ -726,7 +726,7 @@ export default function ResponsibleGaming() {
         <PageBar
           title="Responsible Gaming"
           summary="Player Protection And Compliance. Verify Exclusion And Spending Limit Status Before Seating; Self-Excluded Players Must Not Be Allowed To Play."
-          status={loading ? 'Syncing Registry...' : `${summary.active_exclusions} Active Exclusions`}
+          status={loading ? 'Syncing Registry...' : `${summary.active_exclusions} Active ${Number(summary.active_exclusions) === 1 ? 'Exclusion' : 'Exclusions'}`}
           className="bg-[#0A1829] border-b border-[#445E77] px-4 py-1.5"
         >
           <button

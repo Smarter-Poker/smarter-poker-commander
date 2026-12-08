@@ -137,8 +137,20 @@ export default function PlanBillingPanel() {
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs text-[#9FB3C8]">Current Plan</p>
-                  <p className="text-lg font-semibold text-[#F2F7FF]">{state.plan_name}</p>
-                  <p className="text-sm text-[#BDD0E2] mt-1">{STATUS_TEXT[state.status] || state.status}</p>
+                  {state.status === 'no_plan' ? (
+                    <>
+                      {/* No plan has started: say so once, and name the plan the room would start (QA 2026-12-07). */}
+                      <p className="text-lg font-semibold text-[#F2F7FF]">No Plan Yet</p>
+                      {state.plan_name && (
+                        <p className="text-sm text-[#BDD0E2] mt-1">{`Suggested Plan For This Room: ${state.plan_name}`}</p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-lg font-semibold text-[#F2F7FF]">{state.plan_name}</p>
+                      <p className="text-sm text-[#BDD0E2] mt-1">{STATUS_TEXT[state.status] || state.status}</p>
+                    </>
+                  )}
                 </div>
                 {paid && (
                   <div className="text-right">

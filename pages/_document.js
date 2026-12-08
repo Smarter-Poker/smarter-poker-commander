@@ -10,7 +10,12 @@ import { Html, Head, Main, NextScript } from 'next/document';
 export default function Document() {
   return (
     <Html lang="en">
-      <Head />
+      <Head>
+        {/* Without an icon link every browser asks for /favicon.ico, which this
+            app does not serve: one console 404 on every screen (QA 2026-12-07).
+            Absolute so the World Hub proxy path loads it from this origin too. */}
+        <link rel="icon" type="image/png" href="https://commander.smarter.poker/images/commander/icons/mg-floor-map.png" />
+      </Head>
       <body>
         <Main />
         <NextScript />

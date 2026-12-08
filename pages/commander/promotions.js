@@ -13,10 +13,11 @@ import {
   Gift, Plus, DollarSign, Edit, Trash2, ToggleLeft, ToggleRight, Trophy, Zap,
   Target, Loader2, X, Check, Award, CheckCircle, User, BarChart3, CheckSquare,
   Square, GripVertical, Tv, Search, ArrowUp, ArrowDown, Download, Flame,
-  Ban, ShieldCheck, AlertTriangle
+  Ban, ShieldCheck, AlertTriangle, Shuffle
 } from 'lucide-react';
 import PromotionCard from '../../src/components/commander/promotions/PromotionCard';
 import HighHandDisplay from '../../src/components/commander/promotions/HighHandDisplay';
+import DrawingPanel from '../../src/components/commander/promotions/DrawingPanel';
 import CommanderLayout from '../../src/components/commander/shared/CommanderLayout';
 import LoadError from '../../src/components/commander/shared/LoadError';
 import { useCommanderSync, broadcastChange } from '../../src/lib/commander/useCommanderSync';
@@ -1346,6 +1347,8 @@ export default function PromotionsPage() {
       ? `${todayHighHandsCount} High Hand${todayHighHandsCount !== 1 ? 's' : ''} Today`
       : activeTab === 'promo-codes'
         ? `${promoCodes.length} Promo Code${promoCodes.length !== 1 ? 's' : ''}`
+        : activeTab === 'drawings'
+          ? `${promotions.filter((p) => p.promotion_type === 'drawing').length} Drawing${promotions.filter((p) => p.promotion_type === 'drawing').length !== 1 ? 's' : ''}`
         : `${analytics?.total || 0} Promotion${(analytics?.total || 0) !== 1 ? 's' : ''} Tracked`;
 
   return (
@@ -1462,6 +1465,20 @@ export default function PromotionsPage() {
                   {seedingPromos ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
                   Load 25 Pre-Made
                 </button>
+              ) : activeTab === 'drawings' ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(true)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 6,
+                    padding: '8px 16px', borderRadius: 8, minHeight: 38,
+                    background: '#0C55C0', color: '#fff',
+                    border: 'none', fontSize: 13, fontWeight: 600, cursor: 'pointer',
+                  }}
+                >
+                  <Plus size={15} />
+                  New Drawing
+                </button>
               ) : (
                 <button
                   type="button"
@@ -1494,6 +1511,7 @@ export default function PromotionsPage() {
               { key: 'promotions', label: 'Promotions', icon: Gift, color: '#1981EC' },
               { key: 'high-hands', label: 'High Hands', icon: Trophy, color: '#22D3EE' },
               { key: 'promo-codes', label: 'Promo Codes', icon: Target, color: '#31A24C' },
+              { key: 'drawings', label: 'Drawings', icon: Shuffle, color: '#10B981' },
               { key: 'analytics', label: 'Analytics', icon: BarChart3, color: '#5AA9FF' },
             ].map(tab => {
               const isActive = activeTab === tab.key;
@@ -2070,6 +2088,13 @@ export default function PromotionsPage() {
                 </div>
               )}
             </>
+          ) : activeTab === 'drawings' ? (
+            <DrawingPanel
+              promotions={promotions}
+              venueId={venueId}
+              canDraw={['owner', 'manager', 'admin'].includes(String(staff?.role || '').toLowerCase())}
+              onChanged={() => fetchPromotions()}
+            />
           ) : activeTab === 'promo-codes' ? (
             /* Promo Codes Tab */
             <>

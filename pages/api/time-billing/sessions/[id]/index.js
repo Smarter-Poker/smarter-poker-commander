@@ -7,6 +7,7 @@ import { createClient } from '../../../../../src/lib/supabaseServerClient';
 import { guardStaff } from '../../../../../src/lib/commander/auth';
 import { applyRateLimit, LIMITS } from '../../../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../../../src/lib/apiErrorHandler';
+import { refuseIfDayClosed } from '../../../../../src/lib/commander/closedDayGuard';
 
 let _supabase = null;
 function getSupabase() {
@@ -65,6 +66,8 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PATCH') {
+      // No time billing writes into a business day Close Day has filed (O-6).
+      if (await refuseIfDayClosed(getSupabase(), res, session.venue_id)) return;
       const { action, minutes, deduct_prepaid } = req.body || {};
       if (!action || !VALID_ACTIONS.includes(action)) {
         return res.status(400).json({ success: false, error: 'Valid Session Action Required' });

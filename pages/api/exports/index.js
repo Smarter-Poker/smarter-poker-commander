@@ -373,7 +373,24 @@ async function processExport(exportId) {
 
     if (error) throw error;
 
-    const data = Array.isArray(exportData) ? exportData : [];
+    let data = Array.isArray(exportData) ? exportData : [];
+
+    // Sessions are check-in sessions AND seat-time (time billing) sessions;
+    // the export used to hold only check-ins (QA 2026-12-07).
+    if (job.export_type === 'sessions') {
+      let tsQuery = sb
+        .from('commander_table_sessions')
+        .select('id, player_name, member_id, member_number, membership_tier, table_number, seat_number, status, started_at, ended_at, duration_minutes, rate_per_hour, total_charge, amount_paid, time_allocated_minutes, time_added_minutes, total_paused_minutes')
+        .eq('venue_id', job.venue_id)
+        .in('status', ['ended', 'expired', 'removed']);
+      if (job.date_from) tsQuery = tsQuery.gte('started_at', fromTs);
+      if (job.date_to) tsQuery = tsQuery.lte('started_at', toTs);
+      const { data: tableSessions, error: tsErr } = await tsQuery
+        .order('started_at', { ascending: false })
+        .limit(10000);
+      if (tsErr) throw tsErr;
+      data = mergeSessionExportRows(data, tableSessions || []);
+    }
 
     const isJson = job.format === 'json';
     const fileContent = isJson ? JSON.stringify(data, null, 2) : convertToCSV(data);
@@ -403,6 +420,13 @@ async function processExport(exportId) {
       })
       .eq('id', exportId), 'exports/index:commander_export_jobs.update');
   }
+}
+
+/** One sessions export: check-in sessions and time-billing sessions, newest first. */
+export function mergeSessionExportRows(checkIns, timeBilling) {
+  const a = (checkIns || []).map((r) => ({ session_source: 'check_in', session_start: r.check_in_at || null, ...r }));
+  const b = (timeBilling || []).map((r) => ({ session_source: 'time_billing', session_start: r.started_at || null, ...r }));
+  return [...a, ...b].sort((x, y) => String(y.session_start || '').localeCompare(String(x.session_start || '')));
 }
 
 export function convertToCSV(data) {

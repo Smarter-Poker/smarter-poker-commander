@@ -75,10 +75,17 @@ export default async function handler(req, res) {
 
       // 2026-07-25 audit fix: 404 when the player has no activity at this venue
       // rather than generating recommendations from empty data.
+      // A member with no play yet is an ordinary answer, not a missing route:
+      // the 404 put a console error on every new member's page (QA 2026-12-07).
       if ((sessions || []).length === 0 && (waitlistHistory || []).length === 0) {
-        return res.status(404).json({
-          success: false,
-          error: { code: 'NOT_FOUND', message: 'No Player Activity At This Venue' }
+        return res.status(200).json({
+          success: true,
+          data: {
+            player_profile: null,
+            recommendations: [],
+            no_activity: true,
+            message: 'No Player Activity At This Venue',
+          }
         });
       }
 

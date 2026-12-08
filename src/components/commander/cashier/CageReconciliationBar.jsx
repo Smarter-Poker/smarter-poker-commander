@@ -23,13 +23,19 @@ export default function CageReconciliationBar({
 
   const storageKey = venueId && businessDate ? `cmd_cage_bank_${venueId}_${businessDate}` : null;
 
+  const recordedBank = summary && summary.opening_bank !== undefined && summary.opening_bank !== null
+    ? Number(summary.opening_bank)
+    : null;
+
   useEffect(() => {
     if (!storageKey || typeof window === 'undefined') return;
     try {
       const saved = window.sessionStorage.getItem(storageKey);
       if (saved !== null) setOpeningBankInput(saved);
+      // Start from the bank recorded at Open Day when nobody typed one here.
+      else if (Number.isFinite(recordedBank)) setOpeningBankInput(String(recordedBank));
     } catch { /* ignore storage errors */ }
-  }, [storageKey]);
+  }, [storageKey, recordedBank]);
 
   const handleBankChange = (val) => {
     setOpeningBankInput(val);
@@ -159,6 +165,10 @@ export default function CageReconciliationBar({
                 <div className="flex justify-between">
                   <span className="text-[#BDD0E2]">Comp / Other</span>
                   <span className="font-bold text-[#22D3EE]">{formatCurrency(rec.compIn + rec.otherIn)}</span>
+                </div>
+                <div className="flex justify-between col-span-2">
+                  <span className="text-[#BDD0E2]">Promotion Payouts</span>
+                  <span className="font-bold text-[#EF4444]">{formatCurrency(rec.promoPayouts)}</span>
                 </div>
               </div>
             </div>

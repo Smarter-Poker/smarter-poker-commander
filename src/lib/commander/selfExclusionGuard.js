@@ -43,6 +43,21 @@ export function parseSelfExclusionNoteTag(notes) {
 }
 
 /**
+ * Does an exclusion row apply in this room? A network-wide row applies in
+ * every room. A venue-scoped row applies only in the room it names: a
+ * venue-scoped row with no room belongs to no room (it used to be shown and
+ * enforced in every room, QA 2026-12-07). With no room to check against the
+ * row is treated as applying, so callers that pass no venue stay fail-closed.
+ */
+export function exclusionAppliesToVenue(row, venueId) {
+  if (!row) return false;
+  if (String(row.scope || '').toLowerCase() === 'network') return true;
+  if (venueId === null || venueId === undefined || venueId === '') return true;
+  if (row.venue_id === null || row.venue_id === undefined) return false;
+  return String(row.venue_id) === String(venueId);
+}
+
+/**
  * Pure evaluator for a `commander_members` row and/or `commander_self_exclusions` row.
  */
 export function evaluateMemberExclusionRecord({ member = null, exclusionRow = null, nowMs = Date.now() } = {}) {
@@ -133,9 +148,7 @@ export async function checkPlayerSelfExclusion(
         console.warn('[selfExclusionGuard] Self-exclusions lookup warning:', exErr.message || exErr);
       } else if (Array.isArray(exRows)) {
         for (const row of exRows) {
-          const isNetwork = String(row.scope || '').toLowerCase() === 'network';
-          const matchesVenue = !venueId || !row.venue_id || String(row.venue_id) === String(venueId);
-          if (!isNetwork && !matchesVenue) continue;
+          if (!exclusionAppliesToVenue(row, venueId)) continue;
           const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
           if (verdict.excluded) return verdict;
         }
@@ -197,9 +210,7 @@ export async function getExcludedPlayerIdsForVenue(supabase, venueId) {
     const excludedIds = new Set();
     for (const row of rows || []) {
       if (!row?.player_id) continue;
-      const isNetwork = String(row.scope || '').toLowerCase() === 'network';
-      const matchesVenue = !row.venue_id || String(row.venue_id) === String(venueId);
-      if (!isNetwork && !matchesVenue) continue;
+      if (!exclusionAppliesToVenue(row, venueId)) continue;
       const verdict = evaluateMemberExclusionRecord({ exclusionRow: row, nowMs });
       if (verdict.excluded) excludedIds.add(String(row.player_id));
     }
@@ -226,6 +237,7 @@ export default {
   buildSelfExclusionNoteTag,
   stripSelfExclusionNoteTag,
   parseSelfExclusionNoteTag,
+  exclusionAppliesToVenue,
   evaluateMemberExclusionRecord,
   checkPlayerSelfExclusion,
   getExcludedPlayerIdsForVenue,

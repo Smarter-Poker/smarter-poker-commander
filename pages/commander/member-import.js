@@ -273,7 +273,7 @@ export default function MemberImport() {
   const mappedFields = Object.values(mapping || {}).filter(Boolean);
   const hasRequired = REQUIRED_FIELDS.every((f) => mappedFields.includes(f));
 
-  const { validRows, invalidCount } = useMemo(() => {
+  const { validRows, invalidCount, invalidRows } = useMemo(() => {
     const mapped = csvData.rows.map((row) => {
       const obj = {};
       Object.entries(mapping || {}).forEach(([colIdx, field]) => {
@@ -285,7 +285,19 @@ export default function MemberImport() {
       return obj;
     });
     const valid = mapped.filter((r) => r.first_name && r.last_name);
-    return { validRows: valid, invalidCount: mapped.length - valid.length };
+    // A row without a first or last name is not sent, but it is reported as
+    // skipped with its reason; it used to vanish from the results (QA 2026-12-07).
+    const invalid = [];
+    mapped.forEach((r, idx) => {
+      if (r.first_name && r.last_name) return;
+      invalid.push({
+        row: idx + 1,
+        name: `${r.first_name || ''} ${r.last_name || ''}`.trim() || `Row ${idx + 1}`,
+        reason: `Skipped: ${!r.first_name && !r.last_name ? 'First And Last Name Are' : (!r.first_name ? 'First Name Is' : 'Last Name Is')} Missing`,
+        raw: r,
+      });
+    });
+    return { validRows: valid, invalidCount: invalid.length, invalidRows: invalid };
   }, [csvData.rows, mapping]);
 
   // Run server-side dry-run preview whenever entering Step 3 or switching dedupMode
@@ -333,8 +345,8 @@ export default function MemberImport() {
 
     let imported = 0;
     let updated = 0;
-    let skipped = 0;
-    const allErrors = [];
+    let skipped = invalidRows.length;
+    const allErrors = [...invalidRows];
 
     const totalChunks = Math.ceil(validRows.length / BATCH_SIZE);
 

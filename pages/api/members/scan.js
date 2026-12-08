@@ -164,7 +164,7 @@ export default async function handler(req, res) {
         .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
         .limit(1);
       if (safeVenueId) {
-        exQ = exQ.or(`venue_id.eq.${safeVenueId},venue_id.is.null`);
+        exQ = exQ.or(`venue_id.eq.${safeVenueId},scope.eq.network`);
       }
       const { data: exclusions } = await exQ;
       if (exclusions && exclusions.length > 0) {

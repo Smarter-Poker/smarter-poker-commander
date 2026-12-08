@@ -11,7 +11,7 @@ import {
   RefreshCw, Receipt,
 } from 'lucide-react';
 import { CASH_TX_PAYMENT_METHOD_OPTIONS, cashTxPaymentMethodLabel } from '../../../lib/commander/paymentMethods';
-import { resolveTxType, getTxDisplayMeta } from './cashierUtils';
+import { resolveTxType, getTxDisplayMeta, displayTxNotes } from './cashierUtils';
 
 export function CashierPinSubmitButton({
   action,
@@ -132,7 +132,7 @@ export function CashierTransactionLogPanel({
                       </span>
                     </div>
                     <p className="text-[10px] text-[#BDD0E2] truncate">
-                      {tx.notes || meta.label} • {cashTxPaymentMethodLabel(tx.payment_method || 'cash')} • {txTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {displayTxNotes(tx.notes) || meta.label} • {cashTxPaymentMethodLabel(tx.payment_method || 'cash')} • {txTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </p>
                   </div>
                 </div>
@@ -356,7 +356,7 @@ export function CashierAddTimeModal({
                       <div>
                         <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
                         <p className="text-[10px] text-[#BDD0E2]">
-                          {tx.notes} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                         </p>
                       </div>
                       <button
@@ -832,7 +832,7 @@ export function CashierMembershipModal({
                     <div>
                       <p className="text-xs font-semibold text-[#F2F7FF]">{tx.player_name}</p>
                       <p className="text-xs text-[#BDD0E2]">
-                        {tx.notes} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {displayTxNotes(tx.notes)} • {formatCurrency(parseFloat(tx.amount) || 0)} • {new Date(tx.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                     <button

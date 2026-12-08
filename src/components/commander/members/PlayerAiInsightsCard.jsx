@@ -163,6 +163,7 @@ export default function PlayerAiInsightsCard({
       const parsedRecs = asArray(payload.recommendations);
       setProfile(Object.keys(parsedProfile).length > 0 ? parsedProfile : null);
       setRecommendations(parsedRecs);
+      if (payload.no_activity) setUnavailableReason('No AI Play History Recorded Yet At This Venue');
     } catch (err) {
       if (err?.name === 'AbortError') return;
       setProfile(null);

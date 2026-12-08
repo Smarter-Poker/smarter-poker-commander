@@ -360,7 +360,10 @@ export default async function handler(req, res) {
     const updates = {
       status: STAGE_TO_DB_STATUS[nextStage],
       description: nextDescription,
-      responded_by: staff.display_name || staff.name || 'Cage Staff',
+      // responded_by is a uuid column: a staff NAME here failed every stage
+      // change with 22P02, so Mark Racked / Deliver / Cancel all answered 500
+      // (QA 2026-12-07). The staff id goes in; the name is in the description.
+      responded_by: UUID_RE.test(String(staff?.id || '')) ? staff.id : null,
       responded_at: new Date().toISOString(),
     };
     if (nextStage === 'delivered' || nextStage === 'cancelled') {

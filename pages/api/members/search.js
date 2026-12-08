@@ -290,7 +290,7 @@ export default async function handler(req, res) {
           .limit(200);
 
         if (safeVenueId) {
-          exQuery = exQuery.or(`venue_id.eq.${safeVenueId},venue_id.is.null`);
+          exQuery = exQuery.or(`venue_id.eq.${safeVenueId},scope.eq.network`);
         }
 
         const { data: exclusions } = await exQuery;

@@ -14,6 +14,8 @@ import { reportApiError } from '../../src/lib/apiErrorHandler';
 import { businessDateKey, businessDayRange, isDateKey } from '../../src/lib/commander/businessDate';
 import { fetchVenueTimeZone } from '../../src/lib/commander/venueTimeZone';
 import { denyUnlessRole, CASHIER_ROLES, CASHIER_VIEW_ROLES } from '../../src/lib/commander/roleGuard';
+import { PROMO_PAYOUT_PREFIX } from '../../src/lib/commander/cageTags';
+import { refuseIfDayClosed, transactionDayIsClosed, CLOSED_DAY_VOID_MESSAGE } from '../../src/lib/commander/closedDayGuard';
 
 const { guardStaff } = commanderAuth;
 
@@ -78,6 +80,7 @@ export function classifyCashTxType(tx) {
   const notes = String(tx.notes || '');
   if (notes.startsWith('[CHIP FILL]')) return 'chip_fill';
   if (notes.startsWith('[TABLE CREDIT]')) return 'table_credit';
+  if (notes.startsWith(PROMO_PAYOUT_PREFIX)) return 'promo_payout';
   return tx.type || 'buy_in';
 }
 
@@ -100,6 +103,7 @@ function buildDailySummary(transactions) {
   const cashOuts = active.filter(t => t.type === 'cash_out');
   const chipFills = active.filter(t => t.type === 'chip_fill');
   const tableCredits = active.filter(t => t.type === 'table_credit');
+  const promoPayouts = active.filter(t => t.type === 'promo_payout');
 
   const sum = (list) => roundMoney(list.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
 
@@ -138,9 +142,17 @@ function buildDailySummary(transactions) {
     else cashOutOther += amt;
   }
 
+  // Promotion prizes (high hand, bad beat, drawing) paid in cash leave the
+  // drawer too; they are not player chip cash-outs, so they are kept apart.
+  let promoPayoutCash = 0;
+  for (const t of promoPayouts) {
+    if (String(t.payment_method || 'cash').toLowerCase() === 'cash') promoPayoutCash += parseFloat(t.amount) || 0;
+  }
+
   cashIn = roundMoney(cashIn);
   cashOutPaidCash = roundMoney(cashOutPaidCash);
-  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash);
+  promoPayoutCash = roundMoney(promoPayoutCash);
+  const expectedCashDrawer = roundMoney(cashIn - cashOutPaidCash - promoPayoutCash);
 
   return {
     total_buy_ins: totalMoneyIn,
@@ -157,6 +169,8 @@ function buildDailySummary(transactions) {
     chip_fill_count: chipFills.length,
     total_table_credits: totalTableCredits,
     table_credit_count: tableCredits.length,
+    total_promo_payouts: sum(promoPayouts),
+    promo_payout_count: promoPayouts.length,
     net_drop: roundMoney(totalMoneyIn - totalCashOuts),
     net_chip_drop: roundMoney(buyInsOnlyTotal - totalCashOuts),
     net_table_chips: roundMoney(totalTableCredits - totalChipFills),
@@ -166,6 +180,7 @@ function buildDailySummary(transactions) {
     by_payment_method: {
       cash_in: cashIn,
       cash_out: cashOutPaidCash,
+      promo_payout_cash: promoPayoutCash,
       cash_net: expectedCashDrawer,
       card_in: roundMoney(cardIn),
       comp_in: roundMoney(compIn),
@@ -250,6 +265,22 @@ async function handleGet(req, res, staff) {
     const summary = buildDailySummary(allTransactions);
     const transactions = allTransactions.slice(0, limit);
 
+    // The opening bank recorded at Open Day for the day being reconciled, so the
+    // drawer bar starts from it instead of $0 (QA 2026-12-07).
+    if (date) {
+      const timeZone = await fetchVenueTimeZone(getSupabase(), venue_id);
+      const dayKey = isDateKey(String(date)) ? String(date) : businessDateKey(new Date(date), timeZone);
+      const { data: settingsRow, error: settingsErr } = await getSupabase()
+        .from('commander_venue_settings')
+        .select('desk_customization')
+        .eq('venue_id', venue_id)
+        .maybeSingle();
+      if (settingsErr) console.warn('[cashier] opening bank lookup failed:', settingsErr.message || settingsErr);
+      const rec = settingsRow?.desk_customization?.tc_config?.last_open_day;
+      const bank = rec && rec.business_date === dayKey ? Number(rec.opening_bank) : NaN;
+      summary.opening_bank = Number.isFinite(bank) && bank >= 0 ? roundMoney(bank) : null;
+    }
+
     return res.status(200).json({
       success: true,
       data: transactions,
@@ -301,6 +332,9 @@ async function handlePost(req, res, staff) {
     }
 
     if (denyCrossVenue(res, staff, { venue_id }, 'Cashier Transaction')) return;
+
+    // No cage writes into a business day that Close Day has filed (O-6).
+    if (await refuseIfDayClosed(getSupabase(), res, venue_id)) return;
 
     if (!VALID_TYPES.includes(type)) {
       return res.status(400).json({ success: false, error: 'Invalid Transaction Type' });
@@ -444,7 +478,7 @@ async function handlePatch(req, res, staff) {
 
     const { data: existing, error: fetchErr } = await getSupabase()
       .from('commander_cash_transactions')
-      .select('id, voided_at, venue_id, type')
+      .select('id, voided_at, venue_id, type, created_at')
       .eq('id', transaction_id)
       .maybeSingle();
 
@@ -466,6 +500,11 @@ async function handlePatch(req, res, staff) {
 
     if (existing.type === 'void') {
       return res.status(400).json({ success: false, error: 'Cannot Void A Void Audit Record' });
+    }
+
+    if (!existing.voided_at && existing.created_at
+      && await transactionDayIsClosed(getSupabase(), existing.venue_id, existing.created_at)) {
+      return res.status(409).json({ success: false, code: 'DAY_CLOSED', error: CLOSED_DAY_VOID_MESSAGE });
     }
 
     if (existing.voided_at) {

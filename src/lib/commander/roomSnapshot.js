@@ -17,7 +17,8 @@
 
 export const SNAPSHOT_ACTION = 'close_day_snapshot';
 export const SNAPSHOT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
-const LIVE_GAME = ['running', 'breaking'];
+// 'waiting' games are open too: Close Day closes them, so the snapshot keeps them.
+const LIVE_GAME = ['running', 'breaking', 'waiting'];
 
 function fail(step, error) {
   const err = new Error(`${step}: ${error?.message || error}`);
