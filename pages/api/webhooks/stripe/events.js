@@ -6,8 +6,8 @@
  *  - Verifies Stripe cryptographic signature BEFORE any rate limiting
  *  - Bounds raw request body size (1 MB) to prevent memory DoS
  *  - Uses module-level Stripe singleton instead of per-request instantiation
- *  - Deduplicates Stripe `event.id` with bounded TTL cache (recorded only after
- *    successful processing so failed events are retried cleanly)
+ *  - Deduplicates Stripe `event.id` in the database (claimed before handling,
+ *    marked done only after successful processing so failed events are retried)
  *  - Throws on ANY Supabase error -> returns HTTP 500 so Stripe retries
  *    automatically instead of silently dropping paid events as HTTP 200
  *  - Fixes subscription reactivation by updating `commander_subscriptions`
@@ -17,37 +17,56 @@
 import Stripe from 'stripe';
 import { createClient } from '../../../../src/lib/supabaseServerClient';
 import { reportApiError } from '../../../../src/lib/apiErrorHandler';
+import { requireServiceRoleKey } from '../../../../src/lib/commander/serviceRoleKey';
 
 const MAX_RAW_BODY_BYTES = 1024 * 1024; // 1 MB
-const PROCESSED_EVENT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const MAX_PROCESSED_EVENTS = 5000;
-const processedEvents = new Map();
 
-function hasProcessedEvent(eventId) {
-  if (!eventId) return false;
-  const ts = processedEvents.get(eventId);
-  if (!ts) return false;
-  if (Date.now() - ts > PROCESSED_EVENT_TTL_MS) {
-    processedEvents.delete(eventId);
-    return false;
+/**
+ * Event-id idempotency lives in Postgres (2026-12-08, F3.12).
+ *
+ * It was a Map in this process: a second delivery of the same event that
+ * landed on another serverless instance, or arrived after a deploy, ran every
+ * handler again. The shared database already has the claim the World Hub's
+ * Stripe webhook uses (stripe_webhook_events, claim_stripe_webhook_event,
+ * complete_stripe_webhook_event), so no new table is needed:
+ *   - claim: one INSERT ... ON CONFLICT DO NOTHING per event id;
+ *   - `done`       -> already handled, answer 200 and do nothing;
+ *   - `processing` -> another worker holds a live lease, answer 409 so Stripe
+ *                     delivers again; a crashed worker's lease expires;
+ *   - claim unavailable -> 503, never "treat as new".
+ * The id is prefixed: the same Stripe account also delivers to the World Hub
+ * endpoint, and one endpoint finishing an event must not make the other skip it.
+ */
+const EVENT_CLAIM_PREFIX = 'commander:';
+const EVENT_LEASE_SECONDS = 60;
+
+async function claimEvent(event) {
+  let data, error;
+  try {
+    ({ data, error } = await getSupabase().rpc('claim_stripe_webhook_event', {
+      p_event_id: `${EVENT_CLAIM_PREFIX}${event.id}`,
+      p_event_type: event.type,
+      p_lease_seconds: EVENT_LEASE_SECONDS,
+    }));
+  } catch (e) {
+    error = e;
   }
-  return true;
+  if (error || !data || typeof data.claimed !== 'boolean') {
+    console.error('[stripe-webhook] could not claim event', event.id, error?.message || error || 'no answer');
+    return { unavailable: true };
+  }
+  return { claimed: data.claimed, state: data.state };
 }
 
-function markProcessedEvent(eventId) {
-  if (!eventId) return;
-  const now = Date.now();
-  if (processedEvents.size >= MAX_PROCESSED_EVENTS) {
-    for (const [id, ts] of processedEvents.entries()) {
-      if (now - ts > PROCESSED_EVENT_TTL_MS) processedEvents.delete(id);
-    }
-    while (processedEvents.size >= MAX_PROCESSED_EVENTS) {
-      const oldest = processedEvents.keys().next().value;
-      if (oldest === undefined) break;
-      processedEvents.delete(oldest);
-    }
+async function completeEvent(event) {
+  try {
+    const { error } = await getSupabase().rpc('complete_stripe_webhook_event', {
+      p_event_id: `${EVENT_CLAIM_PREFIX}${event.id}`,
+    });
+    if (error) console.error('[stripe-webhook] could not mark event done', event.id, error.message || error);
+  } catch (e) {
+    console.error('[stripe-webhook] could not mark event done', event.id, e?.message || e);
   }
-  processedEvents.set(eventId, now);
 }
 
 // Helper to read raw body from request stream with a strict byte ceiling
@@ -83,7 +102,7 @@ let _supabase = null;
 function getSupabase() {
   if (!_supabase) {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const key = requireServiceRoleKey('webhooks/stripe/events');
     _supabase = createClient(url, key);
   }
   return _supabase;
@@ -137,9 +156,19 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Webhook Signature Verification Failed' });
     }
 
-    // Event-ID idempotency: skip already-completed deliveries
-    if (hasProcessedEvent(event.id)) {
-      return res.status(200).json({ received: true, duplicate: true });
+    // Event-ID idempotency: one worker per event, across instances and deploys.
+    if (!event.id) {
+      return res.status(400).json({ error: 'Event Has No Id' });
+    }
+    const claim = await claimEvent(event);
+    if (claim.unavailable) {
+      return res.status(503).json({ error: 'Webhook Claim Unavailable' });
+    }
+    if (!claim.claimed) {
+      if (claim.state === 'done') {
+        return res.status(200).json({ received: true, duplicate: true });
+      }
+      return res.status(409).json({ received: false, processing: true });
     }
 
     // Dispatch verified event; ANY DB failure throws -> HTTP 500 so Stripe retries
@@ -174,7 +203,7 @@ export default async function handler(req, res) {
           break;
       }
 
-      markProcessedEvent(event.id);
+      await completeEvent(event);
       return res.status(200).json({ received: true });
     } catch (error) {
       console.warn('[stripe-webhook] handler failed (returning 500 for Stripe retry):', error?.message || error);

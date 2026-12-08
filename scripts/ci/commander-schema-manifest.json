@@ -2366,6 +2366,13 @@
         "p_link_path"
       ]
     },
+    "claim_stripe_webhook_event": {
+      "params": [
+        "p_event_id",
+        "p_event_type",
+        "p_lease_seconds"
+      ]
+    },
     "commander_adjust_member_balances": {
       "params": [
         "p_member_id",
@@ -2481,6 +2488,11 @@
         "p_player_name",
         "p_processed_by",
         "p_idempotency_key"
+      ]
+    },
+    "complete_stripe_webhook_event": {
+      "params": [
+        "p_event_id"
       ]
     },
     "fn_a_banned_network_cannot_create_an_account": {
@@ -2627,5 +2639,5 @@
       ]
     }
   },
-  "rpcCount": 35
+  "rpcCount": 38
 }

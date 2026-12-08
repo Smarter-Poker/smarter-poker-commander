@@ -10,12 +10,36 @@ import { applyRateLimit, LIMITS } from '../../../src/lib/apiRateLimit';
 import { reportApiError } from '../../../src/lib/apiErrorHandler';
 import { noteWrite } from '../../../src/lib/commander/writeGuard';
 import { recordStaffAction } from '../../../src/lib/commander/staffAudit';
+import { requireServiceRoleKey } from '../../../src/lib/commander/serviceRoleKey';
+
+/**
+ * Claim codes (2026-12-08, F2.9). A code links whoever redeems it to a staff
+ * row, so it is a credential. It was 6 hex characters (24 bits) valid 7 days.
+ * It is now 8 characters from a 30-letter alphabet (about 39 bits, the most
+ * `staff_claim_tokens.token varchar(8)` holds; the redeem route upper-cases
+ * what is typed, so the alphabet is upper-case with no look-alike characters)
+ * and valid 24 hours. Issuing a new code still expires every earlier unused
+ * code for that staff member, and a non-owner cannot issue one for an owner
+ * row. Redemption (single use, attempt limits) is the World Hub's
+ * /api/employee/claim.
+ */
+export const CLAIM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
+export const CLAIM_CODE_LENGTH = 8;
+export const CLAIM_CODE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function newClaimCode() {
+  let out = '';
+  for (let i = 0; i < CLAIM_CODE_LENGTH; i++) {
+    out += CLAIM_CODE_ALPHABET[crypto.randomInt(CLAIM_CODE_ALPHABET.length)];
+  }
+  return out;
+}
 
 let _supabase = null;
 function getSupabase() {
     if (!_supabase) {
         const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://kuklfnapbkmacvwxktbh.supabase.co';
-        const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const key = requireServiceRoleKey('staff/generate-claim');
         _supabase = createClient(url, key);
     }
     return _supabase;
@@ -61,6 +85,12 @@ export default async function handler(req, res) {
         return res.status(404).json({ success: false, error: 'Staff Member Not Found' });
       }
 
+      // A claim on an owner row makes its redeemer an owner. Only an owner
+      // may hand that out.
+      if (staff.role === 'owner' && authResult.staff.role !== 'owner') {
+        return res.status(403).json({ success: false, error: 'Only An Owner Can Issue A Claim Code For An Owner' });
+      }
+
       if (staff.linked_user_id) {
         return res.status(400).json({
           success: false,
@@ -74,7 +104,7 @@ export default async function handler(req, res) {
         .eq('staff_id', staff_id)
         .is('claimed_by', null), 'staff/generate-claim:staff_claim_tokens.update');
 
-      const token = crypto.randomBytes(4).toString('hex').substring(0, 6).toUpperCase();
+      const token = newClaimCode();
 
       const { data: claim, error: insertErr } = await getSupabase()
         .from('staff_claim_tokens')
@@ -82,7 +112,7 @@ export default async function handler(req, res) {
           venue_id,
           staff_id,
           token,
-          expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+          expires_at: new Date(Date.now() + CLAIM_CODE_TTL_MS).toISOString(),
         })
         .select()
         .maybeSingle();
